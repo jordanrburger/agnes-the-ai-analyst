@@ -7,6 +7,7 @@ from app import kai_e2b_key
 from app.auth.access import require_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
+from src.repositories import RequiresPostgresBackend, use_pg
 
 router = APIRouter(prefix="/api/admin/kai", tags=["admin-kai"])
 
@@ -32,6 +33,8 @@ def get_e2b_key_status(user: dict = Depends(require_admin)) -> dict:
 
 @router.put("/e2b-key", status_code=204)
 def set_e2b_key(body: E2bKeyBody, user: dict = Depends(require_admin)) -> None:
+    if not use_pg():
+        raise RequiresPostgresBackend("Storing the Kai agent engine's E2B key")
     if not body.value.strip():
         raise HTTPException(status_code=400, detail="value must not be empty")
     try:

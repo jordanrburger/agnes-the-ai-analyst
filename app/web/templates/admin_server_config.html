@@ -4035,6 +4035,11 @@ async function kaiE2bSave(btn) {
       showBanner(typeof body.detail === "string" ? body.detail : "That is not a valid E2B key.", "error");
       return;
     }
+    if (r.status === 501) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "Storing the E2B key requires the Postgres app-state backend.", "error");
+      return;
+    }
     if (!r.ok) throw new Error("HTTP " + r.status);
     inp.value = "";
     showBanner("E2B key stored. It takes effect after the operator runs agnes-kai-e2b-key-sync.sh apply on the server, or at the next boot.", "success");

@@ -21,6 +21,13 @@ def _stable_vault_key(monkeypatch):
     _reset_ephemeral_key_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _postgres_app_state(monkeypatch):
+    from app.api import admin_kai_e2b_key
+
+    monkeypatch.setattr(admin_kai_e2b_key, "use_pg", lambda: True)
+
+
 @pytest.fixture
 def overlay_dir(seeded_app, tmp_path, monkeypatch):
     from app.instance_config import reset_cache
@@ -60,6 +67,23 @@ def test_set_is_never_returned(seeded_app):
     assert r.json()["has_value"] is True
     assert "abc123" not in r.text
     assert kai_e2b_key.read() == VALUE
+
+
+def test_on_the_duckdb_backend_the_write_is_refused_and_stores_nothing(seeded_app, monkeypatch):
+    from app.api import admin_kai_e2b_key
+    from src import repositories
+
+    monkeypatch.setattr(admin_kai_e2b_key, "use_pg", repositories.use_pg)
+    assert repositories.use_pg() is False
+    admin = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+    r = client.put(PATH, headers=admin, json={"value": VALUE})
+    assert r.status_code == 501, r.text
+    assert r.json()["error"] == "requires_postgres_backend"
+    assert "abc123" not in r.text
+    assert kai_e2b_key.read() is None
+    assert client.get(PATH, headers=admin).json()["has_value"] is False
+    assert client.delete(PATH, headers=admin).status_code == 204
 
 
 def test_an_empty_value_is_refused(seeded_app):

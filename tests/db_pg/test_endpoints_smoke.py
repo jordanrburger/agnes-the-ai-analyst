@@ -187,7 +187,14 @@ class TestKaiE2bKeySmoke:
         try:
             c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
             assert c.get(self._PATH, headers=h).json()["has_value"] is False
-            assert c.put(self._PATH, json={"value": "e2b_smoketok1"}, headers=h).status_code == 204
+            p = c.put(self._PATH, json={"value": "e2b_smoketok1"}, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert p.status_code == 501 and p.json()["error"] == "requires_postgres_backend"
+                assert "smoketok1" not in p.text
+                assert c.get(self._PATH, headers=h).json()["has_value"] is False
+                assert c.delete(self._PATH, headers=h).status_code == 204
+                return
+            assert p.status_code == 204
             r = c.get(self._PATH, headers=h)
             assert r.status_code == 200 and r.json()["has_value"] is True
             assert "smoketok1" not in r.text
