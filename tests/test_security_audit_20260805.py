@@ -445,6 +445,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r"profile\.login eq",
         "Okta management API filter value, not a SQL identifier; find_by_login refuses quote and backslash",
     ),
+    (
+        r"profile\.name sw",
+        "Okta management API filter value, not a SQL identifier; okta_config.prefix_error refuses quote, backslash and control characters",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",

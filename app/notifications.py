@@ -51,9 +51,22 @@ _REASONS: dict[str, str] = {
     "store_verification": "You published this item",
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
+    "issue_support_reply": "You reported this issue",
+    "admin_queue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
 }
+NEEDS_YOU_KINDS: frozenset[str] = frozenset(
+    {
+        "admin_queue",
+        "artifact_access_request",
+        "agent_schedule_attention",
+        "artifact_expiry",
+        "artifact_code_review",
+    }
+)
+NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")
+_EMPTY_BELL = {"unread": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
 _WALLET_KIND_PREFIXES = ("access.", "purchase.", "wallet.", "allowance.", "merchant.")
 _DEFAULT_REASON = "Agnes sent this to you"
 
@@ -110,7 +123,7 @@ def safe_inbox_url(url: Any) -> str | None:
     return url if origin in _agnes_https_origins() else None
 
 
-def _clip(value: Any, limit: int) -> str | None:
+def clip_text(value: Any, limit: int) -> str | None:
     if not isinstance(value, str):
         return None
     text = " ".join(value.split())
@@ -129,7 +142,7 @@ def _optional_str(value: Any) -> str | None:
 def inbox_envelope(payload: dict) -> dict[str, Any] | None:
     kind = payload.get("kind")
     event_key = payload.get("event_key")
-    title = _clip(payload.get("title"), INBOX_TITLE_MAX)
+    title = clip_text(payload.get("title"), INBOX_TITLE_MAX)
     if not isinstance(kind, str) or not kind or len(kind) > INBOX_KEY_MAX or not title:
         return None
     if not isinstance(event_key, str) or not event_key or len(event_key) > INBOX_KEY_MAX:
@@ -138,14 +151,14 @@ def inbox_envelope(payload: dict) -> dict[str, Any] | None:
         "kind": kind,
         "title": title,
         "event_key": event_key,
-        "body": _clip(payload.get("body"), INBOX_BODY_MAX),
+        "body": clip_text(payload.get("body"), INBOX_BODY_MAX),
         "url": safe_inbox_url(payload.get("url")),
         "target_type": _optional_str(payload.get("target_type")),
         "target_id": _optional_str(payload.get("target_id")),
     }
 
 
-def record_in_inbox(user: str, payload: dict) -> None:
+def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> None:
     envelope = inbox_envelope(payload)
     if envelope is None:
         return
@@ -156,7 +169,10 @@ def record_in_inbox(user: str, payload: dict) -> None:
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.add(user_id=user, **envelope)
+        if reopen:
+            repo.upsert_rolling(user_id=user, rearm=False, **envelope)
+        else:
+            repo.add(user_id=user, **envelope)
     except Exception:
         logger.warning("notification inbox write failed for %s (%s)", user, envelope["kind"], exc_info=True)
         from app.observability.metrics import record_notification_inbox_failure
@@ -164,7 +180,86 @@ def record_in_inbox(user: str, payload: dict) -> None:
         record_notification_inbox_failure(envelope["kind"])
 
 
-def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> None:
+def needs_you(row: dict[str, Any]) -> bool:
+    return row.get("kind") in NEEDS_YOU_KINDS and row.get("resolved_at") is None
+
+
+def bell_counts(user_id: str) -> dict[str, int]:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return dict(_EMPTY_BELL)
+        return repo.counts(user_id, sorted(NEEDS_YOU_KINDS))
+    except Exception:
+        logger.warning("notification bell counts failed for %s", user_id, exc_info=True)
+        return dict(_EMPTY_BELL)
+
+
+def bell_label(counts: dict[str, int]) -> str:
+    parts = []
+    if counts.get("needs_you"):
+        parts.append(f"{counts['needs_you']} need you")
+        if counts.get("needs_you_new"):
+            parts.append(f"{counts['needs_you_new']} new")
+    if counts.get("updates_unread"):
+        noun = "update" if counts["updates_unread"] == 1 else "updates"
+        parts.append(f"{counts['updates_unread']} unread {noun}")
+    return "Notifications — " + ", ".join(parts) if parts else "Notifications"
+
+
+def admin_recipients() -> list[dict[str, Any]]:
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_person
+
+    group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    if not group:
+        return []
+    return [
+        {"id": member["id"], "email": member.get("email")}
+        for member in user_group_members_repo().list_members_for_group(group["id"])
+        if member.get("active", True) is not False and is_person(member)
+    ]
+
+
+def resolve_notifications(event_key: str, resolution: str | None = None) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX))
+    except Exception:
+        logger.warning("notification resolve failed for %s", event_key, exc_info=True)
+
+
+def resolve_target_notifications(
+    kind: str,
+    target_type: str,
+    target_id: str | None = None,
+    resolution: str | None = None,
+    *,
+    user_id: str | None = None,
+    except_event_key: str | None = None,
+) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.resolve_target(kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key)
+    except Exception:
+        logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
+
+
+def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen: bool = False) -> None:
     """Publish a desktop/browser notification for ``user`` and keep it in their inbox.
 
     ``payload`` is an arbitrary JSON-serializable dict — the WS consumer
@@ -176,10 +271,13 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True) -> Non
     ``target_id``) and ``inbox`` is true, the item is also stored in the
     user's notification inbox. Storing is best-effort and independent of
     the live publish: neither failing stops the other, and neither raises
-    into the producer.
+    into the producer. With ``reopen`` an item already stored under the same
+    ``event_key`` that was handled comes back as new and not yet handled, for
+    work that can come back after it was done; one that is still open is
+    updated in place and keeps its read state.
     """
     if inbox:
-        record_in_inbox(user, payload)
+        record_in_inbox(user, payload, reopen=reopen)
     try:
         message = json.dumps(payload)
         coordination().publish(notify_channel(user), message)

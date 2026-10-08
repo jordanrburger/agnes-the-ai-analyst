@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 import re
 
+from src.sql_safe import SQL_INTROSPECTION_RE
+
 logger = logging.getLogger(__name__)
 
 
@@ -216,6 +218,17 @@ def validate_select_only(sql: str) -> str:
     m2 = _FORBIDDEN_FUNCS.search(s)
     if m2:
         raise ValueError(f"forbidden function: {m2.group(1).lower()}")
+    from fastapi import HTTPException
+
+    from app.api.query import _mask_sql_for_guard
+
+    try:
+        masked = _mask_sql_for_guard(s.lower(), mask_comments=False)
+    except HTTPException as exc:
+        raise ValueError(str(exc.detail)) from None
+    introspection = SQL_INTROSPECTION_RE.search(masked)
+    if introspection:
+        raise ValueError(f"forbidden function: {introspection.group(0)}")
     # Must start with SELECT or WITH
     head = s.lstrip().split(None, 1)
     if not head or head[0].upper() not in ("SELECT", "WITH"):

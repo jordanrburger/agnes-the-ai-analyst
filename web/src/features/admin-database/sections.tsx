@@ -1,4 +1,4 @@
-import { Badge, Button, ButtonGroup } from '@keboola/design'
+import { Badge, Button } from '@keboola/design'
 import { FactList, type DetailSection, type Fact } from '../../patterns'
 import { JobPanel } from './JobPanel'
 import {
@@ -69,7 +69,7 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
         No transitions available from <code>{state.backend}</code> — this is a terminal state.
       </p>
     ) : (
-      <ButtonGroup space="small">
+      <div className="tw:flex tw:flex-wrap tw:gap-3">
         {state.allowed_transitions.map((target) => (
           <Button
             key={target}
@@ -86,7 +86,7 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
             {transitionLabel(state.backend, target)}
           </Button>
         ))}
-      </ButtonGroup>
+      </div>
     ),
   }
 }

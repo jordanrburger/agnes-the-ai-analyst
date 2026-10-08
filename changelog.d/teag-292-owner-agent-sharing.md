@@ -29,5 +29,5 @@
 
 ### Internal
 
-- Migration `0213_share_requests_owner_seen` (Postgres only) adds `share_requests.owner_seen_at`; `share_requests.note` holds the decision reason. New audit action `agent.share_added`; `share_request.approved|rejected|withdrawn|acknowledged` and `agent.share_removed` are registered.
+- Migration `0223_share_requests_owner_seen` (Postgres only) adds `share_requests.owner_seen_at`; `share_requests.note` holds the decision reason. New audit action `agent.share_added`; `share_request.approved|rejected|withdrawn|acknowledged` and `agent.share_removed` are registered.
 - The admin-signal filter guard (`tests/test_admin_signals.py`) also accepts a query param read by a React route's `validateSearch`.

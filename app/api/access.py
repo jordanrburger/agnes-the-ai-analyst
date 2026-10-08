@@ -1477,6 +1477,10 @@ async def create_grant(
     # halves of the trail disagreed about the same grant.
     rows = grants.list_all()
     fresh = next((r for r in rows if r["id"] == grant_id), None)
+    if rt == ResourceType.MCP_SOURCE and fresh:
+        from app.services.mcp_member_access import grant_new_group
+
+        grant_new_group(payload.resource_id, fresh["group_id"])
     _audit(
         conn,
         user["id"],
@@ -1678,6 +1682,21 @@ async def delete_grant(
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
     _refuse_purchased_grant(existing, user, "grant_delete")
+    if existing["resource_type"] == ResourceType.MCP_SOURCE.value:
+        from app.services.mcp_member_access import is_last_group
+
+        if is_last_group(existing["resource_id"]):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "member_access_last_group",
+                    "message": (
+                        "This is the last group this MCP source is enabled for. Removing it would make the "
+                        "source visible to everyone. Change the groups with `agnes admin mcp source "
+                        "member-access set`, or turn Member Access off first with `member-access clear`."
+                    ),
+                },
+            )
 
     # The v39 guard that refused this delete for an Automatic-for-everyone
     # plugin is gone, with the fanout that made it necessary. Marking a plugin
@@ -1700,6 +1719,10 @@ async def delete_grant(
     # grant so state stays consistent — see
     # src/repositories/user_curated_subscriptions.py.
     optouts_dropped = 0
+    if existing["resource_type"] == "mcp_source":
+        from app.services.mcp_member_access import revoke_group
+
+        revoke_group(existing["resource_id"], existing["group_id"])
     if existing["resource_type"] == "marketplace_plugin":
         rid = existing["resource_id"] or ""
         if "/" in rid:

@@ -73,7 +73,6 @@ export interface ArtifactDrawerProps {
   onRestore: () => void
 }
 
-const SHEET_WIDTH = 'min(28rem, calc(100vw - 4rem))'
 const FOCUS_TRIES = 20
 const FOCUS_RETRY_MS = 100
 const PROPERTY_GRID = {
@@ -469,7 +468,6 @@ function CommentRule({
   patching: boolean
   onPatch: (body: ArtifactPatch) => void
 }) {
-  const final = row.status === 'final'
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <span
@@ -484,15 +482,13 @@ function CommentRule({
         sizing="small"
         items={COMMENT_RULES}
         value={row.comments_open !== false ? 'open' : 'roles'}
-        disabled={patching || final}
+        disabled={patching}
         onValueChange={(next) => onPatch({ comments_open: next === 'open' })}
       />
       <span className="tw:text-xs" style={{ color: T.textMuted }}>
-        {final
-          ? 'Comments are closed while it is final. The choice above applies again if you reopen it as a draft.'
-          : row.comments_open !== false
-            ? 'Anyone who can open it may leave comments.'
-            : 'Readers can only read. Give people the Commenter role above to let them comment.'}
+        {row.comments_open !== false
+          ? 'Anyone who can open it may leave comments.'
+          : 'Readers can only read. Give people the Commenter role above to let them comment.'}
       </span>
     </div>
   )
@@ -607,10 +603,7 @@ export function ArtifactDrawer({
   )
 
   return (
-    <div
-      className="tw:flex tw:flex-col tw:gap-6"
-      style={inSheet ? { width: SHEET_WIDTH } : undefined}
-    >
+    <div className="tw:flex tw:flex-col tw:gap-6">
       <div className="tw:flex tw:flex-col tw:gap-4">
         <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
           {trashed && canEdit && (

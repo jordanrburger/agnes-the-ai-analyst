@@ -10,8 +10,10 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
@@ -116,6 +118,7 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.memory_detection_runs import MemoryDetectionRun
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
@@ -211,6 +214,9 @@ __all__ = [
     "AgentArtifact",
     "AgentCredential",
     "AgentExecutionProfile",
+    "AgentJobBinding",
+    "AgentJobDelivery",
+    "AgentTurnOutcome",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
@@ -309,6 +315,7 @@ __all__ = [
     "MCPOAuthFlow",
     "MCPSecret",
     "MCPSource",
+    "MCPSourceMemberAccess",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
@@ -322,6 +329,7 @@ __all__ = [
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",

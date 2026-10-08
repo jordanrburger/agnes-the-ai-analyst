@@ -11,12 +11,14 @@ import {
   SERVER_ERROR,
   type PackageSettings,
 } from './fixtures/archetypes'
-import { FormPage, type FormSection, type FormValues } from './FormPage'
+import { FormPage, type FormSection, type FormValues, type TestResult } from './FormPage'
 
 interface PackageSettingsPageProps {
   query: QueryLike<PackageSettings>
   onSaveGeneral: (values: FormValues) => Promise<unknown>
   onSaveSync: (values: FormValues) => Promise<unknown>
+  onSaveWarehouse: (values: FormValues) => Promise<unknown>
+  onTestWarehouse: (values: FormValues) => Promise<TestResult>
   onArchive: () => Promise<unknown>
 }
 
@@ -24,6 +26,8 @@ function PackageSettingsPage({
   query,
   onSaveGeneral,
   onSaveSync,
+  onSaveWarehouse,
+  onTestWarehouse,
   onArchive,
 }: PackageSettingsPageProps) {
   return (
@@ -82,6 +86,45 @@ function PackageSettingsPage({
           submitLabel: 'Save sync settings',
           onSubmit: onSaveSync,
         },
+        {
+          id: 'warehouse',
+          title: 'Warehouse connection',
+          description: 'Credentials the server uses to refresh this package.',
+          badges: <span>Token stored</span>,
+          intro: <p>Analysts never see these values.</p>,
+          fields: [
+            { kind: 'readonly', name: 'project', label: 'Project', value: 'analytics-prod' },
+            {
+              kind: 'select',
+              name: 'region',
+              label: 'Region',
+              options: [
+                { value: 'eu', label: 'Europe' },
+                { value: 'us', label: 'United States' },
+              ],
+            },
+            { kind: 'secret', name: 'token', label: 'Access token', state: 'set' },
+            {
+              kind: 'secret',
+              name: 'serviceAccount',
+              label: 'Service account JSON',
+              state: 'unset',
+              input: 'multiline',
+              placeholder: '{"type": "service_account", ...}',
+            },
+            {
+              kind: 'secret',
+              name: 'signingKey',
+              label: 'Signing key',
+              state: 'pinned',
+              pinned: 'Set on the server by the operator',
+            },
+          ],
+          values: { region: 'eu' },
+          submitLabel: 'Save connection',
+          test: { label: 'Test connection', run: onTestWarehouse },
+          onSubmit: onSaveWarehouse,
+        },
       ]}
       danger={(s) => [
         {
@@ -110,6 +153,8 @@ const meta = {
     query: loaded(PACKAGE_SETTINGS),
     onSaveGeneral: fn(() => Promise.resolve()),
     onSaveSync: fn(() => Promise.resolve()),
+    onSaveWarehouse: fn(() => Promise.resolve()),
+    onTestWarehouse: fn(() => Promise.resolve({ ok: true, message: 'Connected in 412 ms' })),
     onArchive: fn(() => Promise.resolve()),
   },
 } satisfies Meta<typeof PackageSettingsPage>
@@ -168,5 +213,30 @@ export const DangerConfirmOpen: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Archive' }))
     const dialog = await canvas.findByRole('dialog', { name: 'Archive Sales orders?' })
     await waitFor(() => expect(dialog).toHaveClass('is-open'))
+  },
+}
+
+export const SecretSaved: Story = {
+  play: async ({ canvasElement, args }) => {
+    const warehouse = within(
+      within(canvasElement).getByRole('form', { name: 'Warehouse connection' }),
+    )
+    const token = warehouse.getByLabelText(/^Access token/)
+    await userEvent.type(token, 'new-token')
+    await userEvent.click(warehouse.getByRole('button', { name: 'Save connection' }))
+    await waitFor(() =>
+      expect(args.onSaveWarehouse).toHaveBeenCalledWith({ region: 'eu', token: 'new-token' }),
+    )
+    await waitFor(() => expect(token).toHaveValue(''))
+  },
+}
+
+export const ConnectionTested: Story = {
+  play: async ({ canvasElement }) => {
+    const warehouse = within(
+      within(canvasElement).getByRole('form', { name: 'Warehouse connection' }),
+    )
+    await userEvent.click(warehouse.getByRole('button', { name: 'Test connection' }))
+    await expect(await warehouse.findByRole('status')).toHaveTextContent('Connected in 412 ms')
   },
 }

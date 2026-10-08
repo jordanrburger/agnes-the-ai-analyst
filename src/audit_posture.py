@@ -143,6 +143,8 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/mcp-sources/{source_id}": "mcp_source.update",
     "PUT /api/admin/mcp-sources/{source_id}/oauth/client": "mcp_source.oauth_client_update",
     "PUT /api/admin/mcp-sources/{source_id}/secret": "mcp_source.secret.set",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.set",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access": "mcp_source.member_access.clear",
     "PUT /api/admin/mcp-tools/{tool_id}": "mcp_tool.update",
     "PUT /api/admin/mcp-tools/{tool_id}/projection-map": "mcp_tool.projection_map",
     # -- app.api.admin_extraction ----------------------------------------------
@@ -195,6 +197,10 @@ POSTURE: dict[str, str] = {
     # writes nothing. POST only because it takes no cacheable identity.
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
+    # Spends real money (one LLM call) and REWRITES a stored verdict, so it
+    # gets its own cataloged action rather than riding the fallback — who
+    # re-ran which conversation, and what it cost, is worth keeping.
+    "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract": "session_analysis.reextract",
     # Enqueues a session-topics-fit job under the shared FIT_IDEMPOTENCY_KEY.
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
@@ -1173,6 +1179,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/mcp-catalog": "exempt:ui_support",
     "GET /api/admin/mcp-sources": "exempt:ui_support",
     "GET /api/admin/mcp-sources/{source_id}": "exempt:ui_support",
+    "GET /api/admin/mcp-sources/{source_id}/member-access": "exempt:ui_support",
     "GET /api/admin/mcp-tools": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}": "exempt:ui_support",
     "GET /api/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
@@ -1186,6 +1193,15 @@ READ_POSTURE: dict[str, str] = {
     # what the user said. It is the same shape of access as
     # `admin.sessions_browse` below, which is cataloged, so this is too.
     "GET /api/admin/session-analysis/facets": "session_analysis.facets_browse",
+    # Static, in-process constants (the current system prompt + the four
+    # closed vocabularies) — no per-user content, nothing that changes
+    # between requests. Same shape as the other `exempt:ui_support` reads
+    # on this router.
+    "GET /api/admin/session-analysis/prompt-disclosure": "exempt:ui_support",
+    # Same reasoning as `facets_browse` right above, and a step further: this
+    # one reconstructs and returns a CLIPPED TRANSCRIPT of another user's
+    # conversation, not just its summary fields.
+    "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
@@ -1598,6 +1614,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.documentation --
     "GET /api/documentation": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
+    "GET /api/setup-advanced": "exempt:static",
+    "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",
@@ -1648,6 +1666,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/library/{kind}/{item_id:path}": "exempt:ui_support",
     # -- app.api.marketplace --
     "GET /api/marketplace/categories": "exempt:ui_support",
+    "GET /api/marketplace/format-guide": "exempt:static",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}": "exempt:static",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}/agent/{agent_name}": "exempt:static",
     "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}/asset/{path:path}": "exempt:static",
@@ -1802,6 +1821,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.store --
     "GET /api/store/bundle.zip": "store.bundle_download",
     "GET /api/store/categories": "exempt:ui_support",
+    "GET /api/store/guardrails": "exempt:ui_support",
     "GET /api/store/entities": "exempt:ui_support",
     "GET /api/store/entities/{entity_id}": "exempt:ui_support",
     "GET /api/store/entities/{entity_id}/docs/{filename}": "exempt:ui_support",
@@ -1902,13 +1922,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
     "GET /admin/data-packages": "exempt:ui_support",
-    "GET /_legacy/admin/data-packages": "exempt:ui_support",
     "GET /admin/data-packages/new": "exempt:ui_support",
     "GET /admin/data-packages/{package_id}": "exempt:ui_support",
-    "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
-    "GET /_legacy/admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
     # The SharePoint extraction fleet dashboard shell (2026-09-02) — the
     # table itself is fetched client-side from the already-exempt
@@ -1922,50 +1939,38 @@ READ_POSTURE: dict[str, str] = {
     # against the ALREADY-declared /api/issues* and /api/admin/issues* routes
     # above, which carry their own posture.
     "GET /admin/issues": "exempt:ui_support",
-    "GET /_legacy/admin/issues": "exempt:ui_support",
     "GET /admin/knowledge-digests": "exempt:ui_support",
-    "GET /_legacy/admin/knowledge-digests": "exempt:ui_support",
     "GET /admin/linked-apps": "exempt:ui_support",
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
-    "GET /_legacy/admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
-    "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
     "GET /admin/data-packages/{pkg_id}/edit": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
-    "GET /_legacy/admin/mcp-tools/{tool_id}/grants": "exempt:ui_support",
     "GET /admin/news": "exempt:ui_support",
     "GET /admin/ontology": "exempt:ui_support",
     "GET /admin/prompts": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
-    "GET /_legacy/admin/semantic-sources": "exempt:ui_support",
     "GET /admin/server-config": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
-    "GET /_legacy/admin/store": "exempt:ui_support",
     "GET /admin/store/lint": "exempt:ui_support",
-    "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
-    "GET /_legacy/admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
-    "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
     "GET /admin/sync": "exempt:ui_support",
-    "GET /_legacy/admin/sync": "exempt:ui_support",
     "GET /admin/tables": "exempt:ui_support",
     "GET /admin/telemetry": "exempt:ui_support",
     "GET /admin/tokens": "exempt:ui_support",
-    "GET /_legacy/admin/tokens": "exempt:ui_support",
     "GET /admin/usage": "exempt:ui_support",
     "GET /admin/users": "exempt:ui_support",
     "GET /admin/users/{user_id}": "exempt:ui_support",
@@ -1974,7 +1979,6 @@ READ_POSTURE: dict[str, str] = {
     # The second tab on /agents — an HTML page reading the caller's own
     # schedules and their outcomes. Same posture as the builder beside it.
     "GET /agents/schedules": "exempt:ui_support",
-    "GET /_legacy/agents/schedules": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
@@ -1984,16 +1988,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/logout": "exempt:ui_support",
     "GET /catalog": "exempt:ui_support",
     "GET /catalog/p/{slug}": "exempt:ui_support",
-    "GET /_legacy/catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
     "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
-    "GET /_legacy/catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
-    "GET /_legacy/connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
     # destinations` is on, folded into the Library (302) when it is off.
@@ -2002,7 +2003,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
-    "GET /_legacy/documentation": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
@@ -2061,17 +2061,14 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
-    "GET /_legacy/me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
     # Renders a static shell; list/detail/comment all run client-side against
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
-    "GET /_legacy/me/issues": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
-    "GET /_legacy/me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
@@ -2092,8 +2089,7 @@ READ_POSTURE: dict[str, str] = {
     # which carries its own audit action.
     "GET /semantic-layer/new": "exempt:ui_support",
     "GET /semantic-layer/{slug}": "exempt:ui_support",
-    "GET /semantic-layer/{slug}/{object_id:path}": "exempt:ui_support",
-    "GET /_legacy/semantic-layer/{slug}/{object_id:path}": "exempt:ui_support",
+    "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
@@ -2242,13 +2238,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /artifacts-filters": "exempt:ui_support",
     "GET /artifacts-access": "exempt:ui_support",
     "GET /artifacts/design-systems": "exempt:ui_support",
-    "GET /_legacy/artifacts/design-systems": "exempt:ui_support",
     "GET /artifacts/content-systems": "exempt:ui_support",
     "GET /artifacts/content-systems/{ref:path}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}": "exempt:ui_support",
     "GET /artifacts/{artifact_id}/ask": "exempt:ui_support",
     "GET /api/issues/{issue_id}/attachments/{attachment_id}": "issue.read",
     "GET /api/issues/{issue_id}/uploads/{upload_id}": "issue.read",
+    "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": "issue.file_link_download",
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/store-credentials": "artifact.store_credentials.read",
@@ -2545,7 +2541,11 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-telemetry-flush": "job.run",
     "artifacts-usage-daily": "job.run",
     "wallet-reconcile": "job.run",
+    "admin-queue-notifications": "job.run",
     "wallet-catalog-sync": "job.run",
+    "agent-job-deliveries": "job.run",
+    "agent-job-sweep": "job.run",
+    "agent_run": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,

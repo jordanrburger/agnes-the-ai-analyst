@@ -247,7 +247,12 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the answer that made each file. Helper scripts an agent leaves next to a
   document do not get a chip. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
-  of the conversation, where you can **Preview** a file too.
+  of the conversation. On a phone, tap the "N files" link under the
+  conversation title, or **Session files** in the ⋮ menu. Click a file's name
+  to preview it. Each file has a **Download** button, and its **⋮** menu shows
+  the full name with **Preview**, **Download**, **Save to Library** (**Open in
+  Library** once saved) and, for HTML and Markdown files, **Publish as
+  artifact**.
 - **As pictures:** when {{ brand }} saves PNG, JPEG, WebP or GIF images,
   they appear as a gallery of thumbnails above the file chips of that answer
   (twelve at first, then **+N more**). Click a thumbnail to open the full
@@ -328,7 +333,10 @@ you found:
   conversation copies the whole thing — your questions, the answers and the
   steps {{ brand }} took — as text you can paste into an email, a document
   or a ticket. This is also the most useful thing to send someone who is
-  helping you with a wrong or confusing answer.
+  helping you with a wrong or confusing answer. On a phone it's in the
+  conversation's ⋮ menu. Token, cookie and API-key values in the request
+  and response headers of a step are masked in the copied text, as they are
+  on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

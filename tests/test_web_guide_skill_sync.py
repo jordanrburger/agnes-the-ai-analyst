@@ -71,9 +71,49 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's Notifications row with the unread badge"
     ),
+    "/me/connections": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; where a person connects, tests and removes their own MCP credentials"
+    ),
     "/me/memories": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+    ),
+    "/marketplace/guide/curated": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; how to get a skill or plugin onto the Curated Marketplace"
+    ),
+    "/marketplace/guide/flea": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; how to upload a skill, agent or plugin to the Flea Market"
+    ),
+    "/agents/schedules": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Schedules list reached from the Agents area"
+    ),
+    "/artifacts/design-systems": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the design systems list reached from the Artifacts area"
+    ),
+    "/me/issues": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the reporter's own issue list"
+    ),
+    "/me/memory-mining": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the memory mining review reached from the account area"
+    ),
+    "/mcp-connect": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the token fallback for editors that cannot finish a browser sign-in"
+    ),
+    "/setup-advanced": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the advanced setup guide linked from the onboarding home"
+    ),
+    "/documentation": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the user guide index linked from the rail's account menu"
     ),
 }
 

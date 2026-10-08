@@ -345,8 +345,8 @@ name people only if the user asked for it.
 ## Lifecycle
 
 - **Final.** `artifact_settings(id, status="final")` freezes it: no new
-  versions, comments, replies, version deletes or head changes. Reading,
-  export, settings, sharing and comment moderation still work, and an
+  versions, version deletes or head changes. Reading, export, comments,
+  replies, settings, sharing and comment moderation still work, and an
   Editor may reopen it with `status="draft"` when the user asks. A final
   artifact may carry a validity date and reminders:
   `artifact_settings(id, status="final", expires_at="2026-12-31", expiry_reminder_days=7)`.

@@ -1,4 +1,5 @@
 import { Badge } from '@keboola/design'
+import type { ReactNode } from 'react'
 import {
   FactList,
   IndexBody,
@@ -149,6 +150,44 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
   return sections
 }
 
+function availabilityState(pkg: DataPackageDetail): {
+  label: string
+  color: 'gray-inverse' | 'green-inverse' | 'amber-inverse'
+  text: ReactNode
+} {
+  if (!pkg.deliverable)
+    return {
+      label: 'Coming soon',
+      color: 'gray-inverse',
+      text: 'This package cannot be downloaded yet. It becomes available once an admin publishes it.',
+    }
+  if (pkg.effective_requirement === 'required')
+    return {
+      label: 'Automatic',
+      color: 'green-inverse',
+      text: (
+        <>
+          Set to Automatic for your groups, so <code>agnes pull</code> always keeps a local copy.
+        </>
+      ),
+    }
+  if (pkg.materialized)
+    return {
+      label: 'Downloaded locally',
+      color: 'green-inverse',
+      text: (
+        <>
+          <code>agnes pull</code> keeps these tables on your laptop.
+        </>
+      ),
+    }
+  return {
+    label: 'Not downloaded',
+    color: 'amber-inverse',
+    text: 'You have access to this package. Download it to query the tables locally.',
+  }
+}
+
 export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailSection[] {
   const sections: DetailSection[] = []
 
@@ -165,7 +204,7 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
   const modes = queryModes(pkg.tables)
   sections.push({
     id: 'pkg-facts',
-    title: '',
+    title: 'At a glance',
     body: (
       <FactList
         facts={[
@@ -192,36 +231,23 @@ export function asideSections(pkg: DataPackageDetail, isAdmin: boolean): DetailS
     })
   }
 
+  const availability = availabilityState(pkg)
   sections.push({
     id: 'pkg-availability',
     title: 'Availability',
-    body: !pkg.deliverable ? (
-      <Note tone="neutral">
-        <b>Coming soon.</b> This package cannot be downloaded yet. It becomes available once an
-        admin publishes it.
-      </Note>
-    ) : pkg.effective_requirement === 'required' ? (
-      <Note tone="neutral">
-        <b>Automatic — always downloaded.</b> Set to Automatic for your groups, so{' '}
-        <code>agnes pull</code> always keeps a local copy.
-      </Note>
-    ) : pkg.materialized ? (
-      <Note tone="neutral">
-        <b>Downloaded locally.</b> <code>agnes pull</code> keeps these tables on your laptop.
-      </Note>
-    ) : (
-      <Note tone="warn">
-        <b>Not downloaded.</b> You have access to this package. Download it to query the tables
-        locally.
-      </Note>
+    badges: (
+      <Badge variant="pill" color={availability.color}>
+        {availability.label}
+      </Badge>
     ),
+    body: <p>{availability.text}</p>,
   })
 
   if (isAdmin) {
     sections.push({
       id: 'pkg-manage',
-      title: 'Managing it',
-      body: <a href={`/admin/data-packages/${encodeURIComponent(pkg.id)}`}>Manage this package</a>,
+      title: 'Manage this package',
+      body: <a href={`/admin/data-packages/${encodeURIComponent(pkg.id)}`}>Manage in Admin</a>,
     })
   }
 

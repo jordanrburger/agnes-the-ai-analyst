@@ -248,25 +248,10 @@ def list_catalog_tables(
     return {"tables": tables, "count": len(tables)}
 
 
-@router.get("/tables/{table_id}", response_model=CatalogTableDetail)
-def get_catalog_table_detail(
-    table_id: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Return one catalog table's detail: columns, sync state, related tables and parent packages."""
+def table_parent_packages_and_access(
+    table_id: str, user: dict, conn: duckdb.DuckDBPyConnection
+) -> tuple[list[dict[str, str]], bool]:
     from app.resource_types import ResourceType
-    from app.web.catalog_view import table_columns
-
-    table_repo = table_registry_repo()
-    table = table_repo.get(table_id)
-    if not table:
-        raise HTTPException(status_code=404, detail="table_not_found")
-
-    if table.get("bucket") and table.get("source_table"):
-        from connectors.keboola.storage_api import normalize_source_table
-
-        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
 
     pkg_repo = data_packages_repo()
     is_admin = is_unrestricted_admin(user, conn)
@@ -287,8 +272,36 @@ def get_catalog_table_detail(
                     has_grant = True
     except Exception:
         logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
-        raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
+    allowed = is_admin or has_grant or can_access_table(user, table_id, conn)
+    return parent_packages, allowed
+
+
+def table_not_shared_detail(table: dict, table_id: str) -> str:
+    return f"not_shared:table:{table.get('name') or table_id}"
+
+
+@router.get("/tables/{table_id}", response_model=CatalogTableDetail)
+def get_catalog_table_detail(
+    table_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Return one catalog table's detail: columns, sync state, related tables and parent packages."""
+    from app.web.catalog_view import table_columns
+
+    table_repo = table_registry_repo()
+    table = table_repo.get(table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="table_not_found")
+
+    if table.get("bucket") and table.get("source_table"):
+        from connectors.keboola.storage_api import normalize_source_table
+
+        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
+
+    parent_packages, allowed = table_parent_packages_and_access(table_id, user, conn)
+    if not allowed:
+        raise HTTPException(status_code=403, detail=table_not_shared_detail(table, table_id))
 
     pairs: list[dict[str, str]] = []
     for related_id in table.get("pairs_well_with") or []:

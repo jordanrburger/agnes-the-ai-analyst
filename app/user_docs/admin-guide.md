@@ -17,7 +17,10 @@ Open the [admin overview](/admin). It shows what needs your attention now,
 such as failing syncs and items waiting for review. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
-confirm the whole chain works.
+confirm the whole chain works. It is done once every earlier step is done and
+at least one person who is not an admin can reach a shared package. Gaps such
+as a table in no package or a person in no group stay as warnings on their own
+steps; they do not keep the checklist open.
 
 The data setup follows one pipeline:
 
@@ -46,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -118,11 +121,12 @@ groups, grants and the **Simulate a person** check.
 
 ## 5. Get your people in
 
-If sign-in through your identity provider (Google or Microsoft) is set up,
-an account is created the first time each person signs in. To add someone
+If sign-in through your identity provider (Google, Microsoft or Okta) is set
+up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
-groups in the same step.
+groups in the same step. When there are more than a handful of groups, a
+search box above the list narrows it by group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -189,11 +193,27 @@ available to the API as `POST /api/admin/metrics/import` with
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
-  without a connection check, because it answers only to a signed-in account:
-  after registering, register its OAuth client on its source page, connect
-  your own account there, and use **Discover tools** to list and save the
-  tools to expose. Each saved tool then has its own **Grants** page for
-  choosing the groups that can call it.
+  without a connection check, because it answers only to a signed-in account.
+  Pick the groups that may use it before saving: **Register and sign in**
+  (or **Save and sign in** when editing) registers its OAuth client and takes
+  you to the service's sign-in page. When you come back, Agnes lists its
+  tools and gives them to those groups; tools that change data stay off until
+  you allow them per tool on the source page. If the client cannot be
+  registered automatically, you land on the source page to enter it by hand.
+  To let groups use a server without choosing its tools first, give it
+  **Member Access** with `agnes admin mcp source member-access set <source>
+  --group <group id>`: people in those groups see it under My connections
+  and can sign in straight away, and the first person to connect makes its
+  tools available to everyone in the groups. Tools that change data are
+  included only with `--allow-writes`.
+  From the command line, `agnes admin mcp source add <name>` takes a name of
+  letters, digits and underscores that does not start with a digit, at most
+  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  by hand, `agnes admin mcp tool register` takes the tool's argument schema
+  with `--input-schema`, as JSON or `@file.json`; without it the tool is
+  offered with no arguments. The schema must be a JSON object whose
+  `properties` describe each argument and whose `required` lists only names
+  from `properties`; argument names may not start with `__`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -326,13 +346,36 @@ or unassigned.
   session count until its identity is assigned. Assigning it moves it to
   the account within a minute.
 - Totals of telemetry sessions include the model calls of subagents; the
-  Tokens tooltip shows their share. An uploaded Claude Code session does not
-  include them, so the two are not directly comparable.
+  Tokens tooltip shows their share. A session that was only uploaded as a
+  Claude Code transcript does not include them, so the two are not directly
+  comparable.
+- A session that arrives both as telemetry and as an uploaded transcript is
+  listed once, as **Uploaded + telemetry**, whichever comes first. The
+  uploaded transcript wins for what it contains, and telemetry adds what the
+  transcript lacks, such as subagent model calls; for Codex the uploaded
+  transcript replaces the telemetry rows. When telemetry came through a
+  proxy that hides request ids, the transcript's model calls replace the
+  ones telemetry recorded for the same session. Opening such a session shows
+  the uploaded transcript, and its token totals include the calls only
+  telemetry recorded; downloading it returns the uploaded file.
+- When the telemetry and the transcript of one session belong to two
+  different verified accounts (a shared machine), they stay two rows. A
+  transcript whose name is not its session's own, such as a resumed session
+  or a subagent file, is also processed on its own. `agnes admin telemetry
+  ingest-status` counts such sessions as duplicate summaries.
 - The **Source** filter, and `agnes admin sessions list --source upload` or
-  `--source telemetry`, narrow the page to one origin.
+  `--source telemetry`, narrow the page to one origin. A merged session
+  ("Uploaded + telemetry") appears under the telemetry filter, not the
+  upload one.
 - Deleting a telemetry session, through retention or by deleting the
   account, removes it from these overviews together with its tags, note
-  and review state.
+  and review state. When retention removes the telemetry of a merged
+  session, the uploaded transcript keeps its tags, note and review state
+  and reappears as a plain upload.
+- Deleting an uploaded transcript also removes its content from a merged
+  session, including the telemetry content the transcript had replaced. For
+  a Codex session that is the whole session; for a Claude Code session only
+  telemetry the transcript never covered remains.
 
 ### From the CLI (technical)
 

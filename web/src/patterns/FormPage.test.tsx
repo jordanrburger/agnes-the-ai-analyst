@@ -273,3 +273,181 @@ describe('FormPage — danger zone', () => {
     expect(dialog).toHaveClass('is-open')
   })
 })
+
+describe('FormPage — secrets, selects, read-only rows and tests', () => {
+  function credentials(
+    onSubmit: FormSection['onSubmit'],
+    overrides: Partial<FormSection> = {},
+  ): FormSection {
+    return {
+      id: 'credentials',
+      title: 'Credentials',
+      badges: <span>Stored in vault</span>,
+      intro: <p>Used by analysts in Claude Code.</p>,
+      fields: [
+        { kind: 'secret', name: 'clientId', label: 'Client ID', state: 'unset', input: 'text' },
+        { kind: 'secret', name: 'clientSecret', label: 'Client Secret', state: 'set' },
+        {
+          kind: 'secret',
+          name: 'pinnedKey',
+          label: 'Pinned key',
+          state: 'pinned',
+          pinned: 'Set by AGNES_PINNED_KEY',
+        },
+        {
+          kind: 'select',
+          name: 'region',
+          label: 'Region',
+          options: [
+            { value: 'eu', label: 'Europe' },
+            { value: 'us', label: 'United States' },
+          ],
+        },
+        { kind: 'readonly', name: 'project', label: 'Project', value: 'acme-prod' },
+      ],
+      values: { region: 'eu', clientSecret: 'must-not-be-shown' },
+      onSubmit,
+      ...overrides,
+    }
+  }
+
+  it('renders badges, intro, read-only rows and never shows a stored secret', async () => {
+    renderPage(props({ sections: () => [credentials(vi.fn())] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    expect(screen.getByText('Stored in vault')).toBeInTheDocument()
+    expect(screen.getByText('Used by analysts in Claude Code.')).toBeInTheDocument()
+    expect(within(form).getByLabelText('Client ID')).toHaveValue('')
+    const secret = within(form).getByLabelText('Client Secret')
+    expect(secret).toHaveValue('')
+    expect(secret).toHaveAttribute('type', 'password')
+    expect(secret).toHaveAttribute('placeholder', 'Stored — enter a new value to replace it')
+    expect(within(form).queryByRole('textbox', { name: 'Pinned key' })).toBeNull()
+    expect(screen.getByRole('group', { name: 'Pinned key' })).toHaveTextContent(
+      'Set by AGNES_PINNED_KEY',
+    )
+    expect(screen.getByRole('group', { name: 'Project' })).toHaveTextContent('acme-prod')
+    expect(screen.queryByDisplayValue('must-not-be-shown')).toBeNull()
+  })
+
+  it('submits only the secrets that were typed and clears them after a save', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [credentials(onSubmit)] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    const secret = within(form).getByLabelText('Client Secret')
+    await user.type(secret, 's3cret')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({ clientSecret: 's3cret', region: 'eu' }),
+    )
+    await waitFor(() => expect(secret).toHaveValue(''))
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
+
+  it('runs the section test against the typed values and shows the result', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn().mockResolvedValue({ ok: true, message: 'Valid Client ID format' })
+    renderPage(
+      props({
+        sections: () => [credentials(vi.fn(), { test: { label: 'Test', run } })],
+      }),
+    )
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    await user.type(within(form).getByLabelText('Client ID'), 'abc')
+    await user.click(within(form).getByRole('button', { name: 'Test' }))
+    expect(await within(form).findByRole('status')).toHaveTextContent('Valid Client ID format')
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'abc' }))
+  })
+
+  it('reports a failed test as its message', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn().mockRejectedValue(new ApiError('Connection refused', 502))
+    renderPage(
+      props({
+        sections: () => [credentials(vi.fn(), { test: { label: 'Test connection', run } })],
+      }),
+    )
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    await user.click(within(form).getByRole('button', { name: 'Test connection' }))
+    expect(await within(form).findByRole('status')).toHaveTextContent('Connection refused')
+  })
+
+  it('keeps a secret typed while its save is in flight, still marked unsaved', async () => {
+    const user = userEvent.setup()
+    let finish: () => void = () => {}
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    renderPage(props({ sections: () => [credentials(onSubmit)] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    const secret = within(form).getByLabelText('Client Secret')
+    await user.type(secret, 'old-token')
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    await user.clear(secret)
+    await user.type(secret, 'replacement-token')
+    finish()
+    await waitFor(() => expect(within(form).getByRole('button', { name: 'Save' })).toBeEnabled())
+    expect(secret).toHaveValue('replacement-token')
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
+      'is-open',
+    )
+  })
+
+  it('hides a test result once the tested values change or the section saves', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn().mockResolvedValue({ ok: true, message: 'Valid Client ID format' })
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderPage(props({ sections: () => [credentials(onSubmit, { test: { label: 'Test', run } })] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    const clientId = within(form).getByLabelText('Client ID')
+    await user.type(clientId, 'abc')
+    await user.click(within(form).getByRole('button', { name: 'Test' }))
+    expect(await within(form).findByRole('status')).toHaveTextContent('Valid Client ID format')
+    await user.type(clientId, 'x')
+    expect(within(form).queryByRole('status')).toBeNull()
+    await user.click(within(form).getByRole('button', { name: 'Test' }))
+    expect(await within(form).findByRole('status')).toBeInTheDocument()
+    await user.click(within(form).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(within(form).queryByRole('status')).toBeNull())
+  })
+
+  it('disables Save when the section says it cannot be saved', async () => {
+    renderPage(props({ sections: () => [credentials(vi.fn(), { submitDisabled: true })] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  it('discards the drafts of the sections a danger action resets', async () => {
+    const user = userEvent.setup()
+    const clear: DangerAction = {
+      id: 'clear',
+      title: 'Clear credentials',
+      description: 'Removes them.',
+      actionLabel: 'Clear',
+      confirmTitle: 'Clear credentials?',
+      confirmLabel: 'Clear now',
+      resetSections: ['credentials'],
+      onConfirm: vi.fn().mockResolvedValue(undefined),
+    }
+    renderPage(props({ sections: () => [credentials(vi.fn())], danger: () => [clear] }))
+    const form = await screen.findByRole('form', { name: 'Credentials' })
+    await user.type(within(form).getByLabelText('Client Secret'), 'draft')
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    const dialog = screen.getByRole('dialog', { name: 'Clear credentials?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Clear now' }))
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('form', { name: 'Credentials' })).getByLabelText('Client Secret'),
+      ).toHaveValue(''),
+    )
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
+})

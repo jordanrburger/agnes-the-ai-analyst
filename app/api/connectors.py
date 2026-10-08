@@ -212,7 +212,7 @@ async def get_connector_prompt(
     "/api/connectors/params",
     response_model=ConnectorsParamsResponse,
 )
-async def get_params(
+def get_params(
     user: dict = Depends(require_person_credential),
 ):
     """Return per-tenant runtime params keyed by connector slug, plus

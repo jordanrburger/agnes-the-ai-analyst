@@ -35,20 +35,19 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
-from app.worker.registry import job_max_attempts
 from src.artifacts import watches as w
 
 logger = logging.getLogger(__name__)
 
-#: The job kind an agent run rides — the same one schedules and
-#: ``POST /agents/{slug}/responses`` enqueue.
-AGENT_JOB_KIND = "agent_response"
 #: The ``metadata.trigger`` an agent run carries so the worker's completion
 #: seam knows to relay its answer.
 TRIGGER = "artifact_watch"
 #: What one relayed message may carry. Telegram's hard limit is 4096; Slack
 #: renders far more but a digest answer longer than this belongs in the app.
 MAX_RELAY_CHARS = 3500
+RELAY_DELIVERED = "delivered"
+RELAY_RETRY = "retry"
+RELAY_PERMANENT = "permanent"
 
 
 def _repo() -> Any:
@@ -121,57 +120,33 @@ def dispatch_agent_run(
         if prior:
             first = min(prior, key=lambda j: str(j.get("created_at") or ""))
             return {"job_id": first["id"], "run_id": None}
-    job = jobs.enqueue(
-        AGENT_JOB_KIND,
-        {
-            "mode": "fresh",
-            # The WATCHING user's identity — never the artifact owner's.
-            "owner_user_id": user["id"],
-            "owner_email": user["email"],
-            "agent_id": agent["id"],
-            "prompt": prompt,
-            "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
-            "response_format": None,
-            "origin": "artifact_watch",
-        },
-        idempotency_key=idempotency_key,
-        max_attempts=job_max_attempts(AGENT_JOB_KIND, {"mode": "fresh"}),
-    )
-    if job.get("deduped"):
-        return {"job_id": job["id"], "run_id": None}  # its run row was opened with it
-    run_id = _open_run(agent, user, channel, prompt, job["id"])
-    return {"job_id": job["id"], "run_id": run_id}
+    payload = {
+        "mode": "fresh",
+        "owner_user_id": user["id"],
+        "owner_email": user["email"],
+        "agent_id": agent["id"],
+        "prompt": prompt,
+        "metadata": {"trigger": TRIGGER, "channel_id": channel["id"], **metadata},
+        "response_format": None,
+        "origin": "artifact_watch",
+    }
+    from app.chat import agent_jobs
 
-
-def _open_run(agent: dict, user: dict, channel: dict, prompt: str, job_id: str) -> str | None:
-    """Record the run, opened at dispatch — best-effort, exactly like
-    ``app.api.agent_schedules._open_run_for_schedule``: bookkeeping must
-    never stop a run that is already queued."""
-    run_id = f"run_{uuid.uuid4().hex[:16]}"
-    try:
-        from src.repositories import agent_runs_repo
-
-        agent_runs_repo().open_run(
-            id=run_id,
-            agent_id=agent["id"],
-            owner_user_id=agent["owner_user_id"],
-            trigger_kind="webhook",
-            prompt=prompt,
-            trigger_ref=channel["id"],
-            triggered_by_user_id=user["id"],
-            job_id=job_id,
-            started_at=datetime.now(UTC),
-        )
-    except Exception:
-        logger.warning("artifact-watch channel %s: could not open an agent_runs row", channel.get("id"), exc_info=True)
-        return None
-    try:
-        from app.chat.agent_run_close import reconcile_run_with_job
-
-        reconcile_run_with_job(job_id)
-    except Exception:
-        logger.warning("artifact-watch: run reconcile failed for job %s", job_id, exc_info=True)
-    return run_id
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:16]}",
+        "agent_id": agent["id"],
+        "owner_user_id": agent["owner_user_id"],
+        "trigger_kind": "webhook",
+        "prompt": prompt,
+        "trigger_ref": channel["id"],
+        "triggered_by_user_id": user["id"],
+        "started_at": datetime.now(UTC),
+    }
+    if agent_jobs.durable_runs_enabled():
+        job = agent_jobs.create_job(payload, run=run, idempotency_key=idempotency_key)
+    else:
+        job = agent_jobs.create_legacy_job(payload, run=run, idempotency_key=idempotency_key)
+    return {"job_id": job["id"], "run_id": None if job.get("deduped") else job.get("run_id")}
 
 
 # ---------------------------------------------------------------------------
@@ -398,6 +373,17 @@ def enqueue_relay(job: dict, status: str) -> None:
         logger.warning("artifact-watch: could not queue the relay for job %s", job.get("id"), exc_info=True)
 
 
+def relay_destination(job: dict, status: str) -> dict | None:
+    metadata = (job.get("payload_json") or {}).get("metadata") or {}
+    if metadata.get("trigger") != TRIGGER or not metadata.get("channel_id"):
+        return None
+    return {
+        "destination_type": "watch_relay",
+        "destination_id": metadata["channel_id"],
+        "payload": {"job_id": job["id"], "status": status},
+    }
+
+
 def _clip(text: str) -> str:
     return text if len(text) <= MAX_RELAY_CHARS else text[: MAX_RELAY_CHARS - 1] + "…"
 
@@ -427,19 +413,35 @@ def send_slack(user_id: str, text: str, *, unfurl: bool = True) -> bool:
     return True
 
 
-def notify_in_app(user_id: str, payload: dict) -> None:
-    from app.notifications import publish_notification
+def notify_in_app(user_id: str, payload: dict) -> bool:
+    from app.notifications import inbox_envelope, publish_notification
+    from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
-    publish_notification(user_id, payload)
+    stored = True
+    envelope = inbox_envelope(payload)
+    if envelope is not None:
+        try:
+            notifications_inbox_repo().add(user_id=user_id, **envelope)
+        except RequiresPostgresBackend:
+            pass
+        except Exception:
+            logger.warning("artifact-watch: inbox write failed for %s", user_id, exc_info=True)
+            stored = False
+    publish_notification(user_id, payload, inbox=False)
+    return stored
 
 
 def relay_agent_result(payload: dict) -> None:
     """``artifact-watch-relay`` — see the module docstring."""
+    relay_agent_result_outcome(payload)
+
+
+def relay_agent_result_outcome(payload: dict) -> str:
     from src.repositories import jobs_repo
 
     channel = _repo().get_channel(payload.get("channel_id") or "")
     if channel is None:
-        return
+        return RELAY_PERMANENT
     job = jobs_repo().get(payload.get("job_id") or "") or {}
     result = (job.get("payload_json") or {}).get("result") or {}
     completed = payload.get("status") == "completed"
@@ -454,7 +456,7 @@ def relay_agent_result(payload: dict) -> None:
     if deliver_to == "agnes":
         session_id = result.get("session_id")
         name = " ".join(str(channel["name"] or "").split()) or "Your watch"
-        notify_in_app(
+        stored = notify_in_app(
             user_id,
             {
                 "kind": "artifact_watch",
@@ -470,7 +472,7 @@ def relay_agent_result(payload: dict) -> None:
                 "target_id": channel["id"],
             },
         )
-        return
+        return RELAY_DELIVERED if stored else RELAY_RETRY
     try:
         sent = send_telegram(user_id, text) if deliver_to == "telegram" else send_slack(user_id, text)
     except Exception:
@@ -478,3 +480,5 @@ def relay_agent_result(payload: dict) -> None:
         sent = False
     if not sent:
         _fail(channel["id"], f"could not deliver your agent's answer to {deliver_to.capitalize()}")
+        return RELAY_RETRY
+    return RELAY_DELIVERED

@@ -33,7 +33,7 @@ A few things make it different from a general-purpose chatbot:
 ### 1. Sign in
 
 Open your organization's {{ brand }} address and sign in with the method
-your organization set up — for example your work Google or Microsoft
+your organization set up — for example your work Google, Microsoft or Okta
 account, or a link sent to your email. If you are not sure which to use, ask
 whoever invited you.
 

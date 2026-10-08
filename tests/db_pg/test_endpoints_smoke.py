@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation",
         "GET /documentation/{slug}",
     }
 
@@ -1458,6 +1457,27 @@ class TestUserDocumentationSmoke:
         client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert client.get("/documentation", headers=headers).status_code == 200
         assert client.get("/documentation/getting-started", headers=headers).status_code == 200
+
+
+class TestSetupAdvancedSmoke:
+    COVERED_ROUTES = {"GET /api/setup-advanced"}
+
+    def test_api_guide(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = client.get("/api/setup-advanced", headers=headers)
+        assert r.status_code == 200
+        assert "## Plugins" in r.json()["markdown"]
+
+
+class TestMcpConnectConfigSmoke:
+    COVERED_ROUTES = {"GET /api/mcp-connect"}
+
+    def test_config_has_no_token(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/mcp-connect", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["endpoint_url"].endswith("/api/mcp/sse")
+        assert all(body["token_placeholder"] in editor["snippet"] for editor in body["editors"])
 
 
 # ---------------------------------------------------------------------------
@@ -2156,6 +2176,7 @@ class TestAdminSessionsSmoke:
 class TestStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/store/categories",
+        "GET /api/store/guardrails",
         "GET /api/store/owners",
         "GET /api/store/entities",
         "GET /api/store/entities/{entity_id}",
@@ -2195,6 +2216,16 @@ class TestStoreSmoke:
         r = seeded_app_both["client"].get("/api/store/categories", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
         assert isinstance(r.json(), list)
+
+    def test_guardrails(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/store/guardrails", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert set(r.json()) == {
+            "min_description_chars",
+            "min_command_description_chars",
+            "min_distinct_words",
+            "min_body_chars",
+        }
 
     def test_owners(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/store/owners", headers=_admin_headers(seeded_app_both))
@@ -2806,10 +2837,6 @@ class TestLibrarySmoke:
 
 
 class TestLibraryConnectionsSmoke:
-    COVERED_ROUTES = {
-        "GET /connections/{source_id}",
-    }
-
     def test_a_connection_is_listed_shown_and_has_a_page_on_both_backends(self, seeded_app_both):
         from src.repositories import mcp_sources_repo, tool_registry_repo
         from src.repositories.tool_registry import PASSTHROUGH
@@ -2850,9 +2877,6 @@ class TestLibraryConnectionsSmoke:
 
         page = client.get("/connections/src_smoke_tracker", headers=headers)
         assert page.status_code == 200, page.text
-        legacy = client.get("/_legacy/connections/src_smoke_tracker", headers=headers)
-        assert legacy.status_code == 200, legacy.text
-        assert "smoke_create_task" in legacy.text
 
         missing = client.get("/connections/no-such-source", headers=headers)
         assert missing.status_code == 404
@@ -3012,6 +3036,7 @@ class TestMarketplacesSmoke:
         "POST /api/marketplaces/{marketplace_id}/sync",
         "GET /api/marketplace/items",
         "GET /api/marketplace/categories",
+        "GET /api/marketplace/format-guide",
         "GET /api/marketplace/curated/{marketplace_id}/{plugin_name}",
         "GET /api/marketplace/flea/{entity_id}/detail",
         "POST /api/marketplace/curated/{marketplace_id}/{plugin_name}/install",
@@ -3029,6 +3054,11 @@ class TestMarketplacesSmoke:
     def test_marketplace_categories(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/marketplace/categories", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
+
+    def test_marketplace_format_guide(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/marketplace/format-guide", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert r.json()["markdown"]
 
     def test_marketplace_curated_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
@@ -3262,6 +3292,7 @@ class TestIssueReportsSmoke:
         "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
         "GET /api/issues/{issue_id}/uploads/{upload_id}",
         "DELETE /api/issues/{issue_id}/uploads/{upload_id}",
+        "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -3274,6 +3305,11 @@ class TestIssueReportsSmoke:
             json={"title": title, "body": "smoke", "kind": "bug", "page_url": "/chat"},
             headers=_analyst_headers(s),
         )
+
+    def test_an_unsigned_file_link_is_404_on_either_backend(self, seeded_app_both):
+        r = seeded_app_both["client"].get(f"/api/issue-file-links/iss_x/u1/9999999999/{'0' * 64}")
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "issue_not_found"
 
     def test_report_and_mine(self, seeded_app_both):
         s = seeded_app_both
@@ -3288,7 +3324,7 @@ class TestIssueReportsSmoke:
         mine = s["client"].get("/api/issues/mine", headers=_analyst_headers(s))
         assert mine.status_code == 200, mine.text
         body = mine.json()
-        assert set(body) == {"data", "count", "truncated", "categorizes"}
+        assert set(body) == {"data", "count", "truncated", "categorizes", "mirror_gap"}
         assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
@@ -4303,7 +4339,6 @@ KNOWN_UNTESTED = {
     # dedicated suites (tests/test_authoring_suggestions_api.py, tests/test_web_studio.py);
     # web-form / admin-moderation flows, not part of the parameter-free smoke sweep.
     "GET /admin/studio",
-    "GET /_legacy/admin/studio",
     "GET /admin/studio/suggestions",
     "GET /admin/studio/{domain}",
     "GET /api/admin/authoring-suggestions",
@@ -4322,11 +4357,6 @@ KNOWN_UNTESTED = {
     # tests/test_web_nav_moderation_hub.py; it's an admin web page, not a fit
     # for the parameter-free smoke sweep.
     "GET /admin/store",
-    # Skill-linter admin moderation surface (v89, #687) — findings list,
-    # full-corpus audit, per-finding dismiss. Behaviour covered by
-    # tests/test_store_lint_api.py + tests/test_web_store_lint.py; the audit
-    # runs a corpus lint (LLM/FTS), not a fit for the parameter-free sweep.
-    "GET /admin/store/lint",
     "GET /api/admin/store/lint-findings",
     "POST /api/admin/store/lint-audit",
     "POST /api/admin/store/lint-dismiss",
@@ -4570,14 +4600,8 @@ KNOWN_UNTESTED = {
     "GET /admin/groups",
     "GET /admin/groups/{group_id}",
     "GET /admin/initial-workspace",
-    # Maintained digests admin page (K4, #799) — behaviorally covered in
-    # tests/test_admin_knowledge_digests_page.py (admin 200, analyst 403,
-    # unauthenticated redirect, nav link).
-    "GET /admin/knowledge-digests",
     "GET /admin/marketplaces",
-    "GET /admin/mcp-sources",
     "GET /admin/mcp-sources/{source_id}",
-    "GET /admin/mcp-tools/{tool_id}/grants",
     "GET /admin/news",
     "GET /admin/prompts",
     "GET /admin/scheduler-runs",
@@ -4597,15 +4621,9 @@ KNOWN_UNTESTED = {
     "GET /admin/workspace-prompt",
     # HTML web pages — covered by separate UI test suite
     "GET /activity-center",
-    # Admin audit view over all Data Packages / Memory Domains (catalog
-    # reshape) — rendering covered by tests/test_web_catalog_reshape.py.
-    "GET /admin/data-packages",
     # Plain alias to GET /me/activity (design doc 2026-09-23, named browse
     # destinations) — rendering covered by tests/test_rail_named_destinations.py.
     "GET /activity",
-    # A data package's own page (tables · sharing · at a glance) — rendering
-    # covered by tests/test_web_admin_package_detail.py.
-    "GET /admin/data-packages/{package_id}",
     # Agent builder (rail-layout WIP surface) — rendering covered by
     # tests/test_ui_layout_theme.py::TestRailOptIn.
     "GET /agents",
@@ -4616,7 +4634,6 @@ KNOWN_UNTESTED = {
     # tests/test_web_ask_landing.py.
     "GET /ask",
     "GET /catalog",
-    "GET /catalog/p/{slug}",
     # Semantic-layer browser (#853 + glossary) — covered by
     # tests/test_catalog_semantics_page.py.
     "GET /catalog/semantics",
@@ -4668,12 +4685,9 @@ KNOWN_UNTESTED = {
     "GET /marketplace/flea/{entity_id}/edit",
     "GET /marketplace/flea/{entity_id}/skill/{skill_name}",
     "GET /marketplace/format-guide",
-    "GET /marketplace/guide/curated",
-    "GET /marketplace/guide/flea",
     "GET /marketplace/info",
     "GET /me/activity",
     "GET /me/ai-connector",
-    "GET /me/connections",  # per-user MCP connect page tested in tests/test_me_connections_page.py
     "GET /me/cowork",
     "GET /me/issues",  # reporter page shell; rendering + PG gate in tests/test_issue_pages.py
     "GET /me/artifact-watches",  # static page shell; rendering in tests/test_artifacts_web.py
@@ -4696,7 +4710,6 @@ KNOWN_UNTESTED = {
     # declared here (mirroring GET /catalog/semantics and GET /library).
     "GET /semantic-layer",
     "GET /semantic-layer/{slug}",
-    "GET /semantic-layer/{slug}/{object_id}",
     # The authoring page reached from Definitions' "+ New model" card. Same
     # reason as the three above: rendering + authority-gating covered by
     # tests/test_web_semantic_model_builder.py, outside the scanned modules.
@@ -4807,6 +4820,9 @@ KNOWN_UNTESTED = {
     # Grant/revoke a whole MCP source at once — tested in test_keboola_chat_tools.py
     "POST /api/admin/mcp-sources/{source_id}/grants",
     "DELETE /api/admin/mcp-sources/{source_id}/grants/{group_id}",
+    "GET /api/admin/mcp-sources/{source_id}/member-access",
+    "PUT /api/admin/mcp-sources/{source_id}/member-access",
+    "DELETE /api/admin/mcp-sources/{source_id}/member-access",
     "GET /api/admin/mcp-sources",
     "GET /api/admin/mcp-sources/{source_id}",
     "GET /api/admin/mcp-catalog",
@@ -5069,7 +5085,6 @@ KNOWN_UNTESTED = {
     "POST /api/admin/run-knowledge-digests",
     "POST /api/admin/run-knowledge-migration",
     "POST /api/mcp-connect/token",  # tested in tests/test_mcp_connect.py
-    "GET /mcp-connect",  # web UI page tested in tests/test_mcp_connect.py
     "POST /api/admin/run-session-collector",
     "POST /api/admin/run-session-processor",
     "POST /api/admin/uploads/cover-image",
@@ -6204,7 +6219,6 @@ class TestAgentActivitySmoke:
 
     COVERED_ROUTES = {
         "GET /api/v1/agent-schedules",
-        "GET /agents/schedules",
     }
 
     def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
@@ -6824,6 +6838,9 @@ class TestSessionAnalysisSmoke:
         "GET /api/admin/session-analysis/audit",
         "GET /api/admin/session-analysis/tools",
         "GET /admin/session-analysis",
+        "GET /api/admin/session-analysis/prompt-disclosure",
+        "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction",
+        "POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract",
         "GET /api/admin/session-analysis/topics",
         "GET /api/admin/session-analysis/topics/{topic_id}",
         "POST /api/admin/session-analysis/topics/refit",
@@ -6924,6 +6941,39 @@ class TestSessionAnalysisSmoke:
         if env["backend"] == "duckdb":
             assert r.status_code in (409, 501), r.text
             return
+        assert r.status_code == 409, r.text
+
+    def test_prompt_disclosure_is_static_and_backend_agnostic(self, seeded_app_both):
+        """No repository read behind it (TEAG-37) — it must serve on both
+        backends rather than fail clean like everything else on this page."""
+        env = seeded_app_both
+        r = env["client"].get("/api/admin/session-analysis/prompt-disclosure", headers=self._headers(env))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["system_prompt"]
+        assert body["task_categories"]
+
+    def test_extraction_serves_on_pg_and_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        r = env["client"].get(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/extraction",
+            headers=self._headers(env),
+        )
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        # No facet row stored for this thread — 404, not a 500.
+        assert r.status_code == 404, r.text
+
+    def test_reextract_is_refused_while_the_feature_is_off(self, seeded_app_both):
+        """The disabled check runs before any repository read, so both
+        backends answer the same way here — unlike the rest of this page."""
+        env = seeded_app_both
+        r = env["client"].post(
+            "/api/admin/session-analysis/facets/chat/does-not-exist/reextract",
+            headers=self._headers(env),
+        )
         assert r.status_code == 409, r.text
 
     def test_topics_reports_unavailable_identically_on_both_backends(self, seeded_app_both):
@@ -7046,6 +7096,6 @@ class TestNotificationInboxSmoke:
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
-        assert count.json() == {"count": 0}
+        assert count.json() == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert read_one.status_code == 404

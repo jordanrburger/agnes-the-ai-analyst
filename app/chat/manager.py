@@ -11,7 +11,7 @@ import os
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -22,7 +22,7 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_profile, approval_preview, inbound, routing, runner
+from app.chat import agent_job_turns, agent_profile, approval_preview, inbound, routing, runner
 from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -81,6 +81,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
@@ -196,6 +197,18 @@ _PREWARM_COOLDOWN_SECONDS = 30.0
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
+_ANSWER_FRAME_FIELDS = (
+    "tool_calls",
+    "parts",
+    "tokens_in",
+    "tokens_out",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+    "llm_calls",
+    "llm_duration_ms",
+    "llm_ttfb_ms",
+    "model",
+)
 
 # Upper bound on ChatManager._session_locks (see that field's docstring in
 # __init__ for the full reasoning): a per-chat_id asyncio.Lock registry
@@ -1498,6 +1511,7 @@ class ChatManager:
         # by their last caller, so this never grows past the number of
         # sessions harvesting right now.
         self._harvest_gates: dict[str, _HarvestGate] = {}
+        self._agent_job_turns = agent_job_turns.BoundTurns()
 
     @staticmethod
     def _daily_token_keys(user_email: str) -> tuple[str, str]:
@@ -2020,6 +2034,238 @@ class ChatManager:
             return  # already overwritten by a newer turn; nothing to close
         publish_turn(live.chat_id, replace(record, ended_at=datetime.now(UTC).isoformat()))
 
+    def _capture_bound_turn(
+        self, live: LiveSession, turn_id: str | None, kind: str, **fields: Any
+    ) -> agent_job_turns.TurnEnvelope | None:
+        bound = self._agent_job_turns.get(live.chat_id, turn_id)
+        if bound is None:
+            return None
+        return self._agent_job_turns.capture(
+            agent_job_turns.TurnEnvelope(
+                chat_id=bound.chat_id,
+                turn_id=bound.turn_id,
+                job_id=bound.job_id,
+                generation=bound.generation,
+                kind=kind,
+                unattended_denials=live.turn_unattended_denials or None,
+                unattended_denied_tool=live.turn_unattended_denied_tool,
+                **fields,
+            )
+        )
+
+    def _capture_bound_turn_end(self, live: LiveSession, turn_id: str | None) -> None:
+        error_kind = live.turn_error_kind or live.last_turn_outcome or "no_answer"
+        self._capture_bound_turn(
+            live, turn_id, TURN_ERROR, error_kind=error_kind, error_message=live.turn_error_message or error_kind
+        )
+
+    def _persist_bound_answer(self, live: LiveSession, frame: dict, turn_id: str | None) -> agent_job_turns.BoundWrite:
+        if self._agent_job_turns.get(live.chat_id, turn_id) is None:
+            return agent_job_turns.BoundWrite.UNBOUND
+        content = frame.get("content", "")
+        if live.turn_error_kind and not content:
+            self._capture_bound_turn_end(live, turn_id)
+            return agent_job_turns.BoundWrite.REJECTED
+        repo = agent_job_turns.protocol_repo()
+        if repo is None:
+            return agent_job_turns.BoundWrite.UNBOUND
+        if live.turn_error_kind:
+            error_kind = live.turn_error_kind
+            error_message = live.turn_error_message or error_kind
+            envelope = self._capture_bound_turn(
+                live, turn_id, TURN_ERROR, error_kind=error_kind, error_message=error_message
+            )
+        else:
+            error_kind = error_message = None
+            envelope = self._capture_bound_turn(live, turn_id, TURN_FINAL, answer=content)
+        if envelope is None:
+            logger.info("agent job turn %s of %s already settled; answer frame not persisted", turn_id, live.chat_id)
+            return agent_job_turns.BoundWrite.REJECTED
+        try:
+            message_id = repo.record_final_answer(
+                envelope.chat_id,
+                envelope.turn_id,
+                envelope.job_id,
+                envelope.generation,
+                content=content,
+                **{name: frame.get(name) for name in _ANSWER_FRAME_FIELDS},
+                unattended_denials=envelope.unattended_denials,
+                unattended_denied_tool=envelope.unattended_denied_tool,
+                error_kind=error_kind,
+                error_message=error_message,
+            )
+        except Exception:
+            logger.exception("agent job %s: persisting the final answer failed for %s", envelope.job_id, live.chat_id)
+            return agent_job_turns.BoundWrite.REJECTED
+        if message_id is None:
+            logger.info(
+                "agent job %s: answer for %s refused by the generation fence; not persisted",
+                envelope.job_id,
+                live.chat_id,
+            )
+            return agent_job_turns.BoundWrite.REJECTED
+        return agent_job_turns.BoundWrite.WRITTEN
+
+    def _interrupt_bound_turns(self, live: LiveSession, reason: str) -> None:
+        for turn_id in dict.fromkeys([*live.turns_undone, live.turn_id]):
+            if self._agent_job_turns.get(live.chat_id, turn_id) is None:
+                continue
+            self._capture_bound_turn(live, turn_id, TURN_INTERRUPTED, error_kind=reason)
+            self._schedule_bound_outcome(live.chat_id, turn_id)
+
+    def _schedule_bound_outcome(self, chat_id: str, turn_id: str | None) -> None:
+        envelope = self._agent_job_turns.take(chat_id, turn_id) if turn_id else None
+        if envelope is None:
+            return
+        key = (envelope.job_id, envelope.generation)
+        tasks = self._agent_job_turns.tasks
+        if key in tasks:
+            return
+        task = asyncio.create_task(self._process_bound_outcome(envelope))
+        tasks[key] = task
+
+        def _forget(done_task: asyncio.Task, key: tuple[str, int] = key) -> None:
+            if tasks.get(key) is done_task:
+                tasks.pop(key, None)
+
+        task.add_done_callback(_forget)
+
+    async def _process_bound_outcome(self, envelope: agent_job_turns.TurnEnvelope) -> None:
+        try:
+            await asyncio.to_thread(agent_job_turns.record_envelope, envelope)
+        except Exception:
+            logger.exception("agent job %s: recording the turn outcome failed", envelope.job_id)
+        await self._await_turn_harvest(envelope.chat_id)
+        try:
+            await agent_job_turns.agent_job_outcome_processor()(envelope)
+        except Exception:
+            logger.exception("agent job %s: outcome processing failed", envelope.job_id)
+
+    async def _await_turn_harvest(self, chat_id: str) -> None:
+        while True:
+            task = self._harvest_tasks.get(chat_id)
+            if task is None or task.done():
+                break
+            await asyncio.wait({task})
+        async with self.harvest_gate(chat_id):
+            return
+
+    async def _turn_is_job_bound(self, chat_id: str, turn_id: str | None) -> bool:
+        if not turn_id:
+            return False
+        if self._agent_job_turns.get(chat_id, turn_id) is not None:
+            return True
+        try:
+            return await agent_job_turns.binding_for_turn(chat_id, turn_id) is not None
+        except Exception:
+            logger.warning("agent job binding lookup for %s failed; not redelivering", chat_id, exc_info=True)
+            return True
+
+    async def _refuse_if_job_session_busy(self, chat_id: str, turn_id: str | None) -> None:
+        row = await agent_job_turns.refuse_if_job_session_busy(chat_id, turn_id)
+        if row is not None and row["state"] in agent_job_turns.LIVE_BINDING_STATES:
+            self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
+
+    async def _refuse_foreign_turn_at_delivery(self, chat_id: str, turn_id: str | None) -> None:
+        if self._agent_job_turns.get(chat_id, turn_id) is not None:
+            return
+        try:
+            row = await agent_job_turns.open_binding_for_chat(chat_id)
+        except Exception:
+            logger.warning("agent job binding lookup for %s failed at delivery; delivering", chat_id, exc_info=True)
+            return
+        if row is None or row["state"] not in agent_job_turns.LIVE_BINDING_STATES:
+            return
+        if row["turn_id"] != turn_id:
+            raise agent_job_turns.JobSessionBusy(chat_id, row["job_id"])
+        self._agent_job_turns.remember(agent_job_turns.bound_turn_from_row(row))
+
+    async def holds_user_message(self, chat_id: str) -> bool:
+        messages = await asyncio.to_thread(self._repo.list_messages, chat_id)
+        return any(message.role == "user" for message in messages)
+
+    async def _forwarded_turn_refused(self, chat_id: str, turn_id: str | None) -> bool:
+        try:
+            await self._refuse_if_job_session_busy(chat_id, turn_id)
+        except agent_job_turns.JobSessionBusy as busy:
+            logger.info("inbound consumer: dropping a forwarded message for %s (agent job %s)", chat_id, busy.job_id)
+            return True
+        except Exception:
+            logger.warning(
+                "inbound consumer: agent job binding lookup for %s failed; delivering", chat_id, exc_info=True
+            )
+            return False
+        return False
+
+    async def _rebind_jobs_for_takeover(self, chat_id: str) -> None:
+        repo = agent_job_turns.protocol_repo()
+        if repo is None:
+            return
+        owner = routing.this_gateway_id()
+        moved = await asyncio.to_thread(repo.rebind_chat, chat_id, owner, agent_job_turns.BINDING_LEASE_S)
+        if moved is None:
+            raise agent_job_turns.TakeoverDeferred(chat_id)
+        for row in moved:
+            if not row["turn_id"]:
+                continue
+            self._agent_job_turns.forget(chat_id, row["turn_id"])
+            self._agent_job_turns.remember(
+                agent_job_turns.BoundTurn(
+                    chat_id=chat_id,
+                    turn_id=row["turn_id"],
+                    job_id=row["job_id"],
+                    generation=int(row["generation"]),
+                    owner_gateway=owner,
+                )
+            )
+            self._agent_job_turns.capture(
+                agent_job_turns.TurnEnvelope(
+                    chat_id=chat_id,
+                    turn_id=row["turn_id"],
+                    job_id=row["job_id"],
+                    generation=int(row["generation"]),
+                    kind=TURN_INTERRUPTED,
+                    error_kind="gateway_handover",
+                )
+            )
+            self._schedule_bound_outcome(chat_id, row["turn_id"])
+
+    async def _renew_bound_turns(self) -> None:
+        repo = agent_job_turns.protocol_repo()
+        if repo is None:
+            return
+        owner = routing.this_gateway_id()
+        for bound in self._agent_job_turns.running_here(owner):
+            try:
+                renewed = await asyncio.to_thread(
+                    repo.renew, bound.job_id, bound.generation, owner, agent_job_turns.BINDING_LEASE_S
+                )
+            except Exception:
+                logger.warning("agent job %s: binding lease renewal failed", bound.job_id, exc_info=True)
+                continue
+            if not renewed:
+                self._agent_job_turns.forget(bound.chat_id, bound.turn_id)
+                agent_job_turns.admission.release(bound.job_id)
+
+    async def _settle_bound_outcomes(self, remaining: float | None) -> None:
+        tasks = [t for t in self._agent_job_turns.tasks.values() if not t.done()]
+        if not tasks:
+            return
+        budget = None if remaining is None else max(remaining, 0.0)
+        grace = (
+            agent_job_turns.OUTCOME_CANCEL_GRACE_S
+            if budget is None
+            else min(agent_job_turns.OUTCOME_CANCEL_GRACE_S, budget / 2)
+        )
+        _done, pending = await asyncio.wait(tasks, timeout=None if budget is None else budget - grace)
+        for task in pending:
+            task.cancel()
+        if pending:
+            logger.warning("chat shutdown: %d agent job outcome(s) not processed within the drain budget", len(pending))
+            _settled, stuck = await asyncio.wait(pending, timeout=grace) if grace > 0 else (set(), pending)
+            if stuck:
+                logger.warning("chat shutdown: %d agent job outcome task(s) did not stop after cancel", len(stuck))
+
     @staticmethod
     def _msg_window_key(sender: str) -> str:
         """Coordination-backend counter key for `sender`'s hourly message-rate
@@ -2517,6 +2763,12 @@ class ChatManager:
         # session nothing drains keeps its tasks and sandbox past the
         # lifespan's database close. Each chat_id is drained at most once, so
         # this terminates even if a drain leaves the entry in `_live`.
+        try:
+            await self._drain_live_sessions(deadline, _remaining)
+        finally:
+            await self._settle_bound_outcomes(_remaining())
+
+    async def _drain_live_sessions(self, deadline: float | None, _remaining: Callable[[], float | None]) -> None:
         handled: set[str] = set()
         while True:
             pending = [chat_id for chat_id in list(self._live.keys()) if chat_id not in handled]
@@ -3029,6 +3281,10 @@ class ChatManager:
                 "narrowed corporate-memory materialization failed for session=%s — spawn continues",
                 session.id,
             )
+            try:
+                self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, {})
+            except Exception:
+                logger.exception("could not withhold corporate memory from session=%s", session.id)
 
     # --- artifact-companion: fail-closed lifecycle (Ask Agnes phase 2, B5-B7)
 
@@ -3702,10 +3958,30 @@ class ChatManager:
 
     def _on_all_sinks_gone(self, live: LiveSession) -> None:
         if self._config.on_detach == "kill":
-            asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+            if not self._agent_job_turns.holds_chat(live.chat_id):
+                asyncio.create_task(self.kill(live.chat_id, reason="ws_disconnect"))
+                return
+            self._cancel_linger(live)
+            live.linger_task = asyncio.create_task(self._kill_after_bound_turns(live))
             return
         self._cancel_linger(live)
         live.linger_task = asyncio.create_task(self._linger_then_pause(live))
+
+    async def _wait_for_bound_turns(self, live: LiveSession) -> bool:
+        delay = 0.05
+        while live.turn_in_flight or self._agent_job_turns.holds_chat(live.chat_id):
+            if live.state != SessionState.ACTIVE:
+                return False
+            await asyncio.sleep(delay)
+            delay = min(delay * 1.5, 1.0)
+        return True
+
+    async def _kill_after_bound_turns(self, live: LiveSession) -> None:
+        if not await self._wait_for_bound_turns(live):
+            return
+        if live.sinks or live.state != SessionState.ACTIVE:
+            return
+        await self.kill(live.chat_id, reason="ws_disconnect")
 
     async def _linger_then_pause(self, live: LiveSession) -> None:
         # Wait for any in-flight turn to complete first. The spin must
@@ -3720,12 +3996,8 @@ class ChatManager:
         # for a session nobody is watching (review finding on #1145). Whether
         # such a turn should keep the sandbox warm at all is the separate
         # question of making approvals follow the attached client.
-        delay = 0.05
-        while live.turn_in_flight:
-            if live.state != SessionState.ACTIVE:
-                return
-            await asyncio.sleep(delay)
-            delay = min(delay * 1.5, 1.0)
+        if not await self._wait_for_bound_turns(live):
+            return
         # Tier 1 grace window (docs/brainstorms/2026-07-23-chat-e2b-architecture-
         # comparison.md §5): keeps the sandbox warm for idle_grace_seconds after
         # the last sink detaches so a within-window follow-up (a new attach()
@@ -3784,6 +4056,7 @@ class ChatManager:
             logger.exception("pause failed for %s — falling back to kill", live.chat_id)
             await self.kill(live.chat_id, reason="pause_failed")
             return
+        self._interrupt_bound_turns(live, "session_paused")
         await self._install_runner(live, None)
         # A turn still in flight when the session parks has no future writer
         # in THIS process: the run id and the turn span live only in this
@@ -4221,6 +4494,7 @@ class ChatManager:
         session = self._repo.get_session(chat_id)
         if session is None:
             raise SessionNotFound(chat_id)
+        await self._rebind_jobs_for_takeover(chat_id)
         current_owner = await asyncio.to_thread(routing.owner_of, chat_id)
         if current_owner is not None and current_owner != routing.this_gateway_id():
             await asyncio.to_thread(routing.release_session, chat_id, current_owner)
@@ -4314,6 +4588,7 @@ class ChatManager:
         """
         self._live.pop(chat_id, None)
         live.state = SessionState.DEAD
+        self._interrupt_bound_turns(live, "gateway_handover")
         # This process is about to forget the LiveSession, and with it the
         # only handle on any turn still in flight — its span and its
         # `agent_runs` row would never be written again by anyone, since the
@@ -4539,6 +4814,11 @@ class ChatManager:
         author = getattr(last, "sender_email", None) or live.user_email
         if live.participant_emails and author not in set(live.participant_emails):
             return  # SR-11
+        if await self._turn_is_job_bound(live.chat_id, last.turn_id):
+            logger.info(
+                "session %s: pending turn %s belongs to an agent job, not redelivered", live.chat_id, last.turn_id
+            )
+            return
         # Reuse the persisted row's turn_id/id (#2365 review) so the
         # redelivered question joins the SAME turn as the answer that
         # follows it -- exactly like every other delivery path this PR
@@ -5353,8 +5633,11 @@ class ChatManager:
                     # draining through the branch below). Persisting it too
                     # would put a second, near-empty assistant row next to
                     # the notice the user already sees.
-                    pass
-                else:
+                    self._capture_bound_turn_end(live, _executing_turn_id(live))
+                elif (
+                    self._persist_bound_answer(live, frame, _executing_turn_id(live))
+                    is agent_job_turns.BoundWrite.UNBOUND
+                ):
                     self._repo.append_message(
                         session_id=live.chat_id,
                         role="assistant",
@@ -5410,6 +5693,7 @@ class ChatManager:
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
                 finished_turn_id = _executing_turn_id(live)
+                self._capture_bound_turn_end(live, finished_turn_id)
                 if live.turns_undone:
                     live.turns_undone.popleft()
                     live.delegated_this_turn = False
@@ -5428,6 +5712,7 @@ class ChatManager:
                 # while it is still there. Best-effort and off this task —
                 # see _schedule_artifact_harvest.
                 self._schedule_artifact_harvest(live, finished_turn_id)
+                self._schedule_bound_outcome(live.chat_id, finished_turn_id)
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -6001,6 +6286,7 @@ class ChatManager:
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
             # Crash path
+            self._interrupt_bound_turns(live, "runner_gone")
             live.crash_count += 1
             await self._broadcast(
                 live,
@@ -6393,6 +6679,7 @@ class ChatManager:
         queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
+                await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -6473,6 +6760,8 @@ class ChatManager:
                 # actually landing. Accepted: worst case is one redundant
                 # "continue" reminder, never a missed one.
                 live.pending_confirmation = None
+        except agent_job_turns.JobSessionBusy:
+            raise
         except Exception:
             # The message never reached the runner. `turn_in_flight` and
             # `turn_buffer` were never touched (they are only set below,
@@ -7602,6 +7891,9 @@ class ChatManager:
                         # kill() cancels it.
                         live.inbound_last_seq = seq
                         continue
+                    if await self._forwarded_turn_refused(chat_id, entry.get("turn_id")):
+                        live.inbound_last_seq = seq
+                        continue
                     if live.state == SessionState.PAUSED:
                         if self._shutting_down:
                             # The drain has parked this session; waking it to
@@ -7706,6 +7998,7 @@ class ChatManager:
         sender_email: str | None = None,
         slack_origin: dict | None = None,
         client_msg_id: str | None = None,
+        turn_id: str | None = None,
     ) -> None:
         """Deliver ``text`` to ``chat_id``'s runner, forwarding to the owning
         gateway if this process doesn't host the session (wave-2F task 4).
@@ -7796,6 +8089,7 @@ class ChatManager:
                 client_msg_id,
             )
             return
+        await self._refuse_if_job_session_busy(chat_id, turn_id)
         live = self._live.get(chat_id)
         if live is None:
             async with self._get_session_lock(chat_id):
@@ -7825,6 +8119,8 @@ class ChatManager:
                     # docstring), so this branch is simply never taken there.
                     this_gw = routing.this_gateway_id()
                     owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                    if owner is not None and owner != this_gw and turn_id is not None:
+                        raise SessionNotFound(chat_id)
                     if owner is not None and owner != this_gw:
                         # The forwarded path persists inside
                         # produce_inbound_user_message, which makes its own
@@ -7910,7 +8206,7 @@ class ChatManager:
             # the user row itself, so it is the only place that CAN mint before
             # persist. ``_deliver_local_user_message`` reuses it instead of
             # minting its own.
-            turn_id = str(uuid4())
+            turn_id = turn_id or str(uuid4())
             try:
                 user_message = self._repo.append_message(
                     session_id=chat_id,
@@ -8373,6 +8669,7 @@ class ChatManager:
         path renders the ONE explanation instead of the generic "this answer
         was interrupted" note, which names no next step.
         """
+        self._interrupt_bound_turns(live, reason)
         if not live.turn_in_flight and not live.turn_buffer:
             return
         if live.turn_interrupted_notice_persisted:
@@ -8733,6 +9030,7 @@ class ChatManager:
         # per non-DEAD live session on every ~60s reaper tick, so a blocking
         # renew per session under the redis backend would otherwise stall the
         # event loop repeatedly on every tick.
+        await self._renew_bound_turns()
         gateway_id = routing.this_gateway_id()
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD:
@@ -9894,6 +10192,7 @@ async def produce_inbound_user_message(
     # B5a on the role-split ingress too: a forwarded companion turn is
     # refused before it is persisted, exactly as the direct path refuses it.
     await enforce_profile_access(repo, chat_id, sender, stage="turn")
+    await agent_job_turns.refuse_if_job_session_busy(chat_id, None)
     if not await claim_user_message(chat_id, client_msg_id):
         # Same rule as the local path: only an existing row is a duplicate;
         # a claim held by a producer still mid-insert is waited out.

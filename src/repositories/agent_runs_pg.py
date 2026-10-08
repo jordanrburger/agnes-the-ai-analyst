@@ -5,8 +5,7 @@ discipline"): there is deliberately no ``src/repositories/agent_runs.py``
 DuckDB sibling and no DuckDB ``_REGISTRY`` backend, so resolving
 ``agent_runs_repo()`` on a DuckDB-backed instance raises
 ``RequiresPostgresBackend`` and the handler in ``app/main.py`` answers a
-typed ``501``. Every WRITE call site treats this repo as best-effort for the
-same reason — recording a run must never be able to break the run itself.
+typed ``501``.
 
 Wave 1 of ``docs/superpowers/specs/2026-09-09-agent-operations-surface-
 design.md``. Vocabularies and derived predicates live in ``src/agent_runs.py``
@@ -42,8 +41,43 @@ _COLS = (
     "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, attention_tool, "
     "acknowledged_at, acknowledged_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
-    "started_at, finished_at, duration_ms"
+    "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
+    "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at"
 )
+
+SESSION_PURGE_CANCELLER = "system:session_purge"
+CANCELLED_BY_USER = "cancelled_by_user"
+CANCELLED_BY_SESSION_PURGE = "session_purged"
+
+BIND_BOUND = "bound"
+BIND_SAME = "same"
+BIND_CONFLICT = "conflict"
+BIND_CANCELLED = "cancelled"
+BIND_FINISHED = "finished"
+BIND_MISSING = "missing"
+BIND_DISPATCHABLE = frozenset({BIND_BOUND, BIND_SAME})
+
+_TERMINAL_SQL = ", ".join(f"'{s}'" for s in sorted(TERMINAL_STATUSES))
+
+RUN_CANCELLED = "run_cancelled"
+RUN_RECORD_MISSING = "run_record_missing"
+RUN_DISPATCH_REFUSED = "run_dispatch_refused"
+
+
+class RunDispatchRefused(RuntimeError):
+    def __init__(self, outcome: str, run_id: str | None = None) -> None:
+        super().__init__(f"agent run {run_id or '(none)'} was not dispatched: {outcome}")
+        self.outcome = outcome
+        self.run_id = run_id
+
+    @property
+    def code(self) -> str:
+        if self.outcome == BIND_CANCELLED:
+            return RUN_CANCELLED
+        if self.outcome == BIND_MISSING:
+            return RUN_RECORD_MISSING
+        return RUN_DISPATCH_REFUSED
+
 
 #: ``ATTENTION_STATUSES`` rendered once as a SQL ``IN`` literal — built here
 #: rather than hand-copied into each query, so a status added to the shared
@@ -129,6 +163,159 @@ def _supersede_attention(conn: Any, trigger_kind: str, trigger_ref: str | None, 
     return int(res.rowcount or 0)
 
 
+def open_run_on(
+    conn: Any,
+    id: str,
+    agent_id: str,
+    owner_user_id: str,
+    trigger_kind: str,
+    prompt: str,
+    *,
+    status: str = "queued",
+    trigger_ref: str | None = None,
+    triggered_by_user_id: str | None = None,
+    job_id: str | None = None,
+    session_id: str | None = None,
+    started_at: datetime | None = None,
+) -> None:
+    conn.execute(
+        sa.text(
+            """
+            INSERT INTO agent_runs
+              (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
+               triggered_by_user_id, prompt, job_id, session_id, status, started_at)
+            VALUES
+              (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
+               :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at)
+            """
+        ),
+        {
+            "id": id,
+            "agent_id": agent_id,
+            "owner_user_id": owner_user_id,
+            "trigger_kind": trigger_kind,
+            "trigger_ref": trigger_ref,
+            "triggered_by_user_id": triggered_by_user_id,
+            "prompt": prompt,
+            "job_id": job_id,
+            "session_id": session_id,
+            "status": status,
+            "started_at": started_at or datetime.now(UTC),
+        },
+    )
+
+
+def close_run_on(
+    conn: Any,
+    id: str,
+    status: str,
+    *,
+    summary: str | None = None,
+    session_id: str | None = None,
+    outcome: Any = None,
+    attention_reason: str | None = None,
+    attention_tool: str | None = None,
+    error_code: str | None = None,
+    error_message: str | None = None,
+    tokens_input: int | None = None,
+    tokens_output: int | None = None,
+    tokens_cache_read: int | None = None,
+    tokens_cache_creation: int | None = None,
+    cost_usd: float | None = None,
+    finished_at: datetime | None = None,
+) -> bool:
+    done = datetime.now(UTC) if finished_at is None else finished_at
+    terminal = _TERMINAL_SQL
+    res = conn.execute(
+        sa.text(
+            f"""
+            UPDATE agent_runs SET
+              status = CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE :status END,
+              summary = COALESCE(:summary, summary),
+              session_id = COALESCE(:session_id, session_id),
+              outcome_json = CASE
+                WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
+                WHEN outcome_json IS NOT NULL
+                     AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
+                     AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
+                THEN CAST(
+                  (CASE
+                     WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
+                     ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
+                   END)
+                  || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
+                  AS JSON)
+                ELSE CAST(:outcome AS JSON)
+              END,
+              attention_reason = COALESCE(:attention_reason, attention_reason),
+              attention_tool = COALESCE(:attention_tool, attention_tool),
+              error_code = CASE
+                WHEN cancel_requested_at IS NULL THEN :error_code
+                WHEN cancel_requested_by = '{SESSION_PURGE_CANCELLER}' THEN '{CANCELLED_BY_SESSION_PURGE}'
+                ELSE '{CANCELLED_BY_USER}'
+              END,
+              error_message = :error_message,
+              tokens_input = COALESCE(:tokens_input, tokens_input),
+              tokens_output = COALESCE(:tokens_output, tokens_output),
+              tokens_cache_read = COALESCE(:tokens_cache_read, tokens_cache_read),
+              tokens_cache_creation = COALESCE(:tokens_cache_creation, tokens_cache_creation),
+              cost_usd = COALESCE(:cost_usd, cost_usd),
+              finished_at = :finished_at,
+              duration_ms = CAST(
+                  EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
+            WHERE id = :id AND status NOT IN ({terminal})
+            RETURNING trigger_kind, trigger_ref, started_at, status
+            """
+        ),
+        {
+            "id": id,
+            "status": status,
+            "summary": summary,
+            "session_id": session_id,
+            "outcome": json.dumps(outcome) if outcome is not None else None,
+            "attention_reason": attention_reason,
+            "attention_tool": attention_tool,
+            "error_code": error_code,
+            "error_message": error_message,
+            "tokens_input": tokens_input,
+            "tokens_output": tokens_output,
+            "tokens_cache_read": tokens_cache_read,
+            "tokens_cache_creation": tokens_cache_creation,
+            "cost_usd": cost_usd,
+            "finished_at": done,
+        },
+    )
+    closed = res.first()
+    if closed is not None and closed.status == "succeeded":
+        _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
+    return closed is not None
+
+
+def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
+    row = conn.execute(
+        sa.text("SELECT status, session_id, turn_id, cancel_requested_at FROM agent_runs WHERE id = :id FOR UPDATE"),
+        {"id": run_id},
+    ).first()
+    if row is None:
+        return BIND_MISSING
+    if row.cancel_requested_at is not None:
+        return BIND_CANCELLED
+    if row.status in TERMINAL_STATUSES:
+        return BIND_FINISHED
+    if row.session_id is None and row.turn_id is None:
+        conn.execute(
+            sa.text(
+                "UPDATE agent_runs SET session_id = :s, turn_id = :t, dispatched_at = :now, "
+                "job_id = COALESCE(job_id, :j) WHERE id = :id"
+            ),
+            {"s": session_id, "t": turn_id, "now": datetime.now(UTC), "j": job_id, "id": run_id},
+        )
+        return BIND_BOUND
+    if row.session_id == session_id and row.turn_id == turn_id:
+        return BIND_SAME
+    return BIND_CONFLICT
+
+
 def _decode(row: Any | None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -168,30 +355,19 @@ class AgentRunsPgRepository:
     ) -> None:
         """Record that something decided to run this agent."""
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    """
-                    INSERT INTO agent_runs
-                      (id, agent_id, owner_user_id, trigger_kind, trigger_ref,
-                       triggered_by_user_id, prompt, job_id, session_id, status, started_at)
-                    VALUES
-                      (:id, :agent_id, :owner_user_id, :trigger_kind, :trigger_ref,
-                       :triggered_by_user_id, :prompt, :job_id, :session_id, :status, :started_at)
-                    """
-                ),
-                {
-                    "id": id,
-                    "agent_id": agent_id,
-                    "owner_user_id": owner_user_id,
-                    "trigger_kind": trigger_kind,
-                    "trigger_ref": trigger_ref,
-                    "triggered_by_user_id": triggered_by_user_id,
-                    "prompt": prompt,
-                    "job_id": job_id,
-                    "session_id": session_id,
-                    "status": status,
-                    "started_at": started_at or datetime.now(UTC),
-                },
+            open_run_on(
+                conn,
+                id,
+                agent_id,
+                owner_user_id,
+                trigger_kind,
+                prompt,
+                status=status,
+                trigger_ref=trigger_ref,
+                triggered_by_user_id=triggered_by_user_id,
+                job_id=job_id,
+                session_id=session_id,
+                started_at=started_at,
             )
 
     def attach_job(self, id: str, job_id: str) -> bool:
@@ -212,6 +388,10 @@ class AgentRunsPgRepository:
                 {"job_id": job_id, "id": id},
             )
         return bool(res.rowcount)
+
+    def bind_dispatch(self, id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
+        with self._engine.begin() as conn:
+            return bind_dispatch_on(conn, id, session_id, turn_id, job_id=job_id)
 
     def mark_running(self, id: str) -> bool:
         """Move a queued run to ``running``. False if it had already moved on."""
@@ -275,70 +455,25 @@ class AgentRunsPgRepository:
         rather than passed in: the caller does not reliably know when the run
         was opened, and deriving it here keeps the two columns consistent.
         """
-        done = datetime.now(UTC) if finished_at is None else finished_at
-        terminal = ", ".join(f"'{s}'" for s in sorted(TERMINAL_STATUSES))
         with self._engine.begin() as conn:
-            res = conn.execute(
-                sa.text(
-                    f"""
-                    UPDATE agent_runs SET
-                      status = :status,
-                      summary = COALESCE(:summary, summary),
-                      session_id = COALESCE(:session_id, session_id),
-                      outcome_json = CASE
-                        WHEN CAST(:outcome AS JSONB) IS NULL THEN outcome_json
-                        WHEN outcome_json IS NOT NULL
-                             AND jsonb_typeof(CAST(outcome_json AS JSONB)) = 'object'
-                             AND (CAST(outcome_json AS JSONB) -> 'external_outcome') IS NOT NULL
-                        THEN CAST(
-                          (CASE
-                             WHEN jsonb_typeof(CAST(:outcome AS JSONB)) = 'object' THEN CAST(:outcome AS JSONB)
-                             ELSE jsonb_build_object('value', CAST(:outcome AS JSONB))
-                           END)
-                          || jsonb_build_object('external_outcome', CAST(outcome_json AS JSONB) -> 'external_outcome')
-                          AS JSON)
-                        ELSE CAST(:outcome AS JSON)
-                      END,
-                      attention_reason = COALESCE(:attention_reason, attention_reason),
-                      attention_tool = COALESCE(:attention_tool, attention_tool),
-                      error_code = :error_code,
-                      error_message = :error_message,
-                      tokens_input = COALESCE(:tokens_input, tokens_input),
-                      tokens_output = COALESCE(:tokens_output, tokens_output),
-                      tokens_cache_read = COALESCE(:tokens_cache_read, tokens_cache_read),
-                      tokens_cache_creation = COALESCE(:tokens_cache_creation, tokens_cache_creation),
-                      cost_usd = COALESCE(:cost_usd, cost_usd),
-                      finished_at = :finished_at,
-                      duration_ms = CAST(
-                          EXTRACT(EPOCH FROM (:finished_at - started_at)) * 1000 AS BIGINT)
-                    WHERE id = :id AND status NOT IN ({terminal})
-                    RETURNING trigger_kind, trigger_ref, started_at
-                    """
-                ),
-                {
-                    "id": id,
-                    "status": status,
-                    "summary": summary,
-                    "session_id": session_id,
-                    "outcome": json.dumps(outcome) if outcome is not None else None,
-                    "attention_reason": attention_reason,
-                    "attention_tool": attention_tool,
-                    "error_code": error_code,
-                    "error_message": error_message,
-                    "tokens_input": tokens_input,
-                    "tokens_output": tokens_output,
-                    "tokens_cache_read": tokens_cache_read,
-                    "tokens_cache_creation": tokens_cache_creation,
-                    "cost_usd": cost_usd,
-                    "finished_at": done,
-                },
+            return close_run_on(
+                conn,
+                id,
+                status,
+                summary=summary,
+                session_id=session_id,
+                outcome=outcome,
+                attention_reason=attention_reason,
+                attention_tool=attention_tool,
+                error_code=error_code,
+                error_message=error_message,
+                tokens_input=tokens_input,
+                tokens_output=tokens_output,
+                tokens_cache_read=tokens_cache_read,
+                tokens_cache_creation=tokens_cache_creation,
+                cost_usd=cost_usd,
+                finished_at=finished_at,
             )
-            closed = res.first()
-            if closed is not None and status == "succeeded":
-                # Same transaction as the close, so a success is never
-                # recorded without its clearing — see `_supersede_attention`.
-                _supersede_attention(conn, closed.trigger_kind, closed.trigger_ref, closed.started_at, done)
-        return closed is not None
 
     def close_by_job_id(self, job_id: str, status: str, **kwargs: Any) -> bool:
         """``close_run`` addressed by job id — what the worker actually holds.
@@ -398,7 +533,9 @@ class AgentRunsPgRepository:
             )
         return bool(res.rowcount)
 
-    def acknowledge_attention_for_owner(self, owner_user_id: str, user_id: str, *, trigger_ref: str | None = None) -> int:
+    def acknowledge_attention_for_owner(
+        self, owner_user_id: str, user_id: str, *, trigger_ref: str | None = None
+    ) -> int:
         """Dismiss every run currently asking this owner — or one schedule's.
 
         "Dismiss all" in one statement, not one request per run: a row that
@@ -431,6 +568,21 @@ class AgentRunsPgRepository:
             res = conn.execute(sa.text("DELETE FROM agent_runs WHERE agent_id = :a"), {"a": agent_id})
         return int(res.rowcount or 0)
 
+    def fence_sessions(self, session_ids: list[str], *, user_id: str | None = None) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted and not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            res = conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET cancel_requested_at = :now, cancel_requested_by = :purge "
+                    "WHERE (session_id = ANY(:ids) OR owner_user_id = :u OR triggered_by_user_id = :u) "
+                    f"AND status NOT IN ({_TERMINAL_SQL}) AND cancel_requested_at IS NULL"
+                ),
+                {"ids": wanted, "u": user_id, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
+            )
+        return int(res.rowcount or 0)
+
     def scrub_sessions(self, session_ids: list[str]) -> int:
         wanted = [s for s in dict.fromkeys(session_ids) if s]
         if not wanted:
@@ -438,10 +590,16 @@ class AgentRunsPgRepository:
         with self._engine.begin() as conn:
             res = conn.execute(
                 sa.text(
-                    f"UPDATE agent_runs SET {_SCRUBBED_CONTENT_SQL}, session_id = NULL, "
+                    f"UPDATE agent_runs SET {_SCRUBBED_CONTENT_SQL}, "
+                    f"session_id = CASE WHEN status NOT IN ({_TERMINAL_SQL}) OR cancel_requested_at IS NOT NULL "
+                    "THEN session_id ELSE NULL END, "
+                    f"cancel_requested_by = CASE WHEN status NOT IN ({_TERMINAL_SQL}) AND cancel_requested_at IS NULL "
+                    "THEN :purge ELSE cancel_requested_by END, "
+                    f"cancel_requested_at = CASE WHEN status NOT IN ({_TERMINAL_SQL}) "
+                    "THEN COALESCE(cancel_requested_at, :now) ELSE cancel_requested_at END, "
                     "acknowledged_at = COALESCE(acknowledged_at, :now) WHERE session_id = ANY(:ids)"
                 ),
-                {"ids": wanted, "now": datetime.now(UTC)},
+                {"ids": wanted, "now": datetime.now(UTC), "purge": SESSION_PURGE_CANCELLER},
             )
         return int(res.rowcount or 0)
 

@@ -53,7 +53,7 @@ from app.secrets_vault import (
 )
 from connectors.mcp import classifier as mcp_classifier
 from src.identifier_validation import is_safe_identifier
-from src.mcp_tool_shape import is_write_shaped, required_arguments, tool_name
+from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
 
 # ``connectors.mcp.extractor`` (pulls in pandas) and ``connectors.mcp.client``
 # (pulls in the full ``mcp`` SDK) are import-time heavy — ~280ms / ~190ms
@@ -364,6 +364,14 @@ class MaterializeRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _validate_input_schema(v: dict[str, Any] | None) -> dict[str, Any] | None:
+    if v is not None:
+        problem = input_schema_problem(v)
+        if problem:
+            raise ValueError(problem)
+    return v
+
+
 class CreateToolRequest(BaseModel):
     tool_id: str | None = None  # auto-generated when omitted
     source_id: str
@@ -383,6 +391,11 @@ class CreateToolRequest(BaseModel):
     @classmethod
     def _check_mode(cls, v: str) -> str:
         return _validate_mode(v)
+
+    @field_validator("input_schema")
+    @classmethod
+    def _check_input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _validate_input_schema(v)
 
 
 class UpdateToolRequest(BaseModel):
@@ -407,6 +420,11 @@ class UpdateToolRequest(BaseModel):
         if v is None or not v.strip():
             raise ValueError("source_id must be a non-empty string when provided")
         return v
+
+    @field_validator("input_schema")
+    @classmethod
+    def _check_input_schema(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return _validate_input_schema(v)
 
     @field_validator("mode")
     @classmethod
@@ -2473,6 +2491,9 @@ async def create_mcp_tool(
         raise HTTPException(status_code=400, detail=str(exc))
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    from app.services.mcp_member_access import grant_new_tool
+
+    grant_new_tool(payload.source_id, tool_id)
     _audit(
         conn,
         user["id"],
@@ -2550,6 +2571,13 @@ async def update_mcp_tool(
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     fresh = repo.get(tool_id)
+    newly_live = fresh is not None and fresh.get("enabled", True) and (
+        not existing.get("enabled", True) or fresh.get("source_id") != existing.get("source_id")
+    )
+    if newly_live:
+        from app.services.mcp_member_access import grant_new_tool
+
+        grant_new_tool(fresh["source_id"], tool_id)
     after = {k: (fresh or {}).get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
     _audit(
         conn,

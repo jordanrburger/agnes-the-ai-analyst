@@ -1,6 +1,3 @@
-/* MCP sources admin page — extracted verbatim from
-   app/web/templates/admin_mcp_sources.html so the React twin
-   (web/src/features/mcp-sources/) shares one stylesheet. */
   .mcp-toolbar {
     display: flex; justify-content: space-between; align-items: center;
     gap: 16px; margin-bottom: 20px; flex-wrap: wrap;

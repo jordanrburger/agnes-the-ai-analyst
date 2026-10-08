@@ -1,15 +1,29 @@
 ---
 title: Notifications
-summary: Where {{ brand }} keeps what happened while you were away — access requests, mentions, shares and schedules that need you — and how to act on it.
+summary: Where {{ brand }} keeps what needs you and what happened while you were away — access requests, schedules, expiring artifacts, mentions and shares — and how to act on it.
 section: Getting started
 order: 40
 requires: notifications
 ---
 
-{{ brand }} keeps a short list of things that concern you: someone asked for access to an artifact you own, someone mentioned you in a comment, an artifact was shared with you, one of your scheduled agents needs you, and similar. Open [Notifications](/notifications) to see them. The **Notifications** bell beside your account shows how many you have not read yet; on a phone or tablet, a dot on the menu button tells you there is something unread.
+[Notifications](/notifications) has two parts:
+
+- **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
+- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. They are grouped by day and week, and a handled item sits at the time it was handled.
+
+## What the bell tells you
+
+The **Notifications** bell beside your account shows how many things need you.
+
+- A **highlighted** number means something in Needs you is new since you last opened Notifications.
+- A **grey** number means the same work is still waiting, but you have seen all of it.
+- A small **dot** means there are unread updates.
+
+The bell stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening Notifications counts as having looked: the number turns grey, and what was new stays marked **New** until you leave the page.
 
 ## What each notification tells you
 
+- **What kind of thing it is**, for example "Access request", "Scheduled agent", "Expiry" or "Mention", with an icon.
 - **What happened**, for example "Jana requests access to “Q3 plan”".
 - **Why you got it**, for example "You own this artifact" or "You were mentioned".
 - **When** it happened.
@@ -18,12 +32,31 @@ A notification describes the event only. It never repeats the text of a comment,
 
 ## Acting on a notification
 
-- **Open** takes you to the place where you act — the artifact's access requests, the comment, the conversation with your agent's answer — and marks the notification as read.
-- **Mark as read** is shown for a notification that has nowhere to go.
-- **Mark all as read** marks everything you have so far. Anything that arrives while you do it stays unread.
-- **Load more** shows older notifications.
+- Each item in Needs you has a button named for what you do there, such as **Review request**, **See run**, **Extend** or **Review data**. It takes you to the page where you act. You can also click anywhere on the row.
+- Updates have a **View** button.
+- **Mark updates as read** marks every update you have so far as read. It never touches Needs you.
+- **Load more** shows older updates.
 
 Reading a notification does not approve, decline or resolve anything. Pending work, such as an access request, is still decided on its own page.
+
+## When the work is handled
+
+Once the work behind an item is done, by you or by someone else, it moves to Updates and is marked **Handled**, with how it ended:
+
+- an access request: "Approved by Petr Novák", "Declined by …", "They already had access" or "No longer needed";
+- a scheduled agent: "A later run succeeded", "Dismissed" or "Schedule deleted";
+- an expiring artifact: "Expiry date changed", "Expiry removed", "Moved to the bin" or "Replaced by a newer reminder";
+- live data held for review: "Approved by …" or "Approved by the automatic review".
+
+An access request that closes on its own, because the artifact was moved to the bin, the requester's account was deactivated or the requester got access another way, is not marked handled yet. It drops out of the artifact's access requests, so mark its notification as read yourself.
+
+## If you are an admin
+
+Work that waits for an admin is grouped under **Admin queues** at the top of Needs you: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items. Each queue counts once on the bell, however many items it holds.
+
+You get one notification per queue, such as "3 submissions need review before publishing", never one per item. It keeps its count up to date, comes back as new when more work arrives, and is marked **Handled** for every admin once the queue is empty ("Queue cleared"), whoever cleared it, or when that feature or its notification is turned off ("Turned off"). A smaller count does not make it new again. Counts are checked every few minutes, so a new item can take that long to show up, and a queue only appears when its feature is on.
+
+To stop the Corporate Memory notification, turn off `notify_on_new_items` in the `corporate_memory` section of [server configuration](/admin/server-config).
 
 ## What you get, and for how long
 
@@ -33,12 +66,12 @@ You still get the same messages by email, Telegram or Slack where your instance 
 
 ## From the command line or your agent
 
-- `agnes notifications list` lists your notifications, newest first. Add `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
-- `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them.
+- `agnes notifications list` lists your notifications, most recent first. Items that still need you are marked `!`. Add `--needs-you` for only those, `--updates` for the rest, `--unread` for the unread ones, `--limit N` to show more, `--json` for the raw data. When there are older ones it prints the `--before` value that lists the next page.
+- `agnes notifications read <id>` marks one as read; `agnes notifications read --all` marks all of them, or add `--needs-you` or `--updates` to mark only that part.
 
-Your own assistant can read the same list through the MCP tools `notifications_list` and `notification_mark_read`. An agent profile's own token cannot read your notifications.
+Your own assistant can read the same list through the MCP tools `notifications_list` (with `section="needs_you"` for work waiting on you) and `notification_mark_read`. An agent profile's own token cannot read your notifications.
 
 ## Tips
 
-- Clear what you have dealt with, so the number on the bell means something new.
+- Start with Needs you. Updates can wait.
 - If you expected a notification and do not see it, check the page where the work lives — the inbox is a convenience copy, not the record.

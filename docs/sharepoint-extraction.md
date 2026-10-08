@@ -461,6 +461,56 @@ cadence configured (the sweep is not running at all, so there is nothing to
 estimate). It is a display estimate only; the actual due-check re-evaluates
 fresh on every sweep tick.
 
+### Files deleted in SharePoint
+
+A crawl with a stored delta link learns about a deleted file from the
+`deleted` row Graph sends, and removes the document. A listing that starts
+without a delta link (the first crawl, a resync, `force_reprocess`, the
+restart after `410 Gone`) gets no such rows: it lists only what exists now.
+When that listing reaches its delta link, the crawler compares it with the
+Collection and removes, through the same delete path, every document the
+target owns that the listing did not return. The run report counts them as
+`reconciled_deleted` (#3536).
+
+- **What a target owns.** A folder target owns the documents under its
+  folder. A drive target owns the whole drive, minus the root folders of the
+  other Scopes (of any connection) that feed the same Collection from the
+  same drive. A shard owns its root, minus the roots of its sibling shards.
+- **Graph confirms each removal.** Before removing a candidate, the
+  crawler reads the item once (`GET /drives/{drive}/items/{id}`). The
+  document is removed when the item is gone (`404`), sits on another drive,
+  or no longer lies under the root folder of any Scope that feeds the
+  Collection. That last check walks the item's parent folders by id, so a
+  renamed Scope root never misleads it; an item whose parent Graph does not
+  name is kept, and each folder is looked up at most once per target. A file moved to another folder the
+  same Collection is fed from (a sibling shard's folder, another Scope's
+  folder) is kept, and the crawl that lists its new place updates its path.
+  This costs one call per candidate plus one per parent level when the file
+  still exists, and candidates are rare.
+- **Root paths.** Each folder Scope row stores the drive-relative path of its
+  root folder as `rel_root`. The crawler writes it on every crawl of its
+  connection, so a renamed root is picked up at the next crawl. The
+  reconcile reads the other Scopes' roots from there, with no Graph call.
+- **Nothing is removed** when the listing was stopped, timed out, failed or
+  was refused access; when the target's own Scope no longer feeds the
+  Collection by the end of the listing; for a document written after the
+  listing began; when
+  a folder target's folder moved during the listing; for an anonymised or a
+  site Scope; when the same Collection is also fed from another drive, by a
+  whole-drive Scope on the same drive, or by a folder Scope with no stored
+  `rel_root` yet; and for documents routed to a Permission Zone Collection.
+  Each skip logs a warning that names the target.
+- **A resync interrupted after its first page** resumes from the saved
+  `nextLink` and does not reconcile; the next full listing does.
+- **A reconcile that does not finish** (stopped, timed out, a Graph or
+  database error) drops the target's new delta link before the error goes up,
+  so the next crawl lists the target in full again and reconciles it then.
+  The deadline and the Stop request are checked before every candidate.
+- **After the upgrade that brought this**, documents whose deletes were lost
+  earlier disappear at the next resync of each connection, once every
+  connection that feeds the same Collection has crawled at least once (that
+  crawl stores its Scopes' `rel_root`).
+
 ## 6. Optional LLM stages (each a cost switch, default off)
 
 | Stage | Switch | What it buys | Cost order |
@@ -1105,6 +1155,7 @@ checkpoint is kept and counted resumable, exactly like a normal stop.
 | `409 extraction_dependencies_missing` | converter backends missing (bare install) | `pip install 'agnes[extraction]'` |
 | run ends `interrupted / timeout` | hit its time ceiling | fine — rerun resumes; raise `timeout_s` |
 | run ends `interrupted / throttled` | tenant 429 budget exhausted | rerun later; lower concurrency |
+| run ends `failed` with `CrawlInvariantViolated: Graph returned a file with neither cTag nor eTag` | Microsoft Graph sent a file without a change tag; the crawler cannot track its later delete, so it stops instead of indexing it untracked. Every later run of that connection (or shard) fails the same way until the item changes | report it with the run's error text (it names the item id and its keys, never the content); nothing in the instance config switches the check off |
 | documents in `anonymize_failed` | fail-closed drop | check key status + detector availability; preview the file (step 3) |
 | run history says "needs a Postgres backend" | `extraction_runs` is PG-only | run state needs Postgres app-state; config/preview still work |
 | a facts pass fails with "prompt is too long" | one document's request exceeded the model's context window | fixed automatically going forward (token-safe bound + per-document failure); a still-oversized/garbled document is skipped and counted, never retried |

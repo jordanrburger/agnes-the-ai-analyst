@@ -184,6 +184,11 @@ def test_guidance_says_quote_first_and_never_probe_through_the_paying_tool():
     assert "--quote" in _BUY_HELP and "--quote" in template
 
 
+def test_paid_fetch_schema_lets_a_quote_omit_the_maximum():
+    assert "max_amount_usd" in runner._PAID_FETCH_SCHEMA["properties"]
+    assert "max_amount_usd" not in runner._PAID_FETCH_SCHEMA["required"]
+
+
 def test_paid_fetch_explains_an_undelivered_payment(monkeypatch):
     def handler(request):
         return httpx.Response(

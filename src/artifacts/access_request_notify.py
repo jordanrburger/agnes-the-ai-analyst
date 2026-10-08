@@ -91,6 +91,7 @@ def notify_owner(request_id: str) -> None:
 
 def _notify_owner(request_id: str) -> None:
     from app.notifications import publish_notification
+    from src.artifacts.access_requests import resolve_owner_notice
     from src.artifacts.share_notify import send_user_chat, send_user_email
     from src.repositories import artifact_access_requests_repo, artifacts_repo, users_repo
 
@@ -127,6 +128,10 @@ def _notify_owner(request_id: str) -> None:
             "target_id": request["id"],
         },
     )
+    current = artifact_access_requests_repo().get(request_id)
+    if current is None or current["status"] != "pending":
+        resolve_owner_notice(request["id"])
+        return
     if not _within_owner_cap(str(owner_id)):
         return
 

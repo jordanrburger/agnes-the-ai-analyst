@@ -233,6 +233,17 @@ describe('StudioSuggestionsPage', () => {
     expect(window.localStorage.getItem('agnes.indexView:studio-suggestions')).toBe('cards')
   })
 
+  it('caps and scrolls a long payload in both the table and the cards view', async () => {
+    mount()
+    const payload = await screen.findByText(/"name": "Local tools"/)
+    expect(payload).toHaveStyle({ maxHeight: '320px', overflow: 'auto' })
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText(/"name": "Local tools"/)).toHaveStyle({
+      maxHeight: '320px',
+      overflow: 'auto',
+    })
+  })
+
   it('shows the instance brand in the eyebrow, like the legacy page', async () => {
     mount()
     await screen.findByText('mcp')
