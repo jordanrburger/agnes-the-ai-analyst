@@ -36,7 +36,7 @@ Success means:
 | D5 | In a call the agent speaks through a speech-to-speech model, not through the sandboxed Claude agent, because a sandbox turn takes seconds. The voice session has the same instructions but no data tools in this release. | Design |
 | D6 | Audio from both the browser and the phone goes through an Agnes gateway, never straight from the browser to Google. Agnes therefore owns call state, the transcript, limits and hang-up. | Design (second opinion) |
 | D7 | The agent follows the artifact's current version automatically, with no per-version approval. Editors of the instruction artifact are trusted to change the agent's behaviour; the agent page says who they are. | Design |
-| D8 | A phone caller is identified by caller ID **and** a personal four-digit PIN typed on the keypad after the ring. Caller ID alone can be spoofed, and a spoofed call would run under a colleague's identity, budget and chat history. | Design (second opinion) |
+| D8 | A phone caller is identified by caller ID alone, with nothing to type, so a call works hands-free, for example from a car, the way people call each other. The accepted risk: caller ID can be spoofed, and a spoofed call would run under a colleague's identity, minute cap and chat history. Mitigations are in 4.6. Before the voice agent gets any data tool, per-call authentication must be added. | Product, 2026-10-08 |
 
 ## 3. User journeys
 
@@ -47,7 +47,7 @@ Success means:
    bought for it.
 
 **Register a phone (any user, once).**
-1. In their profile enters a phone number and chooses a four-digit PIN.
+1. In their profile enters a phone number.
 2. Agnes calls that number and reads a six-digit code twice. The user types the code
    into the profile page. The number is now verified to that user. Agnes never
    accepts a number another user has verified.
@@ -63,8 +63,8 @@ Success means:
 **Call by phone.**
 1. Dials the agent's number. An unregistered number hears how to register in Agnes,
    then the call ends.
-2. A registered number hears "Enter your PIN" and types it. Three wrong attempts end
-   the call. Then the same greeting and conversation as in the browser.
+2. A registered number is picked up straight away with the same greeting and
+   conversation as in the browser. Nothing has to be typed.
 3. If that user has the agent page open, it shows the call live.
 
 **After the call.** The caller's chat list gets a session "Call with CEO · 8 min"
@@ -130,7 +130,7 @@ voice; cloning a real person's voice is out of scope.
   buffer queue.
 - Phone: Twilio webhook `POST /api/voice/twilio/incoming` validates the Twilio
   signature, deduplicates retries by Call SID, resolves the dialled number to an agent
-  and the caller ID to a user, collects the PIN with `<Gather>`, then answers with
+  and the caller ID to a user, then answers with
   `<Connect><Stream>` to `/api/voice/twilio/stream`. A single-use stream token bound to
   the call row travels in a `<Parameter>`; the stream handler validates the handshake
   signature, account SID and call SID before consuming it. Fallback TwiML after the
@@ -197,18 +197,20 @@ voice; cloning a real person's voice is out of scope.
 
 ### 4.6 Phone numbers of users
 
-- `user_phone_numbers` (Postgres-only): user id, E.164 number (unique), PIN hash,
-  verified at, pending code hash, code expiry, attempt count.
+- `user_phone_numbers` (Postgres-only): user id, E.164 number (unique), verified at, pending code hash, code expiry, attempt count.
 - Enrolment: an outbound Twilio call to the claimed number reads a six-digit code;
   the user types it into the page within 10 minutes. Five wrong codes burn it; at most
   three enrolment calls per user per day. An unverified entry expires after 10 minutes
   and never blocks another user.
-- PIN: four digits, hashed, three wrong attempts end the call and are audited; ten
-  wrong attempts in a day lock phone calls for that number until the user resets the
-  PIN in the profile.
+- Spoofing mitigations that add no friction for the caller: every phone call is
+  audited with the calling number; a phone call's chat session is labelled "phone
+  call from +420 … (identified by caller ID)"; the user sees their recent phone calls
+  in the profile and can report one they did not make, which deletes its session;
+  calls whose Twilio caller-ID verification result is marked as failed, where Twilio
+  provides one, are rejected.
 - A user can remove a number. A deactivated user's numbers stop working at once.
 - REST `GET/POST/DELETE /api/me/phone-numbers`, `POST /api/me/phone-numbers/{id}/verify`,
-  `PUT /api/me/phone-numbers/pin`, and the profile page. CLI and MCP are out of this
+  and the profile page. CLI and MCP are out of this
   release and classified as exempt in the API-coverage list.
 
 ### 4.7 Configuration and secrets
@@ -234,7 +236,7 @@ voice; cloning a real person's voice is out of scope.
 ## 5. Scope
 
 In: artifact as instructions (text and voice), browser call, one Twilio number per
-agent, phone enrolment by outbound call and PIN, caller-only presence, transcript and
+agent, phone enrolment by outbound call, caller-ID identification, caller-only presence, transcript and
 summary into chat, limits and cost, admin configuration, a user documentation page in
 `app/user_docs/` for calling an agent and registering a phone, `GLOSSARY.md` entries
 (*Voice call*, *Instruction artifact*), a changelog fragment.
@@ -249,7 +251,6 @@ MCP commands, a React rewrite of the agent page.
 | Situation | What the caller gets |
 |---|---|
 | Unregistered phone number | Spoken message how to register, call ends; row `rejected` |
-| Wrong PIN three times | Spoken message, call ends; audited |
 | No read access to the instruction artifact | Refused without naming the artifact |
 | Limit reached | "The line is busy, try again in a few minutes" |
 | Gemini fails to connect within 5 s | Browser: error with retry; phone: apology, call ends; row `failed` |
@@ -262,7 +263,7 @@ MCP commands, a React rewrite of the agent page.
 
 - Unit: codec and resampler against fixtures (level, spectrum, no clicks at frame
   boundaries), state machine and fencing, idempotent end-of-call steps, limit
-  reservation under concurrency, enrolment and PIN attempts and expiry, artifact
+  reservation under concurrency, enrolment attempts and expiry, artifact
   snapshot, size limit and access rule.
 - API: Twilio webhook and stream handshake with valid and forged signatures, retried
   webhooks, unregistered and registered callers, browser WS auth and Origin, every
