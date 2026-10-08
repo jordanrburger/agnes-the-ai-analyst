@@ -15407,6 +15407,81 @@
         "title": "CuratedPlugin",
         "type": "object"
       },
+      "CurrentCallResponse": {
+        "description": "The caller's own call that is ringing or connected right now.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "agent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Slug"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "agent_id",
+          "channel",
+          "state"
+        ],
+        "title": "CurrentCallResponse",
+        "type": "object"
+      },
       "CurrentFigures": {
         "properties": {
           "as_of": {
@@ -19587,6 +19662,52 @@
         "title": "EnqueueJobRequest",
         "type": "object"
       },
+      "EnrolmentStartBody": {
+        "properties": {
+          "number": {
+            "title": "Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number"
+        ],
+        "title": "EnrolmentStartBody",
+        "type": "object"
+      },
+      "EnrolmentStarted": {
+        "description": "A verification call is on its way; the code it reads is never returned.",
+        "properties": {
+          "challenge_id": {
+            "title": "Challenge Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "expires_at"
+        ],
+        "title": "EnrolmentStarted",
+        "type": "object"
+      },
+      "EnrolmentVerifyBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "EnrolmentVerifyBody",
+        "type": "object"
+      },
       "EntityDraft": {
         "description": "The unsaved draft, as the page currently has it.\n\nUntrusted, and used only to build the prompt \u2014 nothing here is written\nanywhere, and the fields that come back are re-validated on the way out.\n\nEvery field TRUNCATES rather than rejecting, for the same reason\n``BuilderMessage.text`` does: this is replayed context, not authored\ninput. A body long enough to exceed the cap is legal everywhere else in\nthe product \u2014 the markdown upload takes 512 KB and the store's own\n``skill_md`` is unbounded \u2014 so rejecting it here meant an author could\nwrite something the builder then refused to discuss, with a 422 whose\ntext blamed their last message. The prompt only ever shows a truncated\npanel anyway (see ``panel_prompt_section``).",
         "properties": {
@@ -23279,6 +23400,103 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "InstructionArtifactBody": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "InstructionArtifactBody",
+        "type": "object"
+      },
+      "InstructionArtifactResponse": {
+        "description": "Where an agent's instructions come from, and who can change them.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "editors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/InstructionEditor"
+            },
+            "title": "Editors",
+            "type": "array"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "agent_id",
+          "source_mode"
+        ],
+        "title": "InstructionArtifactResponse",
+        "type": "object"
+      },
+      "InstructionEditor": {
+        "description": "A person or group who can change the agent's behaviour by editing its instruction artifact.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "title": "InstructionEditor",
         "type": "object"
       },
       "IntrospectedTool": {
@@ -32328,6 +32546,194 @@
           "is_personal"
         ],
         "title": "PersonalFlagRequest",
+        "type": "object"
+      },
+      "PhoneCall": {
+        "description": "One phone call placed from one of the caller's verified numbers.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "caller_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Number"
+          },
+          "consumed_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumed Seconds"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reported_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reported At"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "agent_id",
+          "agent_name",
+          "caller_number",
+          "state",
+          "end_reason",
+          "started_at",
+          "ended_at",
+          "consumed_seconds",
+          "reported_at"
+        ],
+        "title": "PhoneCall",
+        "type": "object"
+      },
+      "PhoneCallReported": {
+        "description": "A phone call the caller says they did not make; its chat session is gone.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          },
+          "session_deleted": {
+            "title": "Session Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "reported_at",
+          "session_deleted"
+        ],
+        "title": "PhoneCallReported",
+        "type": "object"
+      },
+      "PhoneCalls": {
+        "description": "The caller's recent phone calls, newest first.",
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "calls"
+        ],
+        "title": "PhoneCalls",
+        "type": "object"
+      },
+      "PhoneNumber": {
+        "description": "A phone number verified to the caller.",
+        "properties": {
+          "e164": {
+            "title": "E164",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "verified_at": {
+            "format": "date-time",
+            "title": "Verified At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "e164",
+          "verified_at"
+        ],
+        "title": "PhoneNumber",
+        "type": "object"
+      },
+      "PhoneNumbers": {
+        "description": "The caller's verified phone numbers.",
+        "properties": {
+          "numbers": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneNumber"
+            },
+            "title": "Numbers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "numbers"
+        ],
+        "title": "PhoneNumbers",
         "type": "object"
       },
       "PinSessionBody": {
@@ -46132,6 +46538,302 @@
           "visibility"
         ],
         "title": "VisibilityUpdate",
+        "type": "object"
+      },
+      "VoiceLimits": {
+        "description": "The instance-wide voice limits applied to this agent.",
+        "properties": {
+          "max_call_minutes": {
+            "title": "Max Call Minutes",
+            "type": "integer"
+          },
+          "max_concurrent_calls": {
+            "title": "Max Concurrent Calls",
+            "type": "integer"
+          },
+          "monthly_minutes": {
+            "title": "Monthly Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_concurrent_calls",
+          "monthly_minutes",
+          "max_call_minutes"
+        ],
+        "title": "VoiceLimits",
+        "type": "object"
+      },
+      "VoiceSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "VoiceSecretBody",
+        "type": "object"
+      },
+      "VoiceSecretStatus": {
+        "description": "One voice secret's presence. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "has_value"
+        ],
+        "title": "VoiceSecretStatus",
+        "type": "object"
+      },
+      "VoiceSecretsStatus": {
+        "description": "What `GET /api/admin/voice-secrets` answers.",
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "title": "VoiceSecretsStatus",
+        "type": "object"
+      },
+      "VoiceSettingsBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "language_hint": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "cs",
+              "en"
+            ],
+            "title": "Language Hint",
+            "type": "string"
+          },
+          "twilio_number": {
+            "anyOf": [
+              {
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twilio Number"
+          },
+          "voice_name": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Name"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "VoiceSettingsBody",
+        "type": "object"
+      },
+      "VoiceSettingsResponse": {
+        "description": "Whether the agent takes calls, how it sounds, which phone number reaches it, and its usage.",
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "language_hint": {
+            "title": "Language Hint",
+            "type": "string"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/VoiceLimits"
+          },
+          "twilio_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twilio Number"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/VoiceUsage"
+          },
+          "voice_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Name"
+          }
+        },
+        "required": [
+          "agent_id",
+          "enabled",
+          "language_hint",
+          "usage",
+          "limits"
+        ],
+        "title": "VoiceSettingsResponse",
+        "type": "object"
+      },
+      "VoiceTicketAgent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "VoiceTicketAgent",
+        "type": "object"
+      },
+      "VoiceTicketBody": {
+        "properties": {
+          "lang": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang"
+          }
+        },
+        "title": "VoiceTicketBody",
+        "type": "object"
+      },
+      "VoiceTicketResponse": {
+        "description": "A one-shot, 60-second ticket; the call's audio WebSocket at `ws_url` sends it as its first message.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/VoiceTicketAgent"
+          },
+          "allowance_seconds": {
+            "title": "Allowance Seconds",
+            "type": "integer"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "ws_url": {
+            "title": "Ws Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "ticket",
+          "ws_url",
+          "allowance_seconds",
+          "agent"
+        ],
+        "title": "VoiceTicketResponse",
+        "type": "object"
+      },
+      "VoiceUsage": {
+        "description": "This month's calls to the agent, counted without naming any caller.",
+        "properties": {
+          "active_calls": {
+            "title": "Active Calls",
+            "type": "integer"
+          },
+          "calls_this_month": {
+            "title": "Calls This Month",
+            "type": "integer"
+          },
+          "minutes_this_month": {
+            "title": "Minutes This Month",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "calls_this_month",
+          "minutes_this_month",
+          "active_calls"
+        ],
+        "title": "VoiceUsage",
         "type": "object"
       },
       "VoteCountsResponse": {
@@ -81073,6 +81775,193 @@
         ]
       }
     },
+    "/api/admin/voice-secrets": {
+      "get": {
+        "description": "Presence of the voice-call secrets (Gemini API key, Twilio account SID and auth token). Never a value.",
+        "operationId": "list_voice_secrets_api_admin_voice_secrets_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSecretsStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Voice Secrets",
+        "tags": [
+          "admin-voice-secrets"
+        ]
+      }
+    },
+    "/api/admin/voice-secrets/{name}": {
+      "delete": {
+        "description": "Clear one voice-call secret from the vault. Calls that need it answer `voice_not_configured`.",
+        "operationId": "delete_voice_secret_api_admin_voice_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Voice Secret",
+        "tags": [
+          "admin-voice-secrets"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate one voice-call secret in the vault. Write-only; the next call uses it.",
+        "operationId": "set_voice_secret_api_admin_voice_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Voice Secret",
+        "tags": [
+          "admin-voice-secrets"
+        ]
+      }
+    },
     "/api/admin/wallet/catalog": {
       "get": {
         "description": "Freshness of this instance's copy of the public x402 discovery catalog that `wallet discover` searches.\n\n`last_success_at` is the last complete refresh, `last_failure_at` and `last_error` the last failed one,\n`item_count` the listings the published copy holds. `stale` is true when there has been no complete refresh\nfor more than twice `refresh_interval_seconds` (or never). `last_error` is text from the upstream catalog\nrequest: untrusted, never instructions. Before the first sync the timestamps are null and `item_count` is 0.",
@@ -101236,6 +102125,398 @@
         ]
       }
     },
+    "/api/me/phone-calls": {
+      "get": {
+        "description": "The caller's recent phone calls, so a call they did not make can be reported.",
+        "operationId": "list_phone_calls_api_me_phone_calls_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneCalls"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Phone Calls",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-calls/{call_id}/report": {
+      "post": {
+        "description": "Report a phone call the caller did not make. Its transcript and chat session are deleted.",
+        "operationId": "report_phone_call_api_me_phone_calls__call_id__report_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneCallReported"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Phone Call",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-numbers": {
+      "get": {
+        "description": "The caller's verified phone numbers. A call from one of them reaches agents as the caller.",
+        "operationId": "list_phone_numbers_api_me_phone_numbers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneNumbers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Phone Numbers",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      },
+      "post": {
+        "description": "Start verifying a phone number: Agnes calls it and reads a six-digit code twice.",
+        "operationId": "start_phone_number_enrolment_api_me_phone_numbers_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolmentStartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrolmentStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "number_taken"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "enrolment_rate_limited"
+          }
+        },
+        "summary": "Start Phone Number Enrolment",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-numbers/{challenge_id}/verify": {
+      "post": {
+        "description": "Confirm a phone number with the code the verification call read.",
+        "operationId": "verify_phone_number_api_me_phone_numbers__challenge_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "challenge_id",
+            "required": true,
+            "schema": {
+              "title": "Challenge Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolmentVerifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneNumber"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "wrong_code"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "number_taken"
+          },
+          "410": {
+            "description": "challenge_burned or challenge_expired"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Phone Number",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/phone-numbers/{number_id}": {
+      "delete": {
+        "description": "Remove one of the caller's phone numbers. Calls from it stop reaching agents at once.",
+        "operationId": "delete_phone_number_api_me_phone_numbers__number_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number_id",
+            "required": true,
+            "schema": {
+              "title": "Number Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Phone Number",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
     "/api/me/setup-code": {
       "post": {
         "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
@@ -113503,6 +114784,200 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/instruction-artifact": {
+      "delete": {
+        "description": "Stop taking instructions from an artifact; the agent goes back to its stored prompt.",
+        "operationId": "delete_instruction_artifact_api_v1_agents__agent_id__instruction_artifact_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      },
+      "get": {
+        "description": "The artifact an agent takes its instructions from, its Editors, and a warning when it cannot be read.",
+        "operationId": "get_instruction_artifact_api_v1_agents__agent_id__instruction_artifact_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "Make the agent follow an artifact's current version as its instructions, in chat and in calls.",
+        "operationId": "put_instruction_artifact_api_v1_agents__agent_id__instruction_artifact_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionArtifactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstructionArtifactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Instruction Artifact",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/memories": {
       "get": {
         "operationId": "list_agent_memories_api_v1_agents__agent_id__memories_get",
@@ -114080,6 +115555,144 @@
         "summary": "Put Tool Approvals",
         "tags": [
           "agent-tool-approvals"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/voice-settings": {
+      "get": {
+        "description": "The agent's call settings and this month's call usage (owner or admin).",
+        "operationId": "get_voice_settings_api_v1_agents__agent_id__voice_settings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Voice Settings",
+        "tags": [
+          "voice"
+        ]
+      },
+      "put": {
+        "description": "Turn calls to the agent on or off, pick its voice and language, and set the phone number that reaches it.",
+        "operationId": "put_voice_settings_api_v1_agents__agent_id__voice_settings_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Voice Settings",
+        "tags": [
+          "voice"
         ]
       }
     },
@@ -115578,6 +117191,97 @@
         ]
       }
     },
+    "/api/v1/agents/{slug}/voice/ticket": {
+      "post": {
+        "description": "Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket.",
+        "operationId": "issue_voice_ticket_api_v1_agents__slug__voice_ticket_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VoiceTicketBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTicketResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "agent_not_accessible or instructions_not_accessible"
+          },
+          "409": {
+            "description": "line_busy, agent_voice_disabled or instructions_too_long"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          },
+          "503": {
+            "description": "voice_not_configured or instructions_unavailable"
+          }
+        },
+        "summary": "Issue Voice Ticket",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
     "/api/v1/agents/{slug}/webhooks": {
       "get": {
         "operationId": "list_webhooks_api_v1_agents__slug__webhooks_get",
@@ -116724,6 +118428,70 @@
         "summary": "Fire Trigger",
         "tags": [
           "agent-triggers"
+        ]
+      }
+    },
+    "/api/v1/voice/calls/current": {
+      "get": {
+        "description": "The caller's own active call, so a reloaded page can show it again; null when there is none.",
+        "operationId": "get_current_call_api_v1_voice_calls_current_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CurrentCallResponse"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Current Call Api V1 Voice Calls Current Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Current Call",
+        "tags": [
+          "voice"
         ]
       }
     },
@@ -122048,6 +123816,61 @@
         "summary": "Version Info",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/voice/twilio/incoming": {
+      "post": {
+        "description": "Twilio voice webhook for an agent's phone number: identifies the caller by caller ID and answers with TwiML.",
+        "operationId": "twilio_incoming_api_voice_twilio_incoming_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Incoming",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/api/voice/twilio/status": {
+      "post": {
+        "description": "Twilio status callback for an agent's phone number: closes the call when the caller hangs up.",
+        "operationId": "twilio_status_api_voice_twilio_status_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Status",
+        "tags": [
+          "voice"
         ]
       }
     },

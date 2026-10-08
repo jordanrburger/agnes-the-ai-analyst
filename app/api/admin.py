@@ -2401,6 +2401,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # switch stays locked.
     "artifacts",
     "wallet",
+    "voice",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2619,6 +2620,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
     "wallet": "live",
+    "voice": "live",
     "data_apps": "live",
     "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
@@ -3833,6 +3835,74 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "voice": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Voice calls to agents from the /agents page and by phone. Needs the voice secrets below. Experimental - off by default.",
+        },
+        "provider": {
+            "kind": "select",
+            "options": ["gemini"],
+            "default": "gemini",
+            "hint": "Speech-to-speech provider. Only gemini is supported.",
+        },
+        "model": {
+            "kind": "string",
+            "default": "gemini-3.1-flash-live-preview",
+            "hint": "Gemini Live model used for calls.",
+        },
+        "api_version": {
+            "kind": "string",
+            "default": "v1alpha",
+            "hint": "Gemini Live API version the model is served on.",
+        },
+        "max_concurrent_calls": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Most calls running at once on this instance.",
+        },
+        "agent_max_concurrent_calls": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most calls running at once with one agent.",
+        },
+        "max_call_minutes": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Longest one call may last; the call ends when it is reached.",
+        },
+        "agent_monthly_minutes": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Call minutes one agent may use per calendar month.",
+        },
+        "user_daily_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Call minutes one user may use per day.",
+        },
+        "default_voice": {
+            "kind": "string",
+            "default": "Kore",
+            "hint": "Voice an agent speaks with unless its own voice settings name another.",
+        },
+        "enrolment_from_number": {
+            "kind": "string",
+            "default": "",
+            "hint": "E.164 number that places the phone-number verification call. Empty turns phone-number enrolment off.",
+        },
+        "connect_timeout_s": {
+            "kind": "int",
+            "default": 5,
+            "hint": "Seconds to wait for the voice provider to accept a call before it is refused.",
+        },
+        "drain_timeout_s": {
+            "kind": "int",
+            "default": 120,
+            "hint": "Seconds a stopping gateway lets running calls finish before it ends them.",
         },
     },
     "graph": {

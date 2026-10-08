@@ -1,7 +1,7 @@
 """Agent runs: context compactions, bounded end detail and purge fence
 
-Revision ID: 0226_agent_run_end_facts
-Revises: 0223_mcp_source_status
+Revision ID: 0227_agent_run_end_facts
+Revises: 0224_agent_voice_calls
 Create Date: 2026-10-08
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0226_agent_run_end_facts"
-down_revision: str | Sequence[str] | None = "0223_mcp_source_status"
+revision: str = "0227_agent_run_end_facts"
+down_revision: str | Sequence[str] | None = "0224_agent_voice_calls"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -2107,3 +2107,116 @@ def approvals_remove(
         typer.echo(json.dumps(body, indent=2))
         return
     _print_approvals(body, show_available=False)
+
+
+def _print_voice_settings(slug: str, body: dict) -> None:
+    usage = body.get("usage") or {}
+    limits = body.get("limits") or {}
+    typer.echo(f"agent:          {slug}")
+    typer.echo(f"calls:          {'on' if body.get('enabled') else 'off'}")
+    typer.echo(f"voice:          {body.get('voice_name') or '(default)'}")
+    typer.echo(f"language:       {body.get('language_hint') or 'auto'}")
+    typer.echo(f"phone number:   {body.get('twilio_number') or '(none)'}")
+    typer.echo(
+        f"this month:     {usage.get('calls_this_month', 0)} calls, "
+        f"{usage.get('minutes_this_month', 0)} min, {usage.get('active_calls', 0)} active"
+    )
+    typer.echo(
+        f"limits:         {limits.get('max_concurrent_calls')} concurrent, "
+        f"{limits.get('monthly_minutes')} min/month, {limits.get('max_call_minutes')} min/call"
+    )
+
+
+@agent_app.command("voice-settings")
+def agent_voice_settings(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Turn calls to the agent on or off"),
+    voice: str | None = typer.Option(None, "--voice", help="Voice name; an empty value restores the default voice"),
+    language: str | None = typer.Option(
+        None, "--language", click_type=click.Choice(["auto", "cs", "en"]), help="Language the agent expects"
+    ),
+    twilio_number: str | None = typer.Option(
+        None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or change whether people can call the agent, its voice, language and phone number.
+
+    Without options it shows the current settings and this month's call usage.
+    Owner or admin only.
+    """
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/voice-settings"
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if any(value is not None for value in (enabled, voice, language, twilio_number)):
+        payload = {
+            "enabled": body.get("enabled", False) if enabled is None else enabled,
+            "voice_name": body.get("voice_name") if voice is None else (voice or None),
+            "language_hint": (body.get("language_hint") or "auto") if language is None else language,
+            "twilio_number": body.get("twilio_number") if twilio_number is None else (twilio_number or None),
+        }
+        resp = api_put(path, json=payload)
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_voice_settings(slug, body)
+
+
+def _print_instruction_artifact(slug: str, body: dict) -> None:
+    typer.echo(f"agent:        {slug}")
+    typer.echo(f"instructions: {body.get('source_mode')}")
+    if body.get("artifact_id"):
+        typer.echo(f"artifact:     {body.get('title') or ''} ({body['artifact_id']})")
+    editors = body.get("editors") or []
+    if editors:
+        typer.echo("editors:")
+        for editor in editors:
+            typer.echo(f"  {editor.get('kind')}: {editor.get('name')}")
+    if body.get("warning"):
+        typer.echo(f"warning:      {body['warning']}")
+
+
+@agent_app.command("instruction-artifact")
+def agent_instruction_artifact(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    set_artifact: str | None = typer.Option(
+        None, "--set", help="Artifact id whose current version becomes the agent's instructions"
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Go back to the agent's stored prompt"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show, set or clear the artifact an agent takes its instructions from.
+
+    Owner or admin only.
+    """
+    if set_artifact is not None and clear:
+        typer.echo("Use either --set or --clear, not both.", err=True)
+        raise typer.Exit(2)
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/instruction-artifact"
+    if set_artifact is not None:
+        resp = api_put(path, json={"artifact_id": set_artifact})
+        if resp.status_code != 200:
+            _fail(resp)
+    elif clear:
+        resp = api_delete(path)
+        if resp.status_code != 204:
+            _fail(resp)
+        resp = api_get(path)
+        if resp.status_code != 200:
+            _fail(resp)
+    else:
+        resp = api_get(path)
+        if resp.status_code != 200:
+            _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_instruction_artifact(slug, body)
