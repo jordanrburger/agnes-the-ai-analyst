@@ -384,9 +384,9 @@
     <div class="folder-reindex__confirm folder-reindex__confirm--{{ folder_reindex.size_level }}" id="folder-reindex-confirm" role="alertdialog" aria-labelledby="folder-reindex-size" hidden>
       <p id="folder-reindex-size">
         {%- if folder_reindex.size_level == "warning" -%}
-        This folder has about {{ "{:,}".format(files_total) }} files. Reindexing it may take hours. Reindex a subfolder instead if you can.
+        This folder has about {{ "{:,}".format(folder_reindex.files_in_folder) }} files. Reindexing it may take hours. Reindex a subfolder instead if you can.
         {%- else -%}
-        This folder has about {{ "{:,}".format(files_total) }} files. Reindexing it may take several minutes. A subfolder is faster.
+        This folder has about {{ "{:,}".format(folder_reindex.files_in_folder) }} files. Reindexing it may take several minutes. A subfolder is faster.
         {%- endif -%}
       </p>
       {{ ds.button("Reindex anyway", variant="primary", size="sm", attrs='type="button" id="folder-reindex-confirm-btn"') }}
@@ -993,10 +993,14 @@
         confirmBox.hidden = true;
         start();
       });
-      document.getElementById("folder-reindex-cancel-btn").addEventListener("click", function () {
+      var cancel = function () {
         confirmBox.hidden = true;
         button.disabled = false;
         button.focus();
+      };
+      document.getElementById("folder-reindex-cancel-btn").addEventListener("click", cancel);
+      confirmBox.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") cancel();
       });
     }
   })();

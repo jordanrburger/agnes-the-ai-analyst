@@ -99,13 +99,15 @@ def _folder_body(item_id: str, name: str, parent: str) -> dict:
 
 
 class TestResolveFolder:
-    def test_a_stored_root_resolves_with_one_graph_call(self, crawl_env, monkeypatch):
+    def test_a_stored_root_is_checked_once_and_the_folder_probed_once(self, crawl_env, monkeypatch):
         scopes = [_drive_scope(source_scope_id=f"01S{i}", drive_id=DRIVE, rel_root=f"Room {i}") for i in range(50)]
-        seen = _wire(
-            monkeypatch,
-            [_connection(scopes)],
-            lambda request: httpx.Response(200, json=_folder_body("01F", "Deals", "/Room 7")),
-        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/items/01S7"):
+                return httpx.Response(200, json=_item_parent("01S7", "Room 7", ""))
+            return httpx.Response(200, json=_folder_body("01F", "Deals", "/Room 7"))
+
+        seen = _wire(monkeypatch, [_connection(scopes)], handler)
 
         resolved = asyncio.run(fr.resolve_folder("col1", "Room 7/Deals", can_access=lambda _c: True))
 
@@ -118,8 +120,24 @@ class TestResolveFolder:
             rel_path="Room 7/Deals",
             destination_collection_ids=("col1",),
         )
-        assert len(seen) == 1
-        assert "/root:/Room%207/Deals" in seen[0]
+        assert len(seen) == 2
+        assert "/items/01S7" in seen[0]
+        assert "/root:/Room%207/Deals" in seen[1]
+
+    def test_a_new_folder_at_a_moved_roots_old_path_is_not_reached_through_that_scope(self, crawl_env, monkeypatch):
+        connection = _connection([_drive_scope(source_scope_id="01S", drive_id=DRIVE, rel_root="Old")])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/items/01S"):
+                return httpx.Response(200, json=_item_parent("01S", "New", ""))
+            return httpx.Response(200, json=_folder_body("01X", "Deals", "/Old"))
+
+        seen = _wire(monkeypatch, [connection], handler)
+
+        refused = asyncio.run(fr.resolve_folder("col1", "Old/Deals", can_access=lambda _c: True))
+
+        assert refused == FolderRefusal(RefusalReason.NOT_FOUND)
+        assert not any("/root:/" in url for url in seen)
 
     def test_a_stale_root_is_refreshed_from_graph_and_the_probe_retried(self, crawl_env, monkeypatch):
         connection = _connection([_drive_scope(source_scope_id="01S", drive_id=DRIVE, rel_root="Old")])
@@ -252,6 +270,33 @@ class TestRunFolderReindex:
         _install_graph(monkeypatch, _reindex_handler([]))
         with pytest.raises(fr.FolderReindexFailed, match="access_revoked"):
             fr.run_folder_reindex(_payload(), can_access=lambda _c: False)
+
+    def test_a_listing_sharepoint_refuses_fails_the_job_instead_of_looking_clean(self, reindex_env, monkeypatch):
+        listing = _reindex_handler([])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/delta"):
+                return httpx.Response(403, json={"error": {"code": "accessDenied"}})
+            return listing(request)
+
+        _install_graph(monkeypatch, handler)
+        with pytest.raises(fr.FolderReindexListingRefused):
+            fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
+
+    def test_a_folder_no_longer_under_its_scopes_root_fails_the_job(self, reindex_env, monkeypatch):
+        reindex_env["connection"]["config"]["scopes"] = [
+            _drive_scope(source_scope_id="01S", drive_id=DRIVE, rel_root="Projects")
+        ]
+        listing = _reindex_handler([])
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/items/01S"):
+                return httpx.Response(200, json=_item_parent("01S", "Projects", "/Archive"))
+            return listing(request)
+
+        _install_graph(monkeypatch, handler)
+        with pytest.raises(fr.FolderReindexFailed, match="folder_moved"):
+            fr.run_folder_reindex(_payload(scope_id="01S"), can_access=lambda _c: True)
 
     def test_an_anonymised_scope_is_refused(self, reindex_env, monkeypatch):
         reindex_env["connection"]["config"]["scopes"][0]["anonymize"] = True

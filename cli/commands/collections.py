@@ -630,6 +630,13 @@ def reindex_folder(
         typer.echo(_reindex_status_line(status))
     if status["state"] == "failed":
         raise typer.Exit(1)
+    if wait and status["state"] in ("queued", "running"):
+        typer.echo(
+            f"Still {status['state']} after {_REINDEX_WAIT_S // 60} minutes; "
+            f"follow it with `agnes collections reindex-folder {collection_id} --job {job} --wait`.",
+            err=True,
+        )
+        raise typer.Exit(1)
 
 
 # ---------------------------------------------------------------------------

@@ -931,6 +931,20 @@ def test_reindex_folder_follows_an_earlier_job_without_starting_one(monkeypatch)
     assert json.loads(r.output)["error"] == "the folder moved"
 
 
+def test_reindex_folder_wait_that_runs_out_of_time_exits_nonzero(monkeypatch):
+    monkeypatch.setattr("cli.commands.collections._REINDEX_POLL_S", 0)
+    monkeypatch.setattr("cli.commands.collections._REINDEX_WAIT_S", 0)
+
+    with (
+        patch("cli.commands.collections.api_post_json", side_effect=AssertionError("must not post")),
+        patch("cli.commands.collections.api_get_json", lambda path: _reindex_status("running")),
+    ):
+        r = runner.invoke(collections_app, ["reindex-folder", "col_1", "--job", "job_1", "--wait"])
+
+    assert r.exit_code == 1
+    assert "--job job_1 --wait" in r.output
+
+
 def test_reindex_folder_without_a_path_or_job_explains_what_it_needs():
     r = runner.invoke(collections_app, ["reindex-folder", "col_1"])
     assert r.exit_code == 2

@@ -181,10 +181,6 @@ class TestPoolSettings:
         assert _resolve_pool_settings()[0] == 5
 
     def test_extraction_lane_pool_size_defaults_to_concurrency_sum(self, monkeypatch):
-        """AGNES_WORKER_LANES includes `extraction` and AGNES_PG_POOL_SIZE is
-        unset: pool_size defaults to extraction.concurrency +
-        extraction.facts.concurrency + the two interactive lane slots, reading
-        the SAME knobs the worker itself reads."""
         import app.instance_config as instance_config
         from src.db_pg import _resolve_pool_settings
 

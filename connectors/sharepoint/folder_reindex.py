@@ -29,6 +29,10 @@ class ReindexFailure(StrEnum):
     SCOPE_GONE = "scope_gone"
 
 
+class FolderReindexListingRefused(RuntimeError):
+    pass
+
+
 class FolderReindexFailed(RuntimeError):
     def __init__(self, failure: ReindexFailure) -> None:
         super().__init__(failure.value)
@@ -213,9 +217,9 @@ async def _locate(
     drive_id = scope_drive_id(owner)
     if not drive_id:
         return FolderRefusal(RefusalReason.AMBIGUOUS_SCOPE)
-    item = await _probe_folder(transport, drive_id, folder)
-    if item is None and scope_kind(owner.scope_id) == "folder" and await _refresh_rel_root(owner, transport):
+    if scope_kind(owner.scope_id) == "folder" and await _refresh_rel_root(owner, transport):
         return await _locate(feeds, folder)
+    item = await _probe_folder(transport, drive_id, folder)
     if item is None:
         return FolderRefusal(RefusalReason.NOT_FOUND)
     return owner, transport, item
@@ -301,6 +305,10 @@ async def _reindex_async(
     root_path = await crawler._item_rel_path(transport, drive_id, folder_item_id)
     if root_path.lower() != str(payload["rel_path"]).lower():
         raise FolderReindexFailed(ReindexFailure.FOLDER_MOVED)
+    if scope_kind(str(scope.get("source_scope_id") or "")) == "folder":
+        scope_root = await crawler._scope_rel_root(transport, scope)
+        if not nested_under(root_path.lower(), scope_root.lower()):
+            raise FolderReindexFailed(ReindexFailure.FOLDER_MOVED)
     zone_routes = await crawler._zone_routes_for_scope(transport, connection, scope)
     destinations = destination_collections(root_path, drive_id, str(scope["collection_id"]), zone_routes)
     if list(destinations) != list(payload["destination_collection_ids"]):
@@ -329,6 +337,8 @@ async def _reindex_async(
         state_for=lambda _target: state,
         save_for=lambda _target, _state: None,
     )
+    if stats.permission_skips:
+        raise FolderReindexListingRefused(f"SharePoint refused the listing of {drive_id}/{folder_item_id}")
     return _counts(stats)
 
 

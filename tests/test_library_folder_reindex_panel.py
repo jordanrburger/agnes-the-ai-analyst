@@ -50,6 +50,14 @@ def test_a_big_folder_keeps_its_size_warning_hidden_until_the_click(seeded_app, 
     assert 'id="folder-reindex-confirm-btn"' in html
 
 
+def test_the_size_counts_only_files_under_the_folder_not_every_search_match(seeded_app, collection, feed, monkeypatch):
+    _seed_files_direct(collection["id"], ["c.pdf", "d.pdf"], path_prefix="Archive/Reports/Q1-old")
+    monkeypatch.setattr(route_module, "FOLDER_SIZE_NOTICE_FILES", 2)
+    html = _page(seeded_app, collection["slug"], "?q=Reports/Q1")
+    assert "Reindex folder “Reports/Q1”" in html
+    assert 'id="folder-reindex-confirm"' not in html
+
+
 def test_the_date_is_the_start_of_the_covering_run(seeded_app, collection, feed):
     feed["as_of"] = datetime(2026, 10, 7, 9, 34, tzinfo=UTC)
     html = _page(seeded_app, collection["slug"], "?q=Reports")

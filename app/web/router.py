@@ -5261,7 +5261,7 @@ def library_detail(
         conn=conn,
         is_admin=is_admin,
         collection=col,
-        folder_reindex=folder_reindex_panel(col["id"], q_norm, files_total),
+        folder_reindex=folder_reindex_panel(col["id"], q_norm),
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,

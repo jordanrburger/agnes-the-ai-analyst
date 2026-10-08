@@ -566,8 +566,14 @@ works while the connection's crawl is running, queued or hung.
   a partial shard rerun (`report.partial_shard_rerun`, written when an admin
   re-runs selected shards); and the latest `done` reindex of this folder or a
   folder above it, in this Collection, with no failed files.
-- **Facts.** At the end the reindex triggers the same streamed facts pass a
-  crawl does, so facts follow even while the crawl is hung.
+- **Facts.** With `extraction.facts.stream_every` above 0, the reindex
+  queues the same streamed facts pass a crawl does at its end, so facts follow
+  even while the crawl is hung. With it at 0 (the default), facts for the
+  reindexed files come with the next crawl's chained facts pass.
+- **Permission Zones inside the folder.** New and changed files inside a Zone
+  are routed to the Zone's Collection, but a file deleted inside a Zone is not
+  removed by the reindex; the full listing does not remove it either yet
+  (#3536).
 
 ## 6. Optional LLM stages (each a cost switch, default off)
 

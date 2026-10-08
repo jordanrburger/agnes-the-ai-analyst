@@ -72,6 +72,7 @@ class FolderReindexStatus(BaseModel):
 class FolderReindexPanel:
     path: str
     up_to_date_as_of: datetime | None
+    files_in_folder: int
     size_level: SizeLevel | None
 
 
@@ -105,15 +106,19 @@ def reindexable_folder(collection_id: str, raw_folder: str | None) -> str | None
     return folder
 
 
-def folder_reindex_panel(collection_id: str, raw_folder: str | None, files_matching: int) -> FolderReindexPanel | None:
+def folder_reindex_panel(collection_id: str, raw_folder: str | None) -> FolderReindexPanel | None:
+    from src.repositories import corpus_files_repo
+
     try:
         folder = reindexable_folder(collection_id, raw_folder)
         if folder is None:
             return None
+        files_in_folder = corpus_files_repo().count_under_folder(collection_id, folder, cap=FOLDER_FILE_COUNT_CAP)
         return FolderReindexPanel(
             path=folder,
             up_to_date_as_of=folder_up_to_date_as_of(collection_id, folder),
-            size_level=folder_size_level(files_matching),
+            files_in_folder=files_in_folder,
+            size_level=folder_size_level(files_in_folder),
         )
     except RequiresPostgresBackend:
         return None
