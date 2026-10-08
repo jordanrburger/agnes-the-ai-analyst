@@ -6,6 +6,7 @@ should be measurable as better or worse, and Keboola wants credible public
 numbers for Agnes memory and the "company brain".
 Related: personal chat memory (#3113, #3352, #3361), corporate memory rebuild
 (#3258 / TEAG-293, spec PR #3273), fact graph (#2752), closed memory survey #1505.
+Tracking: #3840 (sub-issue of #3258).
 
 This document changes no product code. It decides **what system is under
 test**, how each benchmark phase maps onto real Agnes surfaces, and what an
@@ -117,7 +118,7 @@ and compare with them only under the sensitivity judge (§6.3).
 | Path | Write | What a turn receives | Fit to LoCoMo / LongMemEval |
 |---|---|---|---|
 | **Memory Notes** (personal) | Only when the agent calls `remember` (MCP `app/api/mcp/foundation_tools.py:5940` → `app/chat/user_memory.py` `remember_from_chat` → `app/api/agent_memory.py` `write_memory`), or when the owner writes through the API. No automatic extraction exists. `memory_write_mode` `propose` → pending note, `auto` → active note. | The whole notebook as `.claude/rules/agnes_memory.md` in the engine's workspace archive (`app/chat/user_memory_rules.py`, `app/api/kai.py` `_user_memory_members`). Only notes activated before the session started are included, packed newest-first into `_MEMORY_BUDGET_CHARS = 24000`; older notes are dropped. No retrieval, no top-k. | **Direct.** Both benchmarks ask about one person's past conversations. |
-| **Corporate memory rebuild** | Session analysis → signals (M1, on `main`) → proposals and review (M2a, on a branch) → delivery (M3, not built). | Today: the legacy `knowledge_items` as `km_*.md` plus `knowledge_search`. The rebuild's items reach no agent until M3. | **None by construction.** See §3.2. |
+| **Corporate memory rebuild** | Session analysis → signals (M1, on `main`) → proposals and review (M2a, on a branch) → delivery (M3, not built). | Legacy `knowledge_items` delivery (`km_*.md`) is being retired and the pilot's items have been wiped; the rebuild's items reach no agent until M3. | **None by construction.** See §3.2. |
 | **Fact graph / claims** | One LLM call per Collections document (`connectors/sharepoint/facts_extraction.py`), no path from conversations. Temporal validity is `document_date` only. | Pull-based MCP tools `graph_search`, `graph_claims`, … | **Indirect.** Conversations would have to become documents first. |
 
 ### 3.2 Why the corporate path is a finding, not an arm
@@ -195,7 +196,7 @@ harness calls `POST /api/v1/agents/{default-slug}/responses` as that user. It
 reuses `scripts/eval/arms.py` `ChatSurface`. The input is the session
 transcript with its date, framed neutrally:
 
-- LoCoMo: `This is my conversation with {speaker_b} on {date}. I am {speaker_a}.`
+- LoCoMo: `This is my conversation with {speaker_b} from {date}. I am {speaker_a}.`
   followed by `{speaker}: {text}` lines. Image turns get
   `[shares an image: {blip_caption}]`.
 - LongMemEval: `This is a conversation I had with an AI assistant on {date}.`
@@ -207,6 +208,16 @@ measures the product as it behaves, including its judgement about what is
 worth a note. A diagnostic ingest policy, `instructed`, appends "Keep anything
 worth remembering about me." This gives an upper bound on the write path. It
 is reported separately and never as the headline.
+
+**Capture policy and retrieval fail differently, and are reported apart.** The
+notebook's own recipe (`app/chat/user_memory_rules.py`) asks the agent to keep
+what the user says about themselves: standing preferences and their work. A
+relayed multi-speaker conversation therefore tests the capture policy as well
+as recall. A miss because nothing was written is a capture-policy result. A miss
+with the fact in the notebook is a retrieval or answering result. The
+write-recall and budget-shadowing diagnostics (§6.4) keep the two apart, and
+LoCoMo scores are also split by whether a question is about the notebook owner,
+the conversation partner, or both.
 
 **Why relayed rather than lived.** LongMemEval asks about things the
 *assistant* said (`single-session-assistant`, 56 questions). A lived replay,
@@ -246,12 +257,17 @@ session rather than per dialogue. The harness then triggers
 
 "Retrieve" means whatever a turn actually receives:
 
-- **B1 and B2:** the harness fetches the workspace archive the engine would
-  fetch for a fresh session of that user (`GET /api/kai/workspace`). It reads
-  `.claude/rules/agnes_memory.md` out of that archive. What the harness gets is
-  therefore the product's own selection (`select_in_budget`, the 24,000-
-  character budget, newest first), not a reimplementation of it. Per question
-  it also records:
+- **B1 and B2:** the harness renders the notebook a fresh session of that user
+  would receive by calling, in-process against the instance's Postgres, the
+  same two functions that build that member of the engine's workspace archive:
+  `app/api/kai.py` `_active_notes_in_budget` and
+  `app/chat/user_memory_rules.py` `render_user_memory_rules`. It cannot fetch
+  the archive itself: `GET /api/kai/workspace` takes the engine's per-session
+  credential, which the one-shot response API never hands out. What the
+  harness gets is therefore the product's own selection (`select_in_budget`,
+  the 24,000-character budget, newest first), not a reimplementation of it.
+  It is frozen to a file at the end of ingest, so answering never depends on
+  live state. Per question it also records:
   - note count
   - characters
   - shadowed-note count, meaning notes dropped by the budget
@@ -349,7 +365,9 @@ from the per-question records. `--rejudge` re-scores without re-answering.
 - `longmemeval_oracle.json`
 - `longmemeval_s_cleaned.json` (277 MB)
 
-Run outputs go to `.bench-runs/<run_id>/` (gitignored).
+Run outputs go to `.bench-runs/<run_id>/` (gitignored). Neither directory is
+in `.gitignore` today, so the harness PR adds both entries before anything
+downloads or writes there.
 
 **Cost.** Two sources:
 - *Harness-side calls* (answerer, judges) go through `connectors/llm`.
@@ -359,9 +377,13 @@ Run outputs go to `.bench-runs/<run_id>/` (gitignored).
   by `llm_context(workload="memory_benchmark", purpose=…)`. This needs no
   database.
 - *Instance-side calls* (B1/B2 ingest turns, end-to-end answers) are priced at
-  write time into the instance's `llm_calls` ledger. They are read back with
-  `GET /api/admin/telemetry/llm-cost?by=user`. Every notebook has its own user,
-  so the grouping is exact.
+  write time into the instance's `llm_calls` ledger and read back with
+  `GET /api/admin/telemetry/llm-cost`. A per-user total cannot separate phases,
+  because ingest and end-to-end answering share each notebook's user. So the
+  harness snapshots the ledger totals immediately before and after each relayed
+  turn and each end-to-end question, and records the difference against that
+  phase. That holds only while the benchmark is the instance's sole caller, and
+  the bench instance is dedicated for that reason.
 
 ## 6. Publication rigour
 
@@ -487,27 +509,47 @@ benchmarks, proposed as a third dataset loader for the same harness:
 - **Questions** are asked by a different user from the one who taught the
   fact.
 - **Items reuse the memory-check expectation shape** (`must_contain`,
-  `must_not_contain`, expected tables, metrics and `memory_items`). One format
-  then serves both instruments, and a check written for a real proposal can be
-  promoted into the benchmark.
+  `must_not_contain`, expected tables and metrics). One format then serves both
+  instruments, and a check written for a real proposal can be promoted into the
+  benchmark.
+- **Scoring is on the answer, not the delivery channel.** Data caveats are
+  delivered as semantic annotations through the effective document (#3273
+  §5.10, #3821). So the attribution expectation is an *expected source*: either
+  a memory item id or an annotation address (`dataset:…/field:…`, `metric:…`,
+  `glossary:…`). A fact counts wherever it is delivered from.
 - **Scoring adds what the public sets cannot measure:**
-  - leak rate: a `must_not_contain` hit from a group without access, which must
-    be 0;
+  - leak rate, which must be 0: a `must_not_contain` hit from a group without
+    access, whether the fact came from a memory item or from an annotation;
   - latest-approved-wins on contradictions;
-  - attribution to the right item;
+  - attribution to the expected source;
   - "unreviewed never delivered".
-- **Arms are the rebuild's delivery states:** legacy `km_*.md`, M3 delivery,
-  and M3 plus `knowledge_search`, alongside A0 and A1.
+- **The annotation failure modes are in the slice** (#3273 §5.10):
+  - an annotation leaking to a group without access to its dataset, counted in
+    the leak rate;
+  - a refuted probe claim, which is never delivered;
+  - a stale annotation, which stops being served when its source text changes;
+  - an annotation that replaces a stopgap memory item, without double delivery.
+- **Arms:** M3 delivery, and M3 plus `knowledge_search`, alongside A0 and A1.
+  There is no legacy `km_*.md` arm: legacy memory is being retired and the
+  pilot's items have been wiped.
+  "No regression" means no regression against the previous M3 run, reported
+  between the A0 floor and the A1 ceiling.
+- **Signal precision per kind is not measured here.** It belongs to the
+  rebuild's own loop health (#3273 §10). Its scoring rubric is the labelling
+  schema of the §10 criterion 2 corpus that the CBB reuses.
 
-**Proposed amendments to the rebuild spec.** These are not made here, because
-the rebuild spec has a single writer. They are posted on #3273 for that
-session to take or refuse:
-1. §8.4: name `scripts/bench_memory/` as the offline memory benchmark, and the
-   CBB as its corporate dataset.
-2. §10: add a criterion that M3 delivery shows no regression on the CBB
-   regression slice and a leak rate of 0.
-3. §5.2 / §8.3: when personal routing to `/me/memories` ships, it is measured
-   by arm B2 against B1 on the regression tier.
+**Where the rebuild spec takes this up.** The three amendments proposed on
+#3273 were adopted (rebuild spec at `4fb32d5579`):
+- **§8.4:** `scripts/bench_memory/` plus the CBB is the offline memory
+  benchmark, scored on the answer, so facts delivered by annotations count.
+- **§10 criterion 12:** no regression on the CBB regression slice against the
+  previous M3 run, and a leak rate of 0. The slice includes the four
+  annotation failure modes above.
+- **§10 criterion 2:** the labelled corpus uses the pilot scoring rubric.
+- **§8.3:** personal routing to `/me/memories` is measured as arm B2 against
+  B1 on the regression tier.
+- **§5.10:** annotations follow their dataset's grants on every read path,
+  which is what the CBB leak rate tests.
 
 ## 9. The spike
 
