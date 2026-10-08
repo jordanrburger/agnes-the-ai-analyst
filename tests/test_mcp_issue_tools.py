@@ -199,6 +199,28 @@ class TestIssueQueueList:
         assert get.call_args[0][0] == f"{mod._BASE}/api/admin/issues"
         assert get.call_args[1]["params"] == {"status": "open", "limit": 100}
 
+    def test_non_admin_call_keeps_the_route_403_tool_error(self, seeded_app):
+        from httpx import HTTPStatusError
+
+        route_response = seeded_app["client"].get(
+            "/api/admin/issues",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+        )
+        assert route_response.status_code == 403
+        assert route_response.json()["detail"] == "Admin access required"
+
+        mod = _mod()
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = seeded_app["analyst_token"]
+            MC.return_value.__aenter__.return_value.get = AsyncMock(
+                return_value=_mock_resp({"detail": "Admin access required"}, status=403)
+            )
+            with pytest.raises(HTTPStatusError, match="Admin access required") as exc:
+                _run(mod.issue_queue_list())
+
+        assert exc.value.response.status_code == 403
+        assert "admin_required" not in str(exc.value)
+
 
 class TestIssueReply:
     def test_posts_the_same_comments_endpoint(self):

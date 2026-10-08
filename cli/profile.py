@@ -83,7 +83,7 @@ def validate_name(name: str) -> str:
 
 
 def config_base() -> Path:
-    return Path(os.environ.get("AGNES_CONFIG_DIR", os.path.expanduser("~/.config/agnes")))
+    return Path(os.environ.get("AGNES_CONFIG_DIR") or os.path.expanduser("~/.config/agnes"))
 
 
 def agnes_home() -> Path:

@@ -12,6 +12,7 @@ WALLET_KEYS = (
     "low_balance_usd",
     "unresolved_alert_minutes",
     "intent_check_timeout_seconds",
+    "manifest_refetch_seconds",
 )
 
 

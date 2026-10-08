@@ -65,6 +65,7 @@ class _Wire:
         self.sender = sender
         self.order: list[tuple[str, str]] = []
         self.comment_ids: list[list[str]] = []
+        self.link_lines: list[list[str]] = []
         #: upload id -> the SendResult that file's send returns, else a fresh id.
         self.file_results: dict[str, object] = {}
         self.comment_result = None
@@ -80,9 +81,10 @@ class _Wire:
             self._next += 1
             return sender.SendResult(external_id=str(self._next))
 
-        def _comment(comment, attachment_ids=()):
+        def _comment(comment, attachment_ids=(), link_lines=()):
             self.order.append(("comment", str(comment["id"])))
             self.comment_ids.append(list(attachment_ids))
+            self.link_lines.append(list(link_lines))
             return self.comment_result or sender.SendResult(external_id="120388")
 
         monkeypatch.setattr(sender, "post_file", _file)
@@ -742,7 +744,7 @@ class TestNothingSitsUnmarked:
 
         real_comment = wire.sender.post_comment
 
-        def _drain_wins_meanwhile(cm, attachment_ids=()):
+        def _drain_wins_meanwhile(cm, attachment_ids=(), link_lines=()):
             _repo().mark_upload_external(up["id"], external_attachment_id="26999")
             return real_comment(cm, attachment_ids=attachment_ids)
 

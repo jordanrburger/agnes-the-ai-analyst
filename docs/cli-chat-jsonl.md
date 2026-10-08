@@ -13,7 +13,13 @@ resume, send a turn over SSE, cancel, delete, upload, list sessions). Full
 design rationale, the server-behavior caveats this protocol is built around,
 and the review history are in
 [`docs/superpowers/specs/2026-09-14-cli-chat-jsonl-session-protocol-design.md`](superpowers/specs/2026-09-14-cli-chat-jsonl-session-protocol-design.md).
-This page is the day-to-day protocol reference.
+This page is the day-to-day protocol reference. `agnes chat --help` names the
+mode with a one-line example.
+
+A script that only needs to send one message does not need this mode: piped
+(non-terminal) stdin to `agnes chat <slug>` or `agnes chat --session <id>` is
+sent as one message, whatever its line breaks, and the command exits once the
+answer has streamed.
 
 ## Cannot prove no running execution
 

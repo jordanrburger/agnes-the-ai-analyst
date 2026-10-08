@@ -61,7 +61,8 @@ every other command fails with the list of existing profiles.
 | Rollback wheels, `install.lock` | `~/.config/agnes/` (shared by all profiles: there is one binary) | same |
 
 `AGNES_CONFIG_DIR` keeps its meaning: it moves the whole tree, profiles
-included.
+included. Set but empty, it means the default `~/.config/agnes/`, never the
+current directory.
 
 ## A workspace belongs to one profile
 

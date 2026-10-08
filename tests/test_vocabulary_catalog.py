@@ -271,7 +271,6 @@ _JINJA_FILES = {
     "app/web/templates/agents.html",
     "app/web/templates/chats.html",
     "app/web/templates/activity_center.html",
-    "app/web/templates/catalog_package_detail.html",
     "app/web/templates/marketplace_plugin_detail.html",
 }
 
@@ -282,19 +281,6 @@ def _auth(token: str) -> dict:
 
 def _enable_chat(app):
     app.state.chat_config = SimpleNamespace(enabled=True)
-
-
-def _make_package_slug(client, admin_headers) -> str:
-    """A real data package the admin can open directly (god-mode bypasses
-    the grant check), so `/catalog/p/{slug}` renders the full detail page."""
-    slug = "vocabulary-catalog-subject"
-    resp = client.post(
-        "/api/admin/data-packages",
-        headers=admin_headers,
-        json={"name": "Vocabulary catalog subject", "slug": slug},
-    )
-    assert resp.status_code in (201, 409), resp.text
-    return slug
 
 
 def _seed_library_rows(client, admin_headers, everyone_group_id: str) -> None:
@@ -516,11 +502,6 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     assert r.status_code == 200, r.text
     _add("app/web/templates/activity_center.html", r.text)
 
-    slug = _make_package_slug(client, admin)
-    r = client.get(f"/catalog/p/{slug}", headers=admin)
-    assert r.status_code == 200, r.text
-    _add("app/web/templates/catalog_package_detail.html", r.text)
-
     r = client.get("/marketplace/curated/vocab-test/does-not-exist", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/marketplace_plugin_detail.html", r.text)
@@ -738,7 +719,7 @@ def _js_source_for(file: str, repo_root: Path) -> list[str]:
     `js: true` claim."""
     source_path = repo_root / file
     text = source_path.read_text(encoding="utf-8", errors="replace")
-    if file.endswith(".js"):
+    if file.endswith((".js", ".ts", ".tsx")):
         return [text]
     return _SCRIPT_BLOCK_RE.findall(text)
 

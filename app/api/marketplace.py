@@ -48,6 +48,7 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.chat.session_principal_guard import refuse_principal_read
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -178,6 +179,11 @@ class CategoryEntry(BaseModel):
 
 class CategoriesResponse(BaseModel):
     items: List[CategoryEntry]
+
+
+class MarketplaceFormatGuide(BaseModel):
+    title: str
+    markdown: str
 
 
 class InnerItemSummary(BaseModel):
@@ -1290,6 +1296,33 @@ async def list_items(
     )
 
 
+_FORMAT_GUIDE_TITLE = "Curated Marketplace format guide"
+_FORMAT_GUIDE_UNAVAILABLE = "The source markdown file is missing from this deployment."
+
+
+def _split_title(markdown: str) -> tuple[str, str]:
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if line.startswith("# "):
+            return line[2:].strip(), "\n".join(lines[index + 1 :]).lstrip("\n")
+        break
+    return _FORMAT_GUIDE_TITLE, markdown
+
+
+@router.get("/format-guide", response_model=MarketplaceFormatGuide)
+async def format_guide(user: dict = Depends(get_current_user)) -> MarketplaceFormatGuide:
+    """The Curated Marketplace authoring guide as Markdown, its first heading split off as the title."""
+    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "curated-marketplace-format.md"
+    try:
+        md_text = md_path.read_text(encoding="utf-8")
+    except OSError:
+        return MarketplaceFormatGuide(title=_FORMAT_GUIDE_TITLE, markdown=_FORMAT_GUIDE_UNAVAILABLE)
+    title, body = _split_title(md_text)
+    return MarketplaceFormatGuide(title=title, markdown=body)
+
+
 # ---------------------------------------------------------------------------
 # GET /api/marketplace/categories
 # ---------------------------------------------------------------------------
@@ -1986,6 +2019,7 @@ async def flea_detail(
     # through the marketplace JSON feed even though it's quarantined
     # and excluded from the public listing.
     _enforce_visibility(entity, user, conn)
+    refuse_principal_read(user)
 
     plugin_root = Path(get_store_dir()) / entity_id / "plugin"
 

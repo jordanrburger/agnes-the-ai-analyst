@@ -90,6 +90,7 @@ function MyIssuesRoute() {
     onChanged: refresh,
     toast,
     repliesClosed: Boolean(detail.data?.external_replies_closed),
+    maxUploadBytes: detail.data?.max_upload_bytes,
   })
 
   useEffect(() => {

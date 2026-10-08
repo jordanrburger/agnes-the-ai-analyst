@@ -209,6 +209,7 @@ def render_notice(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
 def _grant_holders() -> dict[str, dict[str, Any]]:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_system_identity
 
     group_ids = {
         g["group_id"]
@@ -221,7 +222,7 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     holders: dict[str, dict[str, Any]] = {}
     for group_id in group_ids:
         for member in user_group_members_repo().list_members_for_group(group_id):
-            if member.get("active") is False:
+            if member.get("active") is False or is_system_identity(member):
                 continue
             holders[member["id"]] = {"id": member["id"], "email": member.get("email")}
     return holders
@@ -279,7 +280,9 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                 try:
                     repo.record_notice_delivery(notice["id"], user["id"])
                 except Exception:
-                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    logger.exception(
+                        "wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"]
+                    )
                     complete = False
             continue
         if user["id"] not in delivered:

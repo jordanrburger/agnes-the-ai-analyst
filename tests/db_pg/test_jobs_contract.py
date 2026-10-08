@@ -1301,3 +1301,15 @@ def test_raw_cancel_still_terminates_a_handed_off_job(repo):
     _hand_off(repo, job["id"])
     assert repo.cancel(job["id"]) is True
     assert repo.get(job["id"])["status"] == "failed"
+
+
+def test_failed_job_does_not_block_the_next_enqueue_with_the_same_key(repo):
+    first = repo.enqueue("wallet-catalog-sync", {}, idempotency_key="wallet-catalog-sync", max_attempts=1)
+    claimed = repo.claim_next(kinds=["wallet-catalog-sync"], worker_id="w1")
+    assert repo.fail(claimed["id"], "w1", claimed["lease_token"], "boom") is True
+
+    second = repo.enqueue("wallet-catalog-sync", {}, idempotency_key="wallet-catalog-sync", max_attempts=1)
+
+    assert second["deduped"] is False
+    assert second["id"] != first["id"]
+    assert second["status"] == "queued"

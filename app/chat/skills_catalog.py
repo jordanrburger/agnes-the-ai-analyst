@@ -50,11 +50,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 import duckdb
 
 from src.marketplace_filter import resolve_user_marketplace
+from src.plugin_components import plugin_command_files, plugin_skill_entries
+from src.plugin_components import read_skill_md as _read_skill_md
 from src.store_guardrails._frontmatter import parse_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -113,21 +114,6 @@ def marketplace_delivery(chat_config: object) -> str:
     return DELIVERY_PROJECT if provider in _FLATTENED_DELIVERY_PROVIDERS else DELIVERY_PLUGIN
 
 
-def _read_skill_md(skill_md: Path) -> tuple[str, Optional[str]]:
-    """Return ``(name, description)`` for one ``SKILL.md``, frontmatter-first.
-
-    Frontmatter is the source of truth. ``name`` falls back to the SKILL.md's
-    parent directory name (the "skill directory") when frontmatter has no
-    ``name``; ``description`` falls back to ``None`` (no second line in the
-    UI) rather than an empty string.
-    """
-    text = skill_md.read_text(encoding="utf-8", errors="replace")
-    fm = parse_frontmatter(text)
-    name = (fm.get("name") or "").strip() or skill_md.parent.name
-    description = (fm.get("description") or "").strip() or None
-    return name, description
-
-
 def list_bundled_skills(bundled_template_dir: Path) -> list[dict]:
     """Skills shipped in the chat sandbox's bundled workspace template.
 
@@ -181,42 +167,6 @@ def _plugin_dirs(plugin: dict) -> list[Path]:
         return list(plugin["bundle_dirs"])
     plugin_dir = plugin.get("plugin_dir")
     return [plugin_dir] if plugin_dir is not None else []
-
-
-def plugin_skill_entries(plugin_dir: Path) -> list[tuple[str, Optional[str], Path]]:
-    """``[(name, description, skill_md)]`` for one plugin root.
-
-    THE definition of "what skills does this plugin have, and what are they
-    called", shared by the composer's menu (:func:`list_marketplace_skills`) and
-    the flattened delivery path
-    (``app.chat.marketplace_payload.materialize_plugin_components``). One
-    definition on purpose: when the two walked separately, a plugin whose
-    ``SKILL.md`` sits at its ROOT was listed by the menu (this walk finds it
-    anywhere) and skipped by the delivery (which only looked under ``skills/``)
-    — a menu entry nothing answers to, the exact bug class this change exists to
-    remove. Found by Devin Review on #1552.
-
-    ``name`` is the frontmatter name with the directory name as fallback, which
-    is what Claude Code invokes: verified against the CLI with a mismatched pair
-    (folder ``folder-name``, frontmatter ``frontmatter-name`` → the command is
-    ``/frontmatter-name``). So the folder a skill is delivered INTO must be named
-    after the frontmatter, not after where it came from.
-
-    A plugin's ``SKILL.md`` may live directly at its root (single-skill plugins,
-    e.g. the built-in marketplace) or under ``skills/<name>/SKILL.md``
-    (multi-skill plugins, the curated-marketplace and Store convention) — this
-    looks anywhere under the plugin root, mirroring
-    ``src/store_guardrails/manifest_check.py``'s same defensive scan.
-    """
-    out: list[tuple[str, Optional[str], Path]] = []
-    for skill_md in sorted(plugin_dir.rglob("SKILL.md")):
-        try:
-            name, description = _read_skill_md(skill_md)
-        except OSError:
-            logger.warning("chat skills: unreadable marketplace SKILL.md %s", skill_md, exc_info=True)
-            continue
-        out.append((name, description, skill_md))
-    return out
 
 
 def _marketplace_skill_entries(conn: duckdb.DuckDBPyConnection, user: dict) -> list[dict]:
@@ -339,10 +289,7 @@ def list_marketplace_commands(
         for plugin_dir in _plugin_dirs(plugin):
             if plugin_dir is None or not plugin_dir.is_dir():
                 continue
-            commands_dir = plugin_dir / "commands"
-            if not commands_dir.is_dir():
-                continue
-            for md in sorted(commands_dir.rglob("*.md")):
+            for md in plugin_command_files(plugin_dir):
                 try:
                     fm = parse_frontmatter(md.read_text(encoding="utf-8", errors="replace"))
                 except OSError:
