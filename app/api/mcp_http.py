@@ -331,11 +331,6 @@ async def _send_401(scope: Scope, send: Send, reason: str = "invalid_token") -> 
 
 
 def _register_dynamic_tools() -> None:
-    """Install registry-backed passthrough tool serving on the module-level ``mcp``.
-
-    Called from ``make_sse_app``. Best-effort — if the DB is unreachable the
-    cowork MCP server still comes up with the static tools.
-    """
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
     except Exception:  # pragma: no cover - import-time defensive

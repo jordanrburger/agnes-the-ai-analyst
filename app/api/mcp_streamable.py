@@ -717,7 +717,6 @@ def _make_streamable_app() -> ASGIApp:
 
 
 def _register_dynamic_tools(mcp: MCPServer) -> None:
-    """Best-effort install of the registry-backed passthrough tool serving."""
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
     except Exception:

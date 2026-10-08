@@ -161,17 +161,24 @@ def _authorize_call(
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
+    shaped = {"arguments": arguments}
+
+    def validate_request() -> None:
+        if row is not None:
+            _mcp_param_mismatch(fresh.get("input_schema"), arguments, headers)
+            shaped["arguments"] = passthrough_arguments(fresh.get("input_schema"), arguments)
+
     try:
         authority = agent_call_authority(caller, caller_agent_id)
-        enforce_passthrough_access(fresh, authority)
+        enforce_passthrough_access(fresh, authority, validate_request)
     except (GrantDenied, MutatingNotAllowed, RateLimited) as exc:
         raise PassthroughRefusal(str(exc)) from exc
-    if row is not None:
-        _mcp_param_mismatch(fresh.get("input_schema"), arguments, headers)
-        arguments = passthrough_arguments(fresh.get("input_schema"), arguments)
+    arguments = shaped["arguments"]
     live_source = mcp_sources_repo().get(fresh["source_id"])
     if live_source is None or not live_source.get("enabled", True):
-        raise PassthroughRefusal(source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"]))
+        raise PassthroughRefusal(
+            source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"])
+        )
     try:
         enforce_source_url_runtime_policy(live_source)
     except SourceUrlRefused as exc:
@@ -209,22 +216,6 @@ async def _forward_with_gates(
     row: Optional[Dict[str, Any]] = None,
     headers: Any = None,
 ) -> str:
-    """Gate, forward, and redact a single passthrough call — the transport-side
-    twin of ``app/api/mcp_passthrough.invoke_passthrough_tool``.
-
-    When ``tool_id`` is set, the live ``tool_registry`` row is re-fetched and
-    the SAME authorization stack the REST endpoint runs is applied
-    (``enforce_passthrough_access``: grant, source, mutating, connection scope,
-    rate limit), then the tool's ``pii_fields`` redaction is applied to the
-    result. The upstream name, the argument shape and the ``Mcp-Param-*``
-    header check all come from that one fresh row; ``row`` is the row the
-    caller resolved the name against, and a call whose source, upstream name,
-    exposed name or input schema differ from it is refused.
-
-    A refusal surfaces as a ``PassthroughRefusal`` (a ``RuntimeError``).
-    ``tool_id=None`` skips gating entirely; it exists only for the
-    caller-less direct unit tests.
-    """
     call = await asyncio.to_thread(
         _authorize_call,
         source=source,
@@ -254,9 +245,9 @@ async def _forward_with_gates(
             tool_error_text(
                 call.source,
                 call.original_name,
-                result.text,
+                "" if call.pii_fields else result.text,
                 is_admin=call.caller_is_admin,
-                scrubbed=result.error_text,
+                scrubbed="" if call.pii_fields else result.error_text,
             )
         )
     text = result.text
@@ -511,30 +502,6 @@ def install_passthrough(
     admin_closed_fn: Optional[Callable[[], bool]] = None,
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[[], Any]:
-    """Serve passthrough tools from ``tool_registry`` on every ``tools/list``
-    and ``tools/call`` of ``mcp_instance``, and hide the foundation tools this
-    caller could not use anyway.
-
-    Nothing is mounted: each request reads the registry, so a tool or source
-    registered after the server started is served by the next request. The
-    listing shows a passthrough tool only to a caller who may see that exact
-    ``tool_id`` (``_visible_passthrough_tools``, the same intersection the REST
-    listing uses); a failure resolving the caller's grants lists no passthrough
-    tool at all. A call resolves its name to one registry row and runs
-    ``_forward_with_gates`` against it. The foundation families hidden are the
-    ones whose feature switch is off (``feature_hidden_tool_names``), the
-    admin-gated family for a non-admin (``_admin_hidden_tool_names``) and the
-    chat-session family; they are hidden, never unregistered, so a hidden tool
-    that is called anyway still answers with its own gate's verdict.
-
-    ``caller_id_fn`` resolves the caller of the current request; when
-    ``passthrough_caller_fn`` is given (the Streamable transport, which can
-    carry an agent principal) it is used instead for passthrough listing and
-    forwarding. ``caller_agent_fn`` resolves the agent a call runs for so an
-    agent holding its own ``agent_credentials`` row forwards under it.
-
-    Install before ``install_tool_call_audit`` so the audit wraps the call.
-    """
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
         _SDK_CALL_TOOL_ATTR, mcp_instance.__dict__.get(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)

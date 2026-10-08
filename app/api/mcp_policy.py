@@ -38,7 +38,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
@@ -408,7 +408,9 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
     return source_id in visible_mcp_source_ids(user_id, [source_id])
 
 
-def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
+def enforce_passthrough_access(
+    tool: Dict[str, Any], caller: Any, before_rate_limit: Optional[Callable[[], None]] = None
+) -> None:
     """Full authorization gate for a single passthrough invocation.
 
     The one gate stack shared by the REST endpoint
@@ -475,6 +477,8 @@ def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
         raise ConnectionNotInScope(
             f"tool {tool_id!r} belongs to a connection outside this agent's scope",
         )
+    if before_rate_limit is not None:
+        before_rate_limit()
     # An unresolved caller never reaches here (fails closed on grant above), so
     # the rate-bucket key always carries a real user id for identified callers.
     check_rate_limit(tool_id, authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
