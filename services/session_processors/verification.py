@@ -101,10 +101,14 @@ class VerificationProcessor:
         # contract as resolve_distribution_mode() / the collector's own
         # governance_config lookup, so a save in /admin/server-config takes
         # effect on the next scheduler tick, no restart required (#1957).
-        from app.instance_config import get_corporate_memory_config
+        from app.instance_config import get_corporate_memory_config, legacy_corporate_memory_enabled
 
         cm_config = get_corporate_memory_config() or {}
         session_transcripts_config = (cm_config.get("sources") or {}).get("session_transcripts") or {}
+
+        if not legacy_corporate_memory_enabled():
+            logger.info("corporate_memory_v2 is on; the legacy verification detector skips %s", session_key)
+            return ProcessorResult(items_count=0)
 
         if session_transcripts_config.get("enabled", True) is False:
             logger.info(
@@ -473,7 +477,7 @@ def dry_run_verification_detection(
     """
     import os
 
-    from app.instance_config import get_corporate_memory_config
+    from app.instance_config import get_corporate_memory_config, legacy_corporate_memory_enabled
     from services.session_pipeline.runner import resolve_user_identity
     from src.repositories import session_processor_state_repo
 
@@ -499,7 +503,7 @@ def dry_run_verification_detection(
         "disabled": False,
     }
 
-    if session_transcripts_config.get("enabled", True) is False:
+    if session_transcripts_config.get("enabled", True) is False or not legacy_corporate_memory_enabled():
         result["disabled"] = True
         record_detection_run(
             source="session_transcripts",
