@@ -2486,7 +2486,6 @@ JOB_POSTURE: dict[str, str] = {
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
     "corporate-memory": "job.run",
-    "corporate-memory-import": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",
