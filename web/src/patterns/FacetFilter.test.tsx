@@ -254,6 +254,39 @@ describe('FacetFilter — icon trigger', () => {
   })
 })
 
+describe('FacetFilter — one facet', () => {
+  function OneFacet({ trigger }: { trigger: 'filter' | 'icon' | 'add' }) {
+    const [sel, setSel] = useState<FacetSelection>({})
+    return (
+      <FacetFilter
+        label="Filter data packages"
+        facets={[facets[0]!]}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+        trigger={trigger}
+      />
+    )
+  }
+
+  it.each(['filter', 'icon', 'add'] as const)(
+    "the %s trigger opens that facet's options directly, with no category step",
+    (trigger) => {
+      render(<OneFacet trigger={trigger} />)
+      const button = screen.getByRole('button', {
+        name: trigger === 'filter' ? /Filter/ : /Filter|Add filter/,
+      })
+      fireEvent.click(button)
+      expect(screen.getByRole('menu', { name: 'Filter data packages' }).className).toContain(
+        'fbar-menu--single',
+      )
+      expect(screen.getByText('Not shared')).toBeTruthy()
+      fireEvent.click(button)
+      expect(screen.queryByRole('menu')).toBeNull()
+    },
+  )
+})
+
 describe('FacetFilter — add trigger', () => {
   function AddHarness({ initial = {} }: { initial?: FacetSelection }) {
     const [sel, setSel] = useState<FacetSelection>(initial)
@@ -692,7 +725,6 @@ describe('FacetFilter options', () => {
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    fireEvent.click(screen.getByRole('button', { name: /^Sharing/ }))
     const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
     expect(labels).toEqual(['Shared2', 'Not shared1'])
   })

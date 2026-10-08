@@ -1,9 +1,9 @@
 import { Button, Label, Popover, Select, Switch, Tooltip, type SelectItem } from '@keboola/design'
-import { CheckCheck, SlidersHorizontal } from '@keboola/design/icons'
+import { CheckCheck, SlidersHorizontal, Trash2 } from '@keboola/design/icons'
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  DEFAULT_INBOX_DISPLAY,
-  GROUPINGS,
+  defaultInboxDisplay,
+  groupingsFor,
   isDefaultInboxDisplay,
   ORDERINGS,
   type InboxDisplay,
@@ -12,23 +12,26 @@ import { cappedCount } from './format'
 import type { InboxTab } from './inboxSearch'
 
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
-const GROUPING_ITEMS: SelectItem[] = GROUPINGS.map((g) => ({ value: g.value, label: g.label }))
 
 export function iconButtonStyle(phone: boolean): CSSProperties {
   return { width: phone ? 44 : 28, height: phone ? 44 : 28, color: 'var(--ds-text-muted)' }
 }
 
 export function DisplayMenu({
+  tab,
   display,
   onChange,
   phone = false,
 }: {
+  tab: InboxTab
   display: InboxDisplay
   onChange: (next: InboxDisplay) => void
   phone?: boolean
 }) {
   const id = useId()
-  const changed = !isDefaultInboxDisplay(display)
+  const changed = !isDefaultInboxDisplay(display, tab)
+  const groupings = groupingsFor(tab)
+  const groupingItems: SelectItem[] = groupings.map((g) => ({ value: g.value, label: g.label }))
   return (
     <Popover>
       <Tooltip tooltip={changed ? 'Display (changed)' : 'Display'} triggerAsChild>
@@ -78,10 +81,10 @@ export function DisplayMenu({
               <Select
                 aria-labelledby={`${id}-grouping`}
                 sizing="small"
-                items={GROUPING_ITEMS}
+                items={groupingItems}
                 value={display.grouping}
                 onValueChange={(next) => {
-                  const grouping = GROUPINGS.find((g) => g.value === next)?.value
+                  const grouping = groupings.find((g) => g.value === next)?.value
                   if (grouping) onChange({ ...display, grouping })
                 }}
               />
@@ -104,7 +107,7 @@ export function DisplayMenu({
                 type="button"
                 variant="outline"
                 size="small"
-                onClick={() => onChange(DEFAULT_INBOX_DISPLAY)}
+                onClick={() => onChange(defaultInboxDisplay(tab))}
               >
                 Reset to default
               </Button>
@@ -126,6 +129,8 @@ export interface InboxToolbarProps {
   onDisplay: (next: InboxDisplay) => void
   markUpdatesBusy: boolean
   onMarkUpdates: () => void
+  showDeleteRead: boolean
+  onDeleteRead: () => void
   phone: boolean
 }
 
@@ -208,6 +213,8 @@ export function InboxToolbar({
   onDisplay,
   markUpdatesBusy,
   onMarkUpdates,
+  showDeleteRead,
+  onDeleteRead,
   phone,
 }: InboxToolbarProps) {
   const tabs = (
@@ -263,8 +270,22 @@ export function InboxToolbar({
               </Button>
             </Tooltip>
           )}
+          {tab === 'updates' && showDeleteRead && (
+            <Tooltip tooltip="Delete all read" triggerAsChild>
+              <Button
+                type="button"
+                variant="invisible"
+                size="icon-sm"
+                aria-label="Delete all read"
+                style={iconButtonStyle(phone)}
+                onClick={onDeleteRead}
+              >
+                <Trash2 aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+          )}
           {filter}
-          <DisplayMenu display={display} onChange={onDisplay} phone={phone} />
+          <DisplayMenu tab={tab} display={display} onChange={onDisplay} phone={phone} />
         </div>
       </div>
       {phone && (

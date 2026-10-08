@@ -19,6 +19,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { useAppToast } from '../../components/Toaster'
 import {
+  ConfirmAction,
   FacetChips,
   FacetFilter,
   StateView,
@@ -32,6 +33,8 @@ import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
 import { isHandled, isUnread, type CellState } from './state'
 import { InboxList } from './InboxList'
+import { RowMenu, RowSheet } from './RowMenu'
+import { itemLink, UNDO_MS, type RowActions, type RowMenuTarget } from './rowActions'
 import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
 import { cappedCount } from './format'
@@ -292,6 +295,37 @@ export function InboxPage({
   }, [queryClient])
 
   const marked = useRef<Set<string>>(new Set())
+  const keepUnread = useRef<Set<string>>(new Set())
+  const patchRead = useCallback(
+    (id: string, readAt: string | null) => {
+      const patch = (data: InfiniteData<NotificationPage> | undefined) =>
+        data && {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            items: page.items.map((row) => (row.id === id ? { ...row, read_at: readAt } : row)),
+          })),
+        }
+      queryClient.setQueryData(NEEDS_YOU, patch)
+      queryClient.setQueryData(UPDATES, patch)
+    },
+    [queryClient],
+  )
+  const dropFromCache = useCallback(
+    (id: string) => {
+      const drop = (data: InfiniteData<NotificationPage> | undefined) =>
+        data && {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            items: page.items.filter((row) => row.id !== id),
+          })),
+        }
+      queryClient.setQueryData(NEEDS_YOU, drop)
+      queryClient.setQueryData(UPDATES, drop)
+    },
+    [queryClient],
+  )
   const markRead = useMutation({
     mutationKey: INBOX_MUTATION,
     mutationFn: (item: NotificationItem) => client.markRead(item.id),
@@ -319,7 +353,7 @@ export function InboxPage({
   const markReadOnce = markRead.mutate
   const markReadNow = useCallback(
     (item: NotificationItem) => {
-      if (item.read_at || marked.current.has(item.id)) return
+      if (item.read_at || marked.current.has(item.id) || keepUnread.current.has(item.id)) return
       marked.current.add(item.id)
       markReadOnce(item)
     },
@@ -372,13 +406,23 @@ export function InboxPage({
 
   const types = typesOf(search)
   const typeKey = types.join(',')
-  const tabRows = tab === 'updates' ? updateRows : needsRows
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
+  const visibleUpdates = useMemo(
+    () => updateRows.filter((item) => !hidden.has(item.id)),
+    [updateRows, hidden],
+  )
+  const visibleNeeds = useMemo(
+    () => needsRows.filter((item) => !hidden.has(item.id)),
+    [needsRows, hidden],
+  )
+  const tabRows = tab === 'updates' ? visibleUpdates : visibleNeeds
+  const readUpdateCount = visibleUpdates.filter((item) => item.read_at).length
   const shown = useMemo(() => {
     const wanted = typeKey ? typeKey.split(',') : []
     return wanted.length ? tabRows.filter((item) => wanted.includes(kindLabel(item))) : tabRows
   }, [tabRows, typeKey])
 
-  const [display, setDisplay] = useInboxDisplay()
+  const [display, setDisplay] = useInboxDisplay(tab)
   const isNew = useCallback(
     (item: NotificationItem) =>
       tab === 'updates' ? !item.read_at : seen.current.has(seenKey(item)) || isUnread(item),
@@ -390,7 +434,10 @@ export function InboxPage({
     [shown, display, isNew, now, sections],
   )
 
-  const order = useMemo(() => groups.flatMap((group) => group.rows), [groups])
+  const order = useMemo(
+    () => groups.flatMap((group) => (group.backlog ? [...group.rows, group.backlog] : group.rows)),
+    [groups],
+  )
   const selected = openId
     ? (needsRows.find((item) => item.id === openId) ??
       updateRows.find((item) => item.id === openId))
@@ -402,6 +449,7 @@ export function InboxPage({
 
   const open = useCallback(
     (item: NotificationItem, replace = false) => {
+      keepUnread.current.delete(item.id)
       onSearch({ ...search, item: item.id }, replace)
       markReadNow(item)
     },
@@ -424,7 +472,154 @@ export function InboxPage({
   })
 
   const menu = useFacetMenu()
-  useInboxKeys({ order, openId, rows: rows.current, open, close, paused: menu.open })
+
+  const pendingRemovals = useRef(
+    new Map<string, { timer: ReturnType<typeof setTimeout>; item: NotificationItem }>(),
+  )
+  const unhide = useCallback((id: string) => {
+    setHidden((current) => {
+      const next = new Set(current)
+      next.delete(id)
+      return next
+    })
+  }, [])
+  const commitRemoval = useCallback(
+    (item: NotificationItem) =>
+      client
+        .remove(item.id)
+        .then(() => {
+          dropFromCache(item.id)
+          unhide(item.id)
+          void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+        })
+        .catch((error: Error) => {
+          unhide(item.id)
+          toast(failureText(error), 'error')
+        }),
+    [client, dropFromCache, unhide, queryClient, toast],
+  )
+  const flushRemovals = useCallback(() => {
+    pendingRemovals.current.forEach(({ timer, item }) => {
+      clearTimeout(timer)
+      void client.remove(item.id).catch(() => undefined)
+    })
+    pendingRemovals.current.clear()
+  }, [client])
+  useEffect(() => {
+    window.addEventListener('pagehide', flushRemovals)
+    return () => {
+      window.removeEventListener('pagehide', flushRemovals)
+      flushRemovals()
+    }
+  }, [flushRemovals])
+
+  const setRead = useCallback(
+    (item: NotificationItem, read: boolean) => {
+      patchRead(item.id, read ? new Date().toISOString() : null)
+      if (read) {
+        marked.current.add(item.id)
+        keepUnread.current.delete(item.id)
+      } else {
+        marked.current.delete(item.id)
+        keepUnread.current.add(item.id)
+      }
+      const call = read ? client.markRead(item.id) : client.markUnread(item.id)
+      call
+        .then(() => refetchCounts())
+        .catch((error: Error) => {
+          void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+          toast(failureText(error), 'error')
+        })
+    },
+    [client, patchRead, refetchCounts, queryClient, toast],
+  )
+  const toggleRead = useCallback(
+    (item: NotificationItem) => setRead(item, !item.read_at),
+    [setRead],
+  )
+  const remove = useCallback(
+    (item: NotificationItem) => {
+      if (pendingRemovals.current.has(item.id)) return
+      setHidden((current) => new Set(current).add(item.id))
+      if (openId === item.id) close()
+      const timer = setTimeout(() => {
+        pendingRemovals.current.delete(item.id)
+        void commitRemoval(item)
+      }, UNDO_MS)
+      pendingRemovals.current.set(item.id, { timer, item })
+      toast('Deleted', 'success', {
+        timeout: UNDO_MS,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            const pending = pendingRemovals.current.get(item.id)
+            if (!pending) return
+            clearTimeout(pending.timer)
+            pendingRemovals.current.delete(item.id)
+            unhide(item.id)
+          },
+        },
+      })
+    },
+    [openId, close, commitRemoval, toast, unhide],
+  )
+  const swipe = useCallback(
+    (item: NotificationItem) => {
+      if (tab === 'updates') {
+        remove(item)
+        return
+      }
+      const read = !item.read_at
+      setRead(item, read)
+      toast(read ? 'Marked as read' : 'Marked as unread', 'success', {
+        timeout: UNDO_MS,
+        action: { label: 'Undo', onClick: () => setRead(item, !read) },
+      })
+    },
+    [tab, remove, setRead, toast],
+  )
+  const copyLink = useCallback(
+    (item: NotificationItem) => {
+      const write = navigator.clipboard?.writeText(itemLink(item))
+      if (!write) {
+        toast('Could not copy the link', 'error')
+        return
+      }
+      write
+        .then(() => toast('Link copied', 'success'))
+        .catch(() => toast('Could not copy the link', 'error'))
+    },
+    [toast],
+  )
+  const openMutate = openPage.mutate
+  const openFull = useCallback(
+    (item: NotificationItem) => {
+      if (item.url) openMutate({ item, href: item.url })
+    },
+    [openMutate],
+  )
+  const actions: RowActions = useMemo(
+    () => ({ toggleRead, openFull, copyLink, remove, swipe, canRemove: tab === 'updates' }),
+    [toggleRead, openFull, copyLink, remove, swipe, tab],
+  )
+  const [rowMenu, setRowMenu] = useState<RowMenuTarget | null>(null)
+  const [sheetItem, setSheetItem] = useState<NotificationItem | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const deleteRead = useMutation({
+    mutationKey: INBOX_MUTATION,
+    mutationFn: () => client.removeReadUpdates(),
+    onSuccess: async ({ deleted }) => {
+      setConfirmDelete(false)
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      toast(`Deleted ${plural(deleted, 'read update', 'read updates')}`, 'success')
+    },
+    onError: (error: Error) => {
+      setConfirmDelete(false)
+      fail(error)
+    },
+  })
+
+  useInboxKeys({ order, openId, rows: rows.current, open, close, paused: menu.open, actions })
 
   const setTab = (value: string) => onSearch(value === 'updates' ? { tab: 'updates' } : {}, false)
   const selection: FacetSelection = { type: types }
@@ -475,6 +670,10 @@ export function InboxPage({
       openId={openId}
       state={cellState}
       now={now}
+      actions={actions}
+      menuId={rowMenu?.item.id}
+      onMenu={(item, x, y) => setRowMenu({ item, x, y })}
+      onLongPress={setSheetItem}
       onOpen={(item) => open(item)}
       rowRef={(id, el) => {
         if (el) rows.current.set(id, el)
@@ -515,6 +714,8 @@ export function InboxPage({
         onDisplay={setDisplay}
         markUpdatesBusy={markUpdates.isPending}
         onMarkUpdates={() => markUpdates.mutate()}
+        showDeleteRead={readUpdateCount > 0}
+        onDeleteRead={() => setConfirmDelete(true)}
         phone={phone}
       />
       {types.length > 0 && (
@@ -579,6 +780,20 @@ export function InboxPage({
   return (
     <div ref={split} style={{ display: 'flex', height: splitHeight || '100dvh' }}>
       {body}
+      <RowMenu target={rowMenu} actions={actions} onClose={() => setRowMenu(null)} />
+      <RowSheet item={sheetItem} actions={actions} onClose={() => setSheetItem(null)} />
+      {confirmDelete && (
+        <ConfirmAction
+          open={confirmDelete}
+          title="Delete all read updates?"
+          body={`This deletes ${plural(readUpdateCount, 'read update', 'read updates')}${updates.hasNextPage ? ' that are loaded, and every other read update' : ''}. Unread updates and work that needs you are kept.`}
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          busy={deleteRead.isPending}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => deleteRead.mutate()}
+        />
+      )}
     </div>
   )
 }
