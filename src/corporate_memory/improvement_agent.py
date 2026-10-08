@@ -5,7 +5,13 @@ import time
 from typing import Any
 
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
-from src.corporate_memory.improvement_decision import Decision, decide_signal, fallback_decision
+from src.anonymization import redact_contact_details
+from src.corporate_memory.improvement_decision import (
+    ACCOUNT_LEVEL_LLM_ERRORS,
+    Decision,
+    decide_signal,
+    fallback_decision,
+)
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -17,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 MAX_SIGNALS_PER_RUN = 200
+CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
 PROPOSAL_NOT_OPEN = "proposal_not_open"
@@ -63,6 +70,7 @@ class _Run:
             "skipped": 0,
             "auto_applied": 0,
             "fallbacks": 0,
+            "failed_conversations": 0,
             "stopped_early": False,
         }
 
@@ -94,7 +102,7 @@ class _Run:
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
         proposal = self.proposals.create(
             action=decision.action,
-            subject=signal.get("subject") or decision.title,
+            subject=redact_contact_details(signal.get("subject") or decision.title),
             payload=payload,
             target_id=decision.target_id,
             created_by=IMPROVEMENT_AGENT_ACTOR,
@@ -136,6 +144,64 @@ class _Run:
             self._write(decision, signal)
         handled.add(norm)
 
+    def snapshot(self) -> dict:
+        return {**self.stats, "uses_embeddings": self.index.uses_embeddings}
+
+    def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
+        source, thread_id = conversation["source"], conversation["thread_id"]
+        try:
+            handled = self.proposals.handled_statements(source=source, thread_id=thread_id)
+            for signal in signals:
+                self.handle({**signal, "conversation_end": conversation["conversation_end"]}, handled)
+        except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
+            raise
+        except Exception:
+            logger.exception("memory-improvement: conversation %s/%s failed; left for the next run", source, thread_id)
+            self.stats["failed_conversations"] += 1
+            return False
+        consumed = signals_repo.mark_consumed(
+            source=source,
+            thread_id=thread_id,
+            prompt_version=SIGNALS_PROMPT_VERSION,
+            conversation_end=conversation["conversation_end"],
+        )
+        self.stats["conversations"] += 1
+        return consumed
+
+    def drain(self, signals_repo, max_signals: int) -> None:
+        budget = max_signals
+        attempted: set[tuple[str, str]] = set()
+        left_unconsumed = 0
+        while budget > 0:
+            page = signals_repo.unconsumed_conversations(
+                prompt_version=SIGNALS_PROMPT_VERSION, limit=CONVERSATION_PAGE_SIZE + left_unconsumed
+            )
+            fresh = [c for c in page if (c["source"], c["thread_id"]) not in attempted]
+            if not fresh:
+                return
+            for conversation in fresh:
+                if time.monotonic() >= self.deadline:
+                    self.stats["stopped_early"] = True
+                    return
+                signals = signals_repo.signals_for_conversation(
+                    source=conversation["source"],
+                    thread_id=conversation["thread_id"],
+                    prompt_version=SIGNALS_PROMPT_VERSION,
+                )
+                if len(signals) > budget and budget < max_signals:
+                    return
+                attempted.add((conversation["source"], conversation["thread_id"]))
+                try:
+                    consumed = self._conversation(signals_repo, conversation, signals)
+                except _Stop:
+                    self.stats["stopped_early"] = True
+                    return
+                if not consumed:
+                    left_unconsumed += 1
+                budget -= len(signals)
+                if budget <= 0:
+                    return
+
 
 def run_improvement(
     extractor,
@@ -145,32 +211,12 @@ def run_improvement(
     policy: str | None = None,
     embed=None,
 ) -> dict:
-    signals_repo = memory_signals_repo()
     run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
-    budget = max_signals
-    for conversation in signals_repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=max_signals):
-        source, thread_id = conversation["source"], conversation["thread_id"]
-        signals = signals_repo.signals_for_conversation(
-            source=source, thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION
-        )
-        if signals and len(signals) > budget and run.stats["conversations"] > 0:
-            break
-        handled = run.proposals.handled_statements(source=source, thread_id=thread_id)
-        try:
-            for signal in signals:
-                run.handle({**signal, "conversation_end": conversation["conversation_end"]}, handled)
-        except _Stop:
-            run.stats["stopped_early"] = True
-            break
-        signals_repo.mark_consumed(
-            source=source,
-            thread_id=thread_id,
-            prompt_version=SIGNALS_PROMPT_VERSION,
-            conversation_end=conversation["conversation_end"],
-        )
-        run.stats["conversations"] += 1
-        budget -= max(len(signals), 1)
-        if budget <= 0:
-            break
-    logger.info("memory-improvement: %s", run.stats)
-    return run.stats
+    try:
+        run.drain(memory_signals_repo(), max_signals)
+    except ACCOUNT_LEVEL_LLM_ERRORS:
+        logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
+        raise
+    stats = run.snapshot()
+    logger.info("memory-improvement: %s", stats)
+    return stats

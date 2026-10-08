@@ -7,7 +7,7 @@ from dataclasses import dataclass
 MAX_CANDIDATES = 8
 MIN_LEXICAL_SCORE = 0.1
 MIN_EMBEDDING_SCORE = 0.35
-_WORD = re.compile(r"[a-z0-9_]{3,}")
+_WORD = re.compile(r"\w{3,}")
 _STOP = frozenset(
     {
         "the",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
 
 from src.corporate_memory.retrieval import Candidate
 
@@ -26,7 +27,7 @@ target_id: an id shown in square brackets, or an empty string for create and no_
 conflict_item_ids: ids of shown items that disagree with the signal (resolve_conflict only), else empty.
 title: a short noun phrase naming what the knowledge is about.
 statement: the knowledge as one or two standalone sentences, after the change. Empty for retire and no_change.
-domain_ids: ids of listed domains the knowledge belongs to.
+domain_ids: the bracketed ids from the Memory domains list that the knowledge belongs to.
 reason: one sentence explaining the choice.
 Respond with valid JSON matching the provided schema and nothing else."""
 
@@ -51,23 +52,38 @@ def system_prompt(policy: str | None = None) -> str:
     return f"{TRUST_PREAMBLE}\n\n{body}\n\n{OUTPUT_CONTRACT}"
 
 
+def collapse(value: Any, limit: int | None = None) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
 def _candidate_line(candidate: Candidate) -> str:
-    domains = ", ".join(candidate.domain_ids) or "none"
-    return f"[{candidate.kind} {candidate.id}] {candidate.title} — {candidate.statement} (domains: {domains})"
+    domains = ", ".join(collapse(d) for d in candidate.domain_ids) or "none"
+    return (
+        f"[{collapse(candidate.kind)} {collapse(candidate.id)}] {collapse(candidate.title)} — "
+        f"{collapse(candidate.statement)} (domains: {domains})"
+    )
+
+
+def _domain_line(domain: dict) -> str:
+    description = collapse(domain.get("description"))
+    return f"- [{collapse(domain.get('id'))}] {collapse(domain.get('name'))}" + (
+        f" — {description}" if description else ""
+    )
 
 
 def build_decision_prompt(signal: dict, ranked: Sequence[tuple[Candidate, float]], domains: Sequence[dict]) -> str:
     items = [c for c, _ in ranked if c.kind == "item"]
     proposals = [c for c, _ in ranked if c.kind == "proposal"]
+    entities = ", ".join(e for e in (collapse(e) for e in signal.get("entities") or []) if e)
     lines = [
         "BEGIN DATA",
         "New signal",
-        f"- kind: {signal.get('signal_kind')}",
-        f"- subject: {signal.get('subject')}",
-        f"- statement: {signal.get('statement')}",
-        f'- supporting quote: "{signal.get("evidence_quote")}"',
-        f"- entities: {', '.join(signal.get('entities') or []) or 'none'}",
-        f"- audience hint: {signal.get('audience_hint') or 'unknown'}",
+        f"- kind: {collapse(signal.get('signal_kind'))}",
+        f"- subject: {collapse(signal.get('subject'))}",
+        f"- statement: {collapse(signal.get('statement'))}",
+        f'- supporting quote: "{collapse(signal.get("evidence_quote"))}"',
+        f"- entities: {entities or 'none'}",
+        f"- audience hint: {collapse(signal.get('audience_hint')) or 'unknown'}",
         "",
         "Existing memory items",
         *([_candidate_line(c) for c in items] or ["(none)"]),
@@ -76,10 +92,7 @@ def build_decision_prompt(signal: dict, ranked: Sequence[tuple[Candidate, float]
         *([_candidate_line(c) for c in proposals] or ["(none)"]),
         "",
         "Memory domains",
-        *(
-            [f"- {d['id']}: {d['name']}" + (f" — {d['description']}" if d.get("description") else "") for d in domains]
-            or ["(none)"]
-        ),
+        *([_domain_line(d) for d in domains] or ["(none)"]),
         "END DATA",
     ]
     return "\n".join(lines) + "\n"

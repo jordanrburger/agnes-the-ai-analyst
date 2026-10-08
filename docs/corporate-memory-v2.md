@@ -1,4 +1,4 @@
-# Corporate memory v2 — item store and review queue (M2a)
+# Corporate memory v2 — item store, review queue and improvement agent (M2a, M2b)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
@@ -182,8 +182,12 @@ An hourly job, `corporate-memory-improve`, turns memory signals into proposals
 in the review queue. It runs only when `corporate_memory_v2` and
 `session_analysis` are both on and the instance runs Postgres; on any other
 instance it reports `skipped` with the reason. A tick has a 240-second budget
-and calls the model named by `session_analysis.model` (or the instance `ai:`
-configuration), through the same provider-agnostic client as session analysis.
+and builds its model client exactly as session analysis does: when the
+instance has an `ai:` block, that block is used with its model replaced by
+`session_analysis.model` if one is set; without an `ai:` block the client falls
+back to the environment credentials (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the
+Vertex project) with the default model, and `session_analysis.model` does not
+apply.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
@@ -215,17 +219,33 @@ masked.
 
 An identical lesson already recorded in an open proposal is attached to it as
 evidence with no model call, so the same lesson taught by several people, in
-different conversations, becomes one proposal that counts them. Attaching to a
-proposal that has since been decided is refused, and the lesson becomes its own
-reviewable proposal instead.
+different conversations, becomes one proposal that counts them. If that
+proposal has been decided in the meantime, the attach is refused and the lesson
+goes to the model like any other. When the model itself chooses `attach` and
+the proposal it named has since been decided, the attach is refused and the
+lesson becomes its own reviewable proposal instead.
 
 Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
 migration `0229_memory_signal_consumption`). A newer capture of the same
 conversation makes it eligible again, and lessons already recorded as evidence
 from that conversation are skipped; statements are compared after collapsing
-whitespace and lowercasing. A run that hits its deadline, a rate limit or a
-model timeout stops and leaves the current conversation unconsumed, so the
-next run picks it up and skips what was already recorded.
+whitespace and lowercasing. A run handles up to 200 signals; a conversation
+with no signals costs nothing, so a backlog of empty captures is drained in
+pages until the signal budget or the deadline is spent. A run that hits its
+deadline, a rate limit or a model timeout stops and leaves the current
+conversation unconsumed, so the next run picks it up and skips what was
+already recorded.
+
+A model error that is the account's, not the request's — rejected credentials,
+an exhausted budget, a model that does not exist for the configured provider,
+or a request the provider will not serve — fails the job instead of being
+papered over: the current conversation and everything after it stay
+unconsumed, so the signals are still there once the configuration is fixed. A
+reply the model refused or that could not be parsed falls back to a reviewable
+`create` built from the signal. Any other failure inside one conversation is
+logged, counted in the run's `failed_conversations`, and that conversation is
+left unconsumed for the next run while the run moves on to the next one, so a
+single bad conversation cannot hold up the queue.
 
 Nothing is applied by the agent. After each proposal it calls the same
 `auto_apply_if_allowed` check the review queue uses, but the policy applies

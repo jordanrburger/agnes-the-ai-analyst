@@ -4,12 +4,20 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from connectors.llm.exceptions import LLMError, LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import (
+    LLMAuthError,
+    LLMFormatError,
+    LLMModelNotFoundError,
+    LLMQuotaExhaustedError,
+    LLMRefusalError,
+    LLMUnsupportedError,
+)
 from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_prompt import (
     DECISION_ACTIONS,
     DECISION_SCHEMA,
     build_decision_prompt,
+    collapse,
     system_prompt,
 )
 from src.corporate_memory.retrieval import Candidate
@@ -19,6 +27,9 @@ MAX_DECISION_TOKENS = 700
 MAX_TITLE_CHARS = 120
 MAX_STATEMENT_CHARS = 1000
 _ITEM_ACTIONS = frozenset({"update", "retire", "resolve_conflict"})
+_ID_KIND_PREFIXES = ("item ", "proposal ")
+ACCOUNT_LEVEL_LLM_ERRORS = (LLMAuthError, LLMQuotaExhaustedError, LLMModelNotFoundError, LLMUnsupportedError)
+PER_CALL_LLM_ERRORS = (LLMFormatError, LLMRefusalError)
 
 
 @dataclass(frozen=True)
@@ -33,12 +44,16 @@ class Decision:
     fallback: bool
 
 
-def _collapse(value: Any, limit: int) -> str:
-    return " ".join(str(value or "").split())[:limit]
+def _shown_id(value: Any) -> str:
+    text = str(value or "").strip().strip("[]").strip()
+    for prefix in _ID_KIND_PREFIXES:
+        if text.startswith(prefix):
+            return text[len(prefix) :].strip()
+    return text
 
 
-def _strings(value: Any) -> list[str]:
-    return [str(entry) for entry in value] if isinstance(value, list) else []
+def _ids(value: Any) -> list[str]:
+    return [_shown_id(entry) for entry in value] if isinstance(value, list) else []
 
 
 def fallback_decision(signal: dict, reason: str) -> Decision:
@@ -46,8 +61,8 @@ def fallback_decision(signal: dict, reason: str) -> Decision:
         action="create",
         target_id=None,
         conflict_item_ids=(),
-        title=redact_contact_details(_collapse(signal.get("subject"), MAX_TITLE_CHARS)),
-        statement=redact_contact_details(_collapse(signal.get("statement"), MAX_STATEMENT_CHARS)),
+        title=redact_contact_details(collapse(signal.get("subject"), MAX_TITLE_CHARS)),
+        statement=redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)),
         domain_ids=(),
         reason=reason,
         fallback=True,
@@ -62,24 +77,22 @@ def parse_decision(
     action = payload["action"]
     items = {c.id: c for c, _ in ranked if c.kind == "item"}
     proposals = {c.id: c for c, _ in ranked if c.kind == "proposal"}
-    target = str(payload.get("target_id") or "").strip() or None
+    target = _shown_id(payload.get("target_id")) or None
     if action in _ITEM_ACTIONS and target not in items:
         return fallback_decision(signal, f"{action} named an item that was not shown")
     if action == "attach" and target not in proposals:
         return fallback_decision(signal, "attach named a proposal that was not shown")
     if action in ("create", "no_change"):
         target = None
-    conflicts = tuple(
-        dict.fromkeys(i for i in _strings(payload.get("conflict_item_ids")) if i in items and i != target)
-    )
+    conflicts = tuple(dict.fromkeys(i for i in _ids(payload.get("conflict_item_ids")) if i in items and i != target))
     if action == "resolve_conflict" and not conflicts:
         action = "update"
     if action != "resolve_conflict":
         conflicts = ()
-    statement = redact_contact_details(_collapse(payload.get("statement"), MAX_STATEMENT_CHARS))
+    statement = redact_contact_details(collapse(payload.get("statement"), MAX_STATEMENT_CHARS))
     if action in ("create", "update", "resolve_conflict") and not statement:
-        statement = redact_contact_details(_collapse(signal.get("statement"), MAX_STATEMENT_CHARS))
-    domains = tuple(dict.fromkeys(d for d in _strings(payload.get("domain_ids")) if d in known_domain_ids))
+        statement = redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS))
+    domains = tuple(dict.fromkeys(d for d in _ids(payload.get("domain_ids")) if d in known_domain_ids))
     if not domains and target in items:
         domains = items[target].domain_ids
     return Decision(
@@ -87,11 +100,11 @@ def parse_decision(
         target_id=target,
         conflict_item_ids=conflicts,
         title=redact_contact_details(
-            _collapse(payload.get("title"), MAX_TITLE_CHARS) or _collapse(signal.get("subject"), MAX_TITLE_CHARS)
+            collapse(payload.get("title"), MAX_TITLE_CHARS) or collapse(signal.get("subject"), MAX_TITLE_CHARS)
         ),
         statement=statement,
         domain_ids=domains,
-        reason=redact_contact_details(_collapse(payload.get("reason"), 500)),
+        reason=redact_contact_details(collapse(payload.get("reason"), 500)),
         fallback=False,
     )
 
@@ -119,8 +132,6 @@ def decide_signal(
                 system=system_prompt(policy),
                 timeout_s=timeout_s,
             )
-    except (LLMRateLimitError, LLMTimeoutError):
-        raise
-    except LLMError:
+    except PER_CALL_LLM_ERRORS:
         return fallback_decision(signal, "model error")
     return parse_decision(payload, signal, ranked, {d["id"] for d in domains})

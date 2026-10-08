@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from connectors.llm.exceptions import LLMRateLimitError
+from connectors.llm.exceptions import LLMAuthError, LLMRateLimitError
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 pytestmark = pytest.mark.pg
@@ -57,6 +57,10 @@ def _capture(signals, thread, rows):
     signals.replace_for_conversation(
         source="chat", thread_id=thread, conversation_end=T0, prompt_version=SIGNALS_PROMPT_VERSION, rows=rows
     )
+
+
+def _unconsumed(signals):
+    return signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=1000)
 
 
 class Scripted:
@@ -382,3 +386,63 @@ def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(s
     assert rejected["status"] == "rejected"
     assert len(rejected["evidence"]) == 1
     assert rejected["support_distinct_users"] == 1
+
+
+def test_an_account_level_model_error_fails_the_run_and_leaves_the_conversation(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    with pytest.raises(LLMAuthError):
+        _run(Scripted(LLMAuthError("revoked")))
+    assert proposals.list() == []
+    assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
+
+
+def test_empty_captures_cost_nothing_and_do_not_cap_the_run(store):
+    signals, proposals, _ = store
+    for n in range(250):
+        _capture(signals, f"empty_{n:03d}", [])
+    _capture(signals, "with_signal", [_signal(0)])
+    extractor = Scripted(_create())
+    stats = _run(extractor, max_signals=1)
+    assert extractor.calls == 1
+    assert (stats["conversations"], stats["created"]) == (251, 1)
+    assert _unconsumed(signals) == []
+    assert len(proposals.list()) == 1
+
+
+def test_a_failing_conversation_is_skipped_and_the_next_one_is_processed(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    _capture(signals, "c2", [_signal(0, statement="The fiscal year starts in July.")])
+    extractor = Scripted(RuntimeError("bad row"), _create("The fiscal year starts in July."))
+    stats = _run(extractor)
+    assert stats["failed_conversations"] == 1
+    assert (stats["created"], stats["conversations"]) == (1, 1)
+    assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"
+
+
+def test_a_spent_deadline_leaves_later_conversations_untouched(store):
+    from src.corporate_memory.improvement_agent import run_improvement
+
+    signals, _, _ = store
+    _capture(signals, "c1", [])
+    _capture(signals, "c2", [])
+    stats = run_improvement(Scripted(), deadline=time.monotonic() - 1)
+    assert stats["stopped_early"] is True and stats["conversations"] == 0
+    assert len(_unconsumed(signals)) == 2
+
+
+def test_contact_details_in_the_signal_subject_are_masked_in_the_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [{**_signal(0), "subject": "bench list from ops@example.com"}])
+    _run(Scripted(_create()))
+    [proposal] = proposals.list()
+    assert "ops@example.com" not in proposal["subject"] and "[email]" in proposal["subject"]
+
+
+def test_the_run_reports_whether_retrieval_used_embeddings(store):
+    signals, _, _ = store
+    _capture(signals, "c1", [])
+    assert _run(Scripted())["uses_embeddings"] is False

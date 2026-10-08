@@ -57,3 +57,13 @@ def test_an_empty_index_ranks_nothing():
 def test_k_limits_the_result():
     many = [Candidate("item", f"mem_{i}", "bench", f"Bench rule {i}.") for i in range(20)]
     assert len(CandidateIndex(many).rank("bench rule", k=8)) == 8
+
+
+def test_tokens_keep_words_with_diacritics():
+    assert tokens("účetní období") == {"účetní", "období"}
+
+
+def test_a_diacritic_query_ranks_the_matching_candidate():
+    fiscal_cs = Candidate("item", "mem_cs", "Účetní období", "Účetní období začíná v červenci.")
+    ranked = CandidateIndex([BENCH, fiscal_cs]).rank("účetní období")
+    assert [c.id for c, _ in ranked] == ["mem_cs"]
