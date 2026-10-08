@@ -338,6 +338,23 @@ describe('Inbox', () => {
     await waitFor(() => expect(row('First request')).toHaveFocus())
   })
 
+  it('closes after switching items instead of going back to the previous one', async () => {
+    const router = mount(
+      [
+        request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' }),
+        request('r2', 'Second request', { read_at: '2026-10-07T08:00:00Z' }),
+      ],
+      [[]],
+    )
+    await userEvent.click(await screen.findByText('First request'))
+    await waitFor(() => expect(router.state.location.search).toEqual({ item: 'r1' }))
+    await userEvent.click(screen.getByText('Second request'))
+    await waitFor(() => expect(router.state.location.search).toEqual({ item: 'r2' }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
+    expect(screen.queryByRole('region', { name: 'First request' })).not.toBeInTheDocument()
+  })
+
   it('marks the open row, and → moves focus into the open item', async () => {
     mount([request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' })], [[]], {
       at: `${PAGE}?item=r1`,

@@ -1,4 +1,3 @@
-import { useRouter } from '@tanstack/react-router'
 import {
   type InfiniteData,
   useInfiniteQuery,
@@ -121,9 +120,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const router = useRouter()
   const narrow = useNarrow(SPLIT_QUERY)
-  const openedHere = useRef(false)
   const refocus = useRef<string | null>(null)
   const seen = useRef<Set<string>>(new Set())
   const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
@@ -309,7 +306,6 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
 
   const open = useCallback(
     (item: NotificationItem, replace = false) => {
-      if (!replace && !search.item) openedHere.current = true
       onSearch({ ...search, item: item.id }, replace)
       markReadNow(item)
     },
@@ -317,19 +313,10 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   )
   const close = useCallback(() => {
     refocus.current = openId ?? null
-    if (openedHere.current) {
-      openedHere.current = false
-      router.history.back()
-      return
-    }
     const rest = { ...search }
     delete rest.item
     onSearch(rest, true)
-  }, [onSearch, search, openId, router])
-
-  useEffect(() => {
-    if (!openId) openedHere.current = false
-  }, [openId])
+  }, [onSearch, search, openId])
 
   useEffect(() => {
     if (openId || !refocus.current) return
