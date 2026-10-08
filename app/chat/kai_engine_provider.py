@@ -372,6 +372,8 @@ class _AttachmentPlan:
 
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
 
+_MAX_AUTO_CONTINUATION_STREAK = 40
+
 
 class _TurnState:
     """Frame-translation state for one engine turn."""
@@ -528,6 +530,9 @@ class KaiEngineHandle:
         #: asked about again. A re-upload is a new stamp and is worth saying
         #: again.
         self._reported_undeliverable: dict[str, tuple[int, int, int]] = {}
+        self._last_turn_sidecar_progress: dict[str, dict] = {}
+        self._current_turn_is_continuation = False
+        self._auto_continuation_streak = 0
         self._main_task = asyncio.create_task(self._main_loop())
 
     # --- SandboxHandle contract ------------------------------------------
@@ -1099,6 +1104,7 @@ class KaiEngineHandle:
             return
         self._stop_requested = False
         self._running_turn_id = turn_id
+        self._current_turn_is_continuation = text == _CONTINUE_DELIVERY_TEXT
         self._turn_task = asyncio.create_task(self._run_turn(text))
 
     # --- engine HTTP -----------------------------------------------------------
@@ -1506,6 +1512,7 @@ class KaiEngineHandle:
                     # still be reportable on the next one.
                     for entry in plan.reported_undeliverable:
                         self._reported_undeliverable[entry.name] = entry.stamp
+                    self._last_turn_sidecar_progress = plan.progress
                     sandbox_uploads.save_sidecar_progress(self._chat_id, plan.progress)
                     for note in plan.progress_notes:
                         self.stdout.feed_frame({"type": "attachment_progress", "message": note})
@@ -1699,8 +1706,23 @@ class KaiEngineHandle:
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
         self.stdout.feed_frame({"type": "done"})
-        if not self._stop_requested and sandbox_uploads.load_sidecar_progress(self._chat_id):
+        if self._should_continue_sidecar_delivery():
             self.stdout.feed_frame({"type": "continue_attachment_delivery", "text": _CONTINUE_DELIVERY_TEXT})
+
+    def _should_continue_sidecar_delivery(self) -> bool:
+        if self._stop_requested or not self._last_turn_sidecar_progress:
+            self._auto_continuation_streak = 0
+            return False
+        self._auto_continuation_streak = self._auto_continuation_streak + 1 if self._current_turn_is_continuation else 1
+        if self._auto_continuation_streak > _MAX_AUTO_CONTINUATION_STREAK:
+            logger.warning(
+                "kai engine: chunked delivery for %s gave up after %d automatic continuations in a row "
+                "(coordination backend likely unavailable) — waiting for the next real message instead",
+                self._chat_id,
+                self._auto_continuation_streak,
+            )
+            return False
+        return True
 
     # --- SSE → frame translation ------------------------------------------
 

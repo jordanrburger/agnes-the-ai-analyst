@@ -4733,6 +4733,56 @@ def test_a_chunked_delivery_stops_asking_once_the_cap_is_hit(tmp_path, monkeypat
     asyncio.run(_run())
 
 
+def test_a_persistent_coordination_outage_does_not_loop_forever(tmp_path, monkeypatch):
+    """Devin review follow-up on this PR: a coordination outage must never
+    strand delivery silently, but trusting the in-memory plan alone (rather
+    than the persisted cursor) would reopen the original infinite-loop
+    finding, since every automatic retry recomputes "more to come" from
+    scratch. The handle's own streak counter — independent of the persisted
+    part number, which an outage keeps resetting to 1 — is what bounds it."""
+    from app.chat import kai_engine_provider as kep
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(kep, "_MAX_AUTO_CONTINUATION_STREAK", 2)
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id: {})
+    monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress: None)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+
+        continuations = 0
+        for _ in range(10):
+            await _drain_until_done(handle)
+            trailing = await _read_trailing(handle)
+            continuation = next((f for f in trailing if f.get("type") == "continue_attachment_delivery"), None)
+            if continuation is None:
+                break
+            continuations += 1
+            await _send(handle, {"type": "user_msg", "text": continuation["text"]})
+        await handle.kill()
+
+        assert continuations == 2, "bounded by the streak cap, never unbounded despite the outage"
+        assert len(engine.chat_requests) == 3
+
+    asyncio.run(_run())
+
+
 @pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
 def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
     async def _run():
