@@ -14,7 +14,7 @@ call; fix the cause, pick another path or ask the person. Who fixes a wallet, al
 | `wallet_disabled`, `wallet_not_configured` | Wallet switched off, or no key or chain endpoint yet | Tell the user; an admin must act |
 | `wallet_frozen` | Finance froze all spending | Tell the user; a finance manager unfreezes |
 | `wallet_halted` | Reconciliation found the chain no longer matches what was recorded and stopped | Tell the user; a finance manager checks the chain and resumes |
-| `chain_unavailable` | The chain endpoint points at another network; the hold was released and nothing was paid | Retry later with a new idempotency key; if it lasts, an admin fixes the endpoint |
+| `chain_unavailable` | The wallet's own chain endpoint points at another network (a 402 refusal) or could not be reached (a 503, see below). Either way it is an Agnes-side failure and the purchase was released before payment | Retry later; a same-key retry answers `purchase_released (chain_unavailable)`, and only then use a new idempotency key. If it lasts, an admin fixes the endpoint |
 | `wallet_requires_agent` | The call is not from an agent working for this person: a person's own login, a shared chat joined as a participant, a session working for someone else, a deleted agent or a deactivated owner | Buy from an agent chat the person owns, or with a desktop agent token |
 | `wallet_system_agent` | A system agent cannot spend | Use a person's own agent |
 | `no_active_mandate` | No active, unexpired mandate for this agent and person (also after a wallet key change) | Ask the person to create one (`mandates.md`) |
@@ -44,7 +44,8 @@ call; fix the cause, pick another path or ask the person. Who fixes a wallet, al
 |---|---|---|
 | `invalid_request` | The URL or arguments are malformed | Fix the call |
 | `merchant_unreachable` | The merchant did not answer | Retry later or choose another service |
-| `signing_unavailable` | The chain or signer failed before payment; the hold was released | Retry later with a new idempotency key |
+| `chain_unavailable` | The wallet's own chain endpoint could not be reached (503); the purchase was released before payment | Retry later; a same-key retry answers `purchase_released (chain_unavailable)`, and only then use a new idempotency key |
+| `signing_unavailable` | The wallet's signing key does not match its operating address (503); the purchase was released before payment | Tell the user; an admin checks the wallet key. A same-key retry answers `purchase_released (signing_unavailable)` |
 | `purchase_failed` | The server could not complete the purchase | Retry with the same idempotency key; the stored outcome comes back if one exists |
 | `wallet_unavailable`, `wallet_tool_failed`, `wallet_request_failed`, `bad_response` | The tool could not reach the Agnes server or read its answer | Retry with the same idempotency key; if it lasts, tell the user |
 

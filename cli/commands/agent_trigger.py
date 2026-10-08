@@ -164,7 +164,10 @@ def trigger_create(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create an inbound trigger. Prints the fire URL and — for a secret
-    Agnes generated — the signing secret, exactly once."""
+    Agnes generated — the signing secret, exactly once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if (prompt_template is None) == (prompt_file is None):
         typer.echo("Provide exactly one of --prompt-template or --prompt-file.", err=True)
         raise typer.Exit(1)
@@ -198,7 +201,10 @@ def trigger_update(
     clear_when: bool = typer.Option(False, "--clear-when", help="Remove every payload condition"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Change an inbound trigger's payload conditions."""
+    """Change an inbound trigger's payload conditions.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if when and clear_when:
         typer.echo("Use either --when or --clear-when, not both.", err=True)
         raise typer.Exit(1)
@@ -222,7 +228,10 @@ def trigger_delete(
     trigger: str = typer.Argument(..., help="Trigger id or name"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Delete an inbound trigger; its fire URL stops working at once."""
+    """Delete an inbound trigger; its fire URL stops working at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve(slug, trigger)
     if not yes and not typer.confirm(f"Delete trigger '{row['name']}' from agent '{slug}'?"):
         raise typer.Abort()
@@ -241,7 +250,10 @@ def trigger_rotate(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Replace a trigger's signing secret. The old secret stops verifying at once."""
+    """Replace a trigger's signing secret. The old secret stops verifying at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve(slug, trigger)
     body = {"secret": _read_secret_stdin()} if secret_stdin else {}
     resp = api_post(f"{_base(slug)}/{row['id']}/rotate-secret", json=body)

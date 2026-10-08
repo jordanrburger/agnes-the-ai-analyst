@@ -2519,7 +2519,7 @@ def register_foundation_tools(
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy.
+        """Fetch an HTTPS URL and pay its x402 price (HTTP 402) in USDC from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. Quote first with quote_only true. A refusal code means pick another path. Retry with the same idempotency_key, never re-buy; only a confirmed `purchase_released` (released before payment) allows a new key.
 
         {PAID_FETCH_GUIDANCE}
 
@@ -2647,7 +2647,7 @@ def register_foundation_tools(
         idempotency_key: str = "",
         quote_only: bool = False,
     ) -> dict:
-        """Buy prepaid Purchased Access to a reviewed Merchant's tools (release one: adapter `apify`) from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. The credential stays in Agnes and is never shown. Quote first with quote_only true. Retry with the same idempotency_key, never re-buy.
+        """Buy prepaid Purchased Access to a reviewed Merchant's tools (release one: adapter `apify`) from the company Agent Wallet, within this agent run's Spending Mandate; the mandate is the approval, there is no prompt. The credential stays in Agnes and is never shown. Quote first with quote_only true. Retry with the same idempotency_key, never re-buy; only a retry whose `purchase_state` is `released` (released before payment) allows a new key.
 
         Once bought, call the Merchant's tools (`apify_search_actors`,
         `apify_call_actor`, ...) directly; Agnes picks the access. Works only

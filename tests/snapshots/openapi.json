@@ -21808,6 +21808,34 @@
         "title": "GroupResponse",
         "type": "object"
       },
+      "GuardrailThresholds": {
+        "properties": {
+          "min_body_chars": {
+            "title": "Min Body Chars",
+            "type": "integer"
+          },
+          "min_command_description_chars": {
+            "title": "Min Command Description Chars",
+            "type": "integer"
+          },
+          "min_description_chars": {
+            "title": "Min Description Chars",
+            "type": "integer"
+          },
+          "min_distinct_words": {
+            "title": "Min Distinct Words",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_description_chars",
+          "min_command_description_chars",
+          "min_distinct_words",
+          "min_body_chars"
+        ],
+        "title": "GuardrailThresholds",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -26972,6 +27000,80 @@
           }
         },
         "title": "MaterializeRequest",
+        "type": "object"
+      },
+      "McpConnectConfig": {
+        "properties": {
+          "editors": {
+            "items": {
+              "$ref": "#/components/schemas/McpConnectEditor"
+            },
+            "title": "Editors",
+            "type": "array"
+          },
+          "endpoint_url": {
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "token_placeholder": {
+            "title": "Token Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_url",
+          "token_placeholder",
+          "editors"
+        ],
+        "title": "McpConnectConfig",
+        "type": "object"
+      },
+      "McpConnectEditor": {
+        "properties": {
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "bash",
+              "json"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "language",
+          "snippet",
+          "hint"
+        ],
+        "title": "McpConnectEditor",
         "type": "object"
       },
       "McpDraft": {
@@ -37767,6 +37869,24 @@
           "explorer_url"
         ],
         "title": "SettlementView",
+        "type": "object"
+      },
+      "SetupAdvancedGuide": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "workspace_dir": {
+            "title": "Workspace Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown",
+          "workspace_dir"
+        ],
+        "title": "SetupAdvancedGuide",
         "type": "object"
       },
       "SetupCodeResponse": {
@@ -97726,6 +97846,62 @@
         ]
       }
     },
+    "/api/mcp-connect": {
+      "get": {
+        "description": "Editor setup for headless MCP clients: this instance's SSE endpoint and a\nready-to-paste config per editor, each holding ``token_placeholder`` where\nthe token from ``POST /api/mcp-connect/token`` goes. Never carries a token.",
+        "operationId": "get_mcp_connect_config_api_mcp_connect_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Connect Config",
+        "tags": [
+          "mcp-connect"
+        ]
+      }
+    },
     "/api/mcp-connect/token": {
       "post": {
         "description": "Create (or replace) a PAT for headless MCP editor access.\n\nIf the user already has a non-revoked PAT named ``mcp-headless``,\nit is revoked first so each call to this page always produces\nexactly one active token. The raw JWT is returned once \u2014 it is not\nstored and cannot be retrieved again.",
@@ -104841,7 +105017,7 @@
     },
     "/api/semantic-models/{slug}/objects/{object_id}": {
       "get": {
-        "description": "One semantic-layer object, the same computation the Jinja route renders, as JSON.",
+        "description": "One semantic-layer object as JSON \u2014 the read model of the `/semantic-layer/{slug}/{object_id}` page.",
         "operationId": "get_semantic_object_api_semantic_models__slug__objects__object_id__get",
         "parameters": [
           {
@@ -105038,6 +105214,62 @@
         "summary": "Update Dataset Setting",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/setup-advanced": {
+      "get": {
+        "description": "The advanced setup guide as Markdown, with this instance's brand and\nlocal workspace folder name filled in.",
+        "operationId": "get_setup_advanced_guide_api_setup_advanced_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupAdvancedGuide"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Setup Advanced Guide",
+        "tags": [
+          "setup"
         ]
       }
     },
@@ -108188,6 +108420,62 @@
           }
         },
         "summary": "Restore Version",
+        "tags": [
+          "store"
+        ]
+      }
+    },
+    "/api/store/guardrails": {
+      "get": {
+        "description": "The content guardrail's length and word-count floors a submission must clear.",
+        "operationId": "guardrail_thresholds_api_store_guardrails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardrailThresholds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Guardrail Thresholds",
         "tags": [
           "store"
         ]
@@ -122555,65 +122843,6 @@
         ]
       }
     },
-    "/catalog/t/{table_id}": {
-      "get": {
-        "description": "Per-table drill-down \u2014 sample questions, columns, things to know,\npairs-well-with. Closes the \"/catalog detail bounces into /admin\"\nUX gap: this is the user-facing surface for table docs, and admins\nedit those docs inline on the same page instead of round-tripping\nthrough /admin/tables.\n\nRBAC: admin god-mode or grant on ANY data package containing this\ntable. Falls back to 403 otherwise \u2014 analysts only see tables that\nbelong to packages they're granted on.",
-        "operationId": "catalog_table_detail_catalog_t__table_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_id",
-            "required": true,
-            "schema": {
-              "title": "Table Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Table Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/chat": {
       "get": {
         "description": "Web chat UI \u2014 streams Claude Code sessions over WebSocket.\n\nGoes through ``_build_context`` so the page inherits the standard\nAgnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),\n``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,\n``session.user.is_admin`` for the admin dropdown, footer copyright.\nWithout this, the head's four ``<link rel=\"stylesheet\" href=\"\">``\ntags render with empty href and the nav block short-circuits on\n``{% if session.user %}``.",
@@ -123318,65 +123547,6 @@
           }
         },
         "summary": "Documentation Api",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/documentation/{slug}": {
-      "get": {
-        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
-        "operationId": "documentation_page_documentation__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Page",
         "tags": [
           "web"
         ]
@@ -125062,56 +125232,6 @@
         ]
       }
     },
-    "/mcp-connect": {
-      "get": {
-        "description": "Headless MCP editor connect page \u2014 generates a PAT + config snippets\nfor Cursor, VS Code / GitHub Copilot, and any client accepting a URL.\n\nAny authenticated user (not admin-only) can reach this page.",
-        "operationId": "mcp_connect_page_mcp_connect_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mcp Connect Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/me/activity": {
       "get": {
         "description": "Unified personal-activity page \u2014 consolidated replacement for\nthe old ``/me/stats`` + ``/profile/sessions`` split.  Four tabs\n(Sessions / Token usage / Data access / Sync activity) backed by\n``/api/me/stats/*`` endpoints.  The Sessions tab merges usage\nmetrics with verification-pipeline status and download links.\n\n``last_session_upload_at`` is the only server-rendered datum: the Token\nusage tab's empty state needs to distinguish \"this account has never\npushed a session HERE\" (usually a workspace pointed at another instance)\nfrom \"pushed, not processed yet\", and the tokens API cannot see the audit\ntrail. Best-effort \u2014 a failing audit read must not take the page down.",
@@ -125939,84 +126059,6 @@
         ]
       }
     },
-    "/semantic-layer/{slug}/{object_id}": {
-      "get": {
-        "description": "Level 3 \u2014 one object, rendering everything the flat projection drops:\na dataset's ``fields[]`` as a Name/Type/Role/Description table, the\n``ai_context`` block in five groups (keywords, synonyms, anti_keywords,\nhints, warnings), a metric's SQL fragment(s) with their dialect, a\nrelationship with both sides linked.\n\n``object_id`` is ``\"<type>:<name>\"`` \u2014 a ``:path`` parameter, not a single\nsegment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like\n\"ARR/MRR\") is captured whole instead of 404ing; ``partition(\":\")`` splits\non the FIRST colon, so a colon in the name survives too. ``type`` one of\ndataset/metric/relationship/constraint/ glossary, ``name`` the object's\n``name`` (``term`` for glossary),\ncase-insensitively matched.\n\n``model_id`` (Devin review, #2534): the same pin the level-2 detail page\naccepts, via the same ``_readable_model_for_link`` resolver. That page's\nown object links now carry it forward whenever the row they resolved\nwas not simply \"the newest for this slug\" \u2014 without it, a model reached\nby pinning an OLDER same-slug row (two sources sharing a slug, one\nnarrowed via `source_ref`) would have every one of its object links\nsilently resolve back to the NEWEST row instead, opening a different\nsource's document or 404ing.",
-        "operationId": "semantic_layer_object_semantic_layer__slug___object_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "object_id",
-            "required": true,
-            "schema": {
-              "title": "Object Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model_id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Model Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer Object",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/setup": {
       "get": {
         "description": "Setup instructions for the local agent (CLI + Claude Code).\n\nSingle unified flow for everyone \u2014 admin-vs-analyst is no longer a\nlayout branch. The marketplace + plugins block appears iff the\ncaller has plugin grants in `resource_grants` (resolved inside\n`compute_default_agent_prompt`).\n\nWhen an admin override is saved, the override replaces the\nauto-generated setup_instructions output everywhere (both the\n/setup page display and the dashboard clipboard CTA). When no\noverride is set, the live default from\nsetup_instructions.resolve_lines() is used.",
@@ -126062,56 +126104,6 @@
           }
         },
         "summary": "Setup Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/setup-advanced": {
-      "get": {
-        "description": "Advanced setup reference \u2014 VS Code layout, recommended plugins,\nmulti-model second opinions, custom skills, cost guidance.\n\nPulls the deeper Chief-of-Stuff guide content out of /home so /home\nstays scannable for first-hour onboarding. Linked from /home's\n\"Want to look around first?\" explore card and from any deep-link\nanchors emitted by other pages (e.g. /home's auto-mode block points\nat #yolo).",
-        "operationId": "setup_advanced_page_setup_advanced_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Advanced Page",
         "tags": [
           "web"
         ]
