@@ -2135,6 +2135,11 @@ class ChatManager:
             return await asyncio.to_thread(agent_run_cancel.cancelled_run_for_session, chat_id)
         except RequiresPostgresBackend:
             return None
+        except Exception:
+            logger.warning(
+                "session %s: the cancelled-run check before a respawn failed; respawning", chat_id, exc_info=True
+            )
+            return None
 
     async def _refuse_cancelled_respawn(
         self, chat_id: str, *, sandbox_id: str | None, live: LiveSession | None = None
@@ -5774,6 +5779,8 @@ class ChatManager:
                     )
                     if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
+                elif live.turn_error_kind == "turn_paused":
+                    self._persist_interrupted_message(live, reason="turn_paused", content=live.turn_error_message)
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
