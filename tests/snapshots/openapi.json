@@ -126078,7 +126078,7 @@
     },
     "/profile/sessions/{filename}": {
       "get": {
-        "description": "Download a single jsonl session file owned by the caller.\n\nPath safety: filename is single-component (no separators, no `..`,\nmust end in `.jsonl`); the served path is built under\n`${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into\nthat directory. Any deviation yields 404 \u2014 never 403, so we don't\nleak the existence of files belonging to other users.",
+        "description": "Download one of the caller's own sessions as JSONL.\n\nAn uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.\nA session received over telemetry has no file and is rebuilt from its stored\nevents, but only when the caller owns it. The filename is a single path\ncomponent ending in `.jsonl`. Anything else, including another person's\nsession, answers 404, never 403, so the existence of other people's\nsessions does not leak.",
         "operationId": "profile_session_download_profile_sessions__filename__get",
         "parameters": [
           {

@@ -11169,26 +11169,29 @@ async def profile_sessions_redirect(request: Request):
 
 
 @router.get("/profile/sessions/{filename}")
-async def profile_session_download(
+def profile_session_download(
     filename: str,
     user: dict = Depends(get_current_user),
 ):
-    """Download a single jsonl session file owned by the caller.
+    """Download one of the caller's own sessions as JSONL.
 
-    Path safety: filename is single-component (no separators, no `..`,
-    must end in `.jsonl`); the served path is built under
-    `${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into
-    that directory. Any deviation yields 404 — never 403, so we don't
-    leak the existence of files belonging to other users.
+    An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
+    A session received over telemetry has no file and is rebuilt from its stored
+    events, but only when the caller owns it. The filename is a single path
+    component ending in `.jsonl`. Anything else, including another person's
+    session, answers 404, never 403, so the existence of other people's
+    sessions does not leak.
     """
     import pathlib
+
+    from src.session_telemetry.stored import owned_stored_session, stored_session_turns
 
     if "/" in filename or "\\" in filename or filename.startswith(".") or ".." in filename:
         raise HTTPException(status_code=404, detail="Not found")
     if not filename.endswith(".jsonl"):
         raise HTTPException(status_code=404, detail="Not found")
 
-    user_id = user["id"]
+    user_id = str(user["id"])
     data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
     user_dir = (data_dir / "user_sessions" / user_id).resolve()
     target = (user_dir / filename).resolve()
@@ -11197,15 +11200,15 @@ async def profile_session_download(
         target.relative_to(user_dir)
     except ValueError:
         raise HTTPException(status_code=404, detail="Not found")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Not found")
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if target.is_file():
+        return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
-    return FileResponse(
-        path=str(target),
-        filename=filename,
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    payload = "".join(_json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
+    return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
 
 
 @router.get("/_debug/error-surfaces", response_class=HTMLResponse, include_in_schema=False)

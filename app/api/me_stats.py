@@ -45,6 +45,7 @@ from src.repositories import (
     session_processor_state_repo,
     users_repo,
 )
+from src.session_telemetry.stored import owned_stored_keys
 
 logger = logging.getLogger(__name__)
 
@@ -197,11 +198,20 @@ def list_self_sessions(
     uploaded_names: set[str] = set()
     if uploaded_dir.is_dir():
         uploaded_names = {p.name for p in uploaded_dir.glob("*.jsonl")}
+    stored_keys = owned_stored_keys(
+        (
+            r.get("session_file", "")
+            for r in all_rows
+            if Path(r.get("session_file", "")).name not in uploaded_names
+            and Path(r.get("session_file", "")).parent.name in ("telemetry", user_id)
+        ),
+        user_id,
+    )
     for row in all_rows:
         # Basename — processed rows carry the pipeline's dir-prefixed
         # session_file, which would never match the uploaded-file names.
         fname = Path(row.get("session_file", "")).name
-        if fname in uploaded_names:
+        if fname in uploaded_names or row.get("session_file") in stored_keys:
             row["download_url"] = f"/profile/sessions/{fname}"
         else:
             row["download_url"] = None
