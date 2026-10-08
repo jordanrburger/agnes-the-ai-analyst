@@ -68,6 +68,11 @@ its toasts.
   called `preventDefault()`.
 - Every load posts `{type: "agnes:embedded-location", url}` with the plain URL,
   so "Open full page" follows the person from a list to an item.
+- A successful same-origin `fetch` that is not a `GET` or `HEAD` posts
+  `{type: "agnes:embedded-changed"}`, and so does the first load after a
+  non-`GET` form submitted inside the pane, so the Inbox refreshes the list as
+  soon as the person acts instead of on its next check.
+- An error page carries `<meta name="agnes-page-error" content="<status>">`.
 - A page opened with `embedded=1` outside a frame reloads itself without it,
   with the full chrome.
 
@@ -81,8 +86,10 @@ else shows the summary. "Open full page" uses the plain link, or the latest
 differ only by `#fragment`), falls back to the summary when the frame did not
 load an embedded Agnes page, and tells by reading `data-embedded="pane"` on
 the frame's `<html>`, not by the URL: an expired session redirects to `/login`,
-which stays unframeable, and a caller without access gets an error page whose
-URL still carries `embedded=1`. It accepts a message only when `event.origin`
+which stays unframeable. A caller without access, or a page that no longer
+exists, gets an error page whose URL still carries `embedded=1`; the
+`agnes-page-error` marker is how the Inbox tells it apart and shows the summary
+saying the page can no longer be opened. It accepts a message only when `event.origin`
 is the Agnes origin and `event.source` is its own frame.
 
 ## Why same-origin framing adds no new attack
