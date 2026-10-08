@@ -285,7 +285,16 @@ import time
 from datetime import UTC
 from typing import Any
 
-from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind, register_kind
+from app.worker.registry import (
+    AGENT_LANE,
+    EXTRACTION_LANE,
+    HEAVY_LANE,
+    JOB_KINDS,
+    LIGHT_LANE,
+    ClaimContext,
+    JobKind,
+    register_kind,
+)
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
@@ -1142,6 +1151,7 @@ def _withdraw_mirrored_parquet(store: Any, key: str) -> bool:
 
 
 _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S = 1800
+_AGENT_RUN_START_LEASE_S = 120
 
 #: Prefix marking a `_run_agent_response` failure as a concurrency-cap hit —
 #: see the handler's `except ConcurrencyCapHit` branch below. Duplicated
@@ -1181,6 +1191,35 @@ MANDATE_REFUSED_ERROR_PREFIX = "mandate_refused: "
 
 JOB_CREATED_AT_PAYLOAD_KEY = "_job_created_at"
 
+JOB_ID_PAYLOAD_KEY = "_job_id"
+
+
+def _legacy_run_bind(payload: dict) -> dict:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return {}
+    from src.repositories import agent_runs_repo
+    from src.repositories.agent_runs_pg import BIND_MISSING, RunDispatchRefused
+
+    runs = agent_runs_repo()
+    job_id = payload.get(JOB_ID_PAYLOAD_KEY)
+    run_id = payload.get("run_id")
+    if not run_id and job_id:
+        row = runs.get_by_job_id(job_id)
+        run_id = row["id"] if row else None
+    if not run_id:
+        raise RunDispatchRefused(BIND_MISSING)
+
+    def bind(chat_id: str, turn_id: str) -> str:
+        return runs.bind_dispatch(run_id, chat_id, turn_id, job_id=job_id)
+
+    return {"bind_run": bind}
+
+
+def _dispatch_refused_error(exc: Any) -> str:
+    return f"{TURN_FAILED_ERROR_PREFIX}{json.dumps({'code': exc.code, 'message': str(exc), 'session_id': None})}"
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1190,19 +1229,6 @@ def _agent_response_job_timeout_seconds() -> int:
         return max(int(raw), 1)
     except ValueError:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
-
-
-def _carry_unattended_denials(out: dict, run_result: dict) -> None:
-    """Carry ``run_result``'s unattended-denial count/tool (if any) onto the
-    job's own result dict, so ``app/chat/agent_run_close.py`` can demote an
-    otherwise-``succeeded`` run to ``needs_attention``
-    (``src.agent_runs.unattended_denial_outcome``). A no-op when there were
-    none, matching every other optional key on this dict.
-    """
-    denials = run_result.get("unattended_denials")
-    if denials:
-        out["unattended_denials"] = denials
-        out["unattended_denied_tool"] = run_result.get("unattended_denied_tool")
 
 
 def _agent_response_origin(payload: dict) -> str | None:
@@ -1238,6 +1264,7 @@ def _run_agent_response(payload: dict) -> dict:
         raise RuntimeError("agent_response: chat is disabled on this worker process")
 
     from app.chat.headless import await_completion, run_one_shot
+    from src.repositories.agent_runs_pg import RunDispatchRefused
     from src.wallet.mandates import MandateRefused
 
     timeout_s = _agent_response_job_timeout_seconds()
@@ -1261,6 +1288,10 @@ def _run_agent_response(payload: dict) -> dict:
                 "mandate": MandateSpec(**payload["mandate"]),
                 "mandate_id": payload.get("mandate_id"),
             }
+        try:
+            bind_kwargs = _legacy_run_bind(payload)
+        except RunDispatchRefused as exc:
+            raise RuntimeError(_dispatch_refused_error(exc)) from exc
         coro = run_one_shot(
             manager,
             user_email=payload["owner_email"],
@@ -1271,6 +1302,7 @@ def _run_agent_response(payload: dict) -> dict:
             origin=_agent_response_origin(payload),
             start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
             **mandate_kwargs,
+            **bind_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live
     # ChatManager actually runs on (this handler itself executes in a
@@ -1296,107 +1328,28 @@ def _run_agent_response(payload: dict) -> dict:
         # below) means this finalizes straight to `'failed'`, no retry loop.
         raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}") from exc
     except MandateRefused as exc:
-        refusal = {"code": exc.code, "message": str(exc)}
-        raise RuntimeError(f"{MANDATE_REFUSED_ERROR_PREFIX}{json.dumps(refusal)}") from exc
+        from app.chat.agent_outcome import mandate_refused_error
+
+        raise RuntimeError(mandate_refused_error(exc)) from exc
+    except RunDispatchRefused as exc:
+        raise RuntimeError(_dispatch_refused_error(exc)) from exc
 
     _flush_usage_accumulator()
 
+    from app.chat import agent_outcome
     from app.chat.agent_usage import usage_for_session
 
     usage = usage_for_session(payload.get("agent_id"), run_result["chat_id"])
-
-    # V1b Task 7 / C13: a background or sync-timeout-degraded run that
-    # requested structured output is validated here too — the sync path
-    # (`app/api/agent_runtime.py`) only validates when it itself produced
-    # the final answer; a run that degraded to this job (or was
-    # `background: true` from the start) never passes back through that
-    # code, so this is the only place its answer is ever checked. On
-    # failure, raise with `SCHEMA_VALIDATION_ERROR_PREFIX` + a JSON body
-    # carrying the same fields the sync path's 422 does (`session_id`,
-    # `usage`, `raw_answer`) — the run already spent tokens, so this must
-    # not be a bare error string with no way to recover the answer.
-    # `retry_in_seconds=None` on this kind means a validation failure
-    # finalizes straight to `'failed'`, matching C13 ("the job goes failed
-    # with the same structured error").
     response_format = payload.get("response_format")
-    # A turn that ended on an `error` frame with no answer failed in the
-    # engine (refused, runner crashed, a budget cap). Report THAT error —
-    # validating its empty answer against the schema would misreport it as
-    # `schema_validation_failed` and lose the reason.
-    turn_failed = bool(run_result.get("error")) and not run_result["answer"]
-    if response_format is not None and not run_result["timed_out"] and not turn_failed:
-        # Validation applies to FINAL answers only. A timed-out leg's
-        # answer is empty/partial by definition — validating it would fail
-        # the job as schema_validation_failed and misreport a healthy
-        # long-running turn (see the bounded-wait-leg contract below);
-        # the caller continues the wait and the FINAL leg gets validated.
-        from app.chat.structured_output import EvaluatorUnavailable, validate
-
-        try:
-            ok, parsed, validation_error = validate(run_result["answer"], response_format)
-        except EvaluatorUnavailable as exc:
-            # The evaluator itself failed, after its own retries: a service fault, not a verdict
-            # on the schema. The job still fails (this kind does not retry: a retry would re-run
-            # the paid turn), but under its own code and with the answer, the session and the
-            # usage in the body, so the caller keeps everything the turn produced.
-            error_payload = {
-                "code": "evaluator_unavailable",
-                "message": f"the answer could not be checked against the schema: {exc}",
-                "session_id": run_result["chat_id"],
-                "usage": usage,
-                "raw_answer": run_result["answer"],
-            }
-            raise RuntimeError(f"{EVALUATOR_UNAVAILABLE_ERROR_PREFIX}{json.dumps(error_payload)}") from exc
-        if not ok:
-            error_payload = {
-                "code": "schema_validation_failed",
-                "message": validation_error,
-                "session_id": run_result["chat_id"],
-                "usage": usage,
-                "raw_answer": run_result["answer"],
-            }
-            raise RuntimeError(f"{SCHEMA_VALIDATION_ERROR_PREFIX}{json.dumps(error_payload)}")
-        schema_out = {
-            "answer": run_result["answer"],
-            "session_id": run_result["chat_id"],
-            "usage": usage,
-            "timed_out": run_result["timed_out"],
-            "parsed": parsed,
-        }
-        _carry_unattended_denials(schema_out, run_result)
-        return schema_out
-
-    # A `timed_out: true` result (possibly with an EMPTY `answer`) still
-    # COMPLETES the job — deliberately. The job bounds one WAIT leg, not
-    # the turn: the turn keeps running server-side on `session_id`, and
-    # the caller distinguishes "done" from "still generating" by the
-    # `timed_out` flag, then either re-polls the session or enqueues
-    # another continue leg. Failing the job here would misreport a
-    # healthy long-running turn as an error (and with retries disabled
-    # on this kind, would dead-end it).
-    out = {
-        "answer": run_result["answer"],
-        "session_id": run_result["chat_id"],
-        "usage": usage,
-        "timed_out": run_result["timed_out"],
-    }
-    # A turn that ended on an `error` frame (engine refused it, runner
-    # crashed, a budget cap) with no answer FAILS the job — with a JSON body
-    # carrying the session and usage, so nothing the turn spent is lost
-    # (`app/chat/agent_run_close.py` files the run from it) and every surface
-    # that reads the job's status or its webhook sees the failure.
-    if turn_failed:
-        turn_error = run_result["error"] if isinstance(run_result["error"], dict) else {}
-        kind = str(turn_error.get("kind") or "turn_failed")
-        error_payload = {
-            "code": kind,
-            "message": str(turn_error.get("message") or kind),
-            "session_id": run_result["chat_id"],
-            "usage": usage,
-        }
-        raise RuntimeError(f"{TURN_FAILED_ERROR_PREFIX}{json.dumps(error_payload)}")
-    _carry_unattended_denials(out, run_result)
-    return out
+    check = (
+        agent_outcome.check_answer(run_result["answer"], response_format)
+        if agent_outcome.needs_check(run_result, response_format)
+        else None
+    )
+    status, result, error = agent_outcome.job_terms(agent_outcome.classify(run_result, usage, response_format, check))
+    if status == "failed":
+        raise RuntimeError(error)
+    return result
 
 
 def _flush_usage_accumulator() -> None:
@@ -1618,7 +1571,7 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
     )
     try:
         result.update(prune_counters(repo=repo))
-    except Exception:  # noqa: BLE001 - the expiry above already committed; record it regardless
+    except Exception:
         logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
         result["counters_error"] = True
     log_safe(
@@ -2165,12 +2118,17 @@ def _payload_for_handler(job: dict) -> dict:
     payload = job.get("payload_json") or {}
     if job.get("kind") in _INJECT_JOB_ID_KINDS and isinstance(payload, dict) and not payload.get("job_id"):
         return {**payload, "job_id": job.get("id")}
-    if job.get("kind") == "agent_response" and isinstance(payload, dict) and job.get("created_at") is not None:
-        return {**payload, JOB_CREATED_AT_PAYLOAD_KEY: job["created_at"]}
+    if job.get("kind") in ("agent_response", "agent_run") and isinstance(payload, dict):
+        enriched = {**payload}
+        if job.get("created_at") is not None:
+            enriched[JOB_CREATED_AT_PAYLOAD_KEY] = job["created_at"]
+        if job.get("kind") == "agent_response" and job.get("id"):
+            enriched[JOB_ID_PAYLOAD_KEY] = job["id"]
+        return enriched
     return payload
 
 
-def dispatch_job(job: dict) -> dict | None:
+def dispatch_job(job: dict) -> Any:
     """THE single dispatch-level entry point for running one claimed job's
     handler (F2b — audit-full-coverage plan, Task 4). Looks ``job["kind"]``
     up in the process-wide ``JOB_KINDS`` registry, runs its handler, and
@@ -2197,7 +2155,10 @@ def dispatch_job(job: dict) -> dict | None:
     kind = JOB_KINDS[job["kind"]]
     t0 = time.monotonic()
     try:
-        result = kind.handler(_payload_for_handler(job))
+        if kind.takes_claim:
+            result = kind.handler(_payload_for_handler(job), ClaimContext(job["id"], job["lease_token"]))
+        else:
+            result = kind.handler(_payload_for_handler(job))
     except Exception as exc:
         log_safe(
             user_id=None,
@@ -2250,6 +2211,18 @@ def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
     return run_agent_job_deliveries(payload)
+
+
+def _run_agent_run(payload: dict, claim: ClaimContext) -> Any:
+    from app.worker.kinds_agent_run import start_agent_run
+
+    return start_agent_run(payload, claim)
+
+
+def _run_agent_job_sweep(payload: dict) -> dict:
+    from app.worker.kinds_agent_run import run_agent_job_sweep
+
+    return run_agent_job_sweep(payload)
 
 
 def _run_wallet_catalog_sync(payload: dict) -> dict:
@@ -2621,6 +2594,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="agent-job-sweep",
+            handler=_run_agent_job_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-catalog-sync",
             handler=_run_wallet_catalog_sync,
             lane=LIGHT_LANE,
@@ -2890,6 +2872,16 @@ def register_all_kinds() -> None:
                 # via `GET /api/v1/jobs/{id}` and can re-POST if they want a
                 # fresh attempt.
                 retry_in_seconds=None,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="agent_run",
+                handler=_run_agent_run,
+                lane=AGENT_LANE,
+                lease_seconds=_AGENT_RUN_START_LEASE_S,
+                retry_in_seconds=None,
+                takes_claim=True,
             )
         )
     else:

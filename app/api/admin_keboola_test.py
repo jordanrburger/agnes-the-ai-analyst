@@ -125,6 +125,8 @@ def test_connection(_user: dict = Depends(require_admin)):
             },
         )
 
+    from connectors.keboola.storage_api import redact_storage_token
+
     try:
         from connectors.keboola.client import KeboolaClient
 
@@ -135,7 +137,7 @@ def test_connection(_user: dict = Depends(require_admin)):
             detail={
                 "kind": "not_configured",
                 "scope": _SCOPE,
-                "hint": str(exc),
+                "hint": redact_storage_token(str(exc), token, 300),
             },
         )
     except Exception as exc:
@@ -144,7 +146,7 @@ def test_connection(_user: dict = Depends(require_admin)):
             detail={
                 "kind": "keboola_upstream_error",
                 "scope": _SCOPE,
-                "hint": str(exc),
+                "hint": redact_storage_token(str(exc), token, 300),
             },
         )
 
@@ -174,7 +176,7 @@ def test_connection(_user: dict = Depends(require_admin)):
             detail={
                 "kind": "keboola_upstream_error",
                 "scope": _SCOPE,
-                "hint": str(exc),
+                "hint": redact_storage_token(str(exc), token, 300),
             },
         )
 

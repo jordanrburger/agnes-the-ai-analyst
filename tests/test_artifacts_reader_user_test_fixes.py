@@ -308,10 +308,13 @@ def test_a_view_as_reader_is_told_comments_are_closed(reader, reader_state):
     assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is False
 
 
-def test_a_final_artifact_is_closed_to_comments_on_first_paint(reader, reader_state):
-    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, status="final")
-    page = _session(reader, ANALYST).get(f"/p/{SHARE}/review", headers=HTML).text
-    assert '<p class="rv-hint" id="rv-closed">' in page
+def test_a_final_artifact_stays_open_to_comments_on_first_paint(reader, reader_state):
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, status="final", comments_open=True)
+    client = _session(reader, ANALYST)
+    page = client.get(f"/p/{SHARE}/review", headers=HTML).text
+    assert '<p class="rv-hint" id="rv-closed">' not in page
+    assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is True
+
 
 
 def test_review_js_opens_the_composer_only_for_a_reader_who_may_comment():

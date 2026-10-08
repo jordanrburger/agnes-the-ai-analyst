@@ -66,7 +66,12 @@ const failWith =
   () =>
     json({ detail: 'boom' }, status)
 
-function mount(path: string, respond: Handler, canChat = true) {
+function mount(
+  path: string,
+  respond: Handler,
+  canChat = true,
+  chatReturn?: { href: string; label: string },
+) {
   handlers.set('GET /api/catalog/tables/tbl1', respond)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -84,6 +89,7 @@ function mount(path: string, respond: Handler, canChat = true) {
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     routes: [{ path: PATH, spa: true }],
+    ...(chatReturn ? { chat_return: chatReturn } : {}),
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
@@ -135,6 +141,15 @@ describe('CatalogTableDetail — header', () => {
     mount(PATH, ok(table({ parent_packages: [] })))
     const back = await screen.findByRole('link', { name: 'All data' })
     expect(back).toHaveAttribute('href', '/catalog?kind=data')
+  })
+
+  it('sends the back link to the conversation when opened from a chat citation', async () => {
+    mount(PATH, ok(table()), true, {
+      href: '/chat?session=chat_abc-1',
+      label: 'Back to the conversation',
+    })
+    const back = await screen.findByRole('link', { name: 'Back to the conversation' })
+    expect(back).toHaveAttribute('href', '/chat?session=chat_abc-1')
   })
 })
 

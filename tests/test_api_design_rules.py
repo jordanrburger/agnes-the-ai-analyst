@@ -397,6 +397,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
         # Mirrors app/main.py's own _PUBLIC_API_PATHS.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
     }
 )
 

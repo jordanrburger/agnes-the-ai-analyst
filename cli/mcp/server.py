@@ -123,7 +123,7 @@ def _run_local_query(sql: str, limit: int, workspace: Path, tool_name: str) -> d
 
     with _open_duckdb(str(db_path), read_only=True) as conn:
         body = terminate_subquery_body(strip_one_trailing_semicolon(sql))
-        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {limit}"
+        wrapped = f"SELECT * FROM ({body}) AS _q LIMIT {int(limit)}"
         try:
             result = conn.execute(wrapped)
             columns = [d[0] for d in result.description]

@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation",
         "GET /documentation/{slug}",
     }
 
@@ -1458,6 +1457,17 @@ class TestUserDocumentationSmoke:
         client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
         assert client.get("/documentation", headers=headers).status_code == 200
         assert client.get("/documentation/getting-started", headers=headers).status_code == 200
+
+
+class TestMcpConnectConfigSmoke:
+    COVERED_ROUTES = {"GET /api/mcp-connect"}
+
+    def test_config_has_no_token(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/mcp-connect", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["endpoint_url"].endswith("/api/mcp/sse")
+        assert all(body["token_placeholder"] in editor["snippet"] for editor in body["editors"])
 
 
 # ---------------------------------------------------------------------------
@@ -2156,6 +2166,7 @@ class TestAdminSessionsSmoke:
 class TestStoreSmoke:
     COVERED_ROUTES = {
         "GET /api/store/categories",
+        "GET /api/store/guardrails",
         "GET /api/store/owners",
         "GET /api/store/entities",
         "GET /api/store/entities/{entity_id}",
@@ -2195,6 +2206,16 @@ class TestStoreSmoke:
         r = seeded_app_both["client"].get("/api/store/categories", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
         assert isinstance(r.json(), list)
+
+    def test_guardrails(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/store/guardrails", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert set(r.json()) == {
+            "min_description_chars",
+            "min_command_description_chars",
+            "min_distinct_words",
+            "min_body_chars",
+        }
 
     def test_owners(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/store/owners", headers=_admin_headers(seeded_app_both))
@@ -3261,6 +3282,7 @@ class TestIssueReportsSmoke:
         "POST /api/issues/{issue_id}/comments/{comment_id}/uploads",
         "GET /api/issues/{issue_id}/uploads/{upload_id}",
         "DELETE /api/issues/{issue_id}/uploads/{upload_id}",
+        "GET /api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
         "GET /api/admin/issues",
         "POST /api/admin/issues/{issue_id}/resolve",
         "POST /api/admin/issues/{issue_id}/unlink-external",
@@ -3273,6 +3295,11 @@ class TestIssueReportsSmoke:
             json={"title": title, "body": "smoke", "kind": "bug", "page_url": "/chat"},
             headers=_analyst_headers(s),
         )
+
+    def test_an_unsigned_file_link_is_404_on_either_backend(self, seeded_app_both):
+        r = seeded_app_both["client"].get(f"/api/issue-file-links/iss_x/u1/9999999999/{'0' * 64}")
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["error"] == "issue_not_found"
 
     def test_report_and_mine(self, seeded_app_both):
         s = seeded_app_both
@@ -4597,7 +4624,6 @@ KNOWN_UNTESTED = {
     # tests/test_web_ask_landing.py.
     "GET /ask",
     "GET /catalog",
-    "GET /catalog/p/{slug}",
     # Semantic-layer browser (#853 + glossary) — covered by
     # tests/test_catalog_semantics_page.py.
     "GET /catalog/semantics",
@@ -4649,8 +4675,6 @@ KNOWN_UNTESTED = {
     "GET /marketplace/flea/{entity_id}/edit",
     "GET /marketplace/flea/{entity_id}/skill/{skill_name}",
     "GET /marketplace/format-guide",
-    "GET /marketplace/guide/curated",
-    "GET /marketplace/guide/flea",
     "GET /marketplace/info",
     "GET /me/activity",
     "GET /me/ai-connector",
@@ -4676,7 +4700,6 @@ KNOWN_UNTESTED = {
     # declared here (mirroring GET /catalog/semantics and GET /library).
     "GET /semantic-layer",
     "GET /semantic-layer/{slug}",
-    "GET /semantic-layer/{slug}/{object_id}",
     # The authoring page reached from Definitions' "+ New model" card. Same
     # reason as the three above: rendering + authority-gating covered by
     # tests/test_web_semantic_model_builder.py, outside the scanned modules.

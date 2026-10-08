@@ -384,12 +384,20 @@ def reader_level(user: Any, artifact: dict) -> str | None:
     from app.artifacts.access import effective_level
     from app.instance_config import artifacts_config
 
-    level = effective_level(user, artifact)
+    level = effective_level(_without_admin(user), artifact)
     if level is not None:
         return level
     if artifact.get("visibility") == "public" and artifacts_config().get("external_access") != "deny":
         return "read"
     return None
+
+
+def _without_admin(user: Any) -> Any:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("is_admin"):
+        return user
+    return {**user, "is_admin": False}
 
 
 def _artifacts_host() -> str:

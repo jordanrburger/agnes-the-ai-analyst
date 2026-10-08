@@ -2312,6 +2312,11 @@ async def lifespan(app):
     from app.chat.manager import set_current_chat_manager
 
     set_current_chat_manager(app.state.chat_manager)
+    if app.state.chat_manager is not None:
+        from app.chat.agent_job_turns import register_agent_job_outcome_processor
+        from app.chat.agent_jobs import process_envelope
+
+        register_agent_job_outcome_processor(process_envelope)
     # --- end CHAT-INIT -------------------------------------------------------
 
     # --- SLACK-INIT: resolve bot user id once (mention loop-guard / strip) ---
@@ -4220,6 +4225,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (404 when off), never a session/PAT
         # (see app/api/agent_triggers.py). It can never answer 403.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
     }
 )
 

@@ -424,6 +424,7 @@
   var baseline = null;      // JSON string, or null when no agent is open
   var isNewAgent = false;   // the open agent is a placeholder never yet saved
   var saving = false;
+  var lastSaveError = null;
 
   function snapshot(a) {
     if (!a) return null;
@@ -485,6 +486,7 @@
        flight never reaches the server, so it must still read as unsaved
        when the save resolves (see the baseline below). */
     var sentSnap = snapshot(a);
+    lastSaveError = null;
     saving = true; syncHeaderState();
     // `PUT /api/v1/agents/{id}` — re-pointed from this page's own now-deleted
     // `PATCH /api/agents/{id}` (Task C1.2). v1 takes the same builder wire
@@ -496,7 +498,11 @@
       credentials: 'same-origin',
       body: JSON.stringify(agentPayload(a))
     }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
+      if (!r.ok) {
+        return r.json().catch(function () { return null; }).then(function (b) {
+          throw new Error(saveErrorText(b, r.status));
+        });
+      }
       return r.json();
     }).then(function (updated) {
       // A rename re-derives a draft's slug server-side (`_draft_slug_rename`);
@@ -520,9 +526,22 @@
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
+      if (current() === a) lastSaveError = e.message;
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not save: ' + e.message });
       return null;
     }).finally(function () { saving = false; syncHeaderState(); });
+  }
+  function saveErrorText(body, status) {
+    var d = body && body.detail;
+    if (d && typeof d === 'object' && typeof d.message === 'string' && d.message.trim()) return d.message.trim();
+    if (typeof d === 'string' && d.trim()) return d.trim();
+    return 'HTTP ' + status;
+  }
+  function mayEdit(a) {
+    var card = cardOf(a);
+    if (card.ownership.kind !== 'shared') return true;
+    var edit = card.management && card.management.edit;
+    return !!(edit && edit.available);
   }
   function current() { return agents.find(function (a) { return a.id === currentId; }) || null; }
   /* Delegated, not duplicated: two escapers across two builder pages is two
@@ -2538,6 +2557,17 @@
     sessionKey: function () { var a = current(); return a ? a.id : ''; },
     resolveSlug: function () {
       var a = current(); if (!a) return null;
+      if (!mayEdit(a)) {
+        return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { credentials: 'same-origin' }).then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (b) {
+            if (!r.ok || !b) {
+              throw new Error('The agent could not be loaded, so the preview did not start: ' + saveErrorText(b, r.status));
+            }
+            pendingConfigKey = runtimeFingerprint(Object.assign(deepCopy(a), b, { slug: a.slug }));
+            return a.slug;
+          });
+        });
+      }
       /* What the save SENDS, copied before it is sent: an edit made while
          the PUT is in flight never reached the server, so it must read as a
          change rather than be folded into the snapshot. */
@@ -2553,7 +2583,8 @@
            reticket can fail and fall through to a fresh session on the
            previous configuration. */
         if (!saved && !(preview.state.session && preview.state.socket)) {
-          throw new Error('The configuration could not be saved, so the preview did not start.');
+          throw new Error('The configuration could not be saved, so the preview did not start' +
+            (lastSaveError ? ': ' + lastSaveError : '.'));
         }
         /* The slug is the one the save returned (a draft's is re-derived
            from its name). The snapshot is only COMMITTED when the service

@@ -70,6 +70,11 @@
       "reason": "The status and owner chips (Ready / Draft / Default / Left / System / Account gone) are design-system Badges in React, which lay out as their own line, while the legacy pill sits inline beside the name (`Memory CuratorReady`); the chip text is asserted by the unit tests, so the gate compares everything around it."
     },
     {
+      "path": "/admin/chat",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/admin/contribute-skill",
       "maxDiffRatio": 0.001,
       "masks": []
@@ -657,6 +662,12 @@
       "seed": "data-package"
     },
     {
+      "path": "/catalog/p/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "catalog-package"
+    },
+    {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "maxDiffRatio": 0.001,
       "masks": [],
@@ -667,6 +678,18 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "mcp-connection"
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "table"
+    },
+    {
+      "path": "/semantic-layer/{slug}/{_splat:path}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "semantic-object"
     }
   ]
 }

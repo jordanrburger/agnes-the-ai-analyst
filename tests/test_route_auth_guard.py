@@ -69,6 +69,14 @@ _EXEMPT: dict[str, str] = {
         "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira. See "
         "app/api/support.py::receive_support_changes"
     ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed download link for a reporter's file over the support transport's "
+        "attachment cap, followed from the support tracker by someone with no account "
+        "on this instance. Admission is an HMAC-SHA256 signature over the report, the "
+        "upload and the expiry (30 days), compared in constant time before any "
+        "repository is resolved; bad, expired and deleted all answer 404; served as an "
+        "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "

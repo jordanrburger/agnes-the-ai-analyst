@@ -205,7 +205,7 @@ class _HeadlessManager:
     async def attach(self, chat_id, sink, is_primary=True):
         self.sink = sink
 
-    async def send_user_message(self, chat_id, prompt, sender_email=None):
+    async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
         holder: dict = {}
 
         def emit(frame: dict) -> None:

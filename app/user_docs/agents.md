@@ -62,7 +62,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
@@ -73,8 +73,9 @@ the agent. Your changes are saved before each message, and the conversation
 keeps the configuration it started with: if you change the configuration
 afterwards, Preview says so. Choose **Restart preview** to start a fresh
 conversation with the configuration as it now stands. If a save fails
-before a conversation is running, Preview does not start and your message
-comes back to the box.
+before a conversation is running, Preview does not start, says why the save
+was refused, and your message comes back to the box. On an agent shared with
+you, Preview runs the owner's saved configuration and saves nothing.
 While the agent works on an answer, Preview says what it is doing and lists
 the tools it has already used in this answer, for example
 "Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
@@ -163,7 +164,10 @@ turned on for any of your groups — ask an admin.
 
 An agent shared with one of your groups appears in your own list at
 [Agents](/agents), marked with its owner. You can chat with it, but only the
-owner can change or delete it.
+owner can change or delete it. Its **Chat** button opens [Chat](/chat) with
+the agent's name at the top. If the share was removed or the agent was
+deleted, Chat says "Agent unavailable or you lack access." and stays on your
+usual chat.
 
 To share one of your agents with a group, ask an admin — agent sharing is
 managed by admins, and on some instances a share request waits for an
@@ -226,6 +230,8 @@ agnes agent update <slug> --prompt-file prompt.txt --status ready
 agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+printf 'Line one\nLine two' | agnes chat --session <id>   # piped input is sent as one message
+agnes chat --session <id> --jsonl         # machine mode for scripts: JSON lines on stdin and stdout
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
@@ -248,6 +254,14 @@ connection drops before you see an answer, rerun the same prompt with
 `--idempotency-key <key>` and no second run starts. The job and run ids are printed as
 soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
 `--timeout` seconds, but the run itself keeps going.
+
+**When `agnes chat --once` loses the connection.** `agnes chat <slug> --once` and piped
+input to `agnes chat <slug>` open a conversation for one message and close it when the
+answer arrives. If the connection drops or the stream stops before the CLI can confirm
+the turn finished, the conversation is kept instead, because the agent may still be
+working on it. The error names the session: read what it saved with
+`agnes chat transcript <id>` before you send the prompt again, so an action the agent
+already took is not repeated.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
@@ -284,6 +298,17 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+The call waits up to `timeout_s` seconds for the answer. If the agent is still
+working by then, the response is `202` with a `job_id` (and usually a `run_id`)
+instead of the answer. The run keeps going: do not resend the prompt, fetch the
+answer later with `GET {{ server_url }}/api/v1/jobs/<job_id>` and the same token.
+This also happens when the answer was still being written at the deadline, so
+you never get part of an answer. Send `"background": true` to get the `202` at
+once.
+
+If {{ brand }} cannot record the run, the call answers `503` with
+`run_record_unavailable` and nothing runs; retry it.
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated

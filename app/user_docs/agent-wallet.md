@@ -616,10 +616,15 @@ fetch and pay for a service.
    If you do not know a service yet, search with `wallet_discover` (see
    [Find services](#find-services)).
 2. Ask for a quote with `wallet_paid_fetch` and `quote_only`. The merchant's price,
-   payee and network come back and nothing is paid. A quote does not reserve any
-   money and does not promise the later purchase will go through: the purchase is
-   checked again against the budget and the task when you buy. If the merchant
-   offers a free preview, try it first.
+   payee and network come back and nothing is paid. A quote needs no
+   `max_amount_usd`: leave it out or send 0. A quote already checks the
+   per-purchase limits a purchase would hit: a price above the mandate's
+   per-purchase cap or the merchant's published maximum is refused as
+   `over_purchase_cap`, and a price above the instance ceiling as
+   `over_instance_ceiling`. A quote does not reserve any money and does not
+   promise the later purchase will go through: the purchase is checked again
+   against the budget and the task when you buy. If the merchant offers a free
+   preview, try it first.
 3. Buy: call `wallet_paid_fetch` again without `quote_only`, with `max_amount_usd` set
    to the most the answer is worth, a purpose and what you expect to receive.
    Read the mandate's task with `wallet_status` first; the purpose is an honest
@@ -629,7 +634,10 @@ fetch and pay for a service.
 
 Every purchase carries an idempotency key. If a call fails or its answer is
 lost, retry with the **same** key: the stored result comes back and nothing is
-paid twice. A new key is a new purchase. While the wallet is frozen, halted or
+paid twice. A new key is a new purchase. The one exception: when a same-key retry
+answers `purchase_released`, the purchase was released before payment and a new
+key is safe. Never switch keys after an ambiguous failure, such as a lost answer
+or a timeout. While the wallet is frozen, halted or
 switched off, or your allowance is frozen, a retry of a signed purchase is not
 sent to the merchant again: it comes back as `signed` with
 `response_available: false` (or the stored response, if there is one) and
@@ -649,7 +657,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 |---|---|
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
 | `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
-| `chain_unavailable` | The chain endpoint points at another network. The hold was released and nothing was paid. |
+| `chain_unavailable` | The wallet's own chain endpoint points at another network (a 402 refusal) or could not be reached (a 503). Either way it is an Agnes-side failure and the purchase was released before payment; a same-key retry answers `purchase_released (chain_unavailable)`. |
+| `signing_unavailable` | The wallet's signing key does not match its operating address (a 503). The purchase was released before payment; an admin checks the wallet key. |
 | `wallet_requires_agent` | The call does not come from an agent working for the calling person: no agent, a shared chat joined as a participant, or a session working for someone else. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
@@ -658,15 +667,25 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 | `unsupported_terms`, `payee_mismatch` | The merchant asked for something the wallet does not do, or the payee changed. A network mismatch names both sides, for example `wallet pays exact USDC on Base mainnet (eip155:8453); merchant offered: exact USDC on Base Sepolia testnet (eip155:84532)`. |
 | `purchase_in_flight`, `duplicate_intent` | Another purchase is being reserved, or the same request just ran. |
 | `purchase_released` | This idempotency key's purchase was released before anything was paid. Nothing was spent; retry with a new idempotency key. |
-| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. |
+| `intent_rejected`, `intent_check_unavailable` | The check found the purchase does not fit the task, or could not run. An `intent_rejected` detail gives the check's reason and quotes the mandate task it was judged against, so the person who funds the mandate can see whether the task is too vague. |
 | `mandate_task_not_actionable` | The mandate's task does not describe anything to buy. The person who funds it should edit the task. |
 | `mandate_changed` | The mandate was edited while this purchase was being checked. Nothing was paid; retry the call. |
+| `run_cancelled` | The agent run making the purchase was stopped, for example because its conversation was deleted. Nothing was paid. |
 | `request_too_large`, `idempotency_conflict` | The request is over the size limit, or the key was reused with a different request. |
 | `discovery_unavailable` | The service catalog has not been copied to this instance yet. Nothing was paid; try again later or use a URL you already know. |
 | `use_buy_access` | The URL belongs to a service sold as prepaid access; buy it with `wallet_buy_access`. |
 
 The codes for buying, sharing and calling prepaid access are listed on
 [Purchased Access](/documentation/purchased-access#refusals).
+
+A merchant's own published maximum comes from its manifest, which the wallet
+reads when the merchant is first used and again a day later. When a price is
+above the maximum read earlier, the wallet reads the manifest again before it
+refuses, at most once a minute per merchant (`manifest_refetch_seconds` in the
+`wallet` section of [Server configuration](/admin/server-config)). A merchant
+that raised its maximum is therefore paid on the next purchase; one that
+still asks more than it publishes, or cannot be reached, is refused
+`over_purchase_cap`.
 
 ## Buying prepaid access
 
@@ -700,6 +719,10 @@ and pays nothing. While the wallet is switched off, searches still answer from
 the last copy, which is no longer refreshed. An admin can point the hourly
 refresh at another catalog with the `wallet.discovery_url` setting in
 [Server config](/admin/server-config); it must be a public https address.
+
+Running a paid service yourself? What the wallet expects from a Merchant —
+the manifest, payment terms, delivery and how to get listed — is on
+[Selling to the Agent Wallet](/documentation/agent-wallet-merchants).
 
 ## Desktop coding agents
 

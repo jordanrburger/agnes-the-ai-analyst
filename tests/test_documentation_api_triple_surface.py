@@ -1826,6 +1826,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/store/guardrails": (
+        "web-page-only read backing the /store/examples SPA migration — the "
+        "content guardrail's thresholds only explain a rejected submission, "
+        "and the upload paths that enforce them already report each floor in "
+        "their error detail to the CLI and MCP callers"
+    ),
     "/api/marketplace/format-guide": (
         "web-page-only read backing the /marketplace/format-guide SPA "
         "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "
@@ -2466,6 +2472,7 @@ _EXEMPT: dict[str, str] = {
         "page render. A CLI/MCP surface would expose nothing `agnes admin` "
         "cannot already reach per-queue."
     ),
+    "/api/mcp-connect": _MCP_CONNECT_REASON,
     "/api/mcp-connect/token": _MCP_CONNECT_REASON,
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,
@@ -2702,6 +2709,13 @@ _EXEMPT: dict[str, str] = {
         "scheduler-driven sweep renewing Graph drive subscriptions before they expire — "
         "admin/scheduler maintenance op, mirrors the extraction/run-due exemption above; "
         "no analyst CLI/MCP analogue"
+    ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed, login-free download of a reporter's file, followed from the support "
+        "tracker by someone with no account here. The URL is minted only by the "
+        "outbound comment sender; no analyst CLI/MCP analogue, since a signed-in "
+        "reporter already reads the same file through GET "
+        "/api/issues/{issue_id}/uploads/{upload_id}"
     ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the tracker "

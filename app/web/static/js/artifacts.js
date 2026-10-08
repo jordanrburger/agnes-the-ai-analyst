@@ -1129,7 +1129,7 @@
         tr.dataset.accessGroup = target.id;
         tr.dataset.accessName = target.name;
         const name = cell(String(target.name));
-        name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         tr.appendChild(cell("—", "num pd-access__members"));
         const wrap = el("span", "fbar-select");
@@ -1238,7 +1238,7 @@
         return peopleTbody ? Array.prototype.slice.call(peopleTbody.querySelectorAll("tr[data-people-user]")) : [];
       }
       function syncPeopleEmpty() { if (peopleEmptyRow) peopleEmptyRow.hidden = peopleRows().length > 0; }
-      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); }
+      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); refreshPeopleOptions(); }
       function wirePersonRow(tr) {
         const sel = tr.querySelector("[data-people-level]");
         if (sel) sel.addEventListener("change", onPeopleChanged);
@@ -1261,11 +1261,24 @@
       });
 
       function personLabel(p) { return p.name ? p.name + " <" + p.email + ">" : p.email; }
+      function presentPeople() {
+        return new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+      }
+      function listedEmail(query) {
+        const q = query.trim().toLowerCase();
+        const match = peopleRows().map(function (tr) { return tr.dataset.peopleEmail || ""; }).filter(function (email) {
+          const e = email.toLowerCase();
+          return e && (q === e || q.endsWith("<" + e + ">"));
+        });
+        return match.length ? match[0] : null;
+      }
 
       function refreshPeopleOptions() {
         if (!peopleOptions) return;
         peopleOptions.replaceChildren();
+        const present = presentPeople();
         peopleResults.forEach(function (p) {
+          if (present.has(p.user_id)) return;
           const opt = document.createElement("option");
           opt.value = personLabel(p);
           peopleOptions.appendChild(opt);
@@ -1306,7 +1319,7 @@
       function findPerson(query) {
         const q = query.trim();
         if (!q) return null;
-        const present = new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+        const present = presentPeople();
         const open = peopleResults.filter(function (p) { return !present.has(p.user_id); });
         const exact = open.filter(function (p) { return personLabel(p) === q || p.email.toLowerCase() === q.toLowerCase(); });
         return exact.length ? exact[0] : null;
@@ -1318,8 +1331,8 @@
         tr.dataset.peopleUser = target.user_id;
         tr.dataset.peopleEmail = target.email;
         const name = cell(String(target.name || target.email), "pd-people-name");
-        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, saved with Save access"));
-        else name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, not saved yet, click Save access"));
+        else name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         const wrap = el("span", "fbar-select");
         const sel = document.createElement("select");
@@ -1346,6 +1359,11 @@
         const typed = peopleAddInput.value.trim();
         if (!typed) { peopleAddInput.focus(); return; }
         const target = findPerson(typed);
+        const listed = target ? null : listedEmail(typed);
+        if (listed) {
+          showErr(peopleErrEl, listed + " already has access to this artifact.");
+          return;
+        }
         if (!target) {
           showErr(peopleErrEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
           return;

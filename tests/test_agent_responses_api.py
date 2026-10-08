@@ -94,11 +94,19 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
     )
 
 
-def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None):
+def _patch_run_one_shot(
+    monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None, turn_ended=False
+):
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         if calls is not None:
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
-        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out, "error": error}
+        return {
+            "chat_id": chat_id,
+            "answer": answer,
+            "timed_out": timed_out,
+            "turn_ended": turn_ended or not timed_out,
+            "error": error,
+        }
 
     from app.api import agent_runtime
 
@@ -334,12 +342,31 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
     assert job["payload_json"]["owner_user_id"] == "owner1"
 
 
-def test_sync_timeout_with_partial_answer_returns_200_not_job(env, monkeypatch):
-    """Review carry-over: `timed_out=True` but the sink already collected an
-    answer before the wait timed out — serve it now (200) instead of
-    degrading to a background job for an answer already in hand."""
+def test_sync_timeout_with_partial_answer_degrades_while_the_turn_runs(env, monkeypatch):
+    _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial, still writi", timed_out=True)
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "slow one"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().get(r.json()["job_id"])
+    assert job["payload_json"]["mode"] == "continue"
+    assert job["payload_json"]["chat_id"] == "chat-partial"
+
+
+def test_sync_timeout_after_the_turn_ended_returns_200_not_job(env, monkeypatch):
     calls = []
-    _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial but usable", timed_out=True, calls=calls)
+    _patch_run_one_shot(
+        monkeypatch,
+        chat_id="chat-partial",
+        answer="partial but usable",
+        timed_out=True,
+        calls=calls,
+        turn_ended=True,
+    )
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
         json={"input": "slow one"},
