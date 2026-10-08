@@ -38,6 +38,7 @@ STAR_NEIGHBOUR_KINDS = {
 }
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|(->)|([{}=])|([^\s"{}=]+)')
 EXPRESSION = re.compile(r"element\.(tag|group)==(.+)")
+IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 GLOB_FORBIDDEN = frozenset("[]{}")
 EDGE_LABEL_LIMIT = 80
 MERMAID_CLASSES = {
@@ -349,8 +350,10 @@ class Parser:
         kind = self.word(tokens, 2)
         if not identifier or kind not in ELEMENT_KINDS:
             raise DslError(f"{location}: expected '<id> = {'|'.join(ELEMENT_KINDS)} \"name\" ...'")
-        if identifier == "this":
-            raise DslError(f"{location}: 'this' is not a valid identifier")
+        if identifier == "this" or not IDENTIFIER.fullmatch(identifier):
+            raise DslError(
+                f"{location}: '{identifier}' is not a valid identifier (a letter, then letters, digits, _ or -)"
+            )
         values = self.strings(tokens[3:], location)
         if not values:
             raise DslError(f"{location}: {kind} '{identifier}' needs a name")

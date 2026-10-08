@@ -3,7 +3,7 @@ model {
     !impliedRelationships false
 
     analyst = person "Data analyst" "Pulls governed parquet to a laptop, works in Claude Code or Codex, publishes what they learn back as corporate memory and artifacts."
-    businessUser = person "Business user" "Asks questions in web chat, Slack, Telegram or by phone; reads artifacts and opens hosted data apps."
+    businessUser = person "Business user" "Asks questions in web chat, Slack or by phone; reads artifacts, opens hosted data apps and gets notifications in Telegram."
     administrator = person "Administrator" "Registers sources and tables, grants access, sets models and budgets, reviews the audit trail."
 
     !include external-systems.dsl

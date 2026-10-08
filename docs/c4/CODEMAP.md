@@ -8,7 +8,7 @@ commands are described in [README.md](README.md).
 ## People
 
 - **Data analyst** — `analyst`: Pulls governed parquet to a laptop, works in Claude Code or Codex, publishes what they learn back as corporate memory and artifacts.
-- **Business user** — `businessUser`: Asks questions in web chat, Slack, Telegram or by phone; reads artifacts and opens hosted data apps.
+- **Business user** — `businessUser`: Asks questions in web chat, Slack or by phone; reads artifacts, opens hosted data apps and gets notifications in Telegram.
 - **Administrator** — `administrator`: Registers sources and tables, grants access, sets models and budgets, reviews the audit trail.
 
 ## Agnes — `agnes`
@@ -50,7 +50,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `e2b` E2B — kai-agent sandboxes
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
-  - ← `businessUser` Business user — Asks questions in chat, Slack, Telegram or by phone; reads artifacts
+  - ← `businessUser` Business user — Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications
   - ← `administrator` Administrator — Registers sources, grants access, sets budgets, reviews the audit trail
   - ← `clientApp` Client application — Calls the agent API with a PAT; fires signed trigger webhooks
   - ← `mcpClients` MCP client — Calls Agnes's MCP server

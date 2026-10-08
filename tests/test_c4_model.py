@@ -195,6 +195,13 @@ def test_a_container_with_components_cannot_own_code(toy: Path) -> None:
     assert_check_fails(toy, "container 'app' has components, so its code belongs to them")
 
 
+def test_an_invalid_identifier_fails(toy: Path) -> None:
+    write(toy, {"docs/c4/workspace.dsl": toy_model().replace("beta = component", "bad.id = component")})
+    result = run_c4(toy, "check")
+    assert result.returncode == 1
+    assert "'bad.id' is not a valid identifier" in result.stdout
+
+
 def test_a_dangling_reference_fails(toy: Path) -> None:
     write(toy, {"docs/c4/workspace.dsl": toy_model(relationships='alpha -> ghost "goes nowhere"')})
     assert_check_fails(toy, "undefined element 'ghost'")

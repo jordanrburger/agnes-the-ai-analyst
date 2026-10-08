@@ -1,6 +1,6 @@
 analyst -> agnes "Pulls governed data, queries, publishes findings"
 analyst -> workstation "Works here"
-businessUser -> agnes "Asks questions in chat, Slack, Telegram or by phone; reads artifacts"
+businessUser -> agnes "Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications"
 administrator -> agnes "Registers sources, grants access, sets budgets, reviews the audit trail"
 clientApp -> agnes "Calls the agent API with a PAT; fires signed trigger webhooks"
 mcpClients -> agnes "Calls Agnes's MCP server"

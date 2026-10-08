@@ -55,7 +55,7 @@ flowchart TB
   e_workstation["Analyst workstation<br/>[Software System]"]
   e_analyst -->|"Pulls governed data, queries, publishes findings"| e_agnes
   e_analyst -->|"Works here"| e_workstation
-  e_businessUser -->|"Asks questions in chat, Slack, Telegram or by phone; reads artifacts"| e_agnes
+  e_businessUser -->|"Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram…"| e_agnes
   e_administrator -->|"Registers sources, grants access, sets budgets, reviews the audit trail"| e_agnes
   e_clientApp -->|"Calls the agent API with a PAT; fires signed trigger webhooks"| e_agnes
   e_mcpClients -->|"Calls Agnes's MCP server"| e_agnes
