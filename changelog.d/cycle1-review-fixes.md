@@ -20,8 +20,6 @@
   damaged, too slow) is now reported to the assistant with that reason, and a
   second large document in one message is announced as arriving later instead of
   disappearing without a word.
-- **A shared agent called under its owner's slug gets a hint** to use the slug that
-  `agent_list` returns, instead of a bare `agent_not_found`.
 - **The broad-share confirmation for a linked data app no longer recommends
   switching to viewer identity,** which a linked app cannot do.
 - **A confirmed broad data-app share is audited only once the share actually
