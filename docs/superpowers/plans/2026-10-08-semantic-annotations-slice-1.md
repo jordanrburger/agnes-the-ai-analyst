@@ -50,7 +50,9 @@
 2. **Two admins approve a `replace_text` on the same address.** The second gets `409 duplicate_live_annotation`, never a 500. Covered by Task 8 `test_a_second_live_replace_on_one_address_is_refused`.
 3. **Annotation text with YAML-significant or non-ASCII characters** (`: `, `#`, quotes, `é`). The effective document still validates, and the YAML export round-trips. Covered by Task 5 `test_yaml_significant_text_still_validates` and Task 9 `test_export_serves_effective_yaml_for_an_annotated_model`.
 4. **Switch turned off after annotations exist.** Readers return the stored document and the stored hash, and turning it back on restores the annotations. Covered by Task 5 `test_switch_off_returns_rows_unchanged` and Task 9 `test_switch_off_hides_annotations_from_readers`.
-5. **A Keboola model whose stored slug was disambiguated** (`orders-1a2b`, model name `orders`). Address resolution must still find the model. Covered by Task 3 `test_single_model_document_resolves_whatever_the_slug`.
+5. **Two spellings of one object** (`orders` and `Orders`). They must become one canonical address, so the uniqueness rules see one object. Covered by Task 8 `test_two_spellings_of_one_object_are_one_address`.
+6. **A model pruned upstream.** Its annotations must be orphaned, so a later model that reuses the id never inherits them. Covered by Task 6 `test_annotations_of_a_pruned_model_are_orphaned`.
+7. **A Keboola model whose stored slug was disambiguated** (`orders-1a2b`, model name `orders`). Address resolution must still find the model. Covered by Task 3 `test_single_model_document_resolves_whatever_the_slug`.
 
 ---
 
@@ -169,7 +171,7 @@ In `app/api/admin.py`, add `"semantic_layer": "live",` to `_SECTION_BASELINE_EFF
 
 Add the row to `docs/feature-flags.md` under "Current flags":
 
-`` | `semantic_annotations` | `semantic_layer.annotations_enabled` | — (no environment override) | `false` | yes | Merges approved semantic annotations into every reader of a source-owned semantic model. Postgres-only. Live — read per call, no restart. | ``
+`` | `semantic_annotations` | `semantic_layer.annotations_enabled` | — (no environment override) | `false` | yes | Merges approved semantic annotations into every reader of a source-owned semantic model. Postgres-only. Live: document readers follow on the next call; projected glossary, metric and column descriptions follow at each source's next sync. | ``
 
 Then follow the remaining steps of "How to add a switch" in that file, including the `CONTRIBUTING.md` sync-map row if step 5 requires one.
 
@@ -209,6 +211,7 @@ git commit -m "feat(semantic): add the semantic_annotations switch"
     - `lock(annotation_id, *, conn) -> dict | None`
     - `set_status(annotation_id, *, status, reason=None, conn=None) -> bool`
     - `has_live_replace(address, *, conn=None) -> bool`
+    - `live_for_scope(source, source_ref) -> list[dict]`
   - Factory: `semantic_annotations_repo()`.
 
 - [ ] **Step 1: Write the failing test**
@@ -285,6 +288,14 @@ def test_one_live_replace_per_address(pg_engine, monkeypatch):
     assert repo.has_live_replace(address) is True
     with pytest.raises(IntegrityError):
         _create(repo, address=address, op="replace_text", text="b")
+
+
+def test_live_for_scope_matches_source_and_ref(pg_engine, monkeypatch):
+    repo = _repo(pg_engine, monkeypatch)
+    row = _create(repo)
+    assert [r["id"] for r in repo.live_for_scope("git", "repo-a")] == [row["id"]]
+    assert repo.live_for_scope("git", None) == []
+    assert repo.live_for_scope("upload", "repo-a") == []
 
 
 def test_unknown_op_is_rejected_by_the_table(pg_engine, monkeypatch):
@@ -572,6 +583,16 @@ class SemanticAnnotationsPgRepository:
         )
         with self._conn(conn) as c:
             return c.execute(stmt).first() is not None
+
+    def live_for_scope(self, source: str, source_ref: str | None) -> list[dict]:
+        ref = self._table.c.model_source_ref
+        stmt = sa.select(self._table).where(
+            self._table.c.model_source == source,
+            ref.is_(None) if source_ref is None else ref == source_ref,
+            self._table.c.status.in_(LIVE_STATUSES),
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
 ```
 
 In `src/repositories/__init__.py`, add to `_REGISTRY`:
@@ -620,6 +641,7 @@ git commit -m "feat(semantic): add the semantic_annotations table and repository
   - `read_text(document_json, address) -> str`
   - `write_text(document_json, address, op, text) -> None` (mutates)
   - `provenance_owner(document_json, address) -> dict`
+  - `canonical(document_json, address) -> Address`, the same address spelled with the document's own names
   - `text_hash(text) -> str`
   - `AGNES_VENDOR = "AGNES"`
 
@@ -633,6 +655,7 @@ import pytest
 
 from src.semantic.addresses import (
     AddressError,
+    canonical,
     check_op,
     parse_address,
     provenance_owner,
@@ -641,8 +664,10 @@ from src.semantic.addresses import (
     text_hash,
     write_text,
 )
+from src.semantic.document_validation import SPEC_VERSION
 
 DOC = {
+    "version": SPEC_VERSION,
     "semantic_model": [
         {
             "name": "retail",
@@ -775,6 +800,14 @@ def test_single_model_document_resolves_whatever_the_slug():
     assert select_model(doc, "retail-1a2b")["name"] == "retail"
     address = parse_address("keboola_metastore/conn-1/retail-1a2b#dataset:orders/description")
     assert read_text(doc, address) == "Orders"
+
+
+def test_canonical_uses_the_document_spelling():
+    doc = copy.deepcopy(DOC)
+    spelled = canonical(doc, parse_address(f"{MODEL_ID}#dataset:ORDERS/field:Status/ai_context"))
+    assert str(spelled) == f"{MODEL_ID}#dataset:orders/field:status/ai_context"
+    term = canonical(doc, parse_address(f"{MODEL_ID}#glossary:order/definition"))
+    assert str(term) == f"{MODEL_ID}#glossary:Order/definition"
 
 
 def test_text_hash_is_stable():
@@ -978,7 +1011,21 @@ def provenance_owner(document_json: dict, address: Address) -> dict:
     if _is_glossary(address):
         return select_model(document_json, address.model_slug)
     return _object(document_json, address)
+
+
+def canonical(document_json: dict, address: Address) -> Address:
+    if _is_glossary(address):
+        entry = _glossary_slot(document_json, address)[2]
+        return Address(address.model_id, (("glossary", str(entry["term"])),), address.attribute)
+    current = select_model(document_json, address.model_slug)
+    segments: list[tuple[str, str]] = []
+    for kind, name in address.segments:
+        current = _named(current.get(_COLLECTIONS[kind]), name)
+        segments.append((kind, str(current["name"])))
+    return Address(address.model_id, tuple(segments), address.attribute)
 ```
+
+Addresses are stored in their canonical spelling (Task 8). The table's unique index and the open-proposal lookup compare address strings, so two spellings of one object must never both reach it.
 
 - [ ] **Step 4: Run it to verify it passes**
 
@@ -1204,7 +1251,7 @@ git commit -m "feat(semantic): refuse hard-coded counts in proposed semantic tex
   - `active_annotations_by_model(model_ids: Sequence[str]) -> dict[str, list[dict]]`
   - `effective_rows(rows: Sequence[dict]) -> list[dict]`
   - `effective_row(row: dict) -> dict`
-- An effective row has `document_json` effective, `content_hash` set to the effective hash, `document_content_hash` holding the stored hash, and `annotation_ids` as a list.
+- An effective row has `document_json` effective, `document` re-serialised from it as YAML, `content_hash` set to the effective hash, `document_content_hash` holding the stored hash, `annotation_ids` as a list, and `description` following a model-level description annotation. So no reader of a row (search, the bundle, the pull summary's `description` column, the export) can see replaced source text. Only `layer=source` (Task 7) serves the stored row.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1284,6 +1331,16 @@ def test_effective_rows_applies_and_rehashes(monkeypatch):
     assert effective.caveats_of(row["document_json"]["semantic_model"][0]["datasets"][0])
 
 
+def test_raw_document_and_model_description_follow_the_annotations(monkeypatch):
+    monkeypatch.setattr(effective, "annotations_enabled", lambda: True)
+    ann = _ann("d1", "description", "replace_text", "Retail, all channels")
+    monkeypatch.setattr(effective, "active_annotations_by_model", lambda ids: {MODEL_ID: [ann]})
+    row = {**_row(), "slug": "retail", "description": "Retail model", "document": "stored: yaml"}
+    [out] = effective.effective_rows([row])
+    assert out["description"] == "Retail, all channels"
+    assert yaml.safe_load(out["document"])["semantic_model"][0]["description"] == "Retail, all channels"
+
+
 def test_switch_off_returns_rows_unchanged(monkeypatch):
     monkeypatch.setattr(effective, "annotations_enabled", lambda: False)
     original = _row()
@@ -1324,7 +1381,16 @@ import json
 import logging
 from collections.abc import Sequence
 
-from src.semantic.addresses import AGNES_VENDOR, AddressError, parse_address, provenance_owner, write_text
+import yaml
+
+from src.semantic.addresses import (
+    AGNES_VENDOR,
+    AddressError,
+    parse_address,
+    provenance_owner,
+    select_model,
+    write_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1397,15 +1463,32 @@ def active_annotations_by_model(model_ids: Sequence[str]) -> dict[str, list[dict
     return repo.live_by_model(list(model_ids))
 
 
+def _targets_model_description(annotation: dict) -> bool:
+    try:
+        address = parse_address(annotation["address"])
+    except AddressError:
+        return False
+    return not address.segments and address.attribute == "description"
+
+
 def _effective(row: dict, annotations: list[dict]) -> dict:
     out = dict(row)
     stored_hash = row.get("content_hash") or ""
     out["document_content_hash"] = stored_hash
+    out["annotation_ids"] = []
+    if not annotations or not isinstance(row.get("document_json"), dict):
+        return out
     ids = [a["id"] for a in annotations]
+    document = apply_annotations(row["document_json"], annotations)
     out["annotation_ids"] = ids
-    if annotations and isinstance(row.get("document_json"), dict):
-        out["document_json"] = apply_annotations(row["document_json"], annotations)
-        out["content_hash"] = effective_hash(stored_hash, ids)
+    out["document_json"] = document
+    out["document"] = yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+    out["content_hash"] = effective_hash(stored_hash, ids)
+    if any(_targets_model_description(a) for a in annotations):
+        try:
+            out["description"] = select_model(document, str(row.get("slug") or "")).get("description")
+        except AddressError:
+            pass
     return out
 
 
@@ -1450,6 +1533,7 @@ git commit -m "feat(semantic): merge active annotations into an effective docume
 - Consumes: Tasks 2, 3 and 5.
 - Produces:
   - `effective_scope_documents(pairs: Sequence[tuple[str, dict]], *, reconcile: bool) -> list[dict]`
+  - `orphan_pruned(source: str, source_ref: str | None) -> int`
   - `project_source_scope(source: str, source_ref: str | None)`, which returns the projection report or `None`
   - `is_source_owned(row: dict) -> bool`
 
@@ -1478,6 +1562,9 @@ class FakeRepo:
     def set_status(self, annotation_id, *, status, reason=None, conn=None):
         self.status[annotation_id] = (status, reason)
         return True
+
+    def live_for_scope(self, source, source_ref):
+        return [r for r in self.rows if self.status.get(r["id"], (r["status"],))[0] in ("active", "suspended")]
 
 
 def _ann(id_, path, op, text, base_hash):
@@ -1540,10 +1627,28 @@ def test_without_reconcile_nothing_changes_status(monkeypatch):
     assert repo.status == {}
 
 
-def test_switch_off_returns_documents_unchanged(monkeypatch):
+def test_switch_off_projects_the_source_but_still_reconciles(monkeypatch):
+    audits: list[dict] = []
+    path = "dataset:orders/description"
+    repo = _install(
+        monkeypatch,
+        [_ann("a1", path, "replace_text", "New", _hash_at(path)), _ann("a2", "dataset:gone/description", "replace_text", "x", "h")],
+        audits,
+    )
     monkeypatch.setattr(scope_projection, "annotations_enabled", lambda: False)
     [doc] = scope_projection.effective_scope_documents([(MODEL_ID, DOC)], reconcile=True)
     assert doc is DOC
+    assert repo.status == {"a2": ("orphaned", "address_not_found")}
+
+
+def test_annotations_of_a_pruned_model_are_orphaned(monkeypatch):
+    audits: list[dict] = []
+    gone = {**_ann("a2", "dataset:orders/description", "replace_text", "x", "h"), "model_id": "git/repo-a/gone"}
+    repo = _install(monkeypatch, [_ann("a1", "dataset:orders/description", "replace_text", "x", "h"), gone], audits)
+    monkeypatch.setattr(scope_projection, "_present_model_ids", lambda source, source_ref: {MODEL_ID})
+    assert scope_projection.orphan_pruned("git", "repo-a") == 1
+    assert repo.status == {"a2": ("orphaned", "model_removed")}
+    assert audits[0]["action"] == "semantic_annotation.orphan"
 
 
 def test_importer_projects_effective_documents(monkeypatch, e2e_env):
@@ -1614,8 +1719,22 @@ def _drift(document: dict, annotation: dict) -> tuple[str, str] | None:
     return None
 
 
+def _moved(repo, annotation: dict, model_id: str, status: str, reason: str) -> bool:
+    if not repo.set_status(annotation["id"], status=status, reason=reason):
+        return False
+    log_safe(
+        user_id=None,
+        action="semantic_annotation.suspend" if status == "suspended" else "semantic_annotation.orphan",
+        resource=f"semantic_annotation:{annotation['id']}",
+        params={"model_id": model_id, "address": annotation["address"], "reason": reason},
+        result="success",
+    )
+    return True
+
+
 def effective_scope_documents(pairs: Sequence[tuple[str, dict]], *, reconcile: bool) -> list[dict]:
-    if not pairs or not annotations_enabled():
+    enabled = annotations_enabled()
+    if not pairs or (not reconcile and not enabled):
         return [document for _, document in pairs]
     repo = _annotations_repo()
     if repo is None:
@@ -1629,17 +1748,30 @@ def effective_scope_documents(pairs: Sequence[tuple[str, dict]], *, reconcile: b
             if moved is None:
                 keep.append(annotation)
                 continue
-            status, reason = moved
-            if repo.set_status(annotation["id"], status=status, reason=reason):
-                log_safe(
-                    user_id=None,
-                    action="semantic_annotation.suspend" if status == "suspended" else "semantic_annotation.orphan",
-                    resource=f"semantic_annotation:{annotation['id']}",
-                    params={"model_id": model_id, "address": annotation["address"], "reason": reason},
-                    result="success",
-                )
-        out.append(apply_annotations(document, keep) if keep else document)
+            _moved(repo, annotation, model_id, *moved)
+        out.append(apply_annotations(document, keep) if keep and enabled else document)
     return out
+
+
+def _present_model_ids(source: str, source_ref: str | None) -> set[str]:
+    from src.repositories import semantic_model_repo
+
+    rows = semantic_model_repo().list_all(source=source, source_ref=source_ref)
+    if source_ref is None:
+        rows = [r for r in rows if not r.get("source_ref")]
+    return {r["id"] for r in rows}
+
+
+def orphan_pruned(source: str, source_ref: str | None) -> int:
+    repo = _annotations_repo()
+    if repo is None:
+        return 0
+    present = _present_model_ids(source, source_ref)
+    return sum(
+        _moved(repo, annotation, annotation["model_id"], "orphaned", "model_removed")
+        for annotation in repo.live_for_scope(source, source_ref)
+        if annotation["model_id"] not in present
+    )
 
 
 def project_source_scope(source: str, source_ref: str | None):
@@ -1676,10 +1808,10 @@ Add to `CATALOG` in `src/audit_events.py`:
 
 In `src/semantic/importer.py`:
 
-1. Add `from src.semantic.scope_projection import effective_scope_documents` with the other imports.
+1. Add `from src.semantic.scope_projection import effective_scope_documents, orphan_pruned` with the other imports.
 2. Next to `valid_documents: List[Dict[str, Any]] = []`, add `valid_model_ids: List[str] = []`.
 3. Where it does `valid_documents.append(document_json)`, also do `valid_model_ids.append("/".join([src_name, src_ref or "_", slug_key]))`.
-4. Change the merge before `project_document` to:
+4. Right after the prune (`repo.delete_missing(...)`, or its `safe_prune` skip), call `orphan_pruned(src_name, src_ref)`. Then change the merge before `project_document` to:
 
 ```python
         projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
@@ -1697,15 +1829,18 @@ In `connectors/keboola/semantic_layer.py::_store_ossie_documents`:
 At the caller (around `:955`), replace the loop that builds `merged`:
 
 ```python
-    from src.semantic.scope_projection import effective_scope_documents
+    from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
+    orphan_pruned("keboola_metastore", source_ref)
     projected = effective_scope_documents(parsed_documents, reconcile=True)
     merged: dict[str, list] = {"semantic_model": []}
     for doc in projected:
         merged["semantic_model"].extend(doc.get("semantic_model") or [])
 ```
 
-`len(parsed_documents)` in `partial_composition` keeps working, because the list still has one entry per stored document.
+`len(parsed_documents)` in `partial_composition` keeps working, because the list still has one entry per stored document. `_store_ossie_documents` has already pruned by this point, so `orphan_pruned` sees the models that survived.
+
+Reconciling (suspend, orphan) runs whether or not the switch is on: it only keeps statuses true and never changes what is served. Applying annotations to the projected documents follows the switch. So after an admin flips the switch, readers of documents change on the next call. The projected glossary, metric and column descriptions follow at the next sync of each source; `agnes admin semantic source sync <id>` does it at once. Say so in `docs/semantic-layer.md` (Task 11) and in the feature-flags row (Task 1).
 
 - [ ] **Step 7: Run the tests**
 
@@ -1878,14 +2013,10 @@ Make each of these edits:
     if layer == "source":
         if not is_user_admin(user):
             raise HTTPException(status_code=403, detail={"error": "source_layer_restricted"})
-        served, body = row, row["document"]
+        served = row
     else:
         served = effective_row(row)
-        body = (
-            row["document"]
-            if not served["annotation_ids"]
-            else yaml.safe_dump(served["document_json"], sort_keys=False, allow_unicode=True)
-        )
+    body = served["document"]
     headers = {"ETag": f'"{served["content_hash"]}"'}
     updated_at = row.get("updated_at")
     if updated_at:
@@ -1894,7 +2025,7 @@ Make each of these edits:
 ```
 
    - Update the route docstring's first sentence to: `Export the model's document: the stored bytes, byte-for-byte, unless approved semantic annotations apply, in which case the effective document re-serialised as YAML.`
-   - Import `effective_row` and `effective_rows` from `src.semantic.effective`, `is_user_admin` from `app.auth.access`, and `yaml`.
+   - Import `effective_row` and `effective_rows` from `src.semantic.effective`, and `is_user_admin` from `app.auth.access`. The effective row already carries the re-serialised YAML in `document` (Task 5), which is also what keeps `search_semantic_models` and the bundle from returning replaced source text.
 5. **`app/web/semantic_layer_view.py::model_of`:** make its first line `row = effective_row(row)`, imported from `src.semantic.effective`.
 6. **`app/api/v2_schema.py::_ossie_field_descriptions`:** change its loop to `for row in effective_rows(semantic_model_repo().list_all()):`.
 7. **`src/claude_md.py::_semantic_layer_models`:** change `rows = semantic_model_repo().list_all()` to `rows = effective_rows(semantic_model_repo().list_all())`.
@@ -2127,6 +2258,26 @@ def test_a_changed_base_makes_the_proposal_stale(tmp_path, monkeypatch, pg_engin
     assert exc.value.code == "base_changed"
 
 
+def test_two_spellings_of_one_object_are_one_address(tmp_path, monkeypatch, pg_engine):
+    from src.semantic.annotation_review import AnnotationReviewError
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    first = _submit(address=f"{MODEL_ID}#dataset:orders/description", op="replace_text", new_text="A")
+    assert first["payload"]["address"] == f"{MODEL_ID}#dataset:orders/description"
+    with pytest.raises(AnnotationReviewError) as exc:
+        _submit(address=f"{MODEL_ID}#dataset:ORDERS/description", op="replace_text", new_text="B")
+    assert exc.value.code == "duplicate_open_proposal"
+
+
+def test_replace_on_a_structured_ai_context_is_refused_at_submit(tmp_path, monkeypatch, pg_engine):
+    from src.semantic.annotation_review import AnnotationReviewError
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    with pytest.raises(AnnotationReviewError) as exc:
+        _submit(address=f"{MODEL_ID}#dataset:orders/field:status/ai_context", op="replace_text", new_text="x")
+    assert exc.value.code == "op_not_allowed_for_attribute"
+
+
 def test_a_second_live_replace_on_one_address_is_refused(tmp_path, monkeypatch, pg_engine):
     from src.corporate_memory.review import ReviewError
     from src.semantic.annotation_review import AnnotationReviewError
@@ -2238,6 +2389,7 @@ In `src/corporate_memory/policy.py`, make the first line of `policy_decision`:
 ```python
 from __future__ import annotations
 
+import copy
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -2247,7 +2399,7 @@ from sqlalchemy.engine import Connection
 
 from src.audit_helpers import log_safe
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.semantic.addresses import AddressError, check_op, parse_address, read_text, text_hash
+from src.semantic.addresses import AddressError, canonical, check_op, parse_address, read_text, text_hash, write_text
 from src.semantic.effective import annotations_enabled, apply_annotations, effective_row
 from src.semantic.ownership import is_source_owned
 from src.semantic.volatile_counts import find_volatile_counts, nouns_from_document
@@ -2324,6 +2476,14 @@ def submit_finding(
         parsed = parse_address(address)
     except AddressError as exc:
         raise AnnotationReviewError(exc.code, 422) from exc
+    row = _source_owned_model(models, parsed.model_id)
+    shown = effective_row(row)["document_json"]
+    try:
+        parsed = canonical(row["document_json"], parsed)
+        source_text = read_text(row["document_json"], parsed)
+        shown_text = read_text(shown, parsed)
+    except AddressError as exc:
+        raise AnnotationReviewError(exc.code, 404) from exc
     target = None
     if action in ("update", "retire"):
         target = annotations.get(annotation_id) if annotation_id else None
@@ -2338,13 +2498,9 @@ def submit_finding(
         check_op(parsed, op)
     except AddressError as exc:
         raise AnnotationReviewError(exc.code, 422) from exc
-    row = _source_owned_model(models, parsed.model_id)
-    try:
-        source_text = read_text(row["document_json"], parsed)
-        shown_text = read_text(effective_row(row)["document_json"], parsed)
-    except AddressError as exc:
-        raise AnnotationReviewError(exc.code, 404) from exc
     text = "" if action == "retire" else _checked_text(op, new_text, row["document_json"])
+    if action != "retire":
+        _dry_run(shown, parsed, op, text)
     if op == "replace_text" and action == "create":
         if proposals.open_with_payload_value(target_kind=TARGET_KIND, key="address", value=str(parsed)):
             raise AnnotationReviewError("duplicate_open_proposal", 409)
@@ -2380,10 +2536,21 @@ def submit_finding(
     )
 
 
+def _dry_run(document_json: dict, address, op: str, text: str) -> None:
+    try:
+        write_text(copy.deepcopy(document_json), address, op, text)
+    except AddressError as exc:
+        raise AnnotationReviewError(exc.code, 422) from exc
+
+
 def _validate_effective(document_json: dict, live: list[dict], candidate: dict) -> None:
     from src.semantic.document_validation import validate_document
 
-    document = apply_annotations(document_json, [*live, candidate])
+    document = apply_annotations(document_json, live)
+    try:
+        write_text(document, parse_address(candidate["address"]), candidate["op"], candidate["text"])
+    except AddressError as exc:
+        raise AnnotationReviewError(exc.code, 422) from exc
     if not validate_document(yaml.safe_dump(document, sort_keys=False, allow_unicode=True)).ok:
         raise AnnotationReviewError("effective_document_invalid", 422)
 
@@ -2657,6 +2824,17 @@ def test_export_serves_effective_yaml_for_an_annotated_model(tmp_path, monkeypat
     assert 'Key: "value" # é' in doc["semantic_model"][0]["datasets"][0]["ai_context"]
     source = client.get("/api/semantic-models/retail.yaml", params={"layer": "source"}, headers=_auth(token))
     assert source.text == before.text
+
+
+def test_search_never_returns_replaced_source_text(tmp_path, monkeypatch, pg_engine):
+    client, token = _setup(tmp_path, monkeypatch, pg_engine)
+    proposal_id = _finding(
+        client, token, address=f"{MODEL_ID}#dataset:orders/description", op="replace_text", new_text="Orders, all channels"
+    ).json()["proposal_id"]
+    _approve(client, token, proposal_id)
+    [model] = client.get("/api/semantic-models/search", params={"q": "retail"}, headers=_auth(token)).json()["models"]
+    assert "Orders, all channels" in model["document"]
+    assert "description: Orders\n" not in model["document"]
 
 
 def test_switch_off_hides_annotations_from_readers(tmp_path, monkeypatch, pg_engine):
