@@ -3326,7 +3326,9 @@ computed is `null` with a reason, never zero.
 changed it and why, `current` (ledger balance, pending, signed subset and
 available, all from one snapshot with its `as_of`), `chain` (the on-chain USDC
 balance with its `observed_at`, or `null` with `error` `not_configured`,
-`chain_unavailable` or `chain_mismatch`), `reconciliation` (`current`,
+`chain_unavailable` or `chain_mismatch`), `balance_check` (`ok|shortfall|unknown` from the chain balance at one
+recent block against the ledger minus every signed purchase, independent of reconciliation; `shortfall_usd`, `block`,
+`observed_at`, and `unknown_reason` when no verdict was possible; a lower bound, not an attribution), `reconciliation` (`current`,
 `delayed` or `halted`), `settled_today_usd` and `settled_month_usd` (by
 reservation date), `last_deposit`, `action_items` (live conditions first, then every unresolved notice of a condition or an
 investigation, any age, capped, with `action_truncated`), `activity_items` (notices that only inform, resolved or

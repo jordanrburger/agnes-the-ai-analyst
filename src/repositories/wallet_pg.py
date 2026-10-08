@@ -215,10 +215,42 @@ def _insert_notice(conn: Connection, notice: NoticeDraft) -> bool:
     return row is not None
 
 
+def _upsert_open_notice(conn: Connection, notice: NoticeDraft) -> bool:
+    conn.execute(
+        sa.text(
+            "UPDATE wallet_notices SET dedupe_key = dedupe_key || :suffix || id"
+            " WHERE dedupe_key = :key AND resolved_at IS NOT NULL"
+        ),
+        {"key": notice.dedupe_key, "suffix": _RESOLVED_KEY_SUFFIX},
+    )
+    row = conn.execute(
+        sa.text(
+            "INSERT INTO wallet_notices AS n (id, dedupe_key, kind, recipients, payload)"
+            " VALUES (:id, :key, :kind, CAST(:recipients AS jsonb), CAST(:payload AS jsonb))"
+            " ON CONFLICT (dedupe_key) DO UPDATE SET"
+            " payload = n.payload || (EXCLUDED.payload - 'first_observed_at'), updated_at = CURRENT_TIMESTAMP"
+            " WHERE n.resolved_at IS NULL"
+            " AND COALESCE(CAST(n.payload->>'block_number' AS bigint), -1)"
+            " <= COALESCE(CAST(EXCLUDED.payload->>'block_number' AS bigint), -1)"
+            " RETURNING (xmax = 0) AS inserted"
+        ),
+        {
+            "id": _new_id(),
+            "key": notice.dedupe_key,
+            "kind": notice.kind,
+            "recipients": json.dumps(notice.recipients),
+            "payload": json.dumps(notice.payload),
+        },
+    ).first()
+    return row is not None and bool(row.inserted)
+
+
 AUTOMATIC_RESOLUTION_ACTOR = "system"
 AUTOMATIC_RESOLUTION_ACTION = "wallet.notice.auto_resolve"
 _RESOLVED_KEY_SUFFIX = "#resolved:"
-_NOTICE_PAYLOAD_KEYS = frozenset({"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id"})
+_NOTICE_PAYLOAD_KEYS = frozenset(
+    {"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id", "address"}
+)
 
 
 def _auto_resolve_rows(conn: Connection, where: str, params: dict[str, Any], reason: str) -> int:
@@ -1163,6 +1195,18 @@ class WalletPgRepository:
     ) -> bool:
         with self._engine.begin() as conn:
             return _insert_notice(conn, NoticeDraft(dedupe_key, kind, recipients, payload))
+
+    def upsert_open_notice(self, notice: NoticeDraft) -> bool:
+        with self._engine.begin() as conn:
+            return _upsert_open_notice(conn, notice)
+
+    def open_notice_payload(self, dedupe_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT payload FROM wallet_notices WHERE dedupe_key = :key AND resolved_at IS NULL"),
+                {"key": dedupe_key},
+            ).first()
+        return dict(row.payload) if row is not None and row.payload is not None else None
 
     def usage_for(self, *, since: datetime | None = None, until: datetime | None = None, **scope: Any) -> Usage:
         with self._engine.connect() as conn:

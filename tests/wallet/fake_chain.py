@@ -23,6 +23,7 @@ class FakeChain:
     failed_receipts: set[str] = field(default_factory=set)
     owners: dict[tuple[str, int, str], str] = field(default_factory=dict)
     finalized: int = 0
+    latest: int | None = None
     calls: list[str] = field(default_factory=list)
 
     def _enter(self, name: str) -> None:
@@ -39,6 +40,20 @@ class FakeChain:
     def balance_of(self, asset: str, address: str) -> int:
         self._enter("balance_of")
         return self.balances.get(address.lower(), 0)
+
+    def balance_at(self, asset: str, address: str, block_number: int) -> int:
+        self._enter("balance_at")
+        key = address.lower()
+        if key not in self.balances:
+            raise ChainUnavailable("balance_at: no balance set")
+        return self.balances[key]
+
+    def latest_block(self) -> Block:
+        self._enter("latest_block")
+        number = self.latest if self.latest is not None else self.finalized
+        if number not in self.blocks:
+            self.add_block(number)
+        return self.blocks[number]
 
     def chain_id(self) -> int:
         self._enter("chain_id")

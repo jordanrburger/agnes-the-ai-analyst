@@ -447,6 +447,10 @@ _Avoid_: RPC error, sync error
 The chain balance minus the ledger balance, given only while Wallet Reconciliation is current; pending purchases and deposits not read yet make it non-zero without any money being lost.
 _Avoid_: Unexplained difference, discrepancy
 
+**Balance Shortfall**:
+The amount by which the Agent Wallet holds less USDC on chain than Agnes can account for: the ledger balance minus every signed Wallet Purchase, minus the chain balance, when positive. Read at one recent block, independent of whether Wallet Reconciliation is current. A lower bound that detects a deficit, never an attribution or proof of theft.
+_Avoid_: Missing funds, theft alarm, Unreconciled Difference
+
 **Wallet Notice**:
 A recorded alert about the Agent Wallet that a person acknowledges and resolves; it stays until someone resolves it.
 _Avoid_: Alert (alone), notification (the delivery of a notice)
