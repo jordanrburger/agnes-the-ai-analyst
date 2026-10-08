@@ -1,10 +1,3 @@
-"""Agent runs: record when a run closed on verified completion
-
-Revision ID: 0226_run_completion_verified
-Revises: 0224_agent_voice_calls
-Create Date: 2026-10-08
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
