@@ -7540,8 +7540,8 @@ def register_foundation_tools(
         slug and the clone URL. From a chat sandbox the URL is the credential-free
         relay (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and no push credential
         is minted; from any other client it embeds a 24-hour push credential.
-        Mirrors
-        ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+        Mirrors ``POST /api/data-apps/{slug}/drafts`` and
+        ``agnes app draft create``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(

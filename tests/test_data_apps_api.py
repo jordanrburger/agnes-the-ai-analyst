@@ -2821,6 +2821,28 @@ class TestChatSessionGetsRelayUrlNotCredential:
         assert r.status_code == 200, r.text
         assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
 
+    def test_create_draft_with_access_token_cookie_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch
+    ):
+        import app.api.data_apps as data_apps
+        from app.auth.jwt import create_access_token
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        token = create_access_token(
+            "owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+        )
+        client = api_env["client"]
+        client.cookies.set("access_token", token)
+        try:
+            r = client.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        finally:
+            client.cookies.clear()
+        assert r.status_code == 201, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+
     def test_chat_caller_still_needs_ownership(self, api_env, seeded_repo_with_commit):
         from app.auth.jwt import create_access_token
 
@@ -2844,3 +2866,58 @@ class TestChatSessionGetsRelayUrlNotCredential:
         assert d.json()["git_clone_url"].startswith("http://agnes:")
         g = client_as_user.post("/api/data-apps/sapp/git-credential")
         assert g.json()["git_clone_url"].startswith("http://agnes:")
+
+
+def _request_with(headers=None, cookies=None):
+    from starlette.requests import Request
+
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    if cookies:
+        raw.append((b"cookie", "; ".join(f"{k}={v}" for k, v in cookies.items()).encode()))
+    return Request({"type": "http", "method": "POST", "path": "/", "headers": raw, "query_string": b""})
+
+
+class TestIsChatSessionCredential:
+    def test_native_sandbox_session_token(self, e2e_env):
+        from app.auth.dependencies import is_chat_session_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session", extra_claims={"scope": "chat"})
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_co_session_token(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_co_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_agent_session_token(self, e2e_env):
+        from app.auth.access import mint_agent_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_agent_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is True
+
+    def test_access_token_cookie(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        token = mint_co_session_jwt("chat_abc")
+        assert is_chat_session_credential(_request_with(cookies={"access_token": token})) is True
+
+    def test_bad_signature_is_not_a_chat_credential(self, e2e_env):
+        from app.auth.access import mint_co_session_jwt
+        from app.auth.dependencies import is_chat_session_credential
+
+        head, body, sig = mint_co_session_jwt("chat_abc").split(".")
+        forged = f"{head}.{body}.{'A' * len(sig)}"
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {forged}"})) is False
+
+    def test_plain_session_and_no_credential(self, e2e_env):
+        from app.auth.dependencies import is_chat_session_credential
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token("owner1", "owner@test.local", typ="session")
+        assert is_chat_session_credential(_request_with({"Authorization": f"Bearer {token}"})) is False
+        assert is_chat_session_credential(_request_with()) is False

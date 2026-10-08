@@ -1217,7 +1217,8 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
     the clone URL. From a chat sandbox the URL is the credential-free relay
     (``$AGNES_SERVER_BASE/data-apps.git/<slug>``) and no push credential is
-    minted; from any other client it embeds a 24-hour push credential. Mirrors ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+    minted; from any other client it embeds a 24-hour push credential. Mirrors
+    ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
