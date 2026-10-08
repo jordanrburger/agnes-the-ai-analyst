@@ -10,14 +10,25 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.agent_runs import TERMINAL_STATUSES
 from src.repositories.agent_runs_pg import (
     BIND_CANCELLED,
     BIND_DISPATCHABLE,
     BIND_MISSING,
+    CANCEL_MISSING,
+    CANCEL_REQUESTED,
+    CANCEL_STOPPED,
     RunDispatchRefused,
     bind_dispatch_on,
+    cancel_preamble_on,
+    cancel_view_on,
+    cancelled_run_fields,
+    cancelled_terms_for_run_on,
     close_run_on,
+    confirm_cancel_on,
+    lock_run_on,
     open_run_on,
+    set_cancel_flag_on,
 )
 from src.repositories.chat_messages_pg import insert_message_on
 from src.repositories.jobs_pg import decode_job_row, insert_job_row, notify_job_waiters, select_live_job_by_key
@@ -404,7 +415,8 @@ class AgentJobProtocolPgRepository:
                     outcome=OUTCOME_FAILED,
                     run_status="cancelled" if bind == BIND_CANCELLED else None,
                     run_fields={"error_code": refused.code, "error_message": str(refused)},
-                    deliveries=deliveries_for("failed") if deliveries_for is not None else (),
+                    deliveries=(),
+                    deliveries_for=deliveries_for,
                 )
                 generation = None
             else:
@@ -667,6 +679,7 @@ class AgentJobProtocolPgRepository:
         run_status: str | None = None,
         run_fields: Mapping[str, Any] | None = None,
         deliveries: Iterable[Mapping[str, Any]] = (),
+        deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
         lease_token: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
@@ -685,10 +698,12 @@ class AgentJobProtocolPgRepository:
                 run_status=run_status,
                 run_fields=run_fields,
                 deliveries=deliveries,
+                deliveries_for=deliveries_for,
             )
 
-    @staticmethod
+    @classmethod
     def _finalize_locked(
+        cls,
         conn: Connection,
         job: dict[str, Any] | None,
         binding: dict[str, Any] | None,
@@ -701,18 +716,73 @@ class AgentJobProtocolPgRepository:
         run_status: str | None,
         run_fields: Mapping[str, Any] | None,
         deliveries: Iterable[Mapping[str, Any]],
+        deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
     ) -> bool:
+        return (
+            cls._finalize_decided(
+                conn,
+                job,
+                binding,
+                generation,
+                status,
+                result=result,
+                error=error,
+                outcome=outcome,
+                run_status=run_status,
+                run_fields=run_fields,
+                deliveries=deliveries,
+                deliveries_for=deliveries_for,
+            )
+            is not None
+        )
+
+    @staticmethod
+    def _finalize_decided(
+        conn: Connection,
+        job: dict[str, Any] | None,
+        binding: dict[str, Any] | None,
+        generation: int | None,
+        status: str,
+        *,
+        result: dict | None,
+        error: str | None,
+        outcome: str | None,
+        run_status: str | None,
+        run_fields: Mapping[str, Any] | None,
+        deliveries: Iterable[Mapping[str, Any]],
+        deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any] | None:
         if status not in _RUN_STATUS_FOR_JOB_STATUS:
             raise ValueError(f"agent job finalize: unknown status {status!r}")
         if job is None or binding is None or job["status"] not in ("queued", "running"):
-            return False
+            return None
         if binding["state"] == TERMINAL:
-            return False
+            return None
         if generation is not None and binding["generation"] != generation:
-            return False
+            return None
         now = _now()
         final_outcome = outcome or (OUTCOME_DONE if status == "done" else OUTCOME_FAILED)
         payload = dict(job.get("payload_json") or {})
+        fields = dict(run_fields or {})
+        run = lock_run_on(conn, binding["run_id"]) if binding["run_id"] else None
+        if run is not None and run["cancel_requested_at"] is not None and run["status"] not in TERMINAL_STATUSES:
+            given = result if isinstance(result, dict) else {}
+            error, result, code = cancelled_terms_for_run_on(
+                conn,
+                run,
+                answer=given.get("answer"),
+                usage=given.get("usage"),
+                previous_error=error,
+                previous_result=result if result is not None else payload.get("result"),
+                session_id=binding["chat_id"],
+            )
+            status = "failed"
+            final_outcome = OUTCOME_FAILED
+            run_status = "cancelled"
+            fields = {
+                **cancelled_run_fields(code, fields),
+                "completion_verified": bool(fields.get("completion_verified")),
+            }
         if result is not None:
             payload["result"] = result
         conn.execute(
@@ -725,7 +795,7 @@ class AgentJobProtocolPgRepository:
             {
                 "status": status,
                 "now": now,
-                "payload_json": json.dumps(payload),
+                "payload_json": json.dumps(payload, default=str),
                 "error": error if status == "failed" else None,
                 "j": job["id"],
             },
@@ -740,7 +810,6 @@ class AgentJobProtocolPgRepository:
             {"outcome": final_outcome, "now": now, "j": job["id"]},
         )
         if binding["run_id"]:
-            fields = dict(run_fields or {})
             if status == "failed":
                 fields.setdefault("error_code", "outcome_unknown" if final_outcome == OUTCOME_UNKNOWN else "job_failed")
                 fields.setdefault("error_message", error)
@@ -750,8 +819,8 @@ class AgentJobProtocolPgRepository:
                 run_status or _RUN_STATUS_FOR_JOB_STATUS[status],
                 {"finished_at": now, **fields},
             )
-        _insert_deliveries(conn, job["id"], deliveries, now)
-        return True
+        _insert_deliveries(conn, job["id"], deliveries_for(status) if deliveries_for is not None else deliveries, now)
+        return {"status": status, "outcome": final_outcome, "error": error, "result": result}
 
     def resolve(
         self,
@@ -776,7 +845,7 @@ class AgentJobProtocolPgRepository:
             if only_without_outcome and self._has_settled_outcome(conn, binding):
                 return {"job_id": job_id, "has_outcome": True}
             decision = self._decide(conn, binding)
-            won = self._finalize_locked(
+            final = self._finalize_decided(
                 conn,
                 job,
                 binding,
@@ -787,9 +856,52 @@ class AgentJobProtocolPgRepository:
                 outcome=decision["outcome"],
                 run_status=None,
                 run_fields=run_fields,
-                deliveries=deliveries_for(decision["status"]) if deliveries_for else (),
+                deliveries=(),
+                deliveries_for=deliveries_for,
             )
-        return {"job_id": job_id, **decision} if won else None
+        return {"job_id": job_id, **final} if final is not None else None
+
+    def request_run_cancel(
+        self,
+        job_id: str,
+        run_id: str,
+        user_id: str,
+        *,
+        deliveries_for: Callable[[str], Iterable[Mapping[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
+        now = _now()
+        with self._engine.begin() as conn:
+            job, binding = _enter(conn, job_id)
+            run = lock_run_on(conn, run_id)
+            if run is None or binding is None or binding["run_id"] != run_id:
+                return {"state": CANCEL_MISSING, "run_id": run_id}
+            state = cancel_preamble_on(conn, run, user_id, now)
+            if state is None:
+                set_cancel_flag_on(conn, run_id, user_id, now)
+                state = CANCEL_REQUESTED
+                if (
+                    job is not None
+                    and job["status"] in ("queued", "running")
+                    and binding["state"] == NOT_STARTED
+                    and run["dispatched_at"] is None
+                ):
+                    self._finalize_decided(
+                        conn,
+                        job,
+                        binding,
+                        None,
+                        "failed",
+                        result=None,
+                        error=NOT_DISPATCHED_ERROR,
+                        outcome=OUTCOME_FAILED,
+                        run_status=None,
+                        run_fields=None,
+                        deliveries=(),
+                        deliveries_for=deliveries_for,
+                    )
+                    confirm_cancel_on(conn, run_id, now)
+                    state = CANCEL_STOPPED
+            return cancel_view_on(conn, run_id, state)
 
     @staticmethod
     def _expired(job: dict[str, Any], binding: dict[str, Any], now: datetime) -> bool:

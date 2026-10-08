@@ -98,6 +98,7 @@ import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Sequence
 
 import duckdb
@@ -645,7 +646,11 @@ class JobsRepository:
             ).fetchall()
             return bool(mutated)
 
-    def reap_exhausted(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def reap_exhausted(
+        self,
+        now: Optional[datetime] = None,
+        on_reaped: Optional[Callable[[Any, List[Dict[str, Any]]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Finalize stuck ``'running'`` jobs whose lease has expired AND
         which have already exhausted their attempts.
 

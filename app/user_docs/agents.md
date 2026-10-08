@@ -331,6 +331,12 @@ once.
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
 
+If the agent's conversation is deleted while the call is waiting, the call
+answers `409` with `session_purged` and whatever the agent had answered so far
+as `partial_answer`. A background job ends `failed` with the same code. A
+partial answer is not a finished one, and the deleted conversation is not
+resumed.
+
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see
 [If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).
