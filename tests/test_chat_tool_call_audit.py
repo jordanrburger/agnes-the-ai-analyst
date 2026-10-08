@@ -330,3 +330,41 @@ def test_both_frame_producers_stamp_emitted_at():
 
     assert '"emitted_at": time.monotonic()' in inspect.getsource(kai_engine_provider)
     assert '"emitted_at": time.monotonic()' in inspect.getsource(runner)
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        [dict(_CALL), {"type": "tool_result", "tool_use_id": "tu1", "tool": "tu1", "result": "ok"}],
+        [{"type": "tool_call", "tool": "Bash", "args": {"command": "ls"}}],
+    ],
+    ids=["paired_result", "unpaired_call"],
+)
+def test_the_tool_call_row_is_written_off_the_event_loop(manager, monkeypatch, frames):
+    written_on_loop: list[bool] = []
+
+    def _record(**kwargs):
+        if kwargs.get("action") != "chat.tool_call":
+            return
+        try:
+            asyncio.get_running_loop()
+            written_on_loop.append(True)
+        except RuntimeError:
+            written_on_loop.append(False)
+
+    monkeypatch.setattr("app.chat.manager.write_audit", _record)
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_live(manager, s.id, "u@x")
+        await manager.send_user_message(s.id, "hello")
+
+        async def _body():
+            for frame in frames:
+                live.handle.emit(frame)
+            await _wait_until(lambda: len(written_on_loop) >= 1)
+
+        await _with_pump(manager, live, _body)
+
+    asyncio.run(_run())
+    assert written_on_loop == [False]
