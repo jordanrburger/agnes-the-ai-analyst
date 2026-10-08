@@ -365,6 +365,7 @@ def parity_env(seeded_app, monkeypatch):
             "cli.commands.admin_mcp",
             "cli.commands.admin_connection",
             "cli.commands.admin_support",
+            "cli.commands.admin_kai",
             "cli.commands.mcp",
             "cli.commands.collections",
             "cli.commands.auth",
@@ -1973,6 +1974,106 @@ class TestSupportSecretParity:
 
         assert delta_api == delta_cli
         assert delta_api[0] is None
+
+
+class TestKaiE2bKeyParity:
+    """``PUT/DELETE /api/admin/kai/e2b-key`` and ``PUT /api/admin/kai/e2b-domain`` ↔
+    ``agnes admin kai e2b-key set|clear`` and ``agnes admin kai e2b-domain set``.
+
+    The key write is Postgres-only, so on this suite's DuckDB backend both
+    paths must refuse it alike and store nothing.
+    """
+
+    VALUE = "e2b_parity" + "x" * 20
+
+    @pytest.fixture(autouse=True)
+    def _stable_vault_key(self, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.instance_config import reset_cache
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        reset_cache()
+        yield
+        reset_cache()
+        _reset_ephemeral_key_for_tests()
+
+    def _snapshot(self, prefix: str = "kai.e2b_key.") -> tuple:
+        from app import kai_e2b_key
+
+        conn = get_system_db()
+        audit = _snapshot_audit_actions(conn, prefix=prefix)
+        conn.close()
+        return kai_e2b_key.read(), kai_e2b_key.displayed_domain(), audit
+
+    def _reset(self):
+        from app import kai_e2b_key
+        from app.instance_config import reset_cache
+        from app.secrets import _state_dir
+
+        kai_e2b_key.clear()
+        (_state_dir() / "instance.yaml").unlink(missing_ok=True)
+        reset_cache()
+        conn = get_system_db()
+        conn.execute("DELETE FROM audit_log WHERE action LIKE 'kai.e2b_key.%' OR action = 'instance_config.update'")
+        conn.close()
+
+    def test_set_parity_refuses_on_duckdb(self, parity_env):
+        self._reset()
+        r = parity_env["client"].put(
+            "/api/admin/kai/e2b-key", json={"value": self.VALUE}, headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 501, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        result = parity_env["run_cli"](
+            ["admin", "kai", "e2b-key", "set"], input=self.VALUE + "\n", expect_success=False
+        )
+        assert result.exit_code == 1
+        assert self.VALUE not in result.output
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+    def test_clear_parity(self, parity_env):
+        from app import kai_e2b_key
+
+        self._reset()
+        kai_e2b_key.store(self.VALUE)
+        r = parity_env["client"].delete("/api/admin/kai/e2b-key", headers=_auth(parity_env["admin_token"]))
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot()
+
+        self._reset()
+        kai_e2b_key.store(self.VALUE)
+        parity_env["run_cli"](["admin", "kai", "e2b-key", "clear"])
+        delta_cli = self._snapshot()
+
+        assert delta_api == delta_cli
+        assert delta_api[0] is None
+
+    @pytest.mark.parametrize(
+        ("domain", "cli_args"),
+        [("e2b-juliett.dev", ["e2b-juliett.dev"]), ("", ["--clear"])],
+    )
+    def test_domain_parity(self, parity_env, domain, cli_args):
+        self._reset()
+        r = parity_env["client"].put(
+            "/api/admin/kai/e2b-domain", json={"domain": domain}, headers=_auth(parity_env["admin_token"])
+        )
+        assert r.status_code == 204, r.text
+        delta_api = self._snapshot(prefix="instance_config.update")
+
+        self._reset()
+        parity_env["run_cli"](["admin", "kai", "e2b-domain", "set", *cli_args])
+        delta_cli = self._snapshot(prefix="instance_config.update")
+
+        assert delta_api == delta_cli
+        assert delta_api[1] == domain
 
 
 class TestMCPSourceBulkGrantParity:

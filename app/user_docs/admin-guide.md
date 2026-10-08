@@ -266,7 +266,10 @@ or at the next server boot. The apply restarts only the Kai engine and
 interrupts any turns running at that moment. The **E2B domain** field in the
 same panel picks which of the two E2B endpoints the key's team lives on,
 `e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
-setting. It takes effect the same way.
+setting. It takes effect the same way. The same settings are available as
+`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
+set`. Storing the key requires the Postgres app-state backend; on a
+DuckDB-backed instance the save is refused with a message saying so.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
