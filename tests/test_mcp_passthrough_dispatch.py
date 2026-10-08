@@ -445,7 +445,7 @@ def test_a_structured_upstream_error_on_a_pii_tool_keeps_its_reason_without_the_
     _pii_tool("pii_reason")
     mcp = _server()
     payload = {"error": "invalid date filter", "email": "alice@example.com"}
-    failing = ToolCallResult(text=json.dumps(payload), data=payload, is_error=True)
+    failing = ToolCallResult(text=json.dumps(payload), data=payload, is_error=True, error_document=json.dumps(payload))
 
     with (
         patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=failing)),
@@ -454,4 +454,26 @@ def test_a_structured_upstream_error_on_a_pii_tool_keeps_its_reason_without_the_
         _call(mcp, "pii_reason", {"q": "x"})
 
     assert "invalid date filter" in str(excinfo.value)
+    assert "alice@example.com" not in str(excinfo.value)
+
+
+def test_a_long_structured_error_on_a_pii_tool_keeps_its_reason(seeded_app):
+    _pii_tool("pii_long")
+    mcp = _server()
+    payload = {"reason": "x" * 400 + " bad filter", "email": "alice@example.com"}
+    failing = ToolCallResult(
+        text=json.dumps(payload),
+        data=payload,
+        is_error=True,
+        error_text=json.dumps(payload)[:300],
+        error_document=json.dumps(payload),
+    )
+
+    with (
+        patch("app.api.mcp.tools_generator.call_tool_async", new=AsyncMock(return_value=failing)),
+        pytest.raises(ToolError) as excinfo,
+    ):
+        _call(mcp, "pii_long", {"q": "x"})
+
+    assert "xxxxxxxxxx" in str(excinfo.value)
     assert "alice@example.com" not in str(excinfo.value)

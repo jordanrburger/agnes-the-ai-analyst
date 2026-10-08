@@ -111,6 +111,7 @@ class ToolCallResult:
     structured_present: bool = False
     block_types: tuple[str, ...] = ()
     error_text: Optional[str] = None
+    error_document: Optional[str] = None
 
 
 def _parse_json(text: str) -> Optional[Any]:
@@ -920,6 +921,13 @@ def _scrubbed_error_text(text: str, secrets: List[str]) -> str:
     return scrub(text, secrets, limit=TOOL_ERROR_TEXT_LIMIT)
 
 
+def _scrubbed_error_document(outcome: "ToolCallResult", secrets: List[str]) -> str:
+    from src.redaction import scrub
+
+    document = outcome.text if outcome.data is None else json.dumps(outcome.data, default=str)
+    return scrub(document, secrets, limit=len(document))
+
+
 @dataclass
 class _Probe:
     phase: str = "local"
@@ -1263,6 +1271,7 @@ async def call_tool_async(
             )
             if outcome.is_error:
                 outcome.error_text = _scrubbed_error_text(outcome.text, probe.secrets)
+                outcome.error_document = _scrubbed_error_document(outcome, probe.secrets)
     except BaseException as exc:
         leaf = _single_leaf(exc)
         if isinstance(leaf, _CallerAbort):

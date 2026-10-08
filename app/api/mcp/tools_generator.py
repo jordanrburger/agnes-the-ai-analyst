@@ -210,7 +210,9 @@ def _redacted_error_body(result: Any, pii_fields: List[str]) -> str:
 
     from app.api.mcp_policy import redact_response
 
-    scrubbed = result.error_text if result.error_text is not None else result.text
+    scrubbed = result.error_document
+    if scrubbed is None:
+        return ""
     try:
         data = json.loads(scrubbed)
     except (TypeError, ValueError):
