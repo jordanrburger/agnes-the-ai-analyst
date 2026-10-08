@@ -75,7 +75,6 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
-    "/api/admin/wallet/catalog/refresh": ("admin wallet catalog refresh", "wallet_catalog_refresh"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
@@ -1671,6 +1670,12 @@ _EXEMPT: dict[str, str] = {
         "`agnes admin wallet access test`, never MCP-exposed: it spends prepaid "
         "credit under the finance person's own human credential; agents call "
         "the same executor through the `apify_*` tools"
+    ),
+    "/api/admin/wallet/catalog/refreshes": (
+        "x402 discovery catalog refresh — CLI-reachable via `agnes admin "
+        "wallet catalog refresh`, never MCP-exposed: an Agent Wallet admin "
+        "write, and the wallet's MCP inventory holds no control tool "
+        "(tests/test_mcp_wallet_finance_tools.py::test_no_finance_control_tool_exists)"
     ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "

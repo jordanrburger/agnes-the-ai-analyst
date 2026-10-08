@@ -12038,7 +12038,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/wallet/catalog/refresh": {
+    "/api/admin/wallet/catalog/refreshes": {
         parameters: {
             query?: never;
             header?: never;
@@ -12054,7 +12054,7 @@ export interface paths {
          *     Uses the scheduler's own job key, so a refresh while one is already queued or running joins it
          *     (`deduped: true`) rather than starting a second. Follow it with `GET /api/admin/wallet/catalog`.
          */
-        post: operations["wallet_catalog_refresh_api_admin_wallet_catalog_refresh_post"];
+        post: operations["wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -66371,7 +66371,7 @@ export interface operations {
             };
         };
     };
-    wallet_catalog_refresh_api_admin_wallet_catalog_refresh_post: {
+    wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post: {
         parameters: {
             query?: never;
             header?: {

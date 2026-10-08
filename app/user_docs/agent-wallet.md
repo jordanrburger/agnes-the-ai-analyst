@@ -718,8 +718,8 @@ the copy can take up to an hour to arrive; until then a search answers
 An admin sees how fresh the copy is, when the last refresh failed and why, and
 how many listings it holds with `agnes admin wallet catalog status` (MCP
 `wallet_catalog_status`), and queues a refresh at once with `agnes admin wallet
-catalog refresh` (MCP `wallet_catalog_refresh`) instead of waiting for the next
-hourly run.
+catalog refresh` instead of waiting for the next hourly run. The refresh has no
+MCP tool.
 
 The catalog lists services others have paid; a listing is not an endorsement.
 Quote a service (`quote_only`, or `agnes wallet buy --quote`) before buying it,

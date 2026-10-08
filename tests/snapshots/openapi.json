@@ -80272,10 +80272,10 @@
         ]
       }
     },
-    "/api/admin/wallet/catalog/refresh": {
+    "/api/admin/wallet/catalog/refreshes": {
       "post": {
         "description": "Queue a refresh of the x402 discovery catalog now instead of waiting for the hourly run.\n\nUses the scheduler's own job key, so a refresh while one is already queued or running joins it\n(`deduped: true`) rather than starting a second. Follow it with `GET /api/admin/wallet/catalog`.",
-        "operationId": "wallet_catalog_refresh_api_admin_wallet_catalog_refresh_post",
+        "operationId": "wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post",
         "parameters": [
           {
             "in": "header",

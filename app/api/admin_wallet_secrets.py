@@ -221,7 +221,7 @@ def wallet_catalog_status(_admin: dict = Depends(require_admin)) -> dict[str, An
 
 
 @router.post(
-    "/catalog/refresh",
+    "/catalog/refreshes",
     status_code=202,
     response_model=WalletCatalogRefresh,
     responses={409: {"description": "The `wallet` switch is off (`wallet_disabled`)."}},

@@ -3976,19 +3976,19 @@ class TestWalletPurchases:
 class TestAdminWalletCatalog:
     COVERED_ROUTES: ClassVar[set[str]] = {
         "GET /api/admin/wallet/catalog",
-        "POST /api/admin/wallet/catalog/refresh",
+        "POST /api/admin/wallet/catalog/refreshes",
     }
 
     def test_non_admin_is_refused_on_both(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         assert c.get("/api/admin/wallet/catalog", headers=h).status_code == 403
-        assert c.post("/api/admin/wallet/catalog/refresh", headers=h).status_code == 403
+        assert c.post("/api/admin/wallet/catalog/refreshes", headers=h).status_code == 403
 
     def test_refresh_on_duckdb_is_a_typed_501_even_with_the_switch_off(self, seeded_app_both, monkeypatch):
         monkeypatch.setattr("app.switches.switch_value", lambda name: False)
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
         status = c.get("/api/admin/wallet/catalog", headers=h)
-        refresh = c.post("/api/admin/wallet/catalog/refresh", headers=h)
+        refresh = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
         if seeded_app_both["backend"] == "duckdb":
             for r in (status, refresh):
                 assert r.status_code == 501, r.text
@@ -4012,8 +4012,8 @@ class TestAdminWalletCatalog:
             pytest.skip("wallet catalog is Postgres-only")
         monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
-        first = c.post("/api/admin/wallet/catalog/refresh", headers=h)
-        second = c.post("/api/admin/wallet/catalog/refresh", headers=h)
+        first = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
+        second = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
         assert first.status_code == 202, first.text
         assert second.status_code == 202, second.text
         assert first.json()["deduped"] is False

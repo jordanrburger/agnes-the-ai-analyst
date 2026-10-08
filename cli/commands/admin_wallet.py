@@ -1488,7 +1488,7 @@ def catalog_refresh(as_json: bool = typer.Option(False, "--json", help="Machine-
     """Queue a refresh of the server's x402 discovery catalog copy now.
 
     Server-only: the refresh runs as a server job; nothing is pulled locally."""
-    resp = api_post(f"{_API}/catalog/refresh")
+    resp = api_post(f"{_API}/catalog/refreshes")
     if resp.status_code != 202:
         _fail(resp)
     body = resp.json()

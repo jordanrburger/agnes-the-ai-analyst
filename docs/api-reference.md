@@ -3195,17 +3195,17 @@ x402 discovery catalog that `GET /api/v1/wallet/services` searches. Before the
 first sync the timestamps are `null`, `item_count` is `0` and `stale` is `true`;
 `stale` is also `true` when the last complete refresh is more than twice
 `refresh_interval_seconds` old. `last_error` is upstream text, untrusted.
-`POST /api/admin/wallet/catalog/refresh` queues the `wallet-catalog-sync` job
+`POST /api/admin/wallet/catalog/refreshes` queues the `wallet-catalog-sync` job
 under the scheduler's own idempotency key and answers `202 {job_id, deduped}`;
 `deduped: true` means a refresh already queued or running was joined. `409
 {code: "wallet_disabled"}` while the `wallet` switch is off. Audited as
 `wallet.catalog.read` and `wallet.catalog.refresh`. CLI: `agnes admin wallet
-catalog status|refresh`; MCP: `wallet_catalog_status`, `wallet_catalog_refresh`
-(admin-gated). `GET /api/v1/wallet/services` carries the same freshness as
+catalog status|refresh`; MCP: `wallet_catalog_status`
+(admin-gated, read only; the refresh has no MCP tool). `GET /api/v1/wallet/services` carries the same freshness as
 `catalog_stale` and `catalog_refresh_interval_seconds`.
 
 - /api/admin/wallet/catalog
-- /api/admin/wallet/catalog/refresh
+- /api/admin/wallet/catalog/refreshes
 
 ### `/api/v1/wallet/allowances` and `/api/v1/wallet/mandates` - Spending Allowances and Mandates
 

@@ -134,7 +134,7 @@ class TestAdminCatalog:
         ) as post:
             result = runner.invoke(app, ["admin", "wallet", "catalog", "refresh"])
         assert result.exit_code == 0, result.output
-        assert post.call_args.args[0] == "/api/admin/wallet/catalog/refresh"
+        assert post.call_args.args[0] == "/api/admin/wallet/catalog/refreshes"
         assert "j1" in result.stdout
         assert "agnes admin wallet catalog status" in result.stdout
 
