@@ -483,3 +483,170 @@ describe('FormPage — secrets, selects, read-only rows and tests', () => {
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
   })
 })
+
+function sourceSection(onSubmit: FormSection['onSubmit']): FormSection {
+  return {
+    id: 'source',
+    title: 'Source',
+    fields: [
+      {
+        kind: 'text',
+        name: 'slug',
+        label: 'Slug',
+        maxLength: 8,
+        pattern: {
+          regex: '^[a-z][a-z0-9-]*$',
+          message: 'Use lowercase letters, digits and dashes.',
+        },
+        help: (values) => `Published as mcp-${String(values.slug ?? '')}`,
+      },
+      { kind: 'multiline', name: 'summary', label: 'Summary', maxLength: 20 },
+      {
+        kind: 'select',
+        name: 'transport',
+        label: 'Transport',
+        options: [
+          { value: 'stdio', label: 'stdio' },
+          { value: 'http', label: 'HTTP' },
+        ],
+      },
+      {
+        kind: 'text',
+        name: 'command',
+        label: 'Command',
+        maxLength: 4,
+        visibleWhen: (values) => values.transport === 'stdio',
+      },
+      {
+        kind: 'text',
+        name: 'url',
+        label: 'URL',
+        visibleWhen: (values) => values.transport === 'http',
+      },
+      {
+        kind: 'file',
+        name: 'icon',
+        label: 'Icon',
+        accept: { 'image/png': ['.png'] },
+        maxSize: 1024,
+        current: 'old.png',
+      },
+    ],
+    values: { slug: 'demo', summary: '', transport: 'stdio', command: 'npx', url: '' },
+    onSubmit,
+  }
+}
+
+function renderSource() {
+  const onSubmit = vi.fn<FormSection['onSubmit']>().mockResolvedValue(undefined)
+  renderPage(props({ sections: () => [sourceSection(onSubmit)] }))
+  return onSubmit
+}
+
+describe('FormPage — text limits', () => {
+  it('counts characters live against the maximum', async () => {
+    const user = userEvent.setup()
+    renderSource()
+    const slug = await screen.findByLabelText(/Slug/)
+    expect(screen.getByText('4 / 8')).toBeInTheDocument()
+    expect(screen.getByText('0 / 20')).toBeInTheDocument()
+    await user.type(slug, '-x')
+    expect(screen.getByText('6 / 8')).toBeInTheDocument()
+  })
+
+  it('shows the length error after blur and blocks the save', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    const slug = await screen.findByLabelText(/Slug/)
+    await user.type(slug, '-too-long')
+    await user.tab()
+    expect(await screen.findByText('Use at most 8 characters.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('shows the pattern message for a value that does not match', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    const slug = await screen.findByLabelText(/Slug/)
+    await user.clear(slug)
+    await user.type(slug, 'Bad')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Use lowercase letters, digits and dashes.')).toBeInTheDocument()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+})
+
+describe('FormPage — computed content and visibility', () => {
+  it('recomputes help from the current values', async () => {
+    const user = userEvent.setup()
+    renderSource()
+    const slug = await screen.findByLabelText(/Slug/)
+    expect(screen.getByText('Published as mcp-demo')).toBeInTheDocument()
+    await user.type(slug, 'x')
+    expect(screen.getByText('Published as mcp-demox')).toBeInTheDocument()
+  })
+
+  it('shows fields for the chosen transport and submits only visible ones', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    expect(await screen.findByLabelText(/Command/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/URL/)).toBeNull()
+    await user.click(screen.getByRole('combobox', { name: /Transport/ }))
+    await user.click(await screen.findByRole('option', { name: 'HTTP' }))
+    expect(screen.queryByLabelText(/Command/)).toBeNull()
+    await user.type(screen.getByLabelText(/URL/), 'https://example.com')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        slug: 'demo',
+        summary: '',
+        transport: 'http',
+        url: 'https://example.com',
+      }),
+    )
+  })
+
+  it('does not let an invalid hidden field block the save', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    await user.type(await screen.findByLabelText(/Command/), '-y now')
+    await user.tab()
+    expect(await screen.findByText('Use at most 4 characters.')).toBeInTheDocument()
+    await user.click(screen.getByRole('combobox', { name: /Transport/ }))
+    await user.click(await screen.findByRole('option', { name: 'HTTP' }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('command')
+  })
+})
+
+describe('FormPage — file field', () => {
+  it('shows the current file and the accepted constraints', async () => {
+    renderSource()
+    expect(await screen.findByText('Current file: old.png')).toBeInTheDocument()
+    expect(screen.getByText('PNG, up to 1 KB.')).toBeInTheDocument()
+  })
+
+  it('hands the chosen File to the save handler', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    const icon = new File(['png'], 'icon.png', { type: 'image/png' })
+    await user.upload(await screen.findByLabelText('Icon'), icon)
+    expect(await screen.findByText('icon.png')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ icon })))
+  })
+
+  it('rejects a file larger than the maximum and sends none', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    const icon = new File(['png'], 'huge.png', { type: 'image/png' })
+    Object.defineProperty(icon, 'size', { value: 4096 })
+    await user.upload(await screen.findByLabelText('Icon'), icon)
+    expect(await screen.findByText('huge.png is larger than 1 KB.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('icon')
+  })
+})
