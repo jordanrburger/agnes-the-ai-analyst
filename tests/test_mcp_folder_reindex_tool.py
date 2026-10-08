@@ -29,7 +29,7 @@ def _call(arguments: dict, answer: httpx.Response) -> tuple[list[dict], object]:
         return real_client(*args, **kwargs)
 
     mcp = MCPServer("t")
-    register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {})
+    register_foundation_tools(mcp, base_url="http://internal", headers_fn=dict)
     with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", _client_factory):
         result = asyncio.run(mcp.call_tool("collection_folder_reindex", arguments))
     return sent, result
@@ -54,6 +54,6 @@ def test_the_agent_confirms_a_large_folder_on_the_second_call():
 
 def test_there_is_one_folder_reindex_tool():
     mcp = MCPServer("t")
-    register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {})
+    register_foundation_tools(mcp, base_url="http://internal", headers_fn=dict)
     names = {tool.name for tool in asyncio.run(mcp.list_tools())}
     assert {name for name in names if "folder_reindex" in name} == {"collection_folder_reindex"}
