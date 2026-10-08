@@ -1,12 +1,11 @@
 from __future__ import annotations
 
+import functools
 import re
 import string
 from collections import Counter
 from statistics import mean
 from typing import Any
-
-from nltk.stem import PorterStemmer
 
 J_JUDGE_SOURCE = "getzep/zep-papers@4434662f9ddd0f5441df4987fdfdff13362fb055:kg_architecture_agent_memory/locomo_eval/zep_locomo_eval.py"
 F1_SOURCE = "snap-research/locomo@3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376:task_eval/evaluation.py"
@@ -48,7 +47,6 @@ J_JUDGE_SCHEMA = {
     "additionalProperties": False,
 }
 
-_stemmer = PorterStemmer()
 _ARTICLES = re.compile(r"\b(a|an|the|and)\b")
 _PUNCTUATION = set(string.punctuation)
 
@@ -60,9 +58,17 @@ def normalize_answer(text: str) -> str:
     return " ".join(text.split())
 
 
+@functools.cache
+def _stemmer() -> Any:
+    from nltk.stem import PorterStemmer
+
+    return PorterStemmer()
+
+
 def f1_score(prediction: str, ground_truth: str) -> float:
-    prediction_tokens = [_stemmer.stem(w) for w in normalize_answer(prediction).split()]
-    truth_tokens = [_stemmer.stem(w) for w in normalize_answer(ground_truth).split()]
+    stem = _stemmer().stem
+    prediction_tokens = [stem(w) for w in normalize_answer(prediction).split()]
+    truth_tokens = [stem(w) for w in normalize_answer(ground_truth).split()]
     common = Counter(prediction_tokens) & Counter(truth_tokens)
     same = sum(common.values())
     if same == 0:

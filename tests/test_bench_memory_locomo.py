@@ -72,16 +72,19 @@ def test_select_refuses_unknown_conversations(item: Item) -> None:
 
 
 def test_f1_matches_the_official_normalisation() -> None:
+    pytest.importorskip("nltk")
     assert scoring.f1_score("The cats!", "cat") == 1.0
     assert scoring.f1_score("dog", "cat") == 0.0
     assert scoring.locomo_f1("7 May 2023", "7 May 2023", 2) == 1.0
 
 
 def test_multi_hop_f1_averages_over_gold_sub_answers() -> None:
+    pytest.importorskip("nltk")
     assert scoring.locomo_f1("painting", "painting, swimming", 1) == pytest.approx(0.5)
 
 
 def test_open_domain_gold_is_cut_at_the_first_semicolon() -> None:
+    pytest.importorskip("nltk")
     assert scoring.locomo_f1("counseling", "counseling; mental health", 3) == 1.0
 
 
