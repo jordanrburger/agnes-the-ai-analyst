@@ -2474,9 +2474,9 @@ _BUY_ACCESS_DESCRIPTION = (
     "Agent Wallet, within the Spending Mandate your user gave this run; there is no approval prompt, the mandate is "
     "the approval. The credential stays in Agnes and is never shown to you. Quote first with quote_only true. Once "
     "bought, call the Merchant's tools (apify_search_actors, apify_call_actor, ...) directly. A refusal returns "
-    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase. The one exception is a "
-    "`purchase_released` refusal: it confirms the purchase was released before payment, so a new key is safe. Never "
-    "switch keys after an ambiguous failure."
+    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase. A same-key retry of a "
+    "failed buy returns the access; when its `purchase_state` is `released`, the purchase was released before payment "
+    "and a new key is safe. Never switch keys after an ambiguous failure."
 )
 _BUY_ACCESS_SCHEMA = {
     "type": "object",
