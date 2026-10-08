@@ -1,10 +1,10 @@
 group "Job runtime" {
-    wkRuntime = component "Job runtime" "Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent and extraction; AGNES_WORKER_LANES picks which a process runs. register_all_kinds holds the thin handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists." "Python" {
+    wkRuntime = component "Job runtime" "Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent and extraction, chosen with AGNES_WORKER_LANES; a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists." "Python" {
         properties {
             "code" "app/worker/__init__.py app/worker/runtime.py app/worker/registry.py app/worker/wakeup.py app/worker/kinds.py"
         }
     }
-    wkProductJobs = component "Agent, support, voice and wallet jobs" "Handlers for agent_run (a durable agent run on the agent lane) and agent-job-sweep, which only a worker that also runs the gateway role registers; support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync." "Python" {
+    wkProductJobs = component "Agent, support, voice and wallet jobs" "Handlers for agent_run (a durable agent run on the agent lane, registered only on a process with a live ChatManager) and agent-job-sweep (registered on every worker); support-sync retries of the support mirror; voice-call-post and voice-call-sweep summaries; wallet-reconcile and wallet-catalog-sync." "Python" {
         properties {
             "code" "app/worker/kinds_agent_run.py app/worker/kinds_support_sync.py app/worker/kinds_voice.py app/worker/kinds_wallet_*.py"
         }
@@ -17,22 +17,22 @@ group "Job runtime" {
 }
 
 group "Data path" {
-    wkKeboola = component "Keboola connector" "Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension ATTACH first, Storage API exports with signed-URL slice downloads as the fallback, skipping tables unchanged upstream and merging incremental and partitioned tables. Every output is published atomically and credentials go only to allowlisted hosts." "Python, DuckDB Keboola extension" {
+    wkKeboola = component "Keboola connector" "Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension ATTACH first, Storage API exports with signed-URL slice downloads as the fallback, skipping tables unchanged upstream and merging incremental and partitioned tables. Every output is published atomically; the Storage API clients refuse an endpoint that differs from an operator-configured Keboola endpoint pin, and with no pin any stack URL is accepted." "Python, DuckDB Keboola extension" {
         properties {
             "code" "connectors/keboola/**"
         }
     }
-    wkBigQuery = component "BigQuery connector" "The single entry point for BigQuery: config and credentials (key file, ADC through the metadata server, per-user delegated OAuth), DuckDB BigQuery sessions, dry-run cost estimates, job labels and metadata. The extractor writes remote views without downloading data; the api role loads the same package for remote queries, so a change here changes query-time behaviour too." "Python, DuckDB BigQuery extension" {
+    wkBigQuery = component "BigQuery connector" "The single entry point for BigQuery: config and credentials (key file, ADC through the metadata server, per-user delegated OAuth), DuckDB BigQuery sessions, dry-run cost estimates, job labels and metadata. The extractor writes remote views for remote rows and materializes registered SQL to data/*.parquet under the per-materialize byte budget; the api role loads the same package for remote queries, so a change here changes query-time behaviour too." "Python, DuckDB BigQuery extension" {
         properties {
             "code" "connectors/bigquery/**"
         }
     }
-    wkDatabricks = component "Databricks connector" "A Statement Execution API client with no SDK: materializes registered SQL to parquet, runs per-query remote execution under byte_limit, binds policy parameters, probes connectivity and can ATTACH Unity Catalog (experimental). A capped remote result is refused, never returned short, and credentials go only to allowlisted hosts." "Python, Statement Execution API" {
+    wkDatabricks = component "Databricks connector" "A Statement Execution API client with no SDK: materializes registered SQL to parquet, runs per-query remote execution under byte_limit, binds policy parameters, probes connectivity and can ATTACH Unity Catalog (experimental). A capped remote result is refused, never returned short; the client enforces an operator-configured Databricks endpoint pin and discovery checks the ATTACH host allowlist, and with neither configured any host is accepted." "Python, Statement Execution API" {
         properties {
             "code" "connectors/databricks/**"
         }
     }
-    wkSnowflake = component "Snowflake connector" "Connects through DuckDB's snowflake community extension to ATTACH accounts for remote rows, materialize registered SQL to parquet, browse the catalog and read remote columns. Every secret passes the host allowlist before it is created." "Python, DuckDB Snowflake extension" {
+    wkSnowflake = component "Snowflake connector" "Connects through DuckDB's snowflake community extension to ATTACH accounts for remote rows, materialize registered SQL to parquet, browse the catalog and read remote columns. A host outside the ATTACH host allowlist is refused before the secret is created; with no allowlist configured any host passes." "Python, DuckDB Snowflake extension" {
         properties {
             "code" "connectors/snowflake/**"
         }
@@ -47,9 +47,9 @@ group "Data path" {
             "code" "src/parquet_publish.py src/connection_resolver.py src/connection_specs.py src/remote_attach_gate.py src/remote_attach_cleanup.py"
         }
     }
-    wkProfiler = component "Data profiler" "Per-table and per-column statistics, alerts and sample rows over the extracts tree, one table per fresh subprocess during data-refresh so a large table cannot exhaust the worker; also the prompt and parse core of agnes admin autodoc-tables." "Python, DuckDB" {
+    wkProfiler = component "Data profiler" "Per-table and per-column statistics, alerts and sample rows over the extracts tree, profiled one table per fresh subprocess during data-refresh so a large table cannot exhaust the process; the generic JSON-over-stdin subprocess runner it shares with JSON Schema evaluation; and the prompt and parse core of agnes admin autodoc-tables." "Python, DuckDB" {
         properties {
-            "code" "src/profiler.py src/_profiler_worker.py src/table_autodoc.py"
+            "code" "src/profiler.py src/_profiler_worker.py src/table_autodoc.py src/_subprocess_runner.py"
         }
     }
     wkMirror = component "Object store and distribution mirror" "The vendor-neutral ObjectStore protocol with one S3-compatible implementation, and the _mirrored.json marker index the manifest trusts before it issues a signed URL. Resolves to none, meaning app-served downloads, when signed URLs are off or no bucket is configured; it never fails a manifest build." "Python, S3" {
@@ -70,7 +70,7 @@ group "Document path" {
             "code" "src/ingest/convert.py src/ingest/pdf_structure.py src/ingest/scan_ocr.py src/ingest/vision.py src/ingest/text_extract.py src/ingest/confluence.py"
         }
     }
-    wkAnonymize = component "Anonymization" "Deterministic regex tier plus an optional LLM entity-recognition tier that replace entities with per-instance HMAC pseudonyms and unified aliases. The key is the vault row anonymization/hmac_key, provisioned once with an audit row; with a self-hosted detector configured, documents never fall back to a cloud model." "Python" {
+    wkAnonymize = component "Anonymization" "Deterministic regex tier plus an optional LLM entity-recognition tier that replace entities with per-instance HMAC pseudonyms and unified aliases. The key is an operator-set environment variable when present (named by extraction.anonymization.hmac_key_env and checked against an allowlist), otherwise the vault row anonymization/hmac_key, provisioned once with an audit row; with a self-hosted detector configured, documents never fall back to a cloud model." "Python" {
         properties {
             "code" "src/anonymization*.py"
         }
@@ -88,7 +88,7 @@ group "Document path" {
 }
 
 group "Content and analytics" {
-    wkMemoryCapture = component "Corporate memory capture" "Corporate memory capture: the signal pass over analysed conversations that stores memory_signals, and the corporate-memory job that sends every user's CLAUDE.local.md plus the existing catalog to one LLM call that must preserve item ids, then tags, resolves entities, scores confidence and applies the approval mode." "Python, LLM" {
+    wkMemoryCapture = component "Corporate memory capture" "Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy; corporate-memory-import copies legacy knowledge_items into memory_items; and the legacy corporate-memory job (a no-op when corporate_memory_v2 is on) sends every user's CLAUDE.local.md plus the catalog to one LLM call that must preserve item ids." "Python, LLM" {
         properties {
             "code" "src/corporate_memory/** src/memory_detection_logging.py services/corporate_memory/** app/worker/kinds_corporate_memory.py"
         }
@@ -103,9 +103,9 @@ group "Content and analytics" {
             "code" "services/session_collector/**"
         }
     }
-    wkKnowledgePackaging = component "Knowledge packaging and digests" "Builds one DuckDB file per Collection (chunks and embeddings) for the manifest and local search, regenerates admin-defined digests only when their source fingerprints change, and derives which connected system a Collection mirrors." "Python" {
+    wkKnowledgePackaging = component "Knowledge packaging and digests" "Builds one DuckDB file per Collection (chunks and embeddings) for the manifest and local search, and regenerates admin-defined digests only when their source fingerprints change." "Python" {
         properties {
-            "code" "src/knowledge_packaging.py src/knowledge_digests.py src/collection_sources.py"
+            "code" "src/knowledge_packaging.py src/knowledge_digests.py"
         }
     }
     wkMarketplaceSync = component "Marketplace sync" "Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/<slug>, seeds the bundled and contributed marketplaces, parses marketplace-metadata.json and mirrors its external assets. Repository tokens travel only in the git subprocess environment, never argv." "Python, git" {

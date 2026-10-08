@@ -12,7 +12,7 @@ group "Runtime" {
 }
 
 group "Pages" {
-    spaWallet = component "Wallet pages" "The /wallet route family (overview, purchases, allowances, mandates, merchants, notices, access, reconciliation, settings) with typed clients for every /api/v1/wallet endpoint and the wallet UI kit." "React" {
+    spaWallet = component "Wallet pages" "The /wallet route family (overview, purchases, allowances, mandates, merchants, notices, access, reconciliation, settings) with typed clients for the /api/v1/wallet and /api/v1/wallet/finance endpoints its pages use, and the wallet UI kit." "React" {
         properties {
             "code" "web/src/features/wallet/api/** web/src/features/wallet/shell/** web/src/features/wallet/ui/** web/src/features/wallet/testing/** web/src/features/wallet/assist/** web/src/features/wallet/format.ts web/src/features/wallet/access/** web/src/features/wallet/allowances/** web/src/features/wallet/detail/** web/src/features/wallet/mandates/** web/src/features/wallet/merchants/** web/src/features/wallet/notices/** web/src/features/wallet/overview/** web/src/features/wallet/purchase-detail/** web/src/features/wallet/purchases/** web/src/features/wallet/reconciliation/** web/src/features/wallet/settings/** web/src/routes/wallet/**"
         }

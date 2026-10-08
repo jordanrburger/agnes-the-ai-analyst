@@ -28,7 +28,7 @@ views {
         autoLayout tb
     }
 
-    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn from the session API to the sandbox, whose only exits are the broker in role: api and the egress proxy." {
+    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, from the session API through ChatManager to the sandbox and the kai-agent engine." {
         include gwChatApi gwAgentSessions gwChatManager gwRouting gwReplay gwProvider gwWorkspace gwAgentRuns gwTurnHandoff gwArtifacts
         include api appsRunner kaiAgent sandbox egressProxy coordination appState stateDisk objectStore anthropic vertex
         autoLayout tb

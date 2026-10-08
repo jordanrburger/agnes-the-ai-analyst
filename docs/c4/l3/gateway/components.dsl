@@ -1,10 +1,10 @@
 group "Session lifecycle" {
-    gwChatApi = component "Chat API" "The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, session files, citations, co-presence) and the Slack HTTP events endpoint. Without a local ChatManager every route answers 503 chat_disabled." "FastAPI, WebSocket" {
+    gwChatApi = component "Chat API" "The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, session files, citations, co-presence) and the Slack HTTP events endpoint. Routes that drive a live session (create, prepare, stream, join, kill, co-presence leave) answer 503 chat_disabled without a local ChatManager; history reads, uploads, citations, session files and the Slack endpoints work from the repository alone." "FastAPI, WebSocket" {
         properties {
             "code" "app/api/chat.py app/api/chat_*.py app/api/slack.py"
         }
     }
-    gwAgentSessions = component "Agent sessions API" "The agent API: POST /api/v1/agents/{slug}/responses (synchronous on the local ChatManager or queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session." "FastAPI, SSE" {
+    gwAgentSessions = component "Agent sessions API" "The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switch on every call becomes an agent_run job through the agent_job_protocol outbox and a synchronous call waits for it; otherwise it runs on the local ChatManager or is queued as an agent_response job), multi-turn sessions streamed as AG-UI SSE, run reads and attention, and depth-1 delegation that spawns the delegate under the original caller's identity. A coordination lease serializes turns per session." "FastAPI, SSE" {
         properties {
             "code" "app/api/agent_runtime.py app/api/agent_sessions.py app/api/agent_sse.py app/api/agent_delegation.py"
         }
@@ -19,7 +19,7 @@ group "Session lifecycle" {
             "code" "app/chat/routing.py"
         }
     }
-    gwReplay = component "Replay and inbound streams" "Every outbound frame gets a monotonic seq in a bounded chat-out:{id} stream, so a reconnect with ?last_seq receives exactly the gap. A command that lands on a non-owning replica is forwarded through chat-in:{id}." "Python" {
+    gwReplay = component "Replay and inbound streams" "Every outbound frame gets a monotonic seq in a bounded chat-out:{id} stream, so a reconnect with ?last_seq receives the missed frames, or a full_refresh signal once they have aged out of the 1000-frame stream. A command that lands on a non-owning replica is forwarded through chat-in:{id}." "Python" {
         properties {
             "code" "app/chat/replay.py app/chat/inbound.py app/chat/frame_seq.py"
         }
@@ -39,7 +39,7 @@ group "Sandbox and workspace" {
     }
     gwWorkspace = component "Workspace and profile staging" "Seeds each user's workspace from the initial workspace template and builds per-session directories with the RBAC-filtered CLAUDE.md, marketplace plugins, corporate-memory rules, the user's memory notes, the skills catalog and agent profiles. Everything is resolved for the session's content identity, never a wider one." "Python" {
         properties {
-            "code" "app/chat/workdir.py app/chat/workspace_prompt.py app/chat/marketplace_payload.py app/chat/memory_rules.py app/chat/user_memory.py app/chat/user_memory_rules.py app/chat/skills_catalog.py app/chat/profiles.py app/chat/profile_context.py app/chat/agent_profile.py"
+            "code" "app/chat/workdir.py app/chat/workspace_prompt.py app/chat/marketplace_payload.py app/chat/memory_rules.py app/chat/user_memory_rules.py app/chat/skills_catalog.py app/chat/profiles.py app/chat/profile_context.py app/chat/agent_profile.py"
         }
     }
     gwFileIntake = component "File intake and previews" "Upload type allowlists for chat and collections, connector attachment catalogues, OOXML structural previews, per-slide deck images rendered with LibreOffice and cached by content hash, and image thumbnails." "Python" {
@@ -52,25 +52,25 @@ group "Sandbox and workspace" {
 group "Agent runs and answers" {
     gwAgentRuns = component "Agent runs" "Runs agents called as an API: one-shot and durable agent jobs with the agent_job_protocol outbox, a start deadline and one terminal seam for cancel and close; headless and SSE sinks over ChatManager; json_schema structured output (prompt steering plus post-validation); unattended tool approvals; owner execution profiles bounded by operator ceilings. Untrusted JSON Schemas are evaluated only in a resource-limited child process." "Python" {
         properties {
-            "code" "app/chat/agent_jobs.py app/chat/agent_job_turns.py app/chat/agent_outcome.py app/chat/agent_run_*.py app/chat/agent_start_deadline.py app/chat/agent_usage.py app/chat/headless.py app/chat/streaming_sink.py app/chat/structured_output.py app/chat/tool_approvals.py app/agent_execution_policy.py app/agent_run_access.py src/_subprocess_runner.py src/schema_evaluation.py src/_schema_eval_worker.py"
+            "code" "app/chat/agent_jobs.py app/chat/agent_job_turns.py app/chat/agent_outcome.py app/chat/agent_run_*.py app/chat/agent_start_deadline.py app/chat/agent_usage.py app/chat/headless.py app/chat/streaming_sink.py app/chat/structured_output.py app/chat/tool_approvals.py app/agent_execution_policy.py app/agent_run_access.py src/schema_evaluation.py src/_schema_eval_worker.py"
         }
     }
-    gwGrounding = component "Answer grounding and suggestions" "Checks what an answer claims against the tool calls the turn actually ran: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters, memory follow-ups and the data overview. Nothing the turn did not run is shown as a source." "Python" {
+    gwGrounding = component "Answer grounding and suggestions" "Checks what an answer claims against the tool calls in the chat: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters, memory follow-ups and the data overview. A declared source no tool call touched is still shown, marked unverified; the verdict is advisory and recomputed on read, never stored." "Python" {
         properties {
             "code" "app/chat/sources.py app/chat/artifact_sources.py app/chat/document_links.py app/chat/suggestions.py app/chat/next_actions_memory.py app/chat/data_overview.py app/chat/data_overview_source.py"
         }
     }
-    gwArtifactChat = component "Ask Agnes in artifacts" "The artifact-companion and artifact-discuss profiles, each bound to one artifact version: grounds a reader's text, element and region selections against the stored version, stages selection images and renders approval previews for artifact writes. A reader can discuss only what they can open." "Python" {
+    gwArtifactChat = component "Ask Agnes in artifacts" "The artifact-companion profile (read-only, bound to one artifact version) and the artifact-discuss profile (unbound, or bound to an artifact and following its head): grounds a reader's text, element and region selections against the stored version, stages selection images and renders approval previews for artifact writes. A reader can discuss only what they can open." "Python" {
         properties {
             "code" "app/chat/artifact_companion.py app/chat/artifact_chat.py app/chat/artifact_attachments.py app/chat/artifact_selection*.py app/chat/approval_preview.py"
         }
     }
-    gwArtifacts = component "Artifact harvest" "At turn end copies the files the agent wrote in its sandbox to the object store and registers them in agent_artifacts, scoped to the session and turn. Best-effort: a no-op without an object store." "Python" {
+    gwArtifacts = component "Artifact harvest" "At turn end copies the files the agent wrote under /work/outputs in its sandbox to the object store and registers them in agent_artifacts, scoped to the session and turn. Best-effort: a no-op without an object store." "Python" {
         properties {
             "code" "app/chat/artifact_harvest.py"
         }
     }
-    gwTurnHandoff = component "Turn handoff and model credentials" "Seams the secret broker and auto-title rely on: keyless upstream credentials (Anthropic workload-identity token exchange, Google access tokens for Vertex) and the per-turn record and usage counters ChatManager publishes, so a broker on any replica can meter the turn. No credential from here may reach the sandbox." "Python" {
+    gwTurnHandoff = component "Turn handoff and model credentials" "Seams the secret broker and auto-title rely on: keyless upstream credentials (Anthropic workload-identity token exchange, Google access tokens for Vertex), the per-turn record ChatManager publishes so a broker on any replica can attribute a call to the turn, and the usage and timing counters the broker writes and ChatManager drains once per turn. No credential from here may reach the sandbox." "Python" {
         properties {
             "code" "app/auth/wif.py app/auth/vertex_gcp.py app/chat/turn_usage.py app/chat/turn_context.py"
         }

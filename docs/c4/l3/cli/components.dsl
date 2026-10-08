@@ -1,5 +1,5 @@
 group "Core" {
-    cliCore = component "CLI core and HTTP client" "The Typer entry point that registers every command group, resolves the active profile (~/.config/agnes/<profile>) and owns the one HTTP client. It sends the PAT only as Authorization: Bearer, retries 502/503/504 only on idempotent methods and never follows redirects, because httpx would drop the header on a cross-origin hop." "Python, Typer" {
+    cliCore = component "CLI core and HTTP client" "The Typer entry point that registers every command group, resolves the active profile (~/.config/agnes for the default one, ~/.config/agnes/profiles/<name> for a named one; AGNES_CONFIG_DIR overrides the root) and owns the shared HTTP clients (cli/client.py and the Arrow client cli/v2_client.py). Through them the PAT goes only as Authorization: Bearer, a 502/503/504 maintenance answer is waited out only on idempotent methods, and a redirect is a hard stop; a few call sites (group refresh, telemetry probe, MCP chat upload, setup-token exchange, version probes, signed-URL fetch) open their own httpx client." "Python, Typer" {
         properties {
             "code" "cli/__init__.py cli/main.py cli/client.py cli/v2_client.py cli/api_paths.py cli/config.py cli/profile.py cli/auth_errors.py cli/error_render.py cli/deprecation.py cli/server_moved.py cli/maintenance.py cli/commands/__init__.py cli/commands/config.py cli/commands/profile.py cli/lib/__init__.py cli/lib/server_features.py"
         }
@@ -27,7 +27,7 @@ group "Data" {
             "code" "cli/commands/query.py cli/commands/snapshot.py cli/lib/snapshot.py cli/snapshot_meta.py cli/lib/query_scope.py cli/query_hints.py cli/commands/catalog.py cli/commands/schema.py cli/commands/describe.py cli/commands/sample.py cli/commands/explore.py cli/commands/search.py cli/commands/disk_info.py cli/lib/audit_spool.py src/search/local.py"
         }
     }
-    cliKnowledge = component "Knowledge, semantics and sources commands" "Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients that percent-encode every caller-supplied path id." "Python" {
+    cliKnowledge = component "Knowledge, semantics and sources commands" "Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed." "Python" {
         properties {
             "code" "cli/commands/semantic_model.py cli/commands/glossary.py cli/commands/collections.py cli/commands/graph.py cli/commands/docs.py cli/commands/attachment.py cli/commands/skills.py cli/commands/connectors.py cli/commands/sources.py cli/skills/**"
         }
@@ -35,7 +35,7 @@ group "Data" {
 }
 
 group "Workspace convergence" {
-    cliConverge = component "Init, update and hooks" "agnes init, onboard, update, update-workspace and self-upgrade plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort, hooks run detached and end with '; true', and third-party hooks are left untouched." "Python" {
+    cliConverge = component "Init, update and hooks" "agnes init, onboard, update, update-workspace and self-upgrade plus the client hook entry points: bootstrap an analyst workspace and re-converge it on every SessionStart (CLI upgrade, workspace template, hooks, status line, slash commands, marketplace, pull) under a single-instance lock. Every step is best-effort and every hook ends with '; true'; the update and push hooks run detached, the SessionStart status-line hook runs synchronously to report the previous run's problems, and third-party hooks are left untouched." "Python" {
         properties {
             "code" "cli/commands/init.py cli/commands/onboard.py cli/commands/onboarded.py cli/commands/update.py cli/commands/update_workspace.py cli/commands/hook.py cli/commands/statusline.py cli/commands/self_upgrade.py cli/commands/_win_deferred_update.py cli/lib/hooks.py cli/lib/commands.py cli/lib/initial_workspace.py cli/lib/workspace_manifest.py cli/lib/workspace_resolve.py cli/lib/override.py cli/lib/shortcut.py cli/update_check.py cli/upgrade_status.py cli/win_app_control.py cli/templates/**"
         }
@@ -58,12 +58,12 @@ group "Workspace convergence" {
 }
 
 group "Content" {
-    cliStack = component "Stack, library and marketplace commands" "agnes stack, library, marketplace, my-stack, store and refresh-marketplace: browse and subscribe the user's stack and keep a per-profile git clone of the RBAC-filtered marketplace registered in Claude Code. The PAT reaches git only through a host-scoped credential helper, never argv." "Python" {
+    cliStack = component "Stack, library and marketplace commands" "agnes stack, library, marketplace, my-stack, store and refresh-marketplace: browse and subscribe the user's stack and keep a per-profile git clone of the RBAC-filtered marketplace registered in Claude Code. The PAT reaches git only through an environment-fed credential helper, never argv; the helper is scoped to the configured marketplace host and unscoped only when no host is configured." "Python" {
         properties {
             "code" "cli/commands/stack.py cli/commands/library.py cli/commands/marketplace.py cli/commands/my_stack.py cli/commands/store.py cli/commands/refresh_marketplace.py cli/lib/marketplace.py cli/lib/automode.py"
         }
     }
-    cliAgents = component "Agents, chat and wallet commands" "agnes agent (profiles, execution profile, triggers, memories, runs, schedules), agnes chat (interactive and --jsonl) and agnes wallet. A pure /api/v1 caller with no privileged back channel." "Python" {
+    cliAgents = component "Agents, chat and wallet commands" "agnes agent (profiles, execution profile, triggers, memories, runs, schedules), agnes chat (interactive and --jsonl) and agnes wallet. Calls the /api/v1 agent and session API plus /api/chat for chat sessions, uploads and skills; no privileged back channel." "Python" {
         properties {
             "code" "cli/commands/agent.py cli/commands/agent_profile.py cli/commands/agent_trigger.py cli/commands/chat.py cli/commands/chat_jsonl.py cli/commands/wallet.py cli/tool_preflight_text.py"
         }

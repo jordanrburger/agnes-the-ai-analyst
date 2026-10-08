@@ -21,7 +21,7 @@ worker = container "role: worker" "Durable jobs with lease and heartbeat: the da
     !include ../l3/worker/components.dsl
 }
 
-scheduler = container "Scheduler" "No state of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network." "Python" {
+scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk." "Python" {
     tags "Infrastructure"
     properties {
         "code" "services/scheduler/**"
@@ -35,14 +35,14 @@ migrate = container "Schema migrator" "One-shot containers that run alembic upgr
     }
 }
 
-appsRunner = container "apps-runner" "The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own; it trusts its bearer token." "Python" {
+appsRunner = container "apps-runner" "The only process holding the Docker socket: creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist with fixed mounts, and serves the E2B-compatible sandbox gateway for kai-agent. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
     tags "Infrastructure"
     properties {
         "code" "services/apps_runner/**"
     }
 }
 
-egressProxy = container "egress-proxy" "Fail-closed CONNECT allowlist for chat sandboxes that refuses private and loopback ranges; the sandbox reaches Agnes itself directly." "Python" {
+egressProxy = container "egress-proxy" "Fail-closed CONNECT allowlist for docker-provider chat sandboxes in allowlist egress mode; refuses private and loopback ranges, and the sandbox reaches Agnes itself directly." "Python" {
     tags "Infrastructure"
     properties {
         "code" "services/egress_proxy/**"
@@ -60,7 +60,7 @@ telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll le
     }
 }
 
-sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory). Runs the in-sandbox runner and relay, reaches Agnes directly and every other host only through the egress proxy, and holds no credential: model calls go through the broker." "Docker" {
+sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
     tags "Ephemeral"
     properties {
         "code" "app/chat/runner.py app/chat/relay.py app/initial_workspace_default/**"
@@ -89,11 +89,11 @@ appState = container "App state" "Users, groups, grants, table_registry, jobs, c
     tags "Datastore"
 }
 
-extracts = container "Extracts tree" "/data/extracts/<source>/extract.duckdb plus data/*.parquet: the distribution artifact and the rollback truth for both analytics backends. Written by the worker's connectors and by a few api requests (Jira webhook, collections ingest, data-app tables)." "Filesystem" {
+extracts = container "Extracts tree" "/data/extracts/<source>/extract.duckdb plus data/*.parquet: the distribution artifact and the rollback truth for both analytics backends. Written by the worker's connectors and by a few api requests (Jira webhook, collections ingest, MCP source materialization, data-app tables)." "Filesystem" {
     tags "Datastore"
 }
 
-analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres, per-source copy-ingest, readers hold one attach and get MVCC snapshots." "DuckDB | DuckLake" {
+analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres (required for any role split; a single process may fall back to a DuckDB-file catalog), per-source copy-ingest, readers hold one attach and get MVCC snapshots." "DuckDB | DuckLake" {
     tags "Datastore"
 }
 

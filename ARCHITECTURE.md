@@ -47,8 +47,8 @@ where a request becomes an authorized read:
 
 [![Agnes data-plane components](docs/diagrams/agnes-c4-component-data.svg)](docs/diagrams/agnes-c4-component-data.svg)
 
-`role: gateway` — one agent turn, from the session API to the sandbox, whose
-only exits are the secret broker in `role: api` and the egress proxy:
+`role: gateway` — one agent turn, from the session API through ChatManager to
+the sandbox and the kai-agent engine:
 
 [![Agnes agent-runtime components](docs/diagrams/agnes-c4-component-agent.svg)](docs/diagrams/agnes-c4-component-agent.svg)
 
