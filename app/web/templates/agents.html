@@ -293,15 +293,26 @@
   ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
   .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
   .ag-abt-details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
-  .ag-abt-instr { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13px; line-height: 1.55; color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 10px; padding: 12px 14px; }
+  /* Instructions read as a quotation, not as a filled field. */
+  .ag-abt-instr { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13px; line-height: 1.55; color: var(--ds-text-muted); background: none; border: 0; border-left: 3px solid var(--ds-border); border-radius: 0; padding: 2px 0 2px 14px; }
+  /* The header shares the body's column, so both start on one left edge. */
+  body.ag-building .ag-abt-wrap .ag-build-head { max-width: 760px; margin: 0 auto; padding: 14px 28px; }
+  .ag-abt-titlerow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .ag-abt-titlerow h2 { min-width: 0; }
+  .ag-abt-titlerow .ag-status { flex: 0 0 auto; }
+  /* Disabled is unmistakable in both themes: flat, muted, no hover. */
+  .ag-abt-wrap .cc-btn:disabled { opacity: 1; cursor: not-allowed; background: var(--ds-surface-sunken); border-color: var(--ds-border); color: var(--ds-text-disabled); }
+  .ag-abt-wrap .cc-btn:disabled:hover { background: var(--ds-surface-sunken); }
+  /* No visible edge where the About panel ends and the page background begins. */
+  body.ag-building:has(.ag-abt-wrap) { background: var(--ds-surface); }
   .ag-abt-pv { height: 520px; max-height: 70vh; border: 1px solid var(--ds-border); border-radius: 14px; overflow: hidden; background: var(--ds-surface); }
   @media (max-width: 600px) {
     .ag-abt { padding: 12px 16px 40px; }
     .ag-abt-reach-row { grid-template-columns: 1fr; gap: 2px; }
-    body.ag-building .ag-build-head { padding: 12px 16px; }
+    body.ag-building .ag-build-head, body.ag-building .ag-abt-wrap .ag-build-head { padding: 12px 16px; }
     /* Back and the actions share the first row; the name gets a row of its own
        instead of being squeezed to nothing between them. */
-    .ag-abt-wrap .ag-build-head > div:nth-child(2) { order: 3; flex: 1 1 100%; }
+    .ag-abt-wrap .ag-build-head > div:nth-child(2) { order: 3; flex: 1 1 100% !important; }
     .ag-abt-wrap .ag-build-head h2 { white-space: normal; }
     .ag-abt-wrap .ag-build-actions { margin-left: auto; }
   }
@@ -363,8 +374,8 @@
                  'Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.',
                  label='Chat access') }}
   {% else %}
-  {{ page_notice('Chat is not running on this instance',
-                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on and it starts cleanly.',
+  {{ page_notice('Web chat is off on this instance',
+                 'Nobody can talk to agents here until an admin turns it on.',
                  label='Chat access') }}
   {% endif %}
 {% endif %}
@@ -861,7 +872,9 @@
      group grant. These helpers read only `card.ownership` (owner_name,
      owner_active, via_groups, via_everyone) and degrade when a field is
      absent: no via_* at all simply means no "via" part. */
-  function isRecipient(a) { return !!a && a.mine === false; }
+  /* Someone else's agent that the caller cannot manage. An admin who may edit a
+     system agent granted to their group still gets the builder and its menu. */
+  function isRecipient(a) { return !!a && a.mine === false && !mayEdit(a); }
   function ownerLabel(a) {
     var o = cardOf(a).ownership || {};
     if (!o.owner_name) return '';
@@ -1052,7 +1065,9 @@
        band — ready AND draft — and never land in the caller's own Ready or
        Drafts: those are the caller's work, and these are not theirs to finish. */
     var own = agents.filter(function (a) { return !isRecipient(a); });
-    var sharedIn = agents.filter(isRecipient);
+    var sharedIn = agents.filter(isRecipient).sort(function (x, y) {
+      return String(agentName(x)).localeCompare(String(agentName(y)), undefined, { sensitivity: 'base' });
+    });
     var ready = own.filter(function (a) { return cardOf(a).status === 'ready'; });
     var drafts = own.filter(function (a) { return cardOf(a).status !== 'ready'; });
 
@@ -1067,7 +1082,7 @@
        still a draft. */
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
     var sharedHtml = group('Shared with you',
-      'Built by colleagues. You can chat with them and see how they are set up; only the owner can change them.', sharedIn);
+      'Built by colleagues. You can chat with them and see how they\u2019re set up; only the owner can change them.', sharedIn);
     /* The caller owns nothing: the New agent card still has to be somewhere,
        so it gets a band of its own after Shared with you. */
     var soloNew = !readyHtml && !drafts.length
@@ -1164,7 +1179,7 @@
     } else if (a.status === 'draft') {
       alt = a.mine === false ? ''
         : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
-    } else if (a.slug) {
+    } else if (canChatWith(a)) {
       alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
       if (a.voice_enabled && AgnesVoiceCall.available()) {
         alt = '<button type="button" class="ag-chat" data-ag-call="' + esc(a.mine ? a.slug : a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
@@ -1413,8 +1428,12 @@
     var opened = agents.filter(function (x) { return x.id === id; })[0];
     if (isRecipient(opened)) {
       isNewAgent = false;
+      // Nothing from a previously open own agent may carry over: a stale
+      // baseline would trigger "Leave without saving?" on a page with no form.
+      baseline = null;
       AgentAutonomy.close();
       AgentSpending.close();
+      AgentVoice.close();
       loadReach(opened);
       renderBuilder();
       window.scrollTo(0, 0);
@@ -3737,13 +3756,22 @@
     var areas = (d.areas || []).slice().sort(function (x, y) { return AREA_ORDER.indexOf(x.area) - AREA_ORDER.indexOf(y.area); });
     var rows = areas.map(function (ar) { return reachAreaHtml(ar, first); }).join('');
     var out = '<section class="ag-abt-sec">' + head +
-      (rows ? '<div class="ag-abt-reach">' + rows + '</div>' : '<p class="ag-abt-muted">Nothing is attached to this agent yet.</p>') +
+      (rows ? '<div class="ag-abt-reach">' + rows + '</div>'
+        : '<p class="ag-abt-muted" data-ag-abt-reach-empty>' + (cardOf(a).status === 'ready'
+          ? 'No data, skills or connections are attached. It answers from its instructions.'
+          : 'Nothing is attached to this agent yet.') + '</p>') +
       '</section>';
     (d.acts_as_owner || []).forEach(function (c) {
       var nm = (c && c.name) || 'A connection';
       out += aboutCallout(esc(nm) + ' acts as ' + esc(first),
         'Anything you change in ' + esc(nm) + ' through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
     });
+    var hid = parseInt(d.acts_as_owner_hidden, 10) || 0;
+    if (hid > 0) {
+      out += aboutCallout(hid === 1 ? '1 connection you can’t see acts as ' + esc(first)
+                                    : hid + ' connections you can’t see act as ' + esc(first),
+        'Anything changed through ' + (hid === 1 ? 'it is' : 'them is') + ' changed under ' + esc(possessive(first)) + ' account.', 'acts-as-hidden');
+    }
     return out;
   }
 
@@ -3753,26 +3781,27 @@
       (body ? '<div class="ag-abt-callout-b">' + body + '</div>' : '') + '</div>';
   }
 
-  /* One state callout at a time, in priority order. Chat/Preview are disabled
-     only by the last two; the buttons also carry the reason as a title. */
+  /* Up to two callouts. The reason Chat and Preview are disabled (chat off on
+     the instance, or none of the caller's groups has chat) always shows when
+     it applies; the agent's own state (owner deactivated, still a draft)
+     shows in addition, above it. */
   function aboutStateCallout(a) {
     var first = ownerFirstName(a);
     var o = cardOf(a).ownership || {};
+    var out = '';
     if (o.owner_active === false) {
-      return aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent may stop answering.',
+      out += aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent may stop answering.',
         'Ask an admin who should look after it now.', 'deactivated');
-    }
-    if (cardOf(a).status !== 'ready') {
-      return aboutCallout(esc(first) + ' is still working on this agent. It may change or stop working.', '', 'draft');
+    } else if (cardOf(a).status !== 'ready') {
+      out += aboutCallout(esc(first) + ' is still working on this agent. It may change or stop working.', '', 'draft');
     }
     if (!CHAT_ENABLED) {
-      return aboutCallout('Web chat is off on this instance, so nobody can talk to agents here yet.', 'An admin can turn it on.', 'chat-off');
-    }
-    if (!CAN_CHAT) {
-      return aboutCallout('None of your groups has web chat yet, so you can’t talk to this agent.',
+      out += aboutCallout('Web chat is off on this instance', 'Nobody can talk to agents here until an admin turns it on.', 'chat-off');
+    } else if (!CAN_CHAT) {
+      out += aboutCallout('None of your groups has web chat yet, so you can’t talk to this agent.',
         'Ask an admin to add one of your groups.', 'no-chat');
     }
-    return '';
+    return out;
   }
 
   function aboutToolsHtml(a) {
@@ -3791,8 +3820,7 @@
   function aboutActionsHtml(a) {
     var blocked = !CHAT_ENABLED ? 'Web chat is off on this instance.' : (!CAN_CHAT ? 'None of your groups has web chat yet.' : '');
     var chatOk = canChatWith(a);
-    return statusPill(a) +
-      '<button type="button" class="cc-btn" data-ag-abt-preview aria-pressed="' + aboutPreview + '"' +
+    return '<button type="button" class="cc-btn" data-ag-abt-preview aria-pressed="' + aboutPreview + '"' +
         (blocked ? ' disabled title="' + esc(blocked) + '"' : '') + '>' + (aboutPreview ? 'Hide preview' : 'Preview') + '</button>' +
       (chatOk
         ? '<a class="cc-btn cc-btn--primary" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat →</a>'
@@ -3823,14 +3851,16 @@
     builderView.innerHTML = '<div class="ag-abt-wrap">' +
       BuilderShell.head({
         backLabel: 'All agents',
-        title: a.name || 'Untitled',
-        titleId: 'ag-build-title',
+        // The state chip sits beside the name, not at the far end of the row.
+        titleHtml: '<div class="ag-abt-titlerow"><h2 id="ag-build-title">' + esc(a.name || 'Untitled') + '</h2>' + statusPill(a) + '</div>',
         actionsId: 'ag-build-actions',
         actions: aboutActionsHtml(a),
       }) +
       '<div class="ag-abt">' +
         '<p class="ag-abt-via">' + aboutViaLineHtml(a) + '</p>' +
-        '<p class="ag-abt-muted ag-abt-who">Only ' + esc(first) + ' can change it. Changes ' + esc(first) + ' makes reach you right away.</p>' +
+        '<p class="ag-abt-muted ag-abt-who">' + (((cardOf(a).ownership || {}).owner_active === false)
+          ? 'Nobody can change it while ' + esc(first) + '’s account is deactivated.'
+          : 'Only ' + esc(first) + ' can change it. Changes ' + esc(first) + ' makes reach you right away.') + '</p>' +
         aboutStateCallout(a) +
         (aboutPreview ? aboutPreviewHtml(a) : '') +
         '<section class="ag-abt-sec"><h3 class="ag-abt-h">What it does</h3>' +
@@ -5910,7 +5940,9 @@
      knows whether any templates are installed by the time someone clicks it —
      the click handler also awaits this itself, so a click that lands before
      it resolves still sees the real answer instead of "none installed". */
-  loadPlugins();
+  // (Started after the agents list lands, below — someone who only has shared
+  // agents never needs the builder's marketplace/connection data up front; the
+  // New agent click awaits it itself.)
 
   /* Boot: hydrate the working copy from the registry, then render. A failed
      load renders the empty list rather than a blank page, and says so. */
@@ -5918,11 +5950,13 @@
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (d) {
       agents = (d && d.data) || [];
+      if (!agents.length || agents.some(function (x) { return !isRecipient(x); })) loadPlugins();
       return discardAbandonedCreate();
     })
     .catch(function (e) {
       console.error('agents: load failed', e);
       listLoadFailed = true;
+      loadPlugins();
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not load your agents.' });
     })
     .finally(function () { if (!routeFromQuery()) renderList(); });

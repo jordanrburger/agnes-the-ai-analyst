@@ -202,8 +202,7 @@
     // the top of the page (see its `page_notice` pair); this keeps the two
     // saying it the same way, since Preview is the action a draft card offers.
     if (/chat_disabled/i.test(k)) {
-      return 'Web chat is switched off on this instance, so nothing can answer here yet — ' +
-        'an admin turns it on.' + kept;
+      return 'Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on.' + kept;
     }
     if (/chat_access_denied/i.test(both)) {
       return 'Web chat is granted per group and none of yours has it, so the preview ' +

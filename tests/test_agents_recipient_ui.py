@@ -25,11 +25,11 @@ PROFILE = (ROOT / "app" / "web" / "templates" / "profile.html").read_text(encodi
 DOCS = (ROOT / "app" / "user_docs" / "agents.md").read_text(encoding="utf-8")
 
 FNS = [
-    "cardOf", "isRecipient", "ownerLabel", "ownerFirstName", "viaGroupsText", "viaEveryone", "viaCardText",
+    "cardOf", "mayEdit", "isRecipient", "ownerLabel", "ownerFirstName", "viaGroupsText", "viaEveryone", "viaCardText",
     "sharedMetaHtml", "canChatWith", "statusPill", "possessive", "aboutCallout", "aboutStateCallout",
     "aboutViaLineHtml", "aboutToolsHtml", "reachAreaHtml", "reachInnerHtml", "aboutActionsHtml",
     "withheldCardLine", "metaLineHtml", "trailingControlHtml", "agentName", "agentMarkHtml", "attentionLineHtml",
-    "agentCounts", "plannedSurfaces", "agentCard", "ownedByHtml",
+    "agentCounts", "plannedSurfaces", "sharingSummary", "sharingTip", "sharingChips", "sharingChip", "sharingChipHtml", "sharingFactHtml", "trailingControlHtml", "statusPill", "withheldCardLine", "agentCard", "ownedByHtml",
 ]
 
 
@@ -151,7 +151,7 @@ def test_list_bands_keep_shared_out_of_own_bands():
     assert "own.filter(function (a) { return cardOf(a).status !== 'ready'; })" in body
     ready, shared, drafts = (body.index(x) for x in ("group('Ready'", "group('Shared with you'", "group('Drafts'"))
     assert ready < shared < drafts
-    assert "Built by colleagues. You can chat with them and see how they are set up; only the owner can change them." in body
+    assert "Built by colleagues. You can chat with them and see how they\\u2019re set up; only the owner can change them." in body
 
 
 # ---- About page --------------------------------------------------------------
@@ -165,22 +165,22 @@ def test_about_via_line_variants():
     assert "Dana Novak (deactivated)" in _out("aboutViaLineHtml(a)", dead)
 
 
-def _callout_kind(row, prelude=""):
+def _callout_kinds(row, prelude=""):
     html = _out("aboutStateCallout(a)", row, prelude)
-    m = re.search(r'data-ag-abt-callout="([a-z-]+)"', html)
-    return m.group(1) if m else None
+    return re.findall(r'data-ag-abt-callout="([a-z-]+)"', html)
 
 
-def test_callout_priority_deactivated_then_draft_then_chat_off_then_no_chat():
+def test_callouts_show_the_agent_state_and_always_the_chat_reason():
     draft = _row(status="draft", ownership={"owner_active": False})
     draft["card"]["status"] = "draft"
-    assert _callout_kind(draft, "CHAT_ENABLED = false;") == "deactivated"
+    assert _callout_kinds(draft, "CHAT_ENABLED = false;") == ["deactivated", "chat-off"]
     draft2 = _row()
     draft2["card"]["status"] = "draft"
-    assert _callout_kind(draft2, "CHAT_ENABLED = false;") == "draft"
-    assert _callout_kind(_row(), "CHAT_ENABLED = false; CAN_CHAT = false;") == "chat-off"
-    assert _callout_kind(_row(), "CAN_CHAT = false;") == "no-chat"
-    assert _callout_kind(_row()) is None
+    assert _callout_kinds(draft2, "CAN_CHAT = false;") == ["draft", "no-chat"]
+    assert _callout_kinds(draft2) == ["draft"]
+    assert _callout_kinds(_row(), "CHAT_ENABLED = false; CAN_CHAT = false;") == ["chat-off"]
+    assert _callout_kinds(_row(), "CAN_CHAT = false;") == ["no-chat"]
+    assert _callout_kinds(_row()) == []
 
 
 def test_callout_copy():
@@ -188,9 +188,27 @@ def test_callout_copy():
     assert "Dana’s account is deactivated, so this agent may stop answering." in dead
     assert "Ask an admin who should look after it now." in dead
     off = _out("aboutStateCallout(a)", prelude="CHAT_ENABLED = false;")
-    assert "Web chat is off on this instance, so nobody can talk to agents here yet." in off
+    assert "Web chat is off on this instance" in off
+    assert "Nobody can talk to agents here until an admin turns it on." in off
     nochat = _out("aboutStateCallout(a)", prelude="CAN_CHAT = false;")
     assert "None of your groups has web chat yet, so you can’t talk to this agent." in nochat
+
+
+def test_admin_who_may_edit_a_granted_system_agent_is_not_a_recipient():
+    admin = _row()
+    admin["card"]["management"] = {"edit": {"available": True}}
+    assert _out("isRecipient(a)", admin) is False
+    assert _out("isRecipient(a)") is True
+    assert _out("isRecipient(a)", _row(mine=True, ownership={"kind": "mine"})) is False
+
+
+def test_owner_cards_follow_the_same_chat_gating_as_shared_cards():
+    owner = _row(mine=True, ownership={"kind": "mine"})
+    owner["card"]["sharing"] = None
+    assert 'href="/chat?agent=pipeline"' in _out("agentCard(a)", owner)
+    assert "/chat?agent=" not in _out("agentCard(a)", owner, "CAN_CHAT = false;")
+    owner_draft = dict(owner, status="draft")
+    assert "Edit" in _out("agentCard(a)", owner_draft, "CAN_CHAT = false;")
 
 
 def test_chat_and_preview_are_disabled_when_the_caller_cannot_chat():
@@ -222,6 +240,31 @@ def test_reach_rows_hidden_phrase_open_ended_and_acts_as_owner():
     assert "Anything you change in Keboola through this agent is changed under Dana’s account." in html
 
 
+def test_reach_empty_copy_depends_on_ready_or_draft():
+    prelude = "aboutReach = { id: 'a1', state: 'ok', data: { areas: [], acts_as_owner: [] } };"
+    ready = _out("reachInnerHtml(a)", prelude=prelude)
+    assert "No data, skills or connections are attached. It answers from its instructions." in ready
+    draft = _row()
+    draft["card"]["status"] = "draft"
+    assert "Nothing is attached to this agent yet." in _out("reachInnerHtml(a)", draft, prelude)
+
+
+def test_hidden_acts_as_owner_connections_get_a_warning_and_degrade_when_absent():
+    base = {"areas": [], "acts_as_owner": []}
+    one = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(dict(base, acts_as_owner_hidden=1))} }};")
+    assert "1 connection you can’t see acts as Dana" in one
+    assert "Anything changed through it is changed under Dana’s account." in one
+    many = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(dict(base, acts_as_owner_hidden=3))} }};")
+    assert "3 connections you can’t see act as Dana" in many
+    absent = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(base)} }};")
+    assert "you can’t see act" not in absent and "acts-as-hidden" not in absent
+
+
+def test_who_line_for_a_deactivated_owner_says_nobody_can_change_it():
+    src = re.search(r"function renderAbout\(a\) \{(.*?)\n  \}\n", TEMPLATE, re.DOTALL).group(1)
+    assert "Nobody can change it while ' + esc(first) + '’s account is deactivated." in src
+
+
 def test_reach_loading_and_error_states():
     loading = _out("reachInnerHtml(a)", prelude="aboutReach = { id: 'a1', state: 'loading', data: null };")
     assert "data-ag-abt-reach-loading" in loading
@@ -247,6 +290,7 @@ def test_recipient_open_never_reaches_the_builder_conversation():
     branch = body.split("if (isRecipient(opened)) {", 1)[1].split("\n    }\n", 1)[0]
     assert "loadReach(opened)" in branch and "renderBuilder()" in branch and "return;" in branch
     assert "restoreConversation" not in branch
+    assert "baseline = null;" in branch and "AgentVoice.close();" in branch
     # The recipient branch precedes the owner's restoreConversation call.
     assert body.index("isRecipient(opened)") < body.index("restoreConversation(id)")
     rb = re.search(r"function renderBuilder\(\) \{(.*?)\n  \}\n", TEMPLATE, re.DOTALL).group(1)
@@ -279,6 +323,9 @@ def test_preview_error_copy_does_not_promise_saved_work_to_a_recipient():
         recipient, owner = json.loads(out.stdout)
         assert "saved" not in recipient
         assert "saved" in owner
+        if name == "chat_disabled":
+            assert recipient == "Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on."
+            assert "—" not in owner
 
 
 def test_profile_agent_rows_link_to_the_about_page():
