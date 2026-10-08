@@ -1,5 +1,5 @@
-import { Button, CopyField, TooltipProvider } from '@keboola/design'
-import { useEffect, useRef, useState } from 'react'
+import { Button, CopyField, TextInput, TooltipProvider } from '@keboola/design'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ResultDialog } from './ResultDialog'
 import { StateView } from './StateView'
 
@@ -38,9 +38,16 @@ function CopyShownValue({
   copiedLabel = 'Copied',
 }: CopyShownValueProps) {
   const [copiedValue, setCopiedValue] = useState<string | null>(null)
+  const latest = useRef(value)
+  useEffect(() => {
+    latest.current = value
+  }, [value])
+  const confirm = () => {
+    if (value === latest.current) setCopiedValue(value)
+  }
   return (
     <TooltipProvider>
-      <CopyField.Root value={value} hiddenByDefault={secret} onCopy={() => setCopiedValue(value)}>
+      <CopyField.Root value={value} hiddenByDefault={secret} onCopy={confirm}>
         <CopyField.Label>{label}</CopyField.Label>
         <CopyField.Box>
           <CopyField.Children>
@@ -89,7 +96,7 @@ function CopyObtainedValue({
   copyFailedText = 'Your browser blocked the clipboard. Copy again, or show it once and copy it yourself.',
   revealLabel = 'Show it once',
   revealTitle = 'Copy it now',
-  revealHint = 'Click it to copy it. It will not be shown again.',
+  revealHint = 'Select it and copy it. It will not be shown again.',
 }: CopyObtainedValueProps) {
   const [state, setState] = useState<ObtainState>('idle')
   const [revealing, setRevealing] = useState<string | null>(null)
@@ -97,6 +104,7 @@ function CopyObtainedValue({
   const held = useRef<string | null>(null)
   const busy = useRef(false)
   const mounted = useRef(true)
+  const fieldId = useId()
 
   useEffect(() => {
     mounted.current = true
@@ -191,15 +199,15 @@ function CopyObtainedValue({
       {revealing !== null && (
         <ResultDialog title={revealTitle} onClose={closeReveal}>
           <p className="tw:m-0">{revealHint}</p>
-          <TooltipProvider>
-            <CopyField.Root value={revealing} mono>
-              <CopyField.Label>{label}</CopyField.Label>
-              <CopyField.Box>
-                <CopyField.Children>{revealing}</CopyField.Children>
-                <CopyField.Button />
-              </CopyField.Box>
-            </CopyField.Root>
-          </TooltipProvider>
+          <TextInput
+            id={fieldId}
+            aria-label={label}
+            value={revealing}
+            readOnly
+            autoComplete="off"
+            spellCheck={false}
+            onFocus={(event) => event.currentTarget.select()}
+          />
         </ResultDialog>
       )}
     </div>

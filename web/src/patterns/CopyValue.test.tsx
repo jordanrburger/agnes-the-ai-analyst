@@ -54,6 +54,21 @@ describe('CopyValue', () => {
     expect(announcement(container)).toHaveTextContent('')
   })
 
+  it('keeps the newer confirmation when an older copy finishes last', async () => {
+    const pending: Array<() => void> = []
+    stubClipboard(() => new Promise<void>((resolve) => pending.push(resolve)))
+    const { container, rerender } = render(
+      <CopyValue label="Redirect URL" value="https://a.example/cb" />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Redirect URL' }))
+    rerender(<CopyValue label="Redirect URL" value="https://b.example/cb" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Redirect URL' }))
+    await act(async () => pending[1]?.())
+    await waitFor(() => expect(announcement(container)).toHaveTextContent('Copied'))
+    await act(async () => pending[0]?.())
+    expect(announcement(container)).toHaveTextContent('Copied')
+  })
+
   it('announces nothing when the browser refuses to copy', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     stubClipboard(vi.fn().mockRejectedValue(new Error('denied')))
@@ -213,9 +228,7 @@ describe('CopyValue obtaining its value on click', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show it once' }))
     const dialog = screen.getByRole('dialog', { name: 'Copy it now' })
     expect(dialog).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Copy login command' })).toHaveTextContent(
-      SECRET,
-    )
+    expect(within(dialog).getByRole('textbox', { name: 'Copy login command' })).toHaveValue(SECRET)
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(document.body.innerHTML).not.toContain(SECRET)
     expect(screen.queryByRole('button', { name: 'Show it once' })).not.toBeInTheDocument()
