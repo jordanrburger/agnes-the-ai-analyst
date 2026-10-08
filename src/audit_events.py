@@ -316,6 +316,21 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
     ),
+    "agent.instructions.bind_artifact": AuditEvent(
+        "agent.instructions.bind_artifact",
+        "mutation",
+        "An agent was set to take its instructions from an artifact.",
+    ),
+    "agent.instructions.unbind_artifact": AuditEvent(
+        "agent.instructions.unbind_artifact",
+        "mutation",
+        "An agent stopped taking its instructions from an artifact.",
+    ),
+    "agent.voice_settings.update": AuditEvent(
+        "agent.voice_settings.update",
+        "mutation",
+        "An agent's voice-call settings (on/off, voice, language, phone number) were changed.",
+    ),
     "agent_prompt.bind": AuditEvent(
         "agent_prompt.bind",
         "mutation",
@@ -663,6 +678,71 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "support.secret.read": AuditEvent(
         "support.secret.read", "read", "The support-mirror secrets' presence/source status was read."
+    ),
+    "voice.secret.set": AuditEvent(
+        "voice.secret.set",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was set/rotated in the vault.",
+    ),
+    "voice.secret.clear": AuditEvent(
+        "voice.secret.clear",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
+    ),
+    "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "phone.enrolment.start": AuditEvent(
+        "phone.enrolment.start",
+        "mutation",
+        "A user asked to register a phone number; a verification call was placed to it.",
+    ),
+    "phone.enrolment.verify": AuditEvent(
+        "phone.enrolment.verify",
+        "mutation",
+        "A user entered the code from a verification call to register a phone number.",
+    ),
+    "phone.number.delete": AuditEvent(
+        "phone.number.delete", "mutation", "A user removed one of their registered phone numbers."
+    ),
+    "phone.number.read": AuditEvent("phone.number.read", "read", "A user listed their registered phone numbers."),
+    "phone.call.report": AuditEvent(
+        "phone.call.report",
+        "mutation",
+        "A user reported a phone call to an agent they did not make; its chat session was deleted.",
+    ),
+    "voice.call.admit": AuditEvent(
+        "voice.call.admit",
+        "mutation",
+        "A voice call to an agent was admitted and given its minute allowance.",
+    ),
+    "voice.call.reject": AuditEvent(
+        "voice.call.reject",
+        "mutation",
+        "A voice call to an agent was refused before it started (configuration, access, or line busy).",
+    ),
+    "voice.call.end": AuditEvent(
+        "voice.call.end",
+        "mutation",
+        "A voice call reached its terminal state (ended or failed) and its minutes were counted.",
+    ),
+    "voice.call.ticket": AuditEvent(
+        "voice.call.ticket",
+        "mutation",
+        "A browser call to an agent was admitted and a one-shot ticket for its audio WebSocket was issued.",
+    ),
+    "voice.twilio.incoming": AuditEvent(
+        "voice.twilio.incoming",
+        "mutation",
+        "Twilio delivered a phone call to an agent's number; the calling number and the outcome were recorded.",
+    ),
+    "voice.twilio.status": AuditEvent(
+        "voice.twilio.status",
+        "mutation",
+        "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
+    ),
+    "voice.call.current_read": AuditEvent(
+        "voice.call.current_read",
+        "read",
+        "A user read their own active voice call.",
     ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."

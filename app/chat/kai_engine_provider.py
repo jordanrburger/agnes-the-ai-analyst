@@ -1651,7 +1651,16 @@ class KaiEngineHandle:
                 expiry.cancel()
         state.question_expiries.clear()
         content = state.text()
-        if content or state.tool_names:
+        if state.paused_for_spend:
+            self.stdout.feed_frame(
+                {
+                    "type": "assistant_message",
+                    "content": content,
+                    "interrupted_reason": TURN_PAUSED_KIND,
+                    "interrupted_message": TURN_PAUSED_MESSAGE,
+                }
+            )
+        elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface
             # usage on this stream. The manager hydrates both at persist from
             # the broker-observed turn counters (ChatManager._hydrate_frame_usage

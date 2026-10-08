@@ -8046,8 +8046,6 @@ function _interruptedReason(m) {
   return marker ? marker.reason : undefined;
 }
 
-const _NOTICE_REASONS = new Set(["human_input_timeout", "turn_paused"]);
-
 /** A message from history.
  *
  *  An assistant turn is a SEQUENCE — prose, a tool call, more prose about what
@@ -8200,7 +8198,7 @@ function renderMessage(m) {
     tailArticle = article;
     nodes.push(article);
   } else if (!parts) {
-    pushTextBubble(_NOTICE_REASONS.has(_interruptedReason(m)) ? "" : m.content);
+    pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
       // markers manager.py stores in place of a real call. Rendering those
@@ -8301,8 +8299,10 @@ function renderMessage(m) {
     // of it, which is the whole point #2484 centralized it for. The generic
     // fallback below reads the instance's own brand (TEAG-217), not the
     // literal "Agnes".
-    note.textContent = _NOTICE_REASONS.has(_interruptedReason(m))
-      ? chatErrorCopy(m.content, _interruptedReason(m))
+    note.textContent = _interruptedReason(m) === "human_input_timeout"
+      ? chatErrorCopy(m.content, "human_input_timeout")
+      : _interruptedReason(m) === "turn_paused"
+      ? chatErrorCopy("", "turn_paused")
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
