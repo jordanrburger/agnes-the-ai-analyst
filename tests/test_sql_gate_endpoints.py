@@ -144,9 +144,10 @@ def test_show_tables_listings_are_catalog_metadata_for_every_caller(gated_app, t
 
 
 @pytest.mark.parametrize("sql", ["SELECT * FROM (DESCRIBE granted_view)", "SELECT * FROM (SUMMARIZE granted_view)"])
-def test_describe_and_summarize_of_a_granted_view_run(analyst_client, sql):
+def test_describe_and_summarize_of_a_granted_view_are_refused_by_the_catalog_layer(analyst_client, sql):
     response = analyst_client.post("/api/query", json={"sql": sql})
-    assert response.status_code == 200, response.text
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == _CATALOG_METADATA_MESSAGE
 
 
 CTE_NAMED_LIKE_SECRET = "WITH secret_view AS (SELECT 1 AS id) SELECT * FROM secret_view"
