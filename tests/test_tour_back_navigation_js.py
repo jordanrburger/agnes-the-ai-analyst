@@ -12,26 +12,50 @@ TOUR_JS = Path(__file__).resolve().parents[1] / "app/web/static/js/tour.js"
 
 def _fn_source(name: str) -> str:
     js = TOUR_JS.read_text(encoding="utf-8")
-    start = js.index(f"\nfunction {name}(") + 1
+    start = js.index(f"function {name}(")
     end = js.index("\n}\n", start) + 3
     return js[start:end]
 
 
-ENGINE = "\n".join(_fn_source(n) for n in ("_showStep", "_gotoStep", "_advanceStep", "_goBack"))
+def _const_source(name: str) -> str:
+    js = TOUR_JS.read_text(encoding="utf-8")
+    start = js.index(f"const {name} = ")
+    return js[start : js.index("\n", start) + 1]
+
+
+ENGINE = "\n".join(
+    [_const_source(n) for n in ("PENDING_KEY", "RESUME_FRESH_MS")]
+    + [
+        _fn_source(n)
+        for n in (
+            "stashPending",
+            "clearPending",
+            "getPending",
+            "resumePendingTour",
+            "_showStep",
+            "_gotoStep",
+            "_advanceStep",
+            "_goBack",
+        )
+    ]
+)
 
 HARNESS = r"""
 const window = { location: { pathname: '/chat', href: '/chat' } };
 let _active = null;
 let rendered = [];
-let stashed = null;
 let ended = null;
 let anchored = new Set();
 const NAV_STUCK_MS = 1;
 function setTimeout() { return 0; }
 function pathMatches(page, path) { return page === path; }
-function stashPending(id, index, skipped, direction) {
-  stashed = { id, index, skipped: Array.from(skipped || []), direction: direction === -1 ? -1 : 1 };
-}
+const store = new Map();
+const sessionStorage = {
+  getItem: (k) => (store.has(k) ? store.get(k) : null),
+  setItem: (k, v) => store.set(k, String(v)),
+  removeItem: (k) => store.delete(k),
+};
+function _onboardingEnabled() { return true; }
 function _endTour(v) { ended = v; _active = null; }
 function _clearExtraSpotlights() {}
 function _clearSpotlightBacking() {}
@@ -47,18 +71,30 @@ const STEPS = [
   { key: 'share', page: '/library', selector: '#e' },
   { key: 'done', page: '/library', centered: true },
 ];
-function start(index, path, keys, skipped, direction) {
-  window.location.pathname = path;
-  window.location.href = path;
-  anchored = new Set(keys);
-  rendered = []; stashed = null; ended = null;
-  _active = { id: 'welcome', steps: STEPS, index: null, popover: null, spotlight: null,
+const TOURS = { welcome: STEPS };
+function _startTour(id, steps, index, skipped, direction) {
+  _active = { id, steps, index: null, popover: null, spotlight: null,
     skipped: new Set(skipped || []), direction: direction === -1 ? -1 : 1,
     extraSpotlights: [], navigating: false, navStuckTimer: null, backed: [] };
   _showStep(index);
 }
+function start(index, path, keys, skipped, direction) {
+  window.location.pathname = path;
+  window.location.href = path;
+  anchored = new Set(keys);
+  rendered = []; ended = null;
+  _startTour('welcome', STEPS, index, skipped, direction);
+}
+function loadPage(path) {
+  _active = null;
+  window.location.pathname = path;
+  rendered = [];
+  return resumePendingTour();
+}
 function state() {
-  return { rendered, stashed, ended, href: window.location.href,
+  const stashed = sessionStorage.getItem(PENDING_KEY);
+  return { rendered, ended, href: window.location.href,
+    stashed: stashed && JSON.parse(stashed),
     index: _active && _active.index, skipped: _active ? Array.from(_active.skipped).sort() : null };
 }
 """
@@ -102,19 +138,31 @@ def test_next_still_skips_a_missing_step_forward():
     assert result["rendered"] == [5]
 
 
-def test_back_across_pages_carries_the_direction_into_the_resume_record():
+def test_back_across_pages_writes_the_direction_into_the_stored_resume_record():
+    result = _run("start(2, '/library', ['ask', 'in-stack']);\n_goBack();")
+    assert result["href"] == "/chat"
+    assert result["stashed"]["index"] == 1
+    assert result["stashed"]["direction"] == -1
+
+
+def test_the_page_reached_by_going_back_resumes_backward_past_a_missing_step():
     result = _run(
         "start(2, '/library', ['ask', 'in-stack']);\n"
-        "_goBack();"
+        "_goBack();\n"
+        "if (!loadPage('/chat')) throw new Error('no resume');"
     )
-    assert result["href"] == "/chat"
-    assert result["stashed"] == {"id": "welcome", "index": 1, "skipped": [], "direction": -1}
-
-
-def test_a_backward_resume_onto_a_missing_step_goes_back_not_forward():
-    result = _run("start(1, '/chat', ['ask'], [], -1);")
     assert result["rendered"] == [0]
     assert result["skipped"] == [1]
+
+
+def test_a_forward_hop_resumes_forward_past_a_missing_step():
+    result = _run(
+        "start(1, '/chat', ['knowledge', 'add']);\n"
+        "_advanceStep();\n"
+        "if (!loadPage('/library')) throw new Error('no resume');"
+    )
+    assert "direction" not in result["stashed"]
+    assert result["rendered"] == [3]
 
 
 def test_a_backward_miss_on_the_first_step_turns_forward():
