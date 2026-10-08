@@ -571,6 +571,10 @@ The conversations a person has with Agnes on the web, in Slack or Telegram, and 
 The isolated container an agent works in during one chat: its shell, its files and its tools. A sandbox the chat is not using is paused and kept so the next message resumes it; a paused one still holds its memory, so after a while it is stopped, which releases the memory and keeps its files, and the next message starts it again. The number kept on one host is limited, and the one paused longest is removed first.
 _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), container (as the user-facing name)
 
+**Paused Turn**:
+A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
+_Avoid_: Spend limit, budget exhausted, cancelled turn
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.
