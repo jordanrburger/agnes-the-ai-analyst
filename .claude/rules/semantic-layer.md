@@ -1,5 +1,5 @@
 ---
-paths: ["src/semantic/**", "src/semantic_validation.py"]
+paths: ["src/semantic/**", "src/semantic_validation.py", "app/api/semantic*.py"]
 ---
 
 # Semantic layer (Apache Ossie documents)

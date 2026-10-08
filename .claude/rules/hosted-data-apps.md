@@ -1,5 +1,5 @@
 ---
-paths: ["services/apps_runner/**", "src/data_apps/**"]
+paths: ["services/apps_runner/**", "src/data_apps/**", "app/api/data_apps*.py", "app/auth/data_app_viewer.py", "src/repositories/data_apps*.py"]
 ---
 
 # Hosted Data Apps

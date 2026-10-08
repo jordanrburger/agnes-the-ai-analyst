@@ -145,11 +145,11 @@ default off) gives DuckDB a local view.
 
 ### Remote table support (`_remote_attach`)
 
-Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`.
+Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-support.md); Claude Code loads it when you touch `src/remote_attach*.py`, `src/sync_state_key.py`, `src/remote_engines.py`, `src/orchestrator.py`, `src/remote_extension_prewarm.py`, `src/repositories/table_registry*.py`, `connectors/*/extract_init.py`, `connectors/bigquery/extractor.py`.
 
 ### Semantic layer (Apache Ossie documents)
 
-Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`.
+Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`, `app/api/semantic*.py`.
 
 ### Agent profiles & agent-as-API
 
@@ -193,7 +193,7 @@ Moved to [`.claude/rules/user-documentation.md`](.claude/rules/user-documentatio
 
 ### Session analysis (conversation facet extraction)
 
-Moved to [`.claude/rules/session-facet-analysis.md`](.claude/rules/session-facet-analysis.md); Claude Code loads it when you touch `src/session_analysis/**`, `services/session_processors/**`.
+Moved to [`.claude/rules/session-facet-analysis.md`](.claude/rules/session-facet-analysis.md); Claude Code loads it when you touch `src/session_analysis/**`, `services/session_processors/**`, `app/worker/kinds_session_*.py`, `app/api/admin_session_analysis.py`.
 
 ## Configuration
 
@@ -555,7 +555,7 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 
 ### Hosted Data Apps
 
-Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`.
+Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`, `app/api/data_apps*.py`, `app/auth/data_app_viewer.py`, `src/repositories/data_apps*.py`.
 
 ### Artifacts
 
@@ -590,7 +590,7 @@ fails a repository call that bypasses the service.
 
 ### LLM cost accounting (`src/llm_pricing.py`)
 
-Moved to [`.claude/rules/llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md); Claude Code loads it when you touch `src/llm_pricing.py`, `src/observability/**`, `app/chat/**`.
+Moved to [`.claude/rules/llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md); Claude Code loads it when you touch `src/llm_pricing.py`, `src/observability/**`, `app/chat/**`, `src/chat_cost.py`, `app/services/usage_stats.py`, `app/api/admin_sessions.py`.
 
 ### Config Loading
 1. `config/loader.py` loads `instance.yaml`.
