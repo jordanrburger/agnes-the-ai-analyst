@@ -649,6 +649,8 @@ class TestToolRegistration:
             # files(/download).
             "agent_job_files",
             "agent_job_file_download",
+            "agent_session_files",
+            "agent_session_file_download",
             "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +

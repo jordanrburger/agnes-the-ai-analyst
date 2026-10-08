@@ -994,6 +994,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     # wouldn't flag as an action clearly enough on their own for the first.
     "agent_job_files": "List Agent Job Files",
     "agent_job_file_download": "Download Agent Job File",
+    "agent_session_files": "List Agent Session Files",
+    "agent_session_file_download": "Download Agent Session File",
 }
 
 
