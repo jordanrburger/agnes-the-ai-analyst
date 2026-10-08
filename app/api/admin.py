@@ -4270,8 +4270,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "row, curation is /admin/marketplaces, and verification has its own "
                 "store.verification_enabled — so the hub was a landing page for "
                 "links the column already carries. Hides UI only: the store APIs "
-                "and /api/admin/share-requests* keep serving, so a queued agent "
-                "share stays decidable by API."
+                "and /api/admin/share-requests* keep serving, and a queued agent "
+                "share is decided on /admin/agents either way."
             ),
         },
         "claude_http_mcp": {

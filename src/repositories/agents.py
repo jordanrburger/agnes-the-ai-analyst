@@ -217,7 +217,7 @@ class AgentsRepository:
 
         Used by the ``/admin/access`` AGENT grant projection (see
         ``app/resource_types.py``) so an admin can see and correct agent
-        grants that owners usually write through the Library's Share action.
+        grants.
         """
         sql = "SELECT * FROM agents WHERE deleted_at IS NULL ORDER BY name"
         params: List[Any] = []

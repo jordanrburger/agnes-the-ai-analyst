@@ -61,6 +61,15 @@
       "section_tabs": true
     },
     {
+      "path": "/admin/agents/requests",
+      "spa": true,
+      "title": "Agent share requests",
+      "chrome": "admin",
+      "admin": true,
+      "legacy": false,
+      "section_tabs": true
+    },
+    {
       "path": "/admin/datasource-credentials",
       "spa": true,
       "legacy": false,

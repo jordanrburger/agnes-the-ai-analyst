@@ -53,6 +53,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
@@ -67,11 +68,13 @@ from app.services.library_sharing import (
     SHAREABLE_TYPES,
     current_share_group_ids,
     is_shareable,
+    mark_declines_seen,
     pending_share_group_ids,
     resolve_owner,
     set_shares,
     share_targets,
     shareable_group_ids,
+    unseen_declines,
     visibility_for,
 )
 from src.artifacts.grants import GrantDiff
@@ -280,6 +283,27 @@ class ShareUserOut(BaseModel):
     level: str
 
 
+class DeclinedShareOut(BaseModel):
+    group_id: str
+    decided_by_name: str | None = None
+    decided_at: str | None = None
+    note: str | None = None
+
+
+class DeclinesSeenRequest(BaseModel):
+    until: datetime | None = Field(
+        default=None, description="Newest decline the owner was shown; later ones stay unseen."
+    )
+    group_id: str | None = Field(
+        default=None,
+        description="Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.",
+    )
+
+
+class DeclinesSeenResponse(BaseModel):
+    acknowledged: int
+
+
 class ShareStateResponse(BaseModel):
     resource_type: str
     resource_id: str
@@ -297,6 +321,7 @@ class ShareStateResponse(BaseModel):
     # Artifacts only: the direct (per-person) grants, spec §1 API. Declared
     # here so the response model does not drop it.
     users: list[ShareUserOut] | None = None
+    declined: list[DeclinedShareOut] | None = None
 
 
 class ShareUser(BaseModel):
@@ -398,7 +423,40 @@ async def get_share_state(
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _artifact_levels(resource_id) if resource_type == "artifact" else None,
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
+        "declined": unseen_declines(resource_type, resource_id) if resource_type == "agent" else None,
     }
+
+
+@router.post("/{resource_type}/{resource_id}/declines/seen", response_model=DeclinesSeenResponse)
+async def mark_share_declines_seen(
+    resource_type: str,
+    resource_id: str,
+    payload: DeclinesSeenRequest | None = None,
+    user: dict = Depends(get_current_user),
+):
+    """The owner dismisses a decline. With ``group_id`` only that group's decline
+    is cleared (``everyone`` for the workspace); without it every decline up to
+    ``until`` is. Declines otherwise stay until the owner asks again. The
+    decision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared."""
+    _require_owned(resource_type, resource_id, user)
+    owner_id = resolve_owner(resource_type, resource_id)
+    if owner_id != user["id"]:
+        return {"acknowledged": 0}
+    count = mark_declines_seen(
+        resource_type,
+        resource_id,
+        owner_id=owner_id,
+        until=payload.until if payload else None,
+        group_id=payload.group_id if payload else None,
+    )
+    if count:
+        log_safe(
+            user_id=user["id"],
+            action="share_request.acknowledged",
+            resource=f"{resource_type}:{resource_id}",
+            params={"count": count, **({"group_id": payload.group_id} if payload and payload.group_id else {})},
+        )
+    return {"acknowledged": count}
 
 
 def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool) -> None:

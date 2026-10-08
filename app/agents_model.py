@@ -9,6 +9,7 @@ to derive all of it. One server projection is what stops three answers to
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.auth_context import CREDENTIAL_SESSION, AuthContext
@@ -18,6 +19,8 @@ from app.auth_context import CREDENTIAL_SESSION, AuthContext
 # "this credential cannot use a mutating route regardless of ownership" — so
 # one literal, not two that could drift on a rename.
 from app.library_model import REASON_INTERACTIVE_SESSION_REQUIRED
+
+logger = logging.getLogger(__name__)
 
 #: Why a control is unavailable. `default_agent_undeletable` is the 400
 #: `DELETE /api/v1/agents/{id}` answers for the seeded agent.
@@ -161,3 +164,47 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
             ),
         },
     }
+
+
+def sharing_summaries(
+    agent_ids: list[str], *, actor_is_admin: bool = False, owner_id: str | None = None
+) -> dict[str, dict[str, Any]]:
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import (
+        pending_share_group_ids_by_resource,
+        recently_rejected_group_ids_by_resource,
+        share_approval_required,
+        share_group_ids_by_resource,
+        visibility_from_group_ids,
+    )
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_groups_repo
+
+    if not agent_ids:
+        return {}
+    agent_type = ResourceType.AGENT.value
+    granted = share_group_ids_by_resource(agent_type)
+    pending = pending_share_group_ids_by_resource(agent_type, agent_ids)
+    rejected = recently_rejected_group_ids_by_resource(agent_type, agent_ids, requested_by=owner_id)
+    try:
+        names = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+    except Exception:
+        logger.warning("agents: group names unreadable; sharing summaries omitted", exc_info=True)
+        return {}
+    names[EVERYONE_TARGET_ID] = "Everyone"
+
+    def labels(ids: set[str]) -> list[str]:
+        return sorted((names.get(g, g) for g in ids), key=lambda n: (n != names[EVERYONE_TARGET_ID], n.lower()))
+
+    approval_required = share_approval_required(agent_type) and not actor_is_admin
+    out: dict[str, dict[str, Any]] = {}
+    for agent_id in agent_ids:
+        got = granted.get(agent_id, set())
+        out[agent_id] = {
+            "visibility": visibility_from_group_ids(got),
+            "groups": labels(got),
+            "pending": labels(pending.get(agent_id, set()) - got),
+            "rejected": labels(rejected.get(agent_id, set()) - got - pending.get(agent_id, set())),
+            "approval_required": approval_required,
+        }
+    return out

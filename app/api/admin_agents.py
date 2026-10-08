@@ -39,7 +39,12 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.resource_types import ResourceType
-from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
+from app.services.admin_agents_inventory import (
+    AdminAgentsInventory,
+    AgentShareHistory,
+    build_inventory,
+    build_share_history,
+)
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
 from src.service_accounts import is_system_identity
@@ -59,6 +64,16 @@ def admin_list_agents(user: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Every agent on the instance, whoever owns it, with its owner's state,
     reach, sharing and live token count — the inventory /admin/agents renders."""
     return build_inventory()
+
+
+@router.get("/{agent_id}/sharing-history", response_model=AgentShareHistory)
+def admin_agent_sharing_history(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
+    """Who asked to share this agent with which group, who approved, declined
+    or removed it, and why — newest first. Backs the agent panel on
+    /admin/agents."""
+    if agents_repo().get_by_id(agent_id) is None:
+        raise HTTPException(status_code=404, detail="agent_not_found")
+    return build_share_history(agent_id)
 
 
 def _load_live_agent(agent_id: str) -> Dict[str, Any]:

@@ -284,7 +284,7 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
         assert m, f"{name}(a) not found in agents.html — render-site layout changed"
         return m.group(1)
 
-    for fn_name in ("trailingControlHtml", "headActionsHtml"):
+    for fn_name in ("trailingControlHtml", "builderMenuActions"):
         body = _function_body(fn_name)
         assert "cardOf(a).ownership.kind" in body, (
             f"{fn_name} must read the card's ownership.kind to decide the delete control"
