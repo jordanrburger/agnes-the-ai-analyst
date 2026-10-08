@@ -130,6 +130,116 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestVoiceSecretsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/voice-secrets",
+        "PUT /api/admin/voice-secrets/{name}",
+        "DELETE /api/admin/voice-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/voice-secrets/gemini_api_key"
+            assert c.put(path, json={"value": "g" * 40}, headers=h).status_code == 200
+            r = c.get("/api/admin/voice-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["gemini_api_key"]["has_value"] is True
+            assert rows["twilio_auth_token"]["has_value"] is False
+            assert "g" * 40 not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.put("/api/admin/voice-secrets/other", json={"value": "x"}, headers=h).status_code == 400
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
+class TestPhoneNumbersSmoke:
+    COVERED_ROUTES = {
+        "GET /api/me/phone-numbers",
+        "POST /api/me/phone-numbers",
+        "POST /api/me/phone-numbers/{challenge_id}/verify",
+        "DELETE /api/me/phone-numbers/{number_id}",
+        "GET /api/me/phone-calls",
+        "POST /api/me/phone-calls/{call_id}/report",
+    }
+
+    def test_status_shapes(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = {
+            "numbers": c.get("/api/me/phone-numbers", headers=h),
+            "calls": c.get("/api/me/phone-calls", headers=h),
+            "verify": c.post("/api/me/phone-numbers/missing/verify", json={"code": "123456"}, headers=h),
+            "delete": c.delete("/api/me/phone-numbers/missing", headers=h),
+            "report": c.post("/api/me/phone-calls/missing/report", headers=h),
+        }
+        start = c.post("/api/me/phone-numbers", json={"number": "+420600000001"}, headers=h)
+        assert start.status_code == 503 and start.json()["error"] == "voice_not_configured"
+        if seeded_app_both["backend"] == "duckdb":
+            assert {k: r.status_code for k, r in responses.items()} == dict.fromkeys(responses, 501)
+            return
+        assert responses["numbers"].json() == {"numbers": []}
+        assert responses["calls"].json() == {"calls": []}
+        assert responses["verify"].status_code == 410
+        assert responses["delete"].status_code == 404
+        assert responses["report"].status_code == 404
+
+    def test_enrolment_refuses_a_personal_access_token(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        pat = TestCliAuthRescopeSmoke._mint_pat("analyst1", "analyst@test.com", surface="all")
+        h = {"Authorization": f"Bearer {pat}"}
+        refused = {
+            "start": c.post("/api/me/phone-numbers", json={"number": "+420600000001"}, headers=h),
+            "verify": c.post("/api/me/phone-numbers/missing/verify", json={"code": "123456"}, headers=h),
+            "delete": c.delete("/api/me/phone-numbers/missing", headers=h),
+        }
+        assert {k: r.status_code for k, r in refused.items()} == dict.fromkeys(refused, 403)
+        listed = c.get("/api/me/phone-numbers", headers=h)
+        assert listed.status_code == (501 if seeded_app_both["backend"] == "duckdb" else 200)
+
+
+class TestTwilioWebhooksSmoke:
+    COVERED_ROUTES = {
+        "POST /api/voice/twilio/incoming",
+        "POST /api/voice/twilio/status",
+    }
+
+    def test_unsigned_requests_refused(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        form = {"CallSid": "CA" + "0" * 32, "AccountSid": "AC" + "0" * 32, "CallStatus": "completed"}
+        responses = [
+            c.post("/api/voice/twilio/incoming", data=form, headers={"X-Twilio-Signature": "forged"}),
+            c.post("/api/voice/twilio/status", data=form, headers={"X-Twilio-Signature": "forged"}),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses:
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        for r in responses:
+            assert r.status_code == 403, r.text
+
+
+class TestVoiceCurrentCallSmoke:
+    COVERED_ROUTES = {"GET /api/v1/voice/calls/current"}
+
+    def test_no_active_call(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        r = c.get("/api/v1/voice/calls/current", headers=_admin_headers(seeded_app_both))
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 200, r.text
+        assert r.json() is None
+
+
 class TestCollectionFolderReindexSmoke:
     COVERED_ROUTES = {
         "POST /api/collections/{collection_id}/folder-reindex",
@@ -4173,6 +4283,12 @@ class TestWalletFinanceR2:
 
 
 KNOWN_UNTESTED = {
+    "POST /api/v1/agents/{slug}/voice/ticket",
+    "GET /api/v1/agents/{agent_id}/voice-settings",
+    "PUT /api/v1/agents/{agent_id}/voice-settings",
+    "GET /api/v1/agents/{agent_id}/instruction-artifact",
+    "PUT /api/v1/agents/{agent_id}/instruction-artifact",
+    "DELETE /api/v1/agents/{agent_id}/instruction-artifact",
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —
     # an empty list is a valid but uninteresting 200); POST needs a path

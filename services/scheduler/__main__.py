@@ -645,6 +645,18 @@ def _agent_job_deliveries_schedule() -> "str | None":
     return "every 1m"
 
 
+def _voice_call_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no voice-call-sweep row")
+        return None
+    return "every 1m"
+
+
 def _wallet_catalog_sync_schedule() -> "str | None":
     try:
         from app.switches import switch_value
@@ -986,6 +998,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
+    },
+    "voice-call-sweep": {
+        "kind": "voice-call-sweep",
+        "idempotency_key": "voice-call-sweep",
     },
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
@@ -1568,6 +1584,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    voice_sweep_sched = _voice_call_sweep_schedule()
+    if voice_sweep_sched is not None:
+        jobs.append(
+            (
+                "voice-call-sweep",
+                voice_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["voice-call-sweep"],
             )
         )
 

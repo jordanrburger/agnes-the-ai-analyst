@@ -1,7 +1,7 @@
 """Wallet purchases: index on (session_id, turn_id) for run transcripts.
 
 Revision ID: 0224_purchases_session_turn
-Revises: 0223_mcp_source_status
+Revises: 0224_agent_voice_calls
 Create Date: 2026-10-08
 """
 
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0224_purchases_session_turn"
-down_revision: str | Sequence[str] | None = "0223_mcp_source_status"
+down_revision: str | Sequence[str] | None = "0224_agent_voice_calls"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -23,10 +23,17 @@ def serialized_size(value: Any) -> int:
 
 INTERRUPTION_NOTICES = {
     "turn_paused": (
-        "Paused: this turn used an unusually large amount of AI in one go. "
-        'Send a message, for example "continue", to resume it.'
+        "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. "
+        "Any background tasks it had started were stopped. "
+        'Send "continue" to pick up where it left off.'
     ),
 }
+
+
+def fixed_interruption_notice(content: str | None, tool_calls: Any) -> str:
+    reason = _interruption_reason(tool_calls)
+    fixed = INTERRUPTION_NOTICES.get(reason or "", "")
+    return "" if not fixed or _compact(fixed) in _compact(content or "") else fixed
 
 
 def _interruption_reason(tool_calls: Any) -> str | None:
@@ -85,6 +92,9 @@ def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> lis
                 "state": STATE_INPUT_AVAILABLE,
             }
         )
+    notice = fixed_interruption_notice(content, tool_calls)
+    if notice:
+        out.append({"type": "text", "text": notice, "notice": True})
     return out
 
 
