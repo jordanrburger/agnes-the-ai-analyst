@@ -75,9 +75,13 @@ def lease_owner() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
-def call_language(hint: str | None, lang: str | None, caller_number: str | None) -> str:
+def call_language(
+    hint: str | None, lang: str | None, caller_number: str | None, *, preferred: str | None = None
+) -> str:
     if hint in ("cs", "en"):
         return hint
+    if preferred in ("cs", "en"):
+        return preferred
     if lang and lang.strip():
         return "cs" if lang.strip().lower().startswith("cs") else "en"
     if caller_number and caller_number.startswith("+420"):
@@ -128,7 +132,7 @@ def admit_call(
     caller_number: str | None = None,
     lang: str | None = None,
 ) -> dict:
-    from src.repositories import agent_voice_settings_repo
+    from src.repositories import agent_voice_settings_repo, user_preferences_repo
     from src.repositories.voice_calls_pg import AdmissionLimits
 
     try:
@@ -152,7 +156,12 @@ def admit_call(
         "model": config.model,
         "api_version": config.api_version,
         "voice_name": settings.get("voice_name") or config.default_voice,
-        "language": call_language(settings.get("language_hint"), lang, caller_number),
+        "language": call_language(
+            settings.get("language_hint"),
+            lang,
+            caller_number,
+            preferred=user_preferences_repo().get_language(str(user["id"])),
+        ),
         "instruction_text": instructions.text,
         "agent_name": agent.get("name") or agent.get("slug") or "",
     }

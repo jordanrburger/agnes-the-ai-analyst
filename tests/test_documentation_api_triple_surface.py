@@ -1870,6 +1870,11 @@ _EXEMPT: dict[str, str] = {
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
     ),
+    "/api/me/preferences/language": (
+        "caller's own preferred language for the phone-number verification "
+        "call and voice calls - profile page only; a personal setting of the "
+        "person who speaks on the call, never an agent's choice"
+    ),
     "/api/me/phone-calls": (
         "caller's own recent phone calls, the spoofing mitigation of the voice "
         "design - profile page only (spec 4.6)"

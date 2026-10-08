@@ -10704,12 +10704,21 @@ async def profile_page(
         voice_enabled = voice_config().enabled
     except Exception:
         voice_enabled = False
+    preferred_language = None
+    if voice_enabled:
+        try:
+            from src.repositories import user_preferences_repo
+
+            preferred_language = user_preferences_repo().get_language(str(user["id"]))
+        except Exception:
+            preferred_language = None
 
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
         voice_enabled=voice_enabled,
+        preferred_language=preferred_language,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own

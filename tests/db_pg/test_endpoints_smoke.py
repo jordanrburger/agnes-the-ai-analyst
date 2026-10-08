@@ -204,6 +204,25 @@ class TestPhoneNumbersSmoke:
         assert listed.status_code == (501 if seeded_app_both["backend"] == "duckdb" else 200)
 
 
+class TestPreferredLanguageSmoke:
+    COVERED_ROUTES = {
+        "GET /api/me/preferences/language",
+        "PUT /api/me/preferences/language",
+    }
+
+    def test_round_trip(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/language", headers=h)
+        write = c.put("/api/me/preferences/language", json={"language": "cs"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert (read.status_code, write.status_code) == (501, 501)
+            return
+        assert read.json() == {"language": None}
+        assert write.status_code == 200 and write.json() == {"language": "cs"}
+        assert c.get("/api/me/preferences/language", headers=h).json() == {"language": "cs"}
+        assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
+
+
 class TestTwilioWebhooksSmoke:
     COVERED_ROUTES = {
         "POST /api/voice/twilio/incoming",

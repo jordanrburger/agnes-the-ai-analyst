@@ -184,6 +184,7 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_preferences import UserPreference
 from src.models.voice import (
     AgentInstructionArtifact,
     AgentVoiceSettings,
@@ -418,6 +419,7 @@ __all__ = [
     "AgentVoiceSettings",
     "PhoneEnrolmentChallenge",
     "UserPhoneNumber",
+    "UserPreference",
     "VoiceCall",
     "VoiceCallTranscriptChunk",
 ]

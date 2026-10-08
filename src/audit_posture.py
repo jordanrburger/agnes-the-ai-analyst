@@ -357,6 +357,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
+    "PUT /api/me/preferences/language": "user.language.update",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_disable",
@@ -1370,6 +1371,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/voice-secrets": "voice.secret.read",
     "GET /api/me/phone-numbers": "phone.number.read",
     "GET /api/me/phone-calls": "exempt:self",
+    "GET /api/me/preferences/language": "exempt:self",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
