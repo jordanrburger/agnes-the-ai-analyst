@@ -1,15 +1,3 @@
-"""Which of a shared agent's tools a given caller cannot use, and why.
-
-An agent's passthrough tools resolve from its owner's grants; a connection
-that signs each person in with their own login then also needs the caller's
-own grant, and a connection the owner kept to themselves is withheld from
-everyone else. ``_visible_passthrough_tools`` drops those silently while it
-builds the caller's list; this module diffs the owner's view against the
-caller's and names each dropped tool with its reason, so the agent page, the
-CLI, the one-shot response and the persona can say so before the model
-discovers it mid-conversation.
-"""
-
 from __future__ import annotations
 
 import logging

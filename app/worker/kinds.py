@@ -1349,7 +1349,18 @@ def _run_agent_response(payload: dict) -> dict:
     status, result, error = agent_outcome.job_terms(agent_outcome.classify(run_result, usage, response_format, check))
     if status == "failed":
         raise RuntimeError(error)
+    unavailable = _tools_unavailable_for_run(payload)
+    if unavailable:
+        result["tools_unavailable"] = unavailable
     return result
+
+
+def _tools_unavailable_for_run(payload: dict) -> list[dict]:
+    from src.agent_tool_preflight import tools_unavailable_to_caller
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+    return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
 
 
 def _flush_usage_accumulator() -> None:

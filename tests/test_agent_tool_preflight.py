@@ -1,5 +1,3 @@
-"""A shared agent names the tools its caller cannot use, before the model finds out."""
-
 from __future__ import annotations
 
 import uuid
@@ -155,6 +153,44 @@ def test_the_persona_tells_the_model_up_front(seeded_app):
     assert seed["exposed"] in for_caller.claude_md
     assert "Do not call them" in for_caller.claude_md
     assert "cannot use" not in for_owner.claude_md
+
+
+def test_the_durable_response_and_the_polled_job_carry_the_list_from_the_worker_result():
+    from fastapi import Response
+
+    from app.api.agent_runtime import _durable_sync_response, _serialize_job
+
+    withheld = [
+        {
+            "tool_id": "t",
+            "name": "runner_create_run",
+            "source_id": "s",
+            "source_name": "Runner",
+            "reason": "no_grant",
+            "detail": "d",
+        }
+    ]
+    job = {
+        "id": "job-1",
+        "status": "done",
+        "payload_json": {"result": {"answer": "ok", "session_id": "c1", "usage": {}, "tools_unavailable": withheld}},
+        "error": None,
+    }
+    status, body = _durable_sync_response(job, {"id": "a", "slug": "x"}, "req", None, Response())
+    assert status == 200 and body["tools_unavailable"] == withheld
+    assert _serialize_job(job)["result"]["tools_unavailable"] == withheld
+    bare = {**job, "payload_json": {"result": {"answer": "ok", "session_id": "c1", "usage": {}}}}
+    assert "tools_unavailable" not in _durable_sync_response(bare, {"id": "a", "slug": "x"}, "req", None, Response())[1]
+
+
+def test_the_worker_attaches_the_list_for_the_caller(seeded_app):
+    from app.worker.kinds import _tools_unavailable_for_run
+
+    seed = _seed()
+    (withheld,) = _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["caller_id"]})
+    assert withheld["name"] == seed["exposed"]
+    assert _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["owner_id"]}) == []
+    assert _tools_unavailable_for_run({}) == []
 
 
 def test_the_section_is_empty_when_nothing_is_withheld():

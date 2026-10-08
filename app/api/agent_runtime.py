@@ -1133,6 +1133,8 @@ def _durable_sync_response(
         }
         if response_format is not None:
             body["parsed"] = result.get("parsed")
+        if result.get("tools_unavailable"):
+            body["tools_unavailable"] = result["tools_unavailable"]
         return 200, body
     error = str(job.get("error") or "")
     if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
