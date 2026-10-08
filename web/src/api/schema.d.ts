@@ -34913,6 +34913,16 @@ export interface components {
             /** Amount Usd */
             amount_usd: string;
             /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -37102,6 +37112,16 @@ export interface components {
             agent_id: string;
             /** Amount Usd */
             amount_usd: string;
+            /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
             /**
              * Created At
              * Format: date-time
@@ -43879,6 +43899,16 @@ export interface components {
         };
         /** WalletStatusView */
         WalletStatusView: {
+            /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
             /**
              * Funds
              * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.

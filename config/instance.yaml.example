@@ -2764,7 +2764,7 @@ studio:
 #   enabled: false
 #   network: base-sepolia
 #   intent_check_enabled: true
-#   authorization_validity_seconds: 120
+#   authorization_validity_seconds: 900  # ceiling on the merchant's maxTimeoutSeconds, a whole number above 0
 #   reserved_lease_seconds: 60
 #   duplicate_window_seconds: 600
 #   max_purchase_usd: "5"

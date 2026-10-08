@@ -391,6 +391,10 @@ _Avoid_: Registry, directory
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
 
+**Payment Window**:
+How long a Merchant can collect a payment the Agent Wallet signed: the Merchant's own timeout, up to the instance's ceiling, fixed when the payment is signed. Cancelling or revoking does not shorten it for a payment the Merchant already holds.
+_Avoid_: Validity, expiry, timeout (that is how long the wallet waits for the Merchant's answer)
+
 **Payment State**:
 Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.
 _Avoid_: Status (alone), payment result
