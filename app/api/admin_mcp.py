@@ -32,17 +32,15 @@ the four connector helpers (introspect/classify/test/materialize).
 from __future__ import annotations
 
 import asyncio
-import base64
 import logging
 import os
-import re
 import uuid
 from pathlib import Path
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
@@ -54,6 +52,8 @@ from app.secrets_vault import (
 from connectors.mcp import classifier as mcp_classifier
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
+from src import mcp_source_health
+from src.redaction import redact_secret
 
 # ``connectors.mcp.extractor`` (pulls in pandas) and ``connectors.mcp.client``
 # (pulls in the full ``mcp`` SDK) are import-time heavy — ~280ms / ~190ms
@@ -602,6 +602,46 @@ class UrlPolicyVerdict(BaseModel):
     reasons: list[str] = []
 
 
+class MCPSourceLastCheckError(BaseModel):
+    """The most recent failed check, kept after a later success."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    at: str | None = None
+    phase: str | None = None
+    error_class: str | None = Field(default=None, alias="class")
+    http_status: int | None = None
+    message: str | None = None
+
+
+class MCPSourceLastCheck(BaseModel):
+    """What the latest real call to the source observed. ``available`` is false
+    when the instance cannot keep this record (it needs Postgres)."""
+
+    available: bool = False
+    checked_at: str | None = None
+    outcome: str | None = None
+    ok_at: str | None = None
+    error: MCPSourceLastCheckError | None = None
+
+
+class MCPSourceFunder(BaseModel):
+    """The user whose wallet paid for a purchased source."""
+
+    id: str
+    display: str | None = None
+
+
+class MCPSourceCreator(BaseModel):
+    """Who created the source: a user, an agent (with its funder) or Agnes itself."""
+
+    kind: str
+    id: str
+    display: str | None = None
+    label: str | None = None
+    funded_by: MCPSourceFunder | None = None
+
+
 class MCPSourceSummary(BaseModel):
     """``_serialize_source``'s shape, exactly — used as the list/update
     ``response_model``. Every field but ``id`` carries a default so the rare
@@ -634,6 +674,8 @@ class MCPSourceSummary(BaseModel):
     possible_duplicate: bool = False
     catalog_slug: str | None = None
     catalog_icon_name: str | None = None
+    last_check: MCPSourceLastCheck = Field(default_factory=MCPSourceLastCheck)
+    created_by: MCPSourceCreator | None = None
 
 
 def _env_secret_present(row: dict[str, Any]) -> bool:
@@ -666,6 +708,7 @@ def _serialize_source(
     possible_duplicate: bool = False,
     catalog_match: dict[str, Any] | None = None,
     purchased_access_id: str | None = None,
+    health: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project a ``mcp_sources`` row to the API shape (timestamps as ISO).
 
@@ -707,6 +750,8 @@ def _serialize_source(
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
         "purchased_access_id": purchased_access_id,
         "editable": purchased_access_id is None,
+        "last_check": (health or {}).get("last_check") or {"available": False},
+        "created_by": (health or {}).get("created_by"),
     }
 
 
@@ -1072,6 +1117,7 @@ async def create_mcp_source(
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         # Same duplicate name, same 409, either backend — see update_mcp_source.
         raise HTTPException(status_code=409, detail="name_exists")
+    mcp_source_health.record_creator(source_id, "user", user["id"])
     # TCRD-236: a freshly registered source defaults to visible-to-everyone —
     # "works like today" — under the new ResourceType.MCP_SOURCE gate; an
     # admin narrows it afterwards on /admin/access. Best-effort: a failure
@@ -1152,6 +1198,7 @@ async def list_mcp_sources(
     purchased = purchased_access_by_source()
     normalized_urls = [mcp_catalog.normalize_endpoint(r.get("url")) for r in rows]
     dup_counts = Counter(u for u in (mcp_catalog.normalize_endpoint(r.get("url")) for r in repo.list_all()) if u)
+    health = mcp_source_health.health_fields([r["id"] for r in rows])
     return [
         _serialize_source(
             r,
@@ -1161,6 +1208,7 @@ async def list_mcp_sources(
             possible_duplicate=dup_counts.get(normalized_urls[i], 0) > 1,
             catalog_match=mcp_catalog.match_catalog_entry(r.get("url")),
             purchased_access_id=purchased.get(r["id"]),
+            health=health.get(r["id"]),
         )
         for i, r in enumerate(rows)
     ]
@@ -1204,6 +1252,7 @@ async def get_mcp_source(
         possible_duplicate=possible_duplicate,
         catalog_match=mcp_catalog.match_catalog_entry(src.get("url")),
         purchased_access_id=purchased_access_by_source().get(source_id),
+        health=mcp_source_health.health_fields([source_id])[source_id],
     )
     out["tools"] = [_serialize_tool(t) for t in tools]
     out["per_user_secrets"] = _per_user_secret_coverage(source_id)
@@ -1441,6 +1490,7 @@ async def update_mcp_source(
         # runs first, would have reported an internal error for a request that
         # had already dropped the source's credentials (Devin Review on #1124).
         raise HTTPException(status_code=409, detail="name_exists")
+    mcp_source_health.reset_for(source_id, previous=existing)
     fresh = repo.get(source_id)
     after = {k: (fresh or {}).get(k) for k in ("name", "transport", "command", "url", "enabled")}
     _audit(
@@ -1472,6 +1522,7 @@ async def update_mcp_source(
             **_vault_flags(shared_secrets_repo(), source_id),
             tool_count=len(fresh_tools),
             enabled_tool_count=sum(1 for t in fresh_tools if t.get("enabled", True)),
+            health=mcp_source_health.health_fields([source_id])[source_id],
         )
         if fresh
         else {"id": source_id}
@@ -1561,6 +1612,7 @@ async def set_mcp_source_secret(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -1582,6 +1634,7 @@ async def delete_mcp_source_secret(
     if not src_repo.get(source_id):
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
     shared_secrets_repo().delete(source_id)
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -1864,6 +1917,7 @@ async def register_oauth_client(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -2027,6 +2081,7 @@ async def set_oauth_client_config(
             status_code=409,
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
+    mcp_source_health.reset_for(source_id)
     _audit(
         conn,
         user["id"],
@@ -2041,19 +2096,6 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 # Source actions — introspect / classify / test / materialize
 # ---------------------------------------------------------------------------
-
-
-_AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
-
-
-def _redact_secret(text: str, secret: str | None) -> str:
-    text = _AUTH_HEADER_VALUE.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
-    if not secret:
-        return text
-    forms = {secret, base64.b64encode(secret.encode()).decode()}
-    for form in sorted(forms, key=len, reverse=True):
-        text = text.replace(form, "[redacted]")
-    return text
 
 
 class PreviewIntrospectRequest(BaseModel):
@@ -2154,7 +2196,7 @@ async def preview_introspect_mcp_source(
     try:
         tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
     except Exception as exc:
-        summary = _redact_secret(_exc_summary(exc), payload.secret_value)
+        summary = redact_secret(_exc_summary(exc), payload.secret_value)
         logger.warning("preview introspect failed: %s", summary)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
     return {"tools": tools}
@@ -2258,14 +2300,40 @@ async def classify_mcp_source(
     }
 
 
-@router.post("/mcp-sources/{source_id}/test", dependencies=[Depends(_mutable_source)])
+class MCPSourceTestResult(BaseModel):
+    """``POST /mcp-sources/{id}/test`` — ``checked`` is false when the test was
+    blocked before any connection was attempted (``blocked_reason`` says why)."""
+
+    ok: bool
+    tool_count: int = 0
+    error: str | None = None
+    checked: bool = False
+    blocked_reason: str | None = None
+    last_check: MCPSourceLastCheck = Field(default_factory=MCPSourceLastCheck)
+
+
+def _test_blocked_reason(src: dict[str, Any], user: dict) -> str | None:
+    if not src.get("enabled", True):
+        return "disabled"
+    if (src.get("auth_method") or "").lower() == "oauth" and _probe_caller_user_id(src, user) is None:
+        return "missing_credential"
+    return None
+
+
+@router.post(
+    "/mcp-sources/{source_id}/test",
+    response_model=MCPSourceTestResult,
+    dependencies=[Depends(_mutable_source)],
+)
 async def test_mcp_source(
     source_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;
-    HTTP 200 even on connect failure so the UI can render the diagnostic."""
+    """Connectivity probe. Returns ``{ok, tool_count, error, checked,
+    blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
+    can render the diagnostic. A test blocked before dialing (``url_policy``,
+    ``disabled``, ``missing_credential``) records no observation."""
     from connectors.mcp import extractor as mcp_extractor
     from connectors.mcp.client import exc_summary as _exc_summary
 
@@ -2273,17 +2341,24 @@ async def test_mcp_source(
     src = src_repo.get(source_id)
     if not src:
         raise HTTPException(status_code=404, detail="mcp_source_not_found")
-    # This probe dials like the others, so it must not reach a refused url —
-    # but it REPORTS rather than refuses. The contract above ("HTTP 200 even on
-    # connect failure so the UI can render the diagnostic") is the whole point
-    # of the button: an admin presses it to find out what is wrong. Answering a
-    # refused url with a 400 would withhold the one answer they came for, which
-    # is worse than either the unguarded version or a plain refusal. So the
-    # verdict becomes the diagnostic, and nothing is dialed
-    # (Devin Review on #1204).
     verdict = await _source_url_verdict(src)
+    blocked = _test_blocked_reason(src, user)
     if verdict is not None and not verdict.ok:
-        result = {"ok": False, "tool_count": 0, "error": f"url failed validation: {verdict.reason}"}
+        result = {
+            "ok": False,
+            "tool_count": 0,
+            "error": f"url failed validation: {verdict.reason}",
+            "checked": False,
+            "blocked_reason": "url_policy",
+        }
+    elif blocked is not None:
+        result = {
+            "ok": False,
+            "tool_count": 0,
+            "error": f"not checked: {blocked}",
+            "checked": False,
+            "blocked_reason": blocked,
+        }
     else:
         try:
             tools = await mcp_extractor.introspect_source_async(src, caller_user_id=_probe_caller_user_id(src, user))
@@ -2292,12 +2367,15 @@ async def test_mcp_source(
             summary = _exc_summary(exc)
             logger.warning("test connection failed for source %s: %s", source_id, summary)
             result = {"ok": False, "tool_count": 0, "error": summary}
+        result.update({"checked": True, "blocked_reason": None})
+        await asyncio.to_thread(mcp_source_health.wait_for_pending)
+    result["last_check"] = mcp_source_health.health_fields([source_id])[source_id]["last_check"]
     _audit(
         conn,
         user["id"],
         "mcp_source.test",
         f"mcp_source:{source_id}",
-        {"ok": result["ok"], "tool_count": result["tool_count"]},
+        {"ok": result["ok"], "tool_count": result["tool_count"], "checked": result["checked"]},
     )
     return result
 
@@ -2571,8 +2649,10 @@ async def update_mcp_tool(
     except duckdb.ConstraintException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     fresh = repo.get(tool_id)
-    newly_live = fresh is not None and fresh.get("enabled", True) and (
-        not existing.get("enabled", True) or fresh.get("source_id") != existing.get("source_id")
+    newly_live = (
+        fresh is not None
+        and fresh.get("enabled", True)
+        and (not existing.get("enabled", True) or fresh.get("source_id") != existing.get("source_id"))
     )
     if newly_live:
         from app.services.mcp_member_access import grant_new_tool

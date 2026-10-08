@@ -431,6 +431,8 @@ def _resolve_signed(
                 report.released += 1
             continue
         alert_at = (purchase.get("signed_at") or purchase["reserved_at"]) + alert_after
+        if purchase["valid_before"] is not None:
+            alert_at = max(alert_at, purchase["valid_before"])
         if (
             now > alert_at
             and cursor.timestamp >= alert_at.timestamp()

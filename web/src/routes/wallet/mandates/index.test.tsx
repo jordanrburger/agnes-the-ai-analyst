@@ -101,6 +101,14 @@ describe('Wallet mandates', () => {
     expect(within(note).getByText('agnes wallet mandate create')).toBeInTheDocument()
   })
 
+  it('states the payment window for newly signed payments', async () => {
+    renderAt(PAGE, { [`GET ${LIST}`]: () => json(MANDATES) })
+    await screen.findByText('Market research')
+    const note = screen.getByRole('note', { name: 'Payment window' })
+    expect(note).toHaveTextContent('Payment window for newly signed payments: up to 15 min.')
+    expect(note).toHaveTextContent('until its window ends')
+  })
+
   it('remaining is explained as not guaranteed', async () => {
     renderAt(PAGE)
     await screen.findByText('Market research')

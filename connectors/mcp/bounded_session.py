@@ -62,9 +62,15 @@ def _reason(message: str) -> str:
 class BoundedClientSession(ClientSession):
     """``ClientSession`` whose tool-result check does not run in this process."""
 
+    reply_received = False
+
+    def expect_reply(self) -> None:
+        self.reply_received = False
+
     async def validate_tool_result(self, name: str, result: types.CallToolResult) -> None:
         """The SDK's hook of the same name, with the ``jsonschema.validate`` call replaced by
         :func:`src.schema_evaluation.evaluate_async`. See the module docstring."""
+        self.reply_received = True
         if name not in self._tool_output_schemas:
             # The SDK refreshes its cache for a tool it has not listed yet.
             await self.list_tools()

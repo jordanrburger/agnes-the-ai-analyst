@@ -234,3 +234,11 @@
     border-top: 1px solid var(--ds-border);
   }
 }
+
+.pattern-section__body > .prose-view__body > div > :first-child {
+  margin-top: 0;
+}
+
+.pattern-section__body > .prose-view__body > div > :last-child {
+  margin-bottom: 0;
+}

@@ -149,6 +149,13 @@
   .files-search__note { margin: var(--space-2) 0 0; font-size: 0.8rem; color: var(--ds-text-secondary); }
   .files-search__note a { color: var(--kind); text-decoration: none; font-weight: var(--font-medium); }
   .files-search__note a:hover { text-decoration: underline; }
+  .folder-reindex { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3); }
+  .folder-reindex__status { font-size: 0.85rem; color: var(--ds-text-secondary); }
+  .folder-reindex__confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); font-size: 0.85rem; border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+  .folder-reindex__confirm[hidden] { display: none; }
+  .folder-reindex__confirm p { margin: 0; flex: 1 1 20rem; }
+  .folder-reindex__confirm--notice { color: var(--ds-warn-ink); background: var(--ds-warn-bg); }
+  .folder-reindex__confirm--warning { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
 
   /* "In the documents" — Band 2 of the Files search, filled in by
      js/library_content_search.js after the page paints. */
@@ -362,6 +369,35 @@
     </p>
     {% endif %}
   </form>
+
+  {% if folder_link_refused %}
+  <p class="files-search__note" role="note">This SharePoint link is not a folder of this collection that you can reindex.</p>
+  {% endif %}
+  {% if folder_reindex %}
+  <div class="folder-reindex" id="folder-reindex" data-collection-id="{{ collection.id }}" data-path="{{ folder_reindex.path }}"{% if folder_reindex.link %} data-link="{{ folder_reindex.link }}"{% endif %}>
+    {{ ds.button("Reindex folder “" ~ folder_reindex.path ~ "”", variant="secondary", size="sm", attrs='type="button" id="folder-reindex-btn"') }}
+    <span class="folder-reindex__status" id="folder-reindex-status" role="status" aria-live="polite">
+      {%- if folder_reindex.up_to_date_as_of -%}
+      Files up to date as of <time datetime="{{ folder_reindex.up_to_date_as_of.isoformat() }}" data-hydrated="1" data-folder-reindex-as-of>{{ folder_reindex.up_to_date_as_of.strftime("%Y-%m-%d %H:%M UTC") }}</time>
+      {%- else -%}
+      Never synced
+      {%- endif -%}
+    </span>
+    {% if folder_reindex.size_level %}
+    <div class="folder-reindex__confirm folder-reindex__confirm--{{ folder_reindex.size_level }}" id="folder-reindex-confirm" role="alertdialog" aria-labelledby="folder-reindex-size" hidden>
+      <p id="folder-reindex-size">
+        {%- if folder_reindex.size_level == "warning" -%}
+        This folder has about {{ "{:,}".format(folder_reindex.files_in_folder) }} files. Reindexing it may take hours. Reindex a subfolder instead if you can.
+        {%- else -%}
+        This folder has about {{ "{:,}".format(folder_reindex.files_in_folder) }} files. Reindexing it may take several minutes. A subfolder is faster.
+        {%- endif -%}
+      </p>
+      {{ ds.button("Reindex anyway", variant="primary", size="sm", attrs='type="button" id="folder-reindex-confirm-btn"') }}
+      {{ ds.button("Cancel", variant="ghost", size="sm", attrs='type="button" id="folder-reindex-cancel-btn"') }}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
 
   {% if not files %}
     {% if files_q or files_status %}
@@ -857,4 +893,124 @@
     });
   })();
 </script>
+{% if folder_reindex %}
+<script>
+  (function () {
+    var box = document.getElementById("folder-reindex");
+    var button = document.getElementById("folder-reindex-btn");
+    var status = document.getElementById("folder-reindex-status");
+    var base = "/api/collections/" + encodeURIComponent(box.getAttribute("data-collection-id")) + "/folder-reindex";
+    var POLL_MS = 2000;
+    var REFUSALS = {
+      folder_not_reindexable: "this folder cannot be reindexed from here",
+      sharepoint_unavailable: "SharePoint did not answer, try again in a minute",
+      folder_moved: "the folder moved in SharePoint, search for its new path and try again",
+      destinations_changed: "the folder's permissions changed, reload the page and try again",
+      access_revoked: "you can no longer read everything this folder feeds",
+      scope_gone: "this folder is no longer synced from SharePoint",
+      folder_is_large: "the folder grew past 5,000 files since the page loaded, reload the page and try again",
+      reindex_failed: "the reindex did not finish, try again or tell an admin"
+    };
+
+    function when(iso) {
+      var at = window.AgnesTime.parse(iso);
+      if (!at) return iso;
+      var time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      if (at.toDateString() === new Date().toDateString()) return "today at " + time;
+      return window.AgnesTime.formatDate(iso) + " at " + time;
+    }
+
+    var asOf = box.querySelector("[data-folder-reindex-as-of]");
+    if (asOf) {
+      asOf.setAttribute("title", asOf.textContent);
+      asOf.textContent = when(asOf.getAttribute("datetime"));
+    }
+
+    function show(text) { status.textContent = text; }
+
+    function fail(reason) {
+      show("Reindex failed: " + reason);
+      button.disabled = false;
+    }
+
+    function poll(jobId) {
+      fetch(base + "/" + encodeURIComponent(jobId), { credentials: "same-origin" })
+        .then(function (resp) {
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          return resp.json();
+        })
+        .then(function (job) {
+          if (job.state === "done") {
+            show("Done. Reloading…");
+            window.location.reload();
+            return;
+          }
+          if (job.state === "failed") {
+            fail(REFUSALS[job.error] || REFUSALS.reindex_failed);
+            return;
+          }
+          show(job.state === "running" ? "Indexing…" : "Queued");
+          window.setTimeout(function () { poll(jobId); }, POLL_MS);
+        })
+        .catch(function (err) { fail(err.message); });
+    }
+
+    var confirmBox = document.getElementById("folder-reindex-confirm");
+
+    function start(confirmed) {
+      button.disabled = true;
+      show("Queued");
+      fetch(base, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign(
+          box.hasAttribute("data-link") ? { link: box.getAttribute("data-link") } : { path: box.getAttribute("data-path") },
+          { confirm_large: confirmed }
+        ))
+      })
+        .then(function (resp) {
+          return resp.json().catch(function () { return {}; }).then(function (body) {
+            return { ok: resp.ok, status: resp.status, body: body };
+          });
+        })
+        .then(function (res) {
+          if (!res.ok) {
+            var detail = res.body.detail || res.body;
+            fail(REFUSALS[detail.error] || detail.error || ("HTTP " + res.status));
+            return;
+          }
+          poll(res.body.job_id);
+        })
+        .catch(function (err) { fail(err.message); });
+    }
+
+    button.addEventListener("click", function () {
+      if (!confirmBox) {
+        start(false);
+        return;
+      }
+      button.disabled = true;
+      confirmBox.hidden = false;
+      document.getElementById("folder-reindex-confirm-btn").focus();
+    });
+
+    if (confirmBox) {
+      document.getElementById("folder-reindex-confirm-btn").addEventListener("click", function () {
+        confirmBox.hidden = true;
+        start(true);
+      });
+      var cancel = function () {
+        confirmBox.hidden = true;
+        button.disabled = false;
+        button.focus();
+      };
+      document.getElementById("folder-reindex-cancel-btn").addEventListener("click", cancel);
+      confirmBox.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") cancel();
+      });
+    }
+  })();
+</script>
+{% endif %}
 {% endblock %}

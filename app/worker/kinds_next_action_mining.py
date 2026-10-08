@@ -149,6 +149,10 @@ def run_next_action_mining(payload: dict) -> dict:
     every row's evidence, so a proposal always says what bar it cleared."""
     if not use_pg():
         return {"skipped": "requires_postgres"}
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if not legacy_corporate_memory_enabled():
+        return {"skipped": "corporate_memory_v2"}
     min_users = min_distinct_users_from(payload)
     window_days = WINDOW_DAYS
     since = datetime.now(UTC) - timedelta(days=window_days)

@@ -288,7 +288,11 @@ async def microsoft_callback(request: Request):
         return RedirectResponse(url="/login?error=microsoft_not_configured")
 
     try:
-        token = await oauth.microsoft.authorize_access_token(request)
+        try:
+            token = await oauth.microsoft.authorize_access_token(request)
+        except Exception as exc:
+            logger.error("Microsoft OAuth token exchange failed: %s", type(exc).__name__)
+            return RedirectResponse(url="/login?error=microsoft_oauth_failed")
         user_info = token.get("userinfo", {})
         # `email` first; `preferred_username` (the UPN) only as a narrowed
         # fallback — Entra work/school accounts often omit `email`, but a B2B
@@ -384,11 +388,6 @@ async def microsoft_callback(request: Request):
         )
         return response
 
-    except Exception as e:
-        # %r, not f-string: authlib raises OAuthError built verbatim from the
-        # `error`/`error_description` QUERY PARAMS, and it does so BEFORE state
-        # validation — so any unauthenticated caller can put arbitrary text
-        # (CRLF included) on this line. repr() escapes the newlines; the slice
-        # caps the flood.
-        logger.error("Microsoft OAuth error: %r", str(e)[:500])
+    except Exception:
+        logger.exception("Microsoft OAuth callback failed")
         return RedirectResponse(url="/login?error=microsoft_oauth_failed")
