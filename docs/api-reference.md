@@ -6771,7 +6771,9 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
 
 - /api/notifications
 - /api/notifications/unread-count
+- /api/notifications/{notification_id}
 - /api/notifications/{notification_id}/read
+- /api/notifications/{notification_id}/unread
 - /api/notifications/read-all
 
   The caller's own notification inbox: what happened, why they got it, and
@@ -6813,11 +6815,30 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   request, only in `section` when given; items arriving meanwhile stay
   unread. Audited as `notification.read_all`.
 
+  `POST /api/notifications/{notification_id}/unread` — `200 {id, read:
+  false}`; idempotent; `404 notification_not_found` for an id that is not the
+  caller's. Audited as `notification.unread`.
+
+  `DELETE /api/notifications/{notification_id}` — `200 {id, deleted: true}`;
+  `404 notification_not_found` for an id that is not the caller's; `409` with
+  a plain sentence when the item still waits on the caller (work that needs
+  them cannot be deleted until it is handled). Audited as
+  `notification.delete`.
+
+  `DELETE /api/notifications?section=updates&read=true` — `200 {deleted}`:
+  deletes every update the caller has already read; unread updates and work
+  that still needs them are kept. `section` must be `updates` and `read`
+  must be `true` (`422` / `400` otherwise). Audited as
+  `notification.delete_read`.
+
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
   [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
-  `agnes notifications read <id>|--all [--needs-you|--updates]`. MCP:
+  `agnes notifications read <id>|--all [--needs-you|--updates]`,
+  `agnes notifications unread <id>`,
+  `agnes notifications delete <id>|--read --updates`. MCP:
   `notifications_list` (with `before` and `section`), `notification_mark_read`
-  (with `section` alongside `all`).
+  (with `section` alongside `all`), `notification_mark_unread`. Deleting has
+  no MCP tool.
 
 ### `/api/query` — Data queries
 

@@ -663,6 +663,7 @@ class TestToolRegistration:
             "agent_attention",
             "notifications_list",
             "notification_mark_read",
+            "notification_mark_unread",
             "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST

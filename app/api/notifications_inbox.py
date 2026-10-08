@@ -59,6 +59,15 @@ class MarkedAllRead(BaseModel):
     marked: int
 
 
+class Deleted(BaseModel):
+    id: str
+    deleted: bool
+
+
+class DeletedCount(BaseModel):
+    deleted: int
+
+
 def _repo() -> Any:
     from src.repositories import notifications_inbox_repo
 
@@ -178,3 +187,39 @@ def mark_read(notification_id: str, user: dict = Depends(_caller), repo: Any = D
     if not repo.mark_read(user["id"], notification_id):
         raise HTTPException(status_code=404, detail="notification_not_found")
     return MarkedRead(id=notification_id, read=True)
+
+
+@router.post("/{notification_id}/unread", response_model=MarkedRead)
+def mark_unread(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> MarkedRead:
+    """Mark one of your notifications as unread again. Repeating it changes nothing."""
+    if not repo.mark_unread(user["id"], notification_id):
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    return MarkedRead(id=notification_id, read=False)
+
+
+@router.delete("/{notification_id}", response_model=Deleted)
+def delete_notification(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> Deleted:
+    """Delete one of your notifications.
+
+    Work that still waits on you cannot be deleted: it answers ``409`` until
+    the work is handled, after which the item is an update like any other.
+    """
+    outcome = repo.delete(user["id"], notification_id, sorted(NEEDS_YOU_KINDS))
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="notification_not_found")
+    if outcome == "needs_you":
+        raise HTTPException(status_code=409, detail="This still needs you, so it cannot be deleted until it is handled.")
+    return Deleted(id=notification_id, deleted=True)
+
+
+@router.delete("", response_model=DeletedCount)
+def delete_read_updates(
+    section: Literal["updates"] = Query(..., description="Only updates can be deleted in bulk"),
+    read: bool = Query(..., description="Must be true: only read updates are deleted"),
+    user: dict = Depends(_caller),
+    repo: Any = Depends(_repo),
+) -> DeletedCount:
+    """Delete every update you have already read. Work that waits on you and unread updates are kept."""
+    if not read:
+        raise HTTPException(status_code=400, detail="Only read updates can be deleted in bulk: pass read=true.")
+    return DeletedCount(deleted=repo.delete_read_updates(user["id"], sorted(NEEDS_YOU_KINDS)))

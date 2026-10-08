@@ -299,7 +299,12 @@ export function FacetFilter<T>({
   trigger = 'filter',
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
-  const { open, setOpen, openCat, setOpenCat, single } = menu ?? own
+  const { open, setOpen, openCat, setOpenCat, single, openAt } = menu ?? own
+  const onlyFacet = facets.length === 1 ? facets[0] : undefined
+  const toggleMenu = () => {
+    if (open || !onlyFacet) setOpen(!open)
+    else openAt(onlyFacet.key)
+  }
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
@@ -439,7 +444,7 @@ export function FacetFilter<T>({
           aria-expanded={open}
           aria-label={n > 0 ? 'Add filter' : undefined}
           title={n > 0 ? 'Add filter' : undefined}
-          onClick={() => setOpen(!open)}
+          onClick={toggleMenu}
         >
           <svg
             viewBox="0 0 24 24"
@@ -466,7 +471,7 @@ export function FacetFilter<T>({
           aria-expanded={open}
           aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
           title="Filter"
-          onClick={() => setOpen(!open)}
+          onClick={toggleMenu}
         >
           <svg
             viewBox="0 0 24 24"
@@ -487,7 +492,7 @@ export function FacetFilter<T>({
           className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
           aria-haspopup="true"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          onClick={toggleMenu}
         >
           <svg
             viewBox="0 0 24 24"

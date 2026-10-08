@@ -1,13 +1,15 @@
-import { Button } from '@keboola/design'
-import { CircleAlert, CircleCheck, TriangleAlert } from '@keboola/design/icons'
+import { Button, Tooltip } from '@keboola/design'
+import { CircleAlert, CircleCheck, MoreHorizontal, TriangleAlert } from '@keboola/design/icons'
 import { Link } from '@tanstack/react-router'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { NotificationItem } from './api'
-import { isHandled, rowStatus, type CellState, type RowStatus } from './state'
+import { isHandled, rowStatus, rowStatusLabel, type CellState, type RowStatus } from './state'
 import { activityAt, cappedCount, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { KindTile } from './KindTile'
 import { queueArea } from './kinds'
+import { readToggleLabel, type RowActions } from './rowActions'
+import { useRowGestures } from './useRowGestures'
 
 export interface InboxGroup {
   key: string
@@ -20,9 +22,13 @@ export interface InboxListProps {
   search: InboxSearch
   groups: InboxGroup[]
   openId: string | undefined
+  menuId?: string
   state: CellState
   now: Date
+  actions: RowActions
   onOpen: (item: NotificationItem) => void
+  onMenu: (item: NotificationItem, x: number, y: number) => void
+  onLongPress: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLAnchorElement | null) => void
   footer?: ReactNode
 }
@@ -46,13 +52,10 @@ const DOT: CSSProperties = {
 }
 const SELECTED_BAR = 'inset 2px 0 0 color-mix(in srgb, var(--ds-text-primary) 55%, transparent)'
 
-const STATUS: Record<
-  Exclude<RowStatus, null>,
-  { Icon: typeof CircleCheck; label: string; color: string }
-> = {
-  handled: { Icon: CircleCheck, label: 'Handled', color: 'var(--ds-accent-success-ink)' },
-  blocked: { Icon: CircleAlert, label: 'Needs attention', color: 'var(--ds-accent-danger-ink)' },
-  expiring: { Icon: TriangleAlert, label: 'Expiring', color: 'var(--ds-accent-warn-ink)' },
+const STATUS: Record<Exclude<RowStatus, null>, { Icon: typeof CircleCheck; color: string }> = {
+  handled: { Icon: CircleCheck, color: 'var(--ds-accent-success-ink)' },
+  blocked: { Icon: CircleAlert, color: 'var(--ds-accent-danger-ink)' },
+  expiring: { Icon: TriangleAlert, color: 'var(--ds-accent-warn-ink)' },
 }
 
 export function contextLine(item: NotificationItem): string {
@@ -64,17 +67,19 @@ export function contextLine(item: NotificationItem): string {
 
 function StatusMark({ item }: { item: NotificationItem }) {
   const status = rowStatus(item)
-  if (!status) return null
-  const { Icon, label, color } = STATUS[status]
+  const label = rowStatusLabel(item)
+  if (!status || !label) return null
+  const { Icon, color } = STATUS[status]
   return (
-    <span
-      title={label}
-      data-status={status}
-      style={{ display: 'inline-flex', flex: '0 0 auto', color, marginLeft: 6 }}
-    >
-      <Icon aria-hidden size={14} strokeWidth={1.75} />
-      <span className="tw:sr-only">{label}</span>
-    </span>
+    <Tooltip tooltip={label} triggerAsChild>
+      <span
+        data-status={status}
+        style={{ display: 'inline-flex', flex: '0 0 auto', color, marginLeft: 6 }}
+      >
+        <Icon aria-hidden size={14} strokeWidth={1.75} />
+        <span className="tw:sr-only">{label}</span>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -84,140 +89,294 @@ function titleStyle(item: NotificationItem, isNew: boolean, needsYouTab: boolean
   return { fontWeight: 400, color: 'var(--ds-text-secondary)' }
 }
 
+function rowBackground(open: boolean, hover: boolean): string {
+  if (open) return 'var(--ds-surface-sunken)'
+  return hover ? 'var(--ds-surface-dim)' : 'transparent'
+}
+
+function swipeReveal(item: NotificationItem, state: CellState) {
+  if (state.needsYouTab)
+    return {
+      label: readToggleLabel(item),
+      background: 'var(--ds-accent-info-bg)',
+      color: 'var(--ds-accent-info-ink)',
+    }
+  return {
+    label: 'Delete',
+    background: 'var(--ds-accent-danger-bg)',
+    color: 'var(--ds-accent-danger-ink)',
+  }
+}
+
 function InboxRow({
   item,
   open,
+  menuOpen,
   state,
   now,
   search,
+  actions,
   onOpen,
+  onMenu,
+  onLongPress,
   rowRef,
 }: {
   item: NotificationItem
   open: boolean
+  menuOpen: boolean
   state: CellState
   now: Date
   search: InboxSearch
+  actions: RowActions
   onOpen: (item: NotificationItem) => void
+  onMenu: (item: NotificationItem, x: number, y: number) => void
+  onLongPress: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLAnchorElement | null) => void
 }) {
   const [hover, setHover] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const gestures = useRowGestures({
+    enabled: state.phone,
+    onLongPress: () => onLongPress(item),
+    onSwipe: () => actions.swipe(item),
+  })
   const isNew = state.isNew(item)
   const handled = isHandled(item)
   const at = activityAt(item)
   const absolute = new Date(at).toLocaleString()
+  const showMore = !state.phone && (hover || focused || menuOpen)
+  const reveal = swipeReveal(item, state)
+  const sliding = gestures.offset !== 0
   return (
-    <Link
-      to="/inbox"
-      search={{ ...search, item: item.id }}
-      ref={(el) => rowRef(item.id, el)}
-      data-inbox-row={item.id}
-      aria-current={open ? 'true' : undefined}
-      className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '12px 28px minmax(0, 1fr)',
-        margin: '0 6px 2px',
-        minHeight: 54,
-        padding: state.phone ? 12 : '8px 12px 8px 6px',
-        borderRadius: 8,
-        color: 'var(--ds-text-primary)',
-        background: open
-          ? 'var(--ds-surface-sunken)'
-          : hover
-            ? 'var(--ds-surface-dim)'
-            : 'transparent',
-        boxShadow: open ? SELECTED_BAR : undefined,
-        transition: 'background-color 120ms',
-      }}
+    <div
+      data-row-wrap={item.id}
+      style={{ position: 'relative', margin: '0 6px 2px', touchAction: 'pan-y' }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-        event.preventDefault()
-        onOpen(item)
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
       }}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        if (!state.phone) onMenu(item, event.clientX, event.clientY)
+      }}
+      {...gestures.handlers}
     >
-      <span style={{ alignSelf: 'start', paddingTop: 6 }}>
-        {isNew && <span style={{ ...DOT, display: 'block' }} aria-hidden data-new-dot />}
-        {isNew && <span className="tw:sr-only">Unread:</span>}
-      </span>
-      <KindTile
-        kind={item.kind}
-        targetType={item.target_type}
-        size={28}
-        glyph={16}
-        radius={8}
-        dimmed={handled}
-      />
-      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
-        <span style={{ display: 'flex', alignItems: 'flex-start', minWidth: 0 }}>
+      {sliding && (
+        <span
+          aria-hidden
+          data-swipe-reveal
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            padding: '0 16px',
+            borderRadius: 8,
+            fontSize: 13,
+            fontWeight: 500,
+            background: reveal.background,
+            color: reveal.color,
+          }}
+        >
+          {reveal.label}
+        </span>
+      )}
+      <Link
+        to="/inbox"
+        search={{ ...search, item: item.id }}
+        ref={(el) => rowRef(item.id, el)}
+        data-inbox-row={item.id}
+        aria-current={open ? 'true' : undefined}
+        className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        style={{
+          position: 'relative',
+          display: 'grid',
+          gridTemplateColumns: '12px 28px minmax(0, 1fr)',
+          minHeight: 54,
+          padding: state.phone ? 12 : '8px 12px 8px 6px',
+          borderRadius: 8,
+          color: 'var(--ds-text-primary)',
+          background: sliding ? 'var(--ds-surface)' : rowBackground(open, hover),
+          boxShadow: open ? SELECTED_BAR : undefined,
+          transform: sliding ? `translateX(${gestures.offset}px)` : undefined,
+          transition: sliding ? 'none' : 'background-color 120ms, transform 120ms',
+        }}
+        onClick={(event) => {
+          if (gestures.swallowClick(event)) return
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onOpen(item)
+        }}
+      >
+        <span style={{ alignSelf: 'start', paddingTop: 6 }}>
+          {isNew && <span style={{ ...DOT, display: 'block' }} aria-hidden data-new-dot />}
+          {isNew && <span className="tw:sr-only">Unread:</span>}
+        </span>
+        <KindTile
+          kind={item.kind}
+          targetType={item.target_type}
+          size={28}
+          glyph={16}
+          radius={8}
+          dimmed={handled}
+        />
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
           <span
             style={{
-              flex: '1 1 auto',
+              display: 'flex',
+              alignItems: 'flex-start',
               minWidth: 0,
-              fontSize: 13,
-              lineHeight: '18px',
-              ...(state.phone ? CLAMP_TWO : ONE_LINE),
-              ...titleStyle(item, isNew, state.needsYouTab),
+              paddingRight: showMore ? 24 : 0,
             }}
-            title={item.title}
           >
-            {item.title}
+            <span
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: 13,
+                lineHeight: '18px',
+                ...(state.phone ? CLAMP_TWO : ONE_LINE),
+                ...titleStyle(item, isNew, state.needsYouTab),
+              }}
+              title={item.title}
+            >
+              {item.title}
+            </span>
+            {!showMore && <StatusMark item={item} />}
           </span>
-          <StatusMark item={item} />
-        </span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <span
-            style={{
-              flex: '1 1 auto',
-              minWidth: 0,
-              fontSize: 12,
-              lineHeight: '16px',
-              color: 'var(--ds-text-muted)',
-              ...ONE_LINE,
-            }}
-          >
-            {contextLine(item)}
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: 12,
+                lineHeight: '16px',
+                color: 'var(--ds-text-muted)',
+                ...ONE_LINE,
+              }}
+            >
+              {contextLine(item)}
+            </span>
+            <time
+              dateTime={at}
+              title={absolute}
+              style={{
+                flex: '0 0 auto',
+                fontSize: 12,
+                lineHeight: '16px',
+                color: 'var(--ds-text-muted)',
+                fontVariantNumeric: 'tabular-nums',
+                textAlign: 'right',
+              }}
+            >
+              <span aria-hidden>{shortTime(at, now)}</span>
+              <span className="tw:sr-only">{relativeTime(at, now)}</span>
+            </time>
           </span>
-          <time
-            dateTime={at}
-            title={absolute}
-            style={{
-              flex: '0 0 auto',
-              fontSize: 12,
-              lineHeight: '16px',
-              color: 'var(--ds-text-muted)',
-              fontVariantNumeric: 'tabular-nums',
-              textAlign: 'right',
+        </span>
+      </Link>
+      {showMore && (
+        <span style={{ position: 'absolute', top: 6, right: 12 }}>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label="More actions"
+            style={{ width: 24, height: 24, color: 'var(--ds-text-muted)' }}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect()
+              onMenu(item, box.left, box.bottom)
             }}
           >
-            <span aria-hidden>{shortTime(at, now)}</span>
-            <span className="tw:sr-only">{relativeTime(at, now)}</span>
-          </time>
+            <MoreHorizontal aria-hidden size={16} />
+          </Button>
         </span>
-      </span>
-    </Link>
+      )}
+    </div>
   )
 }
 
-function backlogCount(item: NotificationItem): number | null {
+export function backlogCount(item: NotificationItem): number | null {
   const match = /^\d+/.exec(item.title)
   return match ? Number(match[0]) : null
 }
 
-function GroupHeader({
+function groupTotal(group: InboxGroup): number {
+  return group.rows.length + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
+}
+
+function backlogText(group: InboxGroup, backlog: NotificationItem): string {
+  const before = backlogCount(backlog)
+  if (before === null) return `More in ${group.label}`
+  return group.rows.length > 0
+    ? `${cappedCount(before)} more in ${group.label}`
+    : `${cappedCount(before)} in ${group.label}`
+}
+
+function BacklogRow({
   group,
+  backlog,
+  open,
+  search,
+  state,
   onOpen,
+  rowRef,
 }: {
   group: InboxGroup
+  backlog: NotificationItem
+  open: boolean
+  search: InboxSearch
+  state: CellState
   onOpen: (item: NotificationItem) => void
+  rowRef: (id: string, el: HTMLAnchorElement | null) => void
 }) {
-  const backlog = group.backlog
-  const before = backlog ? backlogCount(backlog) : null
-  const link = backlog
-    ? `${group.rows.length > 0 ? '+' : ''}${before === null ? '' : `${cappedCount(before)} `}from before the Inbox`
-    : null
+  const [hover, setHover] = useState(false)
+  return (
+    <div style={{ margin: '0 6px 2px' }}>
+      <Link
+        to="/inbox"
+        search={{ ...search, item: backlog.id }}
+        ref={(el) => rowRef(backlog.id, el)}
+        data-inbox-row={backlog.id}
+        data-backlog-row
+        aria-current={open ? 'true' : undefined}
+        className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '12px 28px minmax(0, 1fr)',
+          alignItems: 'center',
+          minHeight: 40,
+          padding: state.phone ? 12 : '8px 12px 8px 6px',
+          borderRadius: 8,
+          fontSize: 12,
+          color: 'var(--ds-text-muted)',
+          background: rowBackground(open, hover),
+          boxShadow: open ? SELECTED_BAR : undefined,
+          transition: 'background-color 120ms',
+        }}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onOpen(backlog)
+        }}
+      >
+        <span aria-hidden />
+        <span aria-hidden />
+        <span style={{ paddingLeft: 12 }}>
+          {backlogText(group, backlog)} <span aria-hidden>→</span>
+        </span>
+      </Link>
+    </div>
+  )
+}
+
+function GroupHeader({ group }: { group: InboxGroup }) {
+  const total = groupTotal(group)
   return (
     <h2
       className="tw:m-0"
@@ -233,21 +392,9 @@ function GroupHeader({
       }}
     >
       <span>{group.label}</span>
-      {group.rows.length > 0 && (
+      {total > 0 && (
         <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 400 }}>
-          {cappedCount(group.rows.length)}
-        </span>
-      )}
-      {backlog && link && (
-        <span style={{ marginLeft: 'auto' }}>
-          <Button
-            variant="invisible"
-            size="small"
-            style={{ height: 'auto', padding: 0, fontSize: 12, fontWeight: 400 }}
-            onClick={() => onOpen(backlog)}
-          >
-            {link}
-          </Button>
+          {cappedCount(total)}
         </span>
       )}
     </h2>
@@ -258,9 +405,13 @@ export function InboxList({
   search,
   groups,
   openId,
+  menuId,
   state,
   now,
+  actions,
   onOpen,
+  onMenu,
+  onLongPress,
   rowRef,
   footer,
 }: InboxListProps) {
@@ -268,21 +419,38 @@ export function InboxList({
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       {groups.map((group) => (
         <section key={group.key} aria-label={group.label ?? undefined}>
-          {group.label && <GroupHeader group={group} onOpen={onOpen} />}
+          {group.label && <GroupHeader group={group} />}
           <ul className="tw:m-0 tw:list-none tw:p-0">
             {group.rows.map((item) => (
               <li key={item.id}>
                 <InboxRow
                   item={item}
                   open={item.id === openId}
+                  menuOpen={item.id === menuId}
                   state={state}
                   now={now}
                   search={search}
+                  actions={actions}
                   onOpen={onOpen}
+                  onMenu={onMenu}
+                  onLongPress={onLongPress}
                   rowRef={rowRef}
                 />
               </li>
             ))}
+            {group.backlog && (
+              <li>
+                <BacklogRow
+                  group={group}
+                  backlog={group.backlog}
+                  open={group.backlog.id === openId}
+                  search={search}
+                  state={state}
+                  onOpen={onOpen}
+                  rowRef={rowRef}
+                />
+              </li>
+            )}
           </ul>
         </section>
       ))}

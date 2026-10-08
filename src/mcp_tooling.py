@@ -752,6 +752,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "notification_mark_unread": "Update Notification As Unread",
     "agent_builder_propose": "Update The Agent Builder Draft",
     "remember": "Add A Note To Remember",
     "catalog": "List Available Tables",

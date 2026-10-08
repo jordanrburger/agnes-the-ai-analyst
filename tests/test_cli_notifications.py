@@ -43,8 +43,19 @@ def calls(monkeypatch):
             return _resp(404, {"detail": "notification_not_found"})
         if path.endswith("read-all"):
             return _resp(200, {"marked": 3})
+        if path.endswith("/unread"):
+            return _resp(200, {"id": "n1", "read": False})
         return _resp(200, {"id": "n1", "read": True})
 
+    def fake_delete(path, **kw):
+        seen.append(("DELETE", path, kw.get("params") or {}))
+        if path.endswith("/needs"):
+            return _resp(409, {"detail": "This still needs you, so it cannot be deleted until it is handled."})
+        if path == "/api/notifications":
+            return _resp(200, {"deleted": 4})
+        return _resp(200, {"id": "n1", "deleted": True})
+
+    monkeypatch.setattr(mod, "api_delete", fake_delete)
     monkeypatch.setattr(mod, "api_get", fake_get)
     monkeypatch.setattr(mod, "api_post", fake_post)
     return seen
@@ -157,3 +168,32 @@ def test_a_section_without_all_is_refused(calls):
     assert runner.invoke(app, ["notifications", "read", "n1", "--needs-you"]).exit_code == 2
     assert runner.invoke(app, ["notifications", "read", "--all", "--needs-you", "--updates"]).exit_code == 2
     assert calls == []
+
+
+def test_unread_marks_one_item(calls):
+    result = runner.invoke(app, ["notifications", "unread", "n1"])
+    assert result.exit_code == 0 and "unread" in result.output
+    assert calls == [("POST", "/api/notifications/n1/unread", {})]
+
+
+def test_delete_one_and_all_read_updates(calls):
+    assert runner.invoke(app, ["notifications", "delete", "n1"]).exit_code == 0
+    result = runner.invoke(app, ["notifications", "delete", "--read", "--updates"])
+    assert result.exit_code == 0 and "Deleted 4" in result.output
+    assert calls == [
+        ("DELETE", "/api/notifications/n1", {}),
+        ("DELETE", "/api/notifications", {"section": "updates", "read": "true"}),
+    ]
+
+
+def test_delete_needs_exactly_one_target(calls):
+    assert runner.invoke(app, ["notifications", "delete"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "delete", "n1", "--read", "--updates"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "delete", "--read"]).exit_code == 2
+    assert calls == []
+
+
+def test_delete_says_why_work_that_needs_you_stays(calls):
+    result = runner.invoke(app, ["notifications", "delete", "needs"])
+    assert result.exit_code == 1
+    assert "still needs you" in result.output

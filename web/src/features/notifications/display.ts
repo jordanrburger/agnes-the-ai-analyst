@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { NotificationItem } from './api'
 import { activityAt, DAY_GROUPS, dayGroup } from './format'
 import { backlogQueue, isBacklog, isQueueItem, kindLabel, QUEUE_GROUP_LABELS } from './kinds'
+import type { InboxTab } from './inboxSearch'
 import type { InboxGroup } from './InboxList'
 
 export type InboxOrdering = 'newest' | 'oldest'
@@ -13,10 +14,12 @@ export interface InboxDisplay {
   unreadFirst: boolean
 }
 
-export const DEFAULT_INBOX_DISPLAY: InboxDisplay = {
-  ordering: 'newest',
-  grouping: 'sections',
-  unreadFirst: false,
+export function defaultInboxDisplay(tab: InboxTab): InboxDisplay {
+  return {
+    ordering: 'newest',
+    grouping: tab === 'updates' ? 'day' : 'sections',
+    unreadFirst: false,
+  }
 }
 
 export const ORDERINGS: { value: InboxOrdering; label: string }[] = [
@@ -31,35 +34,53 @@ export const GROUPINGS: { value: InboxGrouping; label: string }[] = [
   { value: 'none', label: 'No grouping' },
 ]
 
-const STORAGE_KEY = 'agnes.inbox.display'
+const LEGACY_STORAGE_KEY = 'agnes.inbox.display'
 
-export function parseInboxDisplay(value: unknown): InboxDisplay {
-  if (!value || typeof value !== 'object') return DEFAULT_INBOX_DISPLAY
+function storageKey(tab: InboxTab): string {
+  return `${LEGACY_STORAGE_KEY}.${tab}`
+}
+
+export function groupingsFor(tab: InboxTab) {
+  return tab === 'updates' ? GROUPINGS.filter((g) => g.value !== 'sections') : GROUPINGS
+}
+
+export function parseInboxDisplay(value: unknown, tab: InboxTab = 'needs_you'): InboxDisplay {
+  const fallback = defaultInboxDisplay(tab)
+  if (!value || typeof value !== 'object') return fallback
   const raw = value as { ordering?: unknown; grouping?: unknown; unreadFirst?: unknown }
   return {
-    ordering: ORDERINGS.find((o) => o.value === raw.ordering)?.value ?? 'newest',
-    grouping: GROUPINGS.find((g) => g.value === raw.grouping)?.value ?? 'sections',
+    ordering: ORDERINGS.find((o) => o.value === raw.ordering)?.value ?? fallback.ordering,
+    grouping: groupingsFor(tab).find((g) => g.value === raw.grouping)?.value ?? fallback.grouping,
     unreadFirst: raw.unreadFirst === true,
   }
 }
 
-function readInboxDisplay(): InboxDisplay {
+function readInboxDisplay(tab: InboxTab): InboxDisplay {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    return raw ? parseInboxDisplay(JSON.parse(raw)) : DEFAULT_INBOX_DISPLAY
+    const own = window.localStorage.getItem(storageKey(tab))
+    if (own) return parseInboxDisplay(JSON.parse(own), tab)
+    const legacy = tab === 'needs_you' ? window.localStorage.getItem(LEGACY_STORAGE_KEY) : null
+    if (legacy) {
+      const migrated = parseInboxDisplay(JSON.parse(legacy), tab)
+      window.localStorage.setItem(storageKey(tab), JSON.stringify(migrated))
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY)
+      return migrated
+    }
+    return defaultInboxDisplay(tab)
   } catch {
-    return DEFAULT_INBOX_DISPLAY
+    return defaultInboxDisplay(tab)
   }
 }
 
-export function useInboxDisplay(): [InboxDisplay, (next: InboxDisplay) => void] {
-  const [display, setDisplay] = useState(readInboxDisplay)
+export function useInboxDisplay(tab: InboxTab): [InboxDisplay, (next: InboxDisplay) => void] {
+  const [displays, setDisplays] = useState<Partial<Record<InboxTab, InboxDisplay>>>({})
+  const display = displays[tab] ?? readInboxDisplay(tab)
   return [
     display,
     (next) => {
-      setDisplay(next)
+      setDisplays((current) => ({ ...current, [tab]: next }))
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+        window.localStorage.setItem(storageKey(tab), JSON.stringify(next))
       } catch {
         return
       }
@@ -67,11 +88,12 @@ export function useInboxDisplay(): [InboxDisplay, (next: InboxDisplay) => void] 
   ]
 }
 
-export function isDefaultInboxDisplay(display: InboxDisplay): boolean {
+export function isDefaultInboxDisplay(display: InboxDisplay, tab: InboxTab): boolean {
+  const base = defaultInboxDisplay(tab)
   return (
-    display.ordering === DEFAULT_INBOX_DISPLAY.ordering &&
-    display.grouping === DEFAULT_INBOX_DISPLAY.grouping &&
-    display.unreadFirst === DEFAULT_INBOX_DISPLAY.unreadFirst
+    display.ordering === base.ordering &&
+    display.grouping === base.grouping &&
+    display.unreadFirst === base.unreadFirst
   )
 }
 

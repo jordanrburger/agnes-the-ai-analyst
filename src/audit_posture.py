@@ -426,6 +426,9 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
     "POST /api/notifications/read-all": "notification.read_all",
     "POST /api/notifications/{notification_id}/read": "notification.read",
+    "POST /api/notifications/{notification_id}/unread": "notification.unread",
+    "DELETE /api/notifications/{notification_id}": "notification.delete",
+    "DELETE /api/notifications": "notification.delete_read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
@@ -2748,6 +2751,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_attention": "exempt:self",
     "notifications_list": "exempt:self",
     "notification_mark_read": "notification.read",
+    "notification_mark_unread": "notification.unread",
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",
