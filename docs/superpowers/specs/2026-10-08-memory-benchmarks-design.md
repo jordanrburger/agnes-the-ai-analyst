@@ -498,45 +498,9 @@ This benchmark:
 
 Neither replaces the other, and this design adds nothing to the check runner.
 
-**The company-brain benchmark (CBB).** This is the complement to the public
-benchmarks, proposed as a third dataset loader for the same harness:
-- **The corpus** is the rebuild's own labelled corpus (§10 criterion 2: at
-  least 40 neutral conversations covering taught, corrected, contradiction,
-  multi-lesson, personal-preference and PII-heavy cases), extended with
-  multi-user scenarios. Several users teach overlapping or contradictory facts
-  about one synthetic organisation, and users sit in groups with different
-  grants.
-- **Questions** are asked by a different user from the one who taught the
-  fact.
-- **Items reuse the memory-check expectation shape** (`must_contain`,
-  `must_not_contain`, expected tables and metrics). One format then serves both
-  instruments, and a check written for a real proposal can be promoted into the
-  benchmark.
-- **Scoring is on the answer, not the delivery channel.** Data caveats are
-  delivered as semantic annotations through the effective document (#3273
-  §5.10, #3821). So the attribution expectation is an *expected source*: either
-  a memory item id or an annotation address (`dataset:…/field:…`, `metric:…`,
-  `glossary:…`). A fact counts wherever it is delivered from.
-- **Scoring adds what the public sets cannot measure:**
-  - leak rate, which must be 0: a `must_not_contain` hit from a group without
-    access, whether the fact came from a memory item or from an annotation;
-  - latest-approved-wins on contradictions;
-  - attribution to the expected source;
-  - "unreviewed never delivered".
-- **The annotation failure modes are in the slice** (#3273 §5.10):
-  - an annotation leaking to a group without access to its dataset, counted in
-    the leak rate;
-  - a refuted probe claim, which is never delivered;
-  - a stale annotation, which stops being served when its source text changes;
-  - an annotation that replaces a stopgap memory item, without double delivery.
-- **Arms:** M3 delivery, and M3 plus `knowledge_search`, alongside A0 and A1.
-  There is no legacy `km_*.md` arm: legacy memory is being retired and the
-  pilot's items have been wiped.
-  "No regression" means no regression against the previous M3 run, reported
-  between the A0 floor and the A1 ceiling.
-- **Signal precision per kind is not measured here.** It belongs to the
-  rebuild's own loop health (#3273 §10). Its scoring rubric is the labelling
-  schema of the §10 criterion 2 corpus that the CBB reuses.
+**The company-brain benchmark (CBB)** is the complement to the public benchmarks: multi-user, organisational,
+reviewed, contradicted and access-controlled memory. It has its own design,
+`docs/superpowers/specs/2026-10-08-company-brain-benchmark-design.md`, which replaces the sketch that stood here.
 
 **Where the rebuild spec takes this up.** The three amendments proposed on
 #3273 were adopted (rebuild spec at `4fb32d5579`):
@@ -544,7 +508,7 @@ benchmarks, proposed as a third dataset loader for the same harness:
   benchmark, scored on the answer, so facts delivered by annotations count.
 - **§10 criterion 12:** no regression on the CBB regression slice against the
   previous M3 run, and a leak rate of 0. The slice includes the four
-  annotation failure modes above.
+  annotation failure modes the CBB design defines.
 - **§10 criterion 2:** the labelled corpus uses the pilot scoring rubric.
 - **§8.3:** personal routing to `/me/memories` is measured as arm B2 against
   B1 on the regression tier.
