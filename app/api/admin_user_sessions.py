@@ -60,8 +60,8 @@ class UserSessionRow(BaseModel):
     wall_seconds: float | None = None
     tool_calls: int | None = 0
     tool_errors: int | None = 0
-    mcp_calls: int | None = 0
-    subagent_dispatches: int | None = 0
+    mcp_calls: int | None = None
+    subagent_dispatches: int | None = None
     primary_model: str | None = None
     processed: bool
 
@@ -90,6 +90,7 @@ class UserActivityRow(BaseModel):
 class UserActivityResponse(BaseModel):
     rows: list[UserActivityRow]
     pagination: PageInfo
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -153,7 +154,7 @@ def _user_session_dirs(user_id: str, username: str) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/users/{user_id}/sessions", response_model=UserSessionsResponse)
+@router.get("/users/{user_id}/sessions", response_model=UserSessionsResponse, response_model_exclude_unset=True)
 def list_user_sessions(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),

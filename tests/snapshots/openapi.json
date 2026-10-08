@@ -44665,7 +44665,6 @@
                 "type": "null"
               }
             ],
-            "default": 0,
             "title": "Mcp Calls"
           },
           "primary_model": {
@@ -44718,7 +44717,6 @@
                 "type": "null"
               }
             ],
-            "default": 0,
             "title": "Subagent Dispatches"
           },
           "tool_calls": {

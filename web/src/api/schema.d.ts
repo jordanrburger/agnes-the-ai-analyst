@@ -43495,11 +43495,8 @@ export interface components {
             active_seconds?: number | null;
             /** Ended At */
             ended_at?: string | null;
-            /**
-             * Mcp Calls
-             * @default 0
-             */
-            mcp_calls: number | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
             /** Primary Model */
             primary_model?: string | null;
             /** Processed */
@@ -43510,11 +43507,8 @@ export interface components {
             session_id?: string | null;
             /** Started At */
             started_at?: string | null;
-            /**
-             * Subagent Dispatches
-             * @default 0
-             */
-            subagent_dispatches: number | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
             /**
              * Tool Calls
              * @default 0

@@ -1170,7 +1170,7 @@ document.getElementById("reset-pw-btn").addEventListener("click", async () => {
     return;
   }
   const data = await r.json();
-  toast(data.email_sent ? "Reset link emailed" : "Reset token: " + data.reset_token, "success");
+  toast(data.email_sent ? "Reset link emailed" : "Reset link: " + data.reset_url, "success");
 });
 
 document.getElementById("toggle-active-btn").addEventListener("click", async () => {
