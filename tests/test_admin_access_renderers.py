@@ -89,6 +89,12 @@ _EXPORTS = (
     "VIEWER_USER_ID",
     "GOOGLE_GROUP_PREFIX",
     "INVITE_DOMAINS",
+    "loadPendingShares",
+    "waitingForGroup",
+    "waitingForAgent",
+    "waitingTag",
+    "requestHref",
+    "reviewLink",
 )
 
 
@@ -117,6 +123,7 @@ const document = {{
 }};
 const window = {{ location: {{ search: "", hash: "" }}, AgnesTime: null, AgnesKindGlyph: null }};
 const sessionStorage = {{ getItem: () => null, setItem: () => {{}} }};
+let fetch = async () => ({{ ok: false, status: 501, json: async () => ({{}}) }});
 const api = (function () {{
 {_declarations()}
   return {{ {", ".join(_EXPORTS)} }};
@@ -798,3 +805,75 @@ console.log(JSON.stringify(truncatedTotal));
         out = subprocess.run([node, "-e", script], capture_output=True, text=True)
         assert out.returncode == 0, out.stderr
         assert json.loads(out.stdout) == 400
+
+
+class TestAWaitingShareIsSaidButNotCounted:
+    """An agent share an owner asked for is not a grant until an admin
+    approves it. Access used to say nothing about it, so a group read
+    "0 granted" and the agent sat under "Granted to nobody" while exactly
+    that request was waiting. The page now reads the pending queue and says
+    so; it decides nothing."""
+
+    PENDING = [
+        {"id": "r1", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-sales"},
+        {"id": "r2", "resource_id": "a2", "resource_name": "Risk summary", "requested_group_id": "g-sales"},
+        {"id": "r3", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-fin"},
+    ]
+
+    def _loaded(self, body: str, response: str) -> str:
+        return f"fetch = {response};\n(async () => {{ await api.loadPendingShares(); {body} console.log(JSON.stringify(OUT)); }})();"
+
+    def _run_async(self, body: str, response: str):
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = _harness(self._loaded(body, response)).rsplit("console.log(JSON.stringify(OUT));", 1)[0]
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    def test_requests_are_counted_per_group_and_per_agent(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + " }) })"
+        got = self._run_async(
+            "OUT = { sales: api.waitingForGroup('g-sales').length, fin: api.waitingForGroup('g-fin').length,"
+            " none: api.waitingForGroup('g-x').length, a1: api.waitingForAgent('a1').length };",
+            ok,
+        )
+        assert got == {"sales": 2, "fin": 1, "none": 0, "a1": 2}
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            # DuckDB: share requests are Postgres-only and the route answers 501.
+            "async () => ({ ok: false, status: 501, json: async () => ({}) })",
+            "async () => { throw new Error('offline'); }",
+            "async () => ({ ok: true, json: async () => ({ unexpected: true }) })",
+        ],
+        ids=["not-implemented", "network-error", "unexpected-body"],
+    )
+    def test_a_failed_read_shows_no_hint_and_does_not_throw(self, response):
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", response)
+        assert got == 0
+
+    def test_the_tag_says_how_many_and_nothing_when_none(self):
+        got = _run("OUT = { none: api.waitingTag(0), one: api.waitingTag(1), two: api.waitingTag(2) };")
+        assert got["none"] == ""
+        # The words carry the meaning; there is no tooltip to depend on.
+        assert ">1 share waiting<" in got["one"]
+        assert ">2 shares waiting<" in got["two"]
+
+    def test_review_opens_that_request_not_the_whole_list(self):
+        got = _run("OUT = api.requestHref({ id: 'r 1' });")
+        assert got == "/admin/agents/requests#request-r%201"
+
+    def test_each_review_link_says_which_share_it_reviews(self):
+        """Every row's link reads "Review →"; a screen reader needs the agent
+        and the group, and the island needs the request and its agent."""
+        got = _run(
+            "OUT = api.reviewLink({ id: 'r1', resource_id: 'a1', resource_name: 'Close checker',"
+            " requested_group_id: 'g1', requested_group_name: 'Finance' });"
+        )
+        assert 'aria-label="Review sharing Close checker with Finance"' in got
+        assert 'data-review-request="r1"' in got
+        assert 'data-review-agent="a1"' in got
+        assert 'href="/admin/agents/requests#request-r1"' in got

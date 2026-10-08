@@ -484,3 +484,14 @@ def test_a_missing_carrier_does_not_break_the_page(monkeypatch):
     ev = next(a for a in payload["audiences"] if a["id"] == "everyone")
     assert ev["grant_count"] == 0
     assert payload["grants"][0]["audience"] == "grp-d"
+
+
+def test_an_approved_agent_share_points_at_agents_not_store_submissions():
+    """`share_request` grants come from an admin approving an owner's agent
+    share. They pointed at /admin/store-submissions, a page that has never
+    held agent shares; the agent and who can use it live on /admin/agents."""
+    from src.grant_sources import describe
+
+    d = describe("share_request")
+    assert d["surface"] == "Agents"
+    assert d["href"] == "/admin/agents"

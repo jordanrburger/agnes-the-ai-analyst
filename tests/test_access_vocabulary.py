@@ -1227,10 +1227,11 @@ class TestInheritedRowsCollapseToOneLine:
         orphaned grant wants the header. `inheritedLine` — the sentence this
         class is about — is what must stay out, which is why the argument is
         `setElsewhereRows` and not `setElsewhere` (that one has the sentence
-        concatenated onto it).
+        concatenated onto it). `waitingRows` (pending agent shares) are rows
+        with all four columns too, so they join the same argument.
         """
         src = self._source()
-        assert "const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows) ?" in src
+        assert "const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows + waitingRows) ?" in src
         assert "holdingHeadsRows(changeHere, setElsewhere)" not in src
 
     def test_the_everyone_entry_never_shows_it(self):
@@ -1651,7 +1652,10 @@ class TestSharingBesideAnEveryoneGrantSaysWhatItWouldDo:
     def test_untiered_kinds_offer_nothing_beside_an_everyone_grant(self):
         src = self._source()
         assert 'const evGrant = r.held.find((g) => g.audience === "everyone");' in src
-        assert 'if (evGrant && !tieredKind) return "";' in src
+        # Still no share offer there; only an owner's waiting request for a
+        # group, if there is one, is shown (pending agent shares).
+        assert "if (evGrant && !tieredKind) {" in src
+        assert 'return waiting ? `<div class="ax-table">${waiting}</div>` : "";' in src
 
     def test_tiered_kinds_offer_a_different_tier_and_say_so(self):
         src = self._source()
