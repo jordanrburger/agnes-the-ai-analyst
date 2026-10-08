@@ -68,40 +68,49 @@ def displayed_domain() -> str:
     return value.strip() if isinstance(value, str) else str(value)
 
 
-def _strict_kai_section(path, label: str) -> dict:
+def _strict_static_config() -> dict:
+    from config.loader import load_instance_config
+
+    try:
+        return load_instance_config()
+    except FileNotFoundError:
+        return {}
+
+
+def _strict_overlay() -> dict:
     import yaml
 
+    from app.secrets import _state_dir
+
+    path = _state_dir() / "instance.yaml"
     if not path.exists():
         return {}
     try:
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise InvalidE2bDomain(f"the {label} cannot be read") from exc
+        raise InvalidE2bDomain("the instance config overlay cannot be read") from exc
     if document is None:
         return {}
     if not isinstance(document, dict):
-        raise InvalidE2bDomain(f"the {label} is not a mapping")
-    section = document.get("kai")
-    if section is None:
-        return {}
-    if not isinstance(section, dict):
-        raise InvalidE2bDomain(f"the kai section of the {label} is not a mapping")
-    return section
-
-
-def _static_config_path():
-    from pathlib import Path
-
-    from config.loader import CONFIG_DIR
-
-    path = CONFIG_DIR / "instance.yaml"
-    return path if path.exists() else Path("./config/instance.yaml")
+        raise InvalidE2bDomain("the instance config overlay is not a mapping")
+    return document
 
 
 def read_domain_strict() -> str:
-    from app.secrets import _state_dir
+    from app.config_env_refs import resolve_overlay_env_refs
+    from app.instance_config import _deep_merge
 
-    static = _strict_kai_section(_static_config_path(), "static instance config")
-    overlay = _strict_kai_section(_state_dir() / "instance.yaml", "instance config overlay")
-    merged = {**static, **overlay}
-    return validate_domain(merged.get("e2b_domain"))
+    try:
+        static = _strict_static_config()
+    except Exception as exc:
+        raise InvalidE2bDomain("the static instance config cannot be read") from exc
+    effective = _deep_merge(static, resolve_overlay_env_refs(_strict_overlay()))
+    section = effective.get("kai")
+    if section is None:
+        return ""
+    if not isinstance(section, dict):
+        raise InvalidE2bDomain("the kai section of the instance config is not a mapping")
+    value = section.get("e2b_domain")
+    if value is None or value == "":
+        return ""
+    return validate_domain(value)

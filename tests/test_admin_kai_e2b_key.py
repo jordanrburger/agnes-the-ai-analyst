@@ -290,3 +290,19 @@ def test_cli_domain_fails_on_a_corrupt_static_config(seeded_app, overlay_dir, st
     capsys.readouterr()
     assert cli.main(["domain"]) == 1
     assert capsys.readouterr().out == ""
+
+
+def test_cli_domain_overlay_kai_null_drops_the_static_domain(seeded_app, overlay_dir, static_dir, capsys):
+    (static_dir / "instance.yaml").write_text("kai:\n  e2b_domain: e2b-juliett.dev\n")
+    (overlay_dir / "instance.yaml").write_text("kai: null\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 3
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_domain_resolves_env_refs_in_the_static_config(seeded_app, overlay_dir, static_dir, monkeypatch, capsys):
+    monkeypatch.setenv("KAI_TEST_DOMAIN", "e2b-juliett.dev")
+    (static_dir / "instance.yaml").write_text("kai:\n  e2b_domain: '${KAI_TEST_DOMAIN}'\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 0
+    assert capsys.readouterr().out == "e2b-juliett.dev"
