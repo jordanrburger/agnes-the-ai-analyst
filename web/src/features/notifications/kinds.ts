@@ -170,3 +170,20 @@ export function queueArea(url: string | null | undefined): string {
 export function kindLabel(item: { kind: string; target_type?: string | null }): string {
   return kindStyle(item.kind, item.target_type).label
 }
+
+export function backlogCount(item: { title: string }): number | null {
+  const match = /^\d+/.exec(item.title)
+  return match ? Number(match[0]) : null
+}
+
+export function displayTitle(item: {
+  kind: string
+  title: string
+  target_type?: string | null
+  target_id?: string | null
+  url?: string | null
+}): string {
+  if (!isBacklog(item)) return item.title
+  const queue = backlogQueue(item)
+  return queue ? olderLabel(queue, backlogCount(item)) : item.title
+}

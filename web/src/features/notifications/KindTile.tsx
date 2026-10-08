@@ -41,10 +41,10 @@ export function KindTile({
           data-tile-badge
           style={{
             position: 'absolute',
-            top: -5,
-            right: -7,
-            minWidth: 16,
-            height: 16,
+            bottom: -4,
+            right: -4,
+            minWidth: 14,
+            height: 14,
             padding: '0 4px',
             boxSizing: 'border-box',
             borderRadius: 999,
@@ -53,10 +53,11 @@ export function KindTile({
             justifyContent: 'center',
             fontSize: 10,
             fontWeight: 600,
+            lineHeight: 1,
             fontVariantNumeric: 'tabular-nums',
-            background: 'var(--ds-text-primary)',
-            color: 'var(--ds-surface)',
-            border: '1px solid var(--ds-surface)',
+            background: 'var(--ds-surface)',
+            color: 'var(--ds-text-secondary)',
+            border: '1px solid var(--ds-border)',
           }}
         >
           {badge}
