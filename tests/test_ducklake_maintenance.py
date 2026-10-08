@@ -179,7 +179,6 @@ class TestRegistration:
             "sharepoint-folder-reindex",
             "sharepoint-facts-extraction",
             "next-action-mining",
-            "corporate-memory-import",
             "support-sync",
             "session-topics-assign",
             "session-topics-fit",
