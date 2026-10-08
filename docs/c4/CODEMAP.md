@@ -241,9 +241,9 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
 
 *Component · Python, FastAPI*
 
-create_app() and the lifespan build the one FastAPI application every role runs. Every router and middleware is mounted whatever AGNES_ROLE says; the role only gates background work (the worker loop, ChatManager, rebuild on boot). startup_guards refuses a multi-process topology without Postgres, Redis and explicit shared secrets.
+create_app() and the lifespan build the one FastAPI application every role runs. Every router and middleware is mounted whatever AGNES_ROLE says; the role only gates background work (the worker loop, ChatManager, rebuild on boot). startup_guards refuses a multi-process topology without Postgres, Redis and explicit shared secrets. Also owns the package initializers of src, app/api, connectors and services.
 
-- Code: `app/__init__.py` `app/main.py` `app/roles.py` `app/startup_guards.py` `app/process_restart_watch.py` `app/plugins.py` `app/version.py` `app/legacy_cli.py` `app/serialization.py` `app/file_response.py` `app/utils.py` `app/cursor.py` `src/process_restart.py`
+- Code: `app/__init__.py` `app/main.py` `app/roles.py` `app/startup_guards.py` `app/process_restart_watch.py` `app/plugins.py` `app/version.py` `app/legacy_cli.py` `app/serialization.py` `app/file_response.py` `app/utils.py` `app/cursor.py` `src/process_restart.py` `src/__init__.py` `app/api/__init__.py` `connectors/__init__.py` `services/__init__.py`
 - Uses:
   - → `apiMiddleware` HTTP middleware — Registers the middleware stack [in-process]
   - → `apiWeb` Web pages — Mounts static files, the SPA shell and every REST router [in-process]

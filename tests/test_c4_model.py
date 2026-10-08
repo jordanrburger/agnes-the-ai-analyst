@@ -163,6 +163,15 @@ def test_a_component_without_code_fails(toy: Path) -> None:
     assert_check_fails(toy, "component 'beta' has no \"code\" property")
 
 
+def test_a_container_with_components_cannot_own_code(toy: Path) -> None:
+    model = toy_model().replace(
+        'app = container "App" "the app" "Python" {\n',
+        'app = container "App" "the app" "Python" {\n                properties {\n                    "code" "src/a.py"\n                }\n',
+    )
+    write(toy, {"docs/c4/workspace.dsl": model})
+    assert_check_fails(toy, "container 'app' has components, so its code belongs to them")
+
+
 def test_a_dangling_reference_fails(toy: Path) -> None:
     write(toy, {"docs/c4/workspace.dsl": toy_model(relationships='alpha -> ghost "goes nowhere"')})
     assert_check_fails(toy, "undefined element 'ghost'")

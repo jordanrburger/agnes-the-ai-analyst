@@ -544,7 +544,10 @@ def lint(workspace: Workspace) -> list[str]:
             problems.extend(view_entry_problems(entry, view.location, elements, tags, groups))
     if not workspace.properties.get("codeRoots", "").split():
         problems.append('workspace: properties must declare "codeRoots"')
+    containers_with_components = {e.parent for e in elements.values() if e.kind == "component"}
     for element in elements.values():
+        if element.kind == "container" and element.code and element.id in containers_with_components:
+            problems.append(f"{element.location}: container '{element.id}' has components, so its code belongs to them")
         if element.kind == "component" and not element.code:
             problems.append(f"{element.location}: component '{element.id}' has no \"code\" property")
         if element.kind in ("person", "softwareSystem") and element.code:
