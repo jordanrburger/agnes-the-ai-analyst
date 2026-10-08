@@ -140,18 +140,15 @@ describe('EditableRows', () => {
     ])
   })
 
-  it('submits values outside the columns unchanged', async () => {
+  it('submits every column and keeps values outside the columns', async () => {
     const { user, onSubmit } = renderRows({
-      initial: (p) => ({ mode: 'skip', exposed: p.name, schedule: '', sourceId: '42' }),
+      columns: [...COLUMNS.slice(0, 1), { id: 'alias', header: 'Alias', kind: 'text' }],
+      initial: (p) => ({ mode: p.suggested, sourceId: '42' }),
     })
     await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
     expect(onSubmit).toHaveBeenCalledWith([
-      expect.objectContaining({
-        values: { mode: 'skip', exposed: '', schedule: '', sourceId: '42' },
-      }),
-      expect.objectContaining({
-        values: { mode: 'skip', exposed: '', schedule: '', sourceId: '42' },
-      }),
+      expect.objectContaining({ values: { mode: 'materialize', alias: '', sourceId: '42' } }),
+      expect.objectContaining({ values: { mode: 'passthrough', alias: '', sourceId: '42' } }),
     ])
   })
 

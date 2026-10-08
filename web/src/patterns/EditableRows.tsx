@@ -72,7 +72,10 @@ function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[])
     values: {
       ...values,
       ...Object.fromEntries(
-        columns.filter((column) => !isEnabled(column, values)).map((column) => [column.id, '']),
+        columns.map((column) => [
+          column.id,
+          isEnabled(column, values) ? (values[column.id] ?? '') : '',
+        ]),
       ),
     },
   }))
