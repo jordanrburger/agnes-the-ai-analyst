@@ -260,6 +260,20 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
+    _print_tools_unavailable(row)
+
+
+def _print_tools_unavailable(row: dict, *, err: bool = False) -> None:
+    unavailable = row.get("tools_unavailable") or []
+    if not unavailable:
+        return
+    from cli.tool_preflight_text import unavailable_tools_lines
+
+    head, *details = unavailable_tools_lines(unavailable)
+    typer.echo("", err=err)
+    typer.echo(f"Warning: {head}", err=err)
+    for line in details:
+        typer.echo(line, err=err)
 
 
 def _print_policy_disclosure(row: dict) -> None:
@@ -938,6 +952,7 @@ def _render_ask_answer(body: dict, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
+    _print_tools_unavailable(body, err=True)
     typer.echo(body.get("answer") or "(no answer)")
 
 
