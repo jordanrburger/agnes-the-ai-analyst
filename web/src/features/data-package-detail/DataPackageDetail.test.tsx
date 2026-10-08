@@ -285,6 +285,24 @@ describe('DataPackageDetail — Tables section', () => {
     expect(within(row).getByText('never')).toBeInTheDocument()
   })
 
+  it('stacks each table as a card on a phone, keeping its mode and freshness', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 640px)',
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    mount(PATH, ok(overview()))
+    const card = (await screen.findByText('orders')).closest('.index-card') as HTMLElement
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(within(card).getByText('in.c-sales')).toBeInTheDocument()
+    expect(within(card).getByText('local')).toBeInTheDocument()
+    expect(within(card).getByText(/synced 30 min ago/)).toBeInTheDocument()
+    const stale = screen.getByText('legacy_leads').closest('.index-card') as HTMLElement
+    expect(within(stale).getByText('no longer in the table registry')).toBeInTheDocument()
+    expect(within(stale).getByText('never synced')).toBeInTheDocument()
+  })
+
   it('renders the empty-tables state instead of a table when there are none', async () => {
     mount(PATH, ok(overview({ tables: [] })))
     expect(await screen.findByText('No tables yet')).toBeInTheDocument()
