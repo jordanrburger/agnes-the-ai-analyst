@@ -226,7 +226,8 @@ def test_tooltip_colour_is_an_inversion_of_the_theme_pair():
 def test_a_save_outlives_a_re_render_of_the_list():
     row = _row_js()
     assert "const _fileSaves = new Map();" in _read(CHAT_JS)
-    assert 'const saveKey = chatId + "\\n" + f.path;' in row
+    assert 'f.path + "\\n" + saveStamp(f)' in row
+    assert "const saveKey = f.modified_at ?" in row
     assert "saveState().libraryUrl" in row
 
 

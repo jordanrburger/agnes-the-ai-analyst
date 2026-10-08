@@ -15954,9 +15954,17 @@ if (_recoveredDraftAttachments.length) {
   function renderFileRow(chatId, f) {
     const li = document.createElement("li");
     li.className = "cloud-chat-files-row";
-    const saveKey = chatId + "\n" + f.path;
-    const state = { publishing: false };
-    const saveState = () => _fileSaves.get(saveKey) || {};
+    const saveKey = f.modified_at ? chatId + "\n" + f.path + "\n" + saveStamp(f) : null;
+    const state = { publishing: false, save: {} };
+    const saveState = () => (saveKey ? _fileSaves.get(saveKey) : state.save) || {};
+    const setSaveState = (v) => {
+      if (saveKey) {
+        if (v) _fileSaves.set(saveKey, v);
+        else _fileSaves.delete(saveKey);
+      } else {
+        state.save = v || {};
+      }
+    };
     const publishable = PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name));
 
     const icon = document.createElement("span");
@@ -16006,12 +16014,11 @@ if (_recoveredDraftAttachments.length) {
 
     async function save() {
       if (saveState().saving || saveState().libraryUrl) return;
-      _fileSaves.set(saveKey, { saving: true, row: showSaveState });
+      setSaveState({ saving: true, row: showSaveState });
       showSaveState();
       const url = await saveSessionFileToLibrary(chatId, f);
       const latest = saveState().row || showSaveState;
-      if (url) _fileSaves.set(saveKey, { libraryUrl: url });
-      else _fileSaves.delete(saveKey);
+      setSaveState(url ? { libraryUrl: url } : null);
       latest();
     }
 
