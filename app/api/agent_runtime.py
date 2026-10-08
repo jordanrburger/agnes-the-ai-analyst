@@ -81,7 +81,7 @@ from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
-from app.chat.conversation_link import conversation_url
+from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -1327,7 +1327,7 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
-def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
+def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1348,7 +1348,7 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
-        "url": conversation_url(row.get("session_id")),
+        "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
         "error_code": row.get("error_code"),
         "error_message": row.get("error_message"),
@@ -1513,8 +1513,9 @@ async def list_agent_runs(
     )
     has_more = len(rows) > page_size
     rows = rows[:page_size]
+    links = ConversationLinks(viewer_email(principal.user))
     return {
-        "data": [_serialize_run(r) for r in rows],
+        "data": [_serialize_run(r, links) for r in rows],
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -1535,7 +1536,8 @@ async def get_agent_run(
     list both wide and expensive.
     """
     row = _load_own_run(principal.agent, run_id)
-    return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+    links = ConversationLinks(viewer_email(principal.user))
+    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
@@ -1555,7 +1557,7 @@ async def acknowledge_agent_run(
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
         resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
-    return _serialize_run(_load_own_run(principal.agent, run_id))
+    return _serialize_run(_load_own_run(principal.agent, run_id), ConversationLinks(viewer_email(principal.user)))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1853,7 +1855,7 @@ async def record_agent_run_outcome(
 
     updated = _load_own_run(agent, run_id)
     return {
-        **_serialize_run(updated),
+        **_serialize_run(updated, ConversationLinks(viewer_email(principal.user))),
         "outcome": updated.get("outcome_json"),
         "feedback_id": feedback["id"],
         "turn_id": turn_id,
@@ -1875,7 +1877,8 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+    links = ConversationLinks(viewer_email(user))
+    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):
