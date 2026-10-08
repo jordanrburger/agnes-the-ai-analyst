@@ -218,3 +218,38 @@ class TestIdempotentAndInterrupted:
         fitted = tp.fit_message(message, 450)
         assert fitted["parts"][-1]["text"] == "Interrupted: timed out."
         assert fitted["parts_omitted"] == 11 - len(fitted["parts"])
+
+    def test_a_paused_turn_keeps_its_persisted_message(self):
+        parts = [{"type": "text", "text": "Halfway."}]
+        out = tp.synthesize_parts(
+            content="Paused; background tasks were stopped.",
+            parts=parts,
+            tool_calls=[{"interrupted": True, "reason": "turn_paused"}],
+        )
+        assert out[-1] == {"type": "text", "text": "Paused; background tasks were stopped.", "notice": True}
+
+    def test_a_paused_turn_without_a_message_gets_the_fixed_wording(self):
+        parts = [{"type": "text", "text": "Halfway."}]
+        out = tp.synthesize_parts(content="", parts=parts, tool_calls=[{"interrupted": True, "reason": "turn_paused"}])
+        assert out[-1]["text"] == tp.INTERRUPTION_NOTICES["turn_paused"]
+
+    def test_the_paused_wording_is_the_engines_own_message(self):
+        from app.chat.kai_engine_provider import TURN_PAUSED_MESSAGE
+
+        assert tp.INTERRUPTION_NOTICES["turn_paused"] == TURN_PAUSED_MESSAGE
+
+    def test_a_paused_row_whose_content_is_the_answer_gets_exactly_one_notice(self):
+        parts = [{"type": "text", "text": "Halfway through the analysis."}]
+        out = tp.synthesize_parts(
+            content="Halfway through the analysis.",
+            parts=parts,
+            tool_calls=[{"interrupted": True, "reason": "turn_paused"}],
+        )
+        notices = [p for p in out if p.get("notice")]
+        assert notices == [{"type": "text", "text": tp.INTERRUPTION_NOTICES["turn_paused"], "notice": True}]
+
+    def test_a_paused_row_without_parts_still_gets_the_notice_once(self):
+        out = tp.synthesize_parts(
+            content="Halfway.", parts=None, tool_calls=[{"interrupted": True, "reason": "turn_paused"}]
+        )
+        assert [p["text"] for p in out] == ["Halfway.", tp.INTERRUPTION_NOTICES["turn_paused"]]

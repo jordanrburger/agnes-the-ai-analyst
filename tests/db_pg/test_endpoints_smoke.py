@@ -6229,6 +6229,7 @@ class TestAgentRunsSmoke:
     COVERED_ROUTES = {
         "GET /api/v1/agents/{slug}/runs",
         "GET /api/v1/agents/{slug}/runs/{run_id}",
+        "GET /api/v1/agents/{slug}/runs/{run_id}/transcript",
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
         "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
@@ -6287,6 +6288,16 @@ class TestAgentRunsSmoke:
         assert body["has_more"] is False
         assert body["next_cursor"] is None
 
+    def test_a_run_transcript_fails_clean_on_duckdb(self, seeded_app_both):
+        env = seeded_app_both
+        self._seed_agent(env)
+        r = env["client"].get("/api/v1/agents/run-smoke/runs/run_x/transcript", headers=self._headers(env))
+        if env["backend"] == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 404, r.text
+
     def test_a_recorded_run_is_readable_acknowledgeable_and_stops_asking(self, seeded_app_both):
         env = seeded_app_both
         if env["backend"] == "duckdb":
@@ -6325,6 +6336,10 @@ class TestAgentRunsSmoke:
         detail = env["client"].get("/api/v1/agents/run-smoke/runs/run_smoke_1", headers=headers)
         assert detail.status_code == 200, detail.text
         assert detail.json()["prompt"] == "Review the installed skills."
+
+        transcript = env["client"].get("/api/v1/agents/run-smoke/runs/run_smoke_1/transcript", headers=headers)
+        assert transcript.status_code == 403, transcript.text
+        assert transcript.json()["detail"]["code"] == "run_transcript_forbidden"
 
         attention = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
         assert attention.status_code == 200, attention.text

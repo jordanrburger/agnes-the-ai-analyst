@@ -4259,9 +4259,20 @@ function _transcriptAfterCompactPrefix(text, length) {
   return "";
 }
 
+const _TRANSCRIPT_INTERRUPTION_NOTICES = {
+  turn_paused: 'This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. Any background tasks it had started were stopped. Send "continue" to pick up where it left off.',
+};
+
+function _transcriptFixedNotice(m) {
+  const marker = (m.tool_calls || []).find((tc) => tc && tc.interrupted);
+  const fixed = marker ? _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")] || "" : "";
+  return !fixed || _transcriptCompact(m.content || "").includes(_transcriptCompact(fixed)) ? "" : fixed;
+}
+
 function _transcriptInterruptionNotice(m, parts) {
-  const interrupted = (m.tool_calls || []).some((tc) => tc && tc.interrupted);
-  if (!interrupted) return "";
+  const marker = (m.tool_calls || []).find((tc) => tc && tc.interrupted);
+  if (!marker) return "";
+  const fixed = _TRANSCRIPT_INTERRUPTION_NOTICES[String(marker.reason || "")] || "";
   const written = _transcriptCompact(parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join(""));
   let text = (m.content || "").trim();
   let compact = _transcriptCompact(text);
@@ -4269,7 +4280,7 @@ function _transcriptInterruptionNotice(m, parts) {
     text = _transcriptAfterCompactPrefix(text, written.length).trim();
     compact = _transcriptCompact(text);
   }
-  return !compact || written.includes(compact) ? "" : text;
+  return !compact || written.includes(compact) ? fixed : text;
 }
 
 function _transcriptPartsLines(m) {
@@ -4318,6 +4329,8 @@ async function fetchTranscriptMarkdown(chatId, title) {
       // the point of carrying tool calls at all is that they stay readable.
       out.push(`<details><summary>tool: ${call.label} (${call.tool})</summary>`, "", "```json", call.argsJson, "```", "", "</details>", "");
     }
+    const notice = _transcriptFixedNotice(m);
+    if (notice) out.push(notice, "");
   }
   return out.join("\n");
 }

@@ -1953,6 +1953,11 @@
             ],
             "title": "Cleared By"
           },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -2222,6 +2227,11 @@
             ],
             "title": "Cleared By"
           },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -2393,6 +2403,113 @@
           "usage"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentRunTranscriptOut": {
+        "description": "Body of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`.",
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "history": {
+            "enum": [
+              "exact",
+              "ambiguous",
+              "missing"
+            ],
+            "title": "History",
+            "type": "string"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/RunTranscriptMessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "messages_truncated": {
+            "default": false,
+            "title": "Messages Truncated",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/RunTranscriptPurchaseOut"
+            },
+            "title": "Purchases",
+            "type": "array"
+          },
+          "purchases_truncated": {
+            "default": false,
+            "title": "Purchases Truncated",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "turn",
+              "unavailable"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
+          "unattributed_purchases": {
+            "default": 0,
+            "title": "Unattributed Purchases",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "complete",
+          "scope",
+          "history",
+          "messages",
+          "purchases"
+        ],
+        "title": "AgentRunTranscriptOut",
         "type": "object"
       },
       "AllowanceBody": {
@@ -36267,6 +36384,11 @@
             ],
             "title": "Cleared By"
           },
+          "content_withheld": {
+            "default": false,
+            "title": "Content Withheld",
+            "type": "boolean"
+          },
           "cost_usd": {
             "anyOf": [
               {
@@ -36488,6 +36610,132 @@
           }
         },
         "title": "RunScriptRequest",
+        "type": "object"
+      },
+      "RunTranscriptMessageOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "parts_omitted": {
+            "default": 0,
+            "title": "Parts Omitted",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "parts"
+        ],
+        "title": "RunTranscriptMessageOut",
+        "type": "object"
+      },
+      "RunTranscriptPurchaseOut": {
+        "properties": {
+          "amount_atomic": {
+            "title": "Amount Atomic",
+            "type": "integer"
+          },
+          "amount_usd": {
+            "title": "Amount Usd",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "merchant_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merchant Origin"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal"
+          },
+          "reserved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reserved At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "amount_atomic",
+          "amount_usd"
+        ],
+        "title": "RunTranscriptPurchaseOut",
         "type": "object"
       },
       "RunUsageOut": {
@@ -115878,7 +116126,7 @@
     },
     "/api/v1/agents/{slug}/runs": {
       "get": {
-        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
+        "description": "This agent's runs, newest first \u2014 every trigger in one list.\n\nA person the agent is shared with sees what a run said (its prompt,\nsummary, errors and usage) only for runs they started themselves; for\neveryone else's runs the row says only that the run happened, its status\nand its timestamps (`content_withheld: true`). The agent's owner and an\nAdmin see every run in full.\n\nOne list rather than a page per trigger kind, because \"how did it go\" is\nthe same question whatever started the run; `trigger_kind` is a filter,\nnot a separate surface. `trigger_ref` narrows further to ONE cause \u2014 the\nruns a single schedule produced, which is what the activity view asks for\nwhen a row is opened. Deliberately unvalidated: it is a foreign id, so an\nunknown one is an empty page rather than a 400, the same way an unknown\nagent id would be.\n\nKeyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a\nrun opened mid-scroll cannot shift the page boundary and hide a row.\nAn unknown `status`/`trigger_kind` is a `400` rather than a silently\nempty page \u2014 a typo that returns \"no runs\" reads as \"nothing happened\".",
         "operationId": "list_agent_runs_api_v1_agents__slug__runs_get",
         "parameters": [
           {
@@ -116017,7 +116265,7 @@
     },
     "/api/v1/agents/{slug}/runs/{run_id}": {
       "get": {
-        "description": "One run, including the prompt it was given.\n\nThe prompt is on the detail read only, never in the list: a runs table\nshows what happened, and repeating every prompt inline would make the\nlist both wide and expensive.",
+        "description": "One run, including the prompt it was given.\n\nThe prompt is on the detail read only, never in the list: a runs table\nshows what happened, and repeating every prompt inline would make the\nlist both wide and expensive. A person the agent is shared with gets the\nprompt, summary and outcome only for a run they started themselves; for\nanyone else's run they are `null` and `content_withheld` is true.",
         "operationId": "get_agent_run_api_v1_agents__slug__runs__run_id__get",
         "parameters": [
           {
@@ -116242,6 +116490,112 @@
           }
         },
         "summary": "Record Agent Run Outcome",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": {
+      "get": {
+        "description": "What one run said and did: its messages, the tool calls with their\nresults, and the purchases it made.\n\nReadable by the person who started the run (when the run ran as them),\nby the agent's owner for runs that ran under the owner's own permissions,\nand by an Admin; anyone else who may run the agent gets\n`403 run_transcript_forbidden`. Still requires the right to run the agent\n(or Admin) and chat access. Header values that look like credentials are\nmasked; nothing else in arguments or results is. Paged by `cursor`;\npurchases come on the first page only.",
+        "operationId": "get_agent_run_transcript_api_v1_agents__slug__runs__run_id__transcript_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunTranscriptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Run Transcript",
         "tags": [
           "agent-runtime"
         ]

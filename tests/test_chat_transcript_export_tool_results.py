@@ -242,3 +242,57 @@ def test_web_notice_after_split_text_is_not_a_repeat_and_survives_the_cap():
     )
     assert "Cut off." in capped
     assert "… 6 more parts not shown" in capped
+
+
+PAUSED = [
+    {
+        "role": "assistant",
+        "content": "Paused; background tasks were stopped.",
+        "created_at": "t",
+        "tool_calls": [{"interrupted": True, "reason": "turn_paused"}],
+        "parts": [{"type": "text", "text": "Halfway."}],
+    }
+]
+PAUSED_WORDING = "This answer was paused to prevent runaway spend"
+
+
+PAUSED_EMPTY = [{**PAUSED[0], "content": ""}]
+
+
+def test_cli_export_keeps_a_paused_turns_message_and_falls_back_when_empty():
+    assert "Paused; background tasks were stopped." in chat_mod.render_transcript(PAUSED)
+    assert PAUSED_WORDING in chat_mod.render_transcript(PAUSED_EMPTY)
+
+
+@needs_node
+def test_web_export_keeps_a_paused_turns_message_and_falls_back_when_empty():
+    assert "Paused; background tasks were stopped." in _web_markdown(PAUSED)
+    assert PAUSED_WORDING in _web_markdown(PAUSED_EMPTY)
+
+
+PAUSED_ANSWER_ROW = [
+    {
+        "role": "assistant",
+        "content": "Halfway through the analysis.",
+        "created_at": "t",
+        "tool_calls": [{"interrupted": True, "reason": "turn_paused"}],
+        "parts": [{"type": "text", "text": "Halfway through the analysis."}],
+    }
+]
+PAUSED_ANSWER_ROW_NO_PARTS = [{**PAUSED_ANSWER_ROW[0], "parts": None}]
+ENGINE_PAUSED = "Any background tasks it had started were stopped."
+
+
+def test_cli_export_shows_one_paused_notice_for_the_durable_row():
+    for messages in (PAUSED_ANSWER_ROW, PAUSED_ANSWER_ROW_NO_PARTS):
+        md = chat_mod.render_transcript(messages)
+        assert md.count(ENGINE_PAUSED) == 1
+        assert md.count("Halfway through the analysis.") == 1
+
+
+@needs_node
+def test_web_export_shows_one_paused_notice_for_the_durable_row():
+    for messages in (PAUSED_ANSWER_ROW, PAUSED_ANSWER_ROW_NO_PARTS):
+        md = _web_markdown(messages)
+        assert md.count(ENGINE_PAUSED) == 1
+        assert md.count("Halfway through the analysis.") == 1

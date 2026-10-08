@@ -661,6 +661,7 @@ class TestToolRegistration:
             # tests/test_documentation_api_triple_surface.py.
             "agent_runs",
             "agent_run_get",
+            "agent_run_transcript",
             "agent_attention",
             "notifications_list",
             "notification_mark_read",

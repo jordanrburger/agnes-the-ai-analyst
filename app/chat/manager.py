@@ -1872,6 +1872,7 @@ class ChatManager:
             session_id=live.chat_id,
             prompt=prompt,
             triggered_by_user_id=user_id,
+            turn_id=str(live.turn_id) if live.turn_id else None,
         )
 
     @staticmethod

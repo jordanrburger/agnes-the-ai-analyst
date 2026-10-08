@@ -1421,6 +1421,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agent-schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
+    "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
     # Not noise like the admin worker-queue read below: a completed read
     # here hands back `result` -- the agent's actual answer, the owner's own
@@ -2769,6 +2770,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # _AGENT_RUN_ACK_REASON).
     "agent_runs": "exempt:self",
     "agent_run_get": "exempt:self",
+    "agent_run_transcript": "agent_run.transcript_view",
     # Thin HTTP self-call onto POST /api/v1/agents/{slug}/runs/{run_id}/outcome,
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
