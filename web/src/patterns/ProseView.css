@@ -103,6 +103,16 @@
   line-height: 1.65;
 }
 
+.prose-view__body pre {
+  overflow-x: visible;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.prose-view__body pre code {
+  white-space: inherit;
+}
+
 .prose-view__heading {
   scroll-margin-top: calc(var(--app-header-height, 0px) + 24px);
 }

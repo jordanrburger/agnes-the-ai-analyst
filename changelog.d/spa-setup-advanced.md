@@ -7,3 +7,6 @@
   are unchanged. The text now comes from the new `GET /api/setup-advanced`,
   which returns it as Markdown with the instance's brand and workspace
   folder name filled in. The old server-rendered page is removed.
+- **Code blocks in React documentation pages wrap long lines** instead of
+  scrolling sideways, so a long command is readable in full and keyboard
+  users no longer meet a scroll area they cannot focus.
