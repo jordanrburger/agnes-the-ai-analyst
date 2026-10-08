@@ -117,6 +117,11 @@ class FakeAgentsRepo:
         return self._row
 
 
+class _FakePromptBindingsRepo:
+    def get(self, agent_id):
+        return {"source_mode": "editor", "artifact_id": None}
+
+
 @pytest.fixture
 def runs_repo(monkeypatch):
     """Point the module's late-bound repository lookups at fakes.
@@ -135,6 +140,7 @@ def runs_repo(monkeypatch):
         "agents_repo",
         lambda: FakeAgentsRepo({"id": "ag_1", "owner_user_id": "owner_1"}),
     )
+    monkeypatch.setattr(repositories, "agent_prompt_bindings_repo", lambda: _FakePromptBindingsRepo())
     return repo
 
 

@@ -158,6 +158,8 @@ class TestRegistration:
             "wallet-catalog-sync",
             "agent-job-deliveries",
             "agent-job-sweep",
+            "voice-call-post",
+            "voice-call-sweep",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",
