@@ -3305,7 +3305,8 @@ def register_foundation_tools(
         holds and how long it may take (``size_level`` "notice": several
         minutes; "warning": hours, suggest a subfolder), and call again with
         ``confirm_large=true`` only after they agree. Otherwise the answer is
-        the queued job; the user sees the result in the Library. A 404
+        the queued job; do not poll it, the user gets a notification in
+        Notifications when it finishes or fails. A 404
         ``folder_not_reindexable`` means the folder is not part of this
         Collection that the caller may reindex.
 

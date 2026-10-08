@@ -299,6 +299,7 @@ def test_an_agent_is_authorized_through_its_own_scope_and_named_in_the_audit(see
 
     payload = jobs_repo().get(resp.json()["job_id"])["payload_json"]
     assert (payload["requested_by"], payload["requested_by_agent"]) == ("analyst1", "agent_1")
+    assert payload["notify_user_id"] == "analyst1"
 
 
 def test_a_crawl_level_graph_failure_answers_502_not_500(seeded_app, resolver, monkeypatch):
