@@ -104,7 +104,7 @@ def _has_expected_header(path: Path, filename: str) -> bool:
         return True
     try:
         with path.open("rb") as handle:
-            head = handle.read(16).lstrip(b"\xef\xbb\xbf \t\r\n")
+            head = handle.read(4096).lstrip(b"\xef\xbb\xbf \t\r\n")
     except OSError:
         return False
     return head.startswith(expected)

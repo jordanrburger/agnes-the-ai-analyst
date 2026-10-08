@@ -357,6 +357,12 @@ class TestSourceChecks:
 
         assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) is None
 
+    def test_a_header_after_long_leading_whitespace_still_passes(self, tmp_path):
+        path = tmp_path / "padded.doc"
+        path.write_bytes(b" " * 200 + b"\r\n" * 20 + b"<html><body>hi</body></html>")
+
+        assert pdf_conversion.check_source(path, "padded.doc", pdf_conversion.settings()) is None
+
     def test_a_clean_document_passes(self, objects_dir):
         entry = _docx(objects_dir)
 
