@@ -149,7 +149,7 @@ Moved to [`.claude/rules/remote-table-support.md`](.claude/rules/remote-table-su
 
 ### Semantic layer (Apache Ossie documents)
 
-Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`, `app/api/semantic*.py`, `connectors/*/semantic*.py`, `src/repositories/semantic_models*.py`, `src/repositories/semantic_sources*.py`, `services/scheduler/__main__.py`, `app/api/keboola_semantic_layer_refresh.py`.
+Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); Claude Code loads it when you touch `src/semantic/**`, `src/semantic_validation.py`, `app/api/semantic*.py`, `connectors/*/semantic*.py`, `src/repositories/semantic_models*.py`, `src/repositories/semantic_sources*.py`, `services/scheduler/__main__.py`, `app/api/keboola_semantic_layer_refresh.py`, `src/repositories/semantic_health*.py`, `src/repositories/semantic_feedback*.py`.
 
 ### Agent profiles & agent-as-API
 
@@ -565,7 +565,7 @@ HTML dashboard pages use the design-system **page shell** (#367/#482): `{% exten
 
 ### Hosted Data Apps
 
-Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`, `app/api/data_apps*.py`, `app/auth/data_app_viewer.py`, `src/repositories/data_apps*.py`, `cli/commands/data_apps.py`, `app/api/mcp/foundation_tools.py`, `services/scheduler/__main__.py`, `app/api/broker.py`.
+Moved to [`.claude/rules/hosted-data-apps.md`](.claude/rules/hosted-data-apps.md); Claude Code loads it when you touch `services/apps_runner/**`, `src/data_apps/**`, `app/api/data_apps*.py`, `app/auth/data_app_viewer.py`, `src/repositories/data_apps*.py`, `cli/commands/data_apps.py`, `app/api/mcp/foundation_tools.py`, `services/scheduler/__main__.py`, `app/api/broker.py`, `src/repositories/data_app_tables*.py`.
 
 ### Artifacts
 
