@@ -1,7 +1,7 @@
 """chat_upload_conversions: state of the Office-to-PDF fallback for a chat upload
 
 Revision ID: 0229_chat_upload_conversions
-Revises: 0227_artifact_covers
+Revises: 0228_memory_items_and_proposals
 Create Date: 2026-10-07
 """
 
