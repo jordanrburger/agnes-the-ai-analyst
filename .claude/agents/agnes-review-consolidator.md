@@ -45,6 +45,9 @@ in the latter came back `BROKEN`, which escalates to BLOCKING.
 - Verdict: APPROVE | REQUEST CHANGES | COMMENT   (REQUEST CHANGES iff ≥1 BLOCKING)
 - Blocking: N · Non-blocking: N · Nits: N · Dropped: N
 
+## Architecture delta
+<the `scripts/c4.py diff` output from agnes-reviewer-rules §12, verbatim>
+
 ## Blocking findings
 ### [B-1] `<introduced_at>` — <title>
 - Mirror missing: `<mirror_missing_at>`
@@ -61,5 +64,7 @@ in the latter came back `BROKEN`, which escalates to BLOCKING.
 - <reviewer>: <what it actually checked>
 ```
 
-Skip an empty section with `(none)`, never omit it. English in any GitHub-posted
+Skip an empty section with `(none)`, never omit it. The architecture delta is
+not a finding and does not count toward the cap; when the model did not change,
+the section reads `No architectural change`. English in any GitHub-posted
 body; the short summary back to the parent may be in the parent's language.

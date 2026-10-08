@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-rules
-description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, issue economy, clean commits. Fast, runs on every PR.
+description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, issue economy, clean commits, the C4 model following the code (with the architecture delta of the PR). Fast, runs on every PR.
 tools: Read, Bash
 model: haiku
 ---
@@ -277,6 +277,38 @@ config keys, `app/user_docs/`, `CHANGELOG` fragments.
 - **Done:** the glossary moved with the diff, or the diff names nothing new.
 
 A purely internal identifier is not a domain term; don't flag it.
+
+### 12. C4 architecture model (`docs/c4/`)
+
+Run `python3 scripts/c4.py check` and `python3 scripts/c4.py diff --base <base>`.
+Put the `diff` output, verbatim, at the top of this section: it is the
+architecture delta of the PR, and the consolidator carries it into the review.
+`check` is the CI guard for code ownership (every file under the coverage roots
+owned by exactly one element, no dead globs, `CODEMAP.md` and `DIAGRAMS.md`
+fresh); if it fails, report Missing with its output. Then judge what CI cannot
+see — `python3 scripts/c4.py where <file>` names the element that owns a file:
+
+- **Missing:** the diff adds a process, sidecar, compose service or datastore
+  (a `docker-compose*.yml` service, a `services/<name>/` package with its own
+  entry point, a new state directory or store) and `docs/c4/l2/containers.dsl`
+  has no container for it.
+- **Missing:** the diff adds an outside system or outbound destination — a new
+  host, SDK, webhook target or inbound caller, or a row in
+  `docs/on-prem-deployment.md` Appendix A — and
+  `docs/c4/model/external-systems.dsl` has no element for it, or no
+  relationship reaches it.
+- **Missing:** the diff makes a component call a component, datastore or
+  outside system it had no relationship with — a new import of another
+  component's module, a new table family, a new HTTP client, a new job kind it
+  queues — and no relationship file under `docs/c4/l3/` changed. Name the
+  source and target ids.
+- **Missing:** a new capability with its own entry point (a connector, a
+  router family, a job family) was absorbed by a broad glob of an unrelated
+  component instead of getting a component of its own.
+- **Warning:** an element whose code the diff changes keeps a description or
+  relationship label that the change made untrue.
+- **Done:** the delta matches the change, or the diff touches nothing
+  architectural — say which.
 
 ## Output format
 

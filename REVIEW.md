@@ -140,3 +140,28 @@ code is not precedent
 | A server-rendered page | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)` |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype; a new page `"legacy": false`; a flipped or staged page changes both heads (`web/mirrors.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a new global file under `app/web/static/css\|js/` |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
+
+## 5. The C4 model names every process, datastore and outside system
+
+**Rule.** `docs/c4/` is the map of Agnes's source: every file under `src/`,
+`app/`, `cli/`, `connectors/`, `services/` and `web/` belongs to one element,
+and the model names every process, datastore and outside system Agnes runs or
+talks to. CI fails a file no element owns (`tests/test_c4_model.py`); this rule
+covers what CI cannot see. Rules: [`docs/c4/README.md`](docs/c4/README.md).
+
+**Flag:**
+
+- a new process, sidecar or compose service with no container in
+  `docs/c4/l2/containers.dsl`;
+- a new datastore — a database, a bucket, a state directory on the data disk —
+  with no container in `docs/c4/l2/containers.dsl`;
+- a new outside system or outbound destination (a host, an SDK, a webhook
+  target, an inbound caller) with no software system in
+  `docs/c4/model/external-systems.dsl`.
+
+**Do not flag:**
+
+- a new file that a directory glob of the model already owns;
+- a missing relationship between existing elements — the review team reports
+  those, as advisory;
+- `docs/c4/CODEMAP.md` and `docs/c4/DIAGRAMS.md`, which are generated.

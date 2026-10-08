@@ -80,6 +80,13 @@ PR descriptions and CHANGELOG stay English.
     next door, check it against `CLAUDE.md` and the paved-path table in
     `REVIEW.md` → *Paved paths*; a neighbour that breaks a rule is the thing
     to migrate, not the pattern to copy.
+13. **The C4 model follows the code.** `python3 scripts/c4.py where <file>`
+    names the component a file belongs to; read its entry before you change
+    it. A file no glob owns, a new capability, a new call into another
+    component, datastore or outside system, a new process or a new outside
+    system updates `docs/c4/` in the same change (rules: `docs/c4/README.md`);
+    then `python3 scripts/c4.py generate` and commit the DSL with
+    `CODEMAP.md` and `DIAGRAMS.md`. CI fails a file no element owns.
 
 ## Routing — load the matching playbook
 
@@ -98,7 +105,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
 sides for an existing pair) · migration (Alembic-only new / both ladders for
-an existing pair) · CHANGELOG fragment added? · tests run + result · next step.
+an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · next step.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3
 freeze; go PG-only instead. If you could not keep an EXISTING pair in sync,
