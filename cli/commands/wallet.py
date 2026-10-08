@@ -23,6 +23,7 @@ from cli.client import (
     error_detail,
     error_detail_object,
 )
+from cli.config import get_server_url
 from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
@@ -577,17 +578,53 @@ def wallet_discover(
         return
     services = found.get("services") or []
     synced = found.get("catalog_synced_at") or "never"
+    typer.echo(
+        f"Searched {get_server_url().rstrip('/')} — catalog snapshot on {found.get('network')}, "
+        f"last refreshed {synced}."
+    )
+    _warn_if_stale(found)
     if not services:
-        typer.echo(f"No services found on {found.get('network')} (server catalog snapshot, refreshed {synced}).")
+        typer.echo("No services found.")
         typer.echo("source: server")
         return
-    typer.echo(f"Server catalog snapshot on {found.get('network')}, last refreshed {synced}.")
     for s in services:
         typer.echo(
             f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  pay to {s.get('pay_to') or '-'}  {s.get('description') or ''}"
         )
     typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
     typer.echo("source: server")
+
+
+def _interval_text(seconds: int) -> str:
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}m"
+    return f"{seconds}s"
+
+
+def _age_text(synced: object) -> str:
+    if not isinstance(synced, str):
+        return "never refreshed"
+    try:
+        at = datetime.fromisoformat(synced)
+    except ValueError:
+        return "of unknown age"
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return f"{int((datetime.now(UTC) - at).total_seconds() // 3600)}h old"
+
+
+def _warn_if_stale(found: dict) -> None:
+    interval = found.get("catalog_refresh_interval_seconds")
+    if found.get("catalog_stale") is not True or not isinstance(interval, int) or interval <= 0:
+        return
+    typer.echo(
+        f"warning: the catalog snapshot is {_age_text(found.get('catalog_synced_at'))} "
+        f"(refreshes every {_interval_text(interval)}); results may be outdated — "
+        "an admin can check with `agnes admin wallet catalog status`",
+        err=True,
+    )
 
 
 def _access_error(resp) -> tuple[str, str | None]:
