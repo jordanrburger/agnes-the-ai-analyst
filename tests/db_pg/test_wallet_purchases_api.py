@@ -367,7 +367,7 @@ def test_headless_run_can_purchase(env, monkeypatch, tmp_path):
         async def attach(self, chat_id, sink, is_primary=True):
             self.sink = sink
 
-        async def send_user_message(self, chat_id, prompt, sender_email=None):
+        async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
             gate = runner.ApprovalGate(self.frames.append, hook)
             for name in PAID_TOOLS:
                 assert await gate.check({"tool_name": name, "tool_input": {}}, "t1", {}) == {}

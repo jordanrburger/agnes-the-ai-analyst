@@ -755,11 +755,11 @@ def test_a_message_posted_before_dispatch_fails_the_job_without_sending_the_prom
     original = AgentJobProtocolPgRepository.begin_dispatch
     loop_holder = {}
 
-    def steer_then_dispatch(self, job_id, lease_token, chat_id, turn_id, owner_gateway):
+    def steer_then_dispatch(self, job_id, lease_token, chat_id, turn_id, owner_gateway, **kwargs):
         asyncio.run_coroutine_threadsafe(
             env.mgr.send_user_message(chat_id, "steer it", sender_email="owner@example.com"), loop_holder["loop"]
         ).result(timeout=10)
-        return original(self, job_id, lease_token, chat_id, turn_id, owner_gateway)
+        return original(self, job_id, lease_token, chat_id, turn_id, owner_gateway, **kwargs)
 
     monkeypatch.setattr(AgentJobProtocolPgRepository, "begin_dispatch", steer_then_dispatch)
 

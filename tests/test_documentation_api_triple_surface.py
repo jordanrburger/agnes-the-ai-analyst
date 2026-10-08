@@ -2692,6 +2692,13 @@ _EXEMPT: dict[str, str] = {
         "admin/scheduler maintenance op, mirrors the extraction/run-due exemption above; "
         "no analyst CLI/MCP analogue"
     ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed, login-free download of a reporter's file, followed from the support "
+        "tracker by someone with no account here. The URL is minted only by the "
+        "outbound comment sender; no analyst CLI/MCP analogue, since a signed-in "
+        "reporter already reads the same file through GET "
+        "/api/issues/{issue_id}/uploads/{upload_id}"
+    ),
     "/api/support/changes": (
         "inbound receiver for the configured external support tracker — the tracker "
         "pushes a status/category/comment snapshot back onto issue_reports. "

@@ -397,3 +397,33 @@ class TestBlockedTokenClassMessages:
         detail = str(exc.value.detail)
         assert exc.value.status_code == 400
         assert "single SELECT" in detail
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'current_setting' AS x",
+        "SELECT 'duckdb_secrets'",
+        "SELECT 'pg_settings'",
+        "SELECT 1 AS my_duckdb_flag",
+        "SELECT 1 AS my_pg_flag",
+        "SELECT 1 AS current_setting_value",
+        "SELECT $$current_setting('x') pg_settings$$",
+    ],
+)
+def test_introspection_lookalikes_are_allowed(sql, seeded_app):
+    _assert_select_only(sql.strip().lower())
+    r = seeded_app["client"].post("/api/query", json={"sql": sql}, headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select '(show all tables)' as x",
+        "select * from (select 1 as describe_count) as t",
+        "select '(describe)' as x",
+    ],
+)
+def test_embedded_catalog_statement_words_in_literals_or_names_stay_allowed(sql):
+    _assert_select_only(sql)

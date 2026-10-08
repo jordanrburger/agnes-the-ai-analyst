@@ -1039,11 +1039,18 @@ def test_comments_panel_for_a_reader_offers_the_write_box(web_client, viewer_hea
     assert "Only Editors publish new versions" in text
 
 
-def test_comments_write_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
+def test_comments_write_box_present_on_a_final_artifact(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Frozen")
     fake_service.repo.update_settings(pub["id"], status="final")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-list"' in text
+    assert 'id="pd-comments-send"' in text
+
+
+def test_comments_write_box_absent_on_a_trashed_artifact(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Binned")
+    fake_service.repo.update_settings(pub["id"], status="trashed")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-send"' not in text
 
 
@@ -2097,6 +2104,7 @@ async function type(v) { input.value = v; input.fire("input"); timers.splice(0).
   console.log(JSON.stringify({
     searches,
     added: peopleTbody.children.filter((c) => c.dataset.peopleUser).map((c) => c.dataset.peopleEmail),
+    options: ids["pd-people-add-options"].children.map((c) => c.value),
     peopleErr: peopleErr.hidden ? null : peopleErr.textContent,
     accessErrShown: !accessErr.hidden,
   }));
@@ -2134,6 +2142,27 @@ def test_people_picker_reports_a_miss_under_the_person_field():
     assert result["added"] == []
     assert result["peopleErr"].startswith("No person matches")
     assert result["accessErrShown"] is False
+
+
+def test_people_picker_does_not_suggest_someone_already_on_the_list():
+    result = _run_people_picker(["zde", "pick", "click", "zde"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
+def test_people_picker_drops_a_person_from_the_suggestions_once_added():
+    result = _run_people_picker(["zde", "pick", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
+def test_people_picker_says_an_already_listed_person_already_has_access():
+    result = _run_people_picker(["zde", "pick", "click", "Admin <zdenek@example.com>", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["peopleErr"] == "zdenek@example.com already has access to this artifact."
+
+    result = _run_people_picker(["zde", "pick", "click", "ZDENEK@example.com", "click"])
+    assert result["peopleErr"] == "zdenek@example.com already has access to this artifact."
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):

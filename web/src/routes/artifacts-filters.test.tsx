@@ -774,8 +774,10 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(drawer).queryByLabelText(/Count readers/)).not.toBeInTheDocument()
     expect(settingsLink.closest('a')).toHaveAttribute('href', expect.stringContaining('f1'))
     const share = await openShare(user, drawer)
-    expect(within(share).getByRole('combobox', { name: 'Who can comment' })).toBeDisabled()
-    expect(within(share).getByText(/Comments are closed while it is final/)).toBeInTheDocument()
+    expect(within(share).getByRole('combobox', { name: 'Who can comment' })).toBeEnabled()
+    expect(
+      within(share).queryByText(/Comments are closed while it is final/),
+    ).not.toBeInTheDocument()
     await user.click(within(share).getByRole('button', { name: 'Done' }))
     await user.click(within(drawer).getByRole('button', { name: 'Status: Final' }))
     await user.click(await screen.findByRole('menuitemradio', { name: 'Draft' }))
