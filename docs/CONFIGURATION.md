@@ -333,13 +333,17 @@ retention knobs below) — a non-positive value clamps to `1`.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Largest SQL text accepted, in UTF-8 bytes | `query.max_sql_bytes` | `1048576` (1 MiB) | `src.sql_length.max_sql_bytes()` |
+| Largest SQL text checked against access rules by parsing, in UTF-8 bytes | `query.max_inspected_sql_bytes` | `262144` (256 KiB) | `src.sql_length.max_inspected_sql_bytes()` |
 
 The cap covers `POST /api/query` (and every caller of the same code: the MCP
 `query` tool, artifact live data), `POST /api/query/hybrid` (the statement
 and each `register_bq` sub-query), the `where` and `from_query` of
 `POST /api/v2/scan` and `/api/v2/scan/estimate`, and an access-policy body.
 Longer text is refused with `413 sql_too_long` before it is parsed; a policy
-body over the cap fails validation with `sql_too_long`. Read on every
+body over the cap fails validation with `sql_too_long`. The access check parses a statement with DuckDB, which costs time and memory
+proportional to its length, so it has its own, lower cap:
+`query.max_inspected_sql_bytes`; a statement over it (but within
+`max_sql_bytes`) is refused `413 sql_too_long_to_inspect`. Read on every
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 

@@ -2,6 +2,10 @@ import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { IssueComment, IssueDetail, IssueQueueRow, IssueQueueStatus } from './types'
 
+export const LIST_REFRESH_MS = 30_000
+
+export const DETAIL_REFRESH_MS = 10_000
+
 export interface MirrorGap {
   name: string
   why: string

@@ -20,7 +20,7 @@ web UI works on a fresh deployment without an offline asset pipeline.
 - **License:** BSD-3-Clause
 - **Source:** https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js
 - **Used in:** `app/web/templates/chat.html` (code-block highlighting inside
-  the `/chat` web UI) and `admin_chat.html`.
+  the `/chat` web UI).
 
 ## highlight.min.css
 

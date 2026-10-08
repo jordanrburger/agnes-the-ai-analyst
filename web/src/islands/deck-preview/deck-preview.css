@@ -48,11 +48,6 @@
   flex: 0 0 auto;
 }
 
-/* ── header ──────────────────────────────────────────────────────────────
- * Same surface as the data-app preview pane's head, so the two right-hand
- * panes read as one family. The page's legacy stylesheet styles bare `header`
- * (wrap, 24px margin, and a column layout under 600px) — pin every property
- * it sets. */
 [data-agnes-island='deck-preview'] .deck-pane__head {
   display: flex;
   flex-direction: row;

@@ -62,7 +62,8 @@
     },
     {
       "path": "/admin/datasource-credentials",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Instance secrets",
       "chrome": "admin",
       "admin": true
@@ -205,15 +206,42 @@
       "private": true
     },
     {
+      "path": "/mcp-connect",
+      "spa": true,
+      "legacy": false,
+      "title": "Connect editor",
+      "chrome": "app",
+      "guard": "mcp_connector_ui",
+      "admin": false
+    },
+    {
       "path": "/documentation",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
       "chrome": "app",
       "admin": false
     },
     {
+      "path": "/marketplace/guide/curated",
+      "spa": true,
+      "legacy": false,
+      "title": "Submit a skill or plugin to Curated Marketplace",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/marketplace/guide/flea",
+      "spa": true,
+      "legacy": false,
+      "title": "Upload to Flea Market",
+      "chrome": "app",
+      "admin": false
+    },
+    {
       "path": "/documentation/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
       "chrome": "app",
       "admin": false,
@@ -224,6 +252,14 @@
       "spa": true,
       "legacy": false,
       "title": "Submission examples",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/setup-advanced",
+      "spa": true,
+      "legacy": false,
+      "title": "Advanced setup",
       "chrome": "app",
       "admin": false
     },
@@ -260,7 +296,8 @@
       "title": "Notifications",
       "chrome": "app",
       "admin": false,
-      "private": true
+      "private": true,
+      "stylesheets": ["css/filter_toolbar.css"]
     },
     {
       "path": "/me/memories",
@@ -302,11 +339,14 @@
     },
     {
       "path": "/catalog/t/{table_id}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
+      "sheet": true,
       "title": "Table",
       "chrome": "app",
       "admin": false,
-      "entity": "table"
+      "entity": "table",
+      "detail_back": "data_package"
     },
     {
       "path": "/catalog/r/{slug}",
@@ -319,7 +359,8 @@
     },
     {
       "path": "/catalog/p/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Data package",
       "chrome": "app",
       "admin": false,
@@ -456,11 +497,13 @@
     },
     {
       "path": "/semantic-layer/{slug}/$",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Semantic object",
       "chrome": "app",
       "admin": false,
-      "entity": "semantic_model"
+      "entity": "semantic_model",
+      "sheet": true
     },
     {
       "path": "/apps/detail/{slug}",
@@ -472,7 +515,8 @@
     },
     {
       "path": "/admin/chat",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Chat runners",
       "chrome": "admin",
       "admin": true

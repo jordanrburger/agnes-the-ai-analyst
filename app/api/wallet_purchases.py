@@ -43,7 +43,10 @@ class PurchaseBody(BaseModel):
     method: str = "GET"
     body_base64: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
-    max_amount_usd: str
+    max_amount_usd: str = Field(
+        default="",
+        description="Most this call may pay, in USD. Required and positive to buy; a quote_only call may omit it or send 0.",
+    )
     purpose: str = Field(min_length=1, max_length=2000)
     expected_deliverable: str = Field(min_length=1, max_length=2000)
     idempotency_key: str = Field(min_length=1, max_length=200)
@@ -229,7 +232,9 @@ async def create_purchase(
 
     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
-    unpaid as usual."""
+    unpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same
+    per-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the
+    merchant's published maximum, `over_instance_ceiling` above the instance ceiling."""
     spender, caller_user_id = resolved
     try:
         request = PurchaseRequest(

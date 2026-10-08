@@ -487,6 +487,22 @@ _Avoid_: Alert, message, inbox item
 A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
 _Avoid_: Activity feed, notification center, notification backlog
 
+**Needs you**:
+The part of the Notification inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
+_Avoid_: To-do, action items, tasks, inbox (for this part alone)
+
+**Update**:
+A Notification that asks nothing of its recipient, such as a mention, a share or a Handled notification. Updates sit below Needs you, grouped by day, and an unread one shows as a dot on the bell, never as its number.
+_Avoid_: FYI, activity, feed item
+
+**Handled notification**:
+A Notification whose work is already done, by its recipient or by someone else, such as an access request another admin decided. It stays in the Notification inbox for the record but no longer counts as unread. Handling comes from the work being done, never from reading the Notification.
+_Avoid_: Resolved notification, dismissed notification, closed notification
+
+**Admin queue notification**:
+The one Notification each admin keeps for an admin queue with work waiting, such as store submissions to review; an admin queue is one of the decisions waiting on the admin overview. It carries the queue's current count, becomes unread again when the queue grows rather than when it shrinks, and is a Handled notification once the queue is empty.
+_Avoid_: Admin alert, digest, admin task
+
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
@@ -498,6 +514,14 @@ _Avoid_: Sync mode
 **Group Source**:
 A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
+
+**External SSO Sign-in**:
+The one optional sign-in door an admin configures at runtime for an identity provider the customer owns, next to the sign-in methods the instance was deployed with. It is a single configuration with one identity provider at a time.
+_Avoid_: External login, customer SSO, OIDC provider
+
+**Sign-in Preset**:
+The named kind of identity provider behind the External SSO Sign-in — Microsoft Entra ID, Okta, or any other OpenID Connect provider — which decides how the provider is located and which token claims identify a person. Changing the preset re-points the door; it does not add a second one.
+_Avoid_: Provider type, SSO mode, IdP flavour
 
 **Sign-in Mode**:
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
@@ -570,3 +594,7 @@ Work the server queues and runs later, outside a web request: data syncs, schedu
 **Worker lane**:
 A named group of job kinds that a worker process runs with its own fixed number of slots, so one kind of work cannot hold up another: `heavy` (data syncs), `light` (scheduled maintenance), `agent` (background agent responses), `extraction` (document extraction). A worker runs the lanes its deployment selects.
 _Avoid_: Queue (there is one job queue; lanes divide the workers that drain it), pool, channel
+
+**Start Deadline**:
+How long a queued agent run may wait to start, counted from when it was accepted. A run still waiting past it is not started at all and is recorded as failed (`start_deadline_passed`); waiting on a run that has already started does not count. An admin sets it per instance, and it can be turned off.
+_Avoid_: TTL, queue timeout, expiry (nothing that already ran is stopped)

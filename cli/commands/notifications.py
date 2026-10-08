@@ -23,17 +23,26 @@ def notifications_list(
     unread: bool = typer.Option(False, "--unread", help="Only unread notifications"),
     limit: int = typer.Option(50, "--limit", min=1, max=200, help="Max notifications"),
     before: str = typer.Option(None, "--before", help="Cursor printed by the previous page"),
+    needs_you: bool = typer.Option(False, "--needs-you", help="Only work still waiting on you"),
+    updates: bool = typer.Option(False, "--updates", help="Only notifications that ask nothing of you"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
-    """List your notifications, newest first.
+    """List your notifications, most recent first.
 
-    Server-only: the inbox is server app-state and is never pulled locally.
+    Items marked ``!`` still need you: reading them does not change that, only
+    handling the work does. Server-only: the inbox is server app-state and is
+    never pulled locally.
     """
+    if needs_you and updates:
+        typer.echo("Choose one of --needs-you or --updates.", err=True)
+        raise typer.Exit(2)
     params: dict[str, object] = {"limit": limit}
     if unread:
         params["unread"] = "true"
     if before:
         params["before"] = before
+    if needs_you or updates:
+        params["section"] = "needs_you" if needs_you else "updates"
     resp = api_get("/api/notifications", params=params)
     if resp.status_code != 200:
         _fail(resp)
@@ -47,13 +56,15 @@ def notifications_list(
         typer.echo("source: server")
         return
     for item in items:
-        mark = " " if item.get("read_at") else "*"
-        typer.echo(f"{mark} {item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}")
+        mark = "!" if item.get("needs_you") else " " if item.get("read_at") or item.get("resolved_at") else "*"
+        handled = "  (handled)" if item.get("resolved_at") else ""
+        typer.echo(f"{mark} {item['id']}  {str(item.get('created_at', ''))[:16]}  {item.get('title', '')}{handled}")
         typer.echo(f"    {item.get('reason', '')}")
         if item.get("url"):
             typer.echo(f"    {item['url']}")
     if data.get("next_cursor"):
-        typer.echo(f"Older notifications: agnes notifications list --before {data['next_cursor']}")
+        flags = " --needs-you" if needs_you else " --updates" if updates else ""
+        typer.echo(f"Older notifications: agnes notifications list{flags} --before {data['next_cursor']}")
     typer.echo("Mark one read with: agnes notifications read <id>")
     typer.echo("source: server")
 
@@ -62,14 +73,23 @@ def notifications_list(
 def notifications_read(
     notification_id: str = typer.Argument(None, help="The notification's id, as `agnes notifications list` prints it"),
     all_: bool = typer.Option(False, "--all", help="Mark every notification as read"),
+    needs_you: bool = typer.Option(False, "--needs-you", help="With --all: only work still waiting on you"),
+    updates: bool = typer.Option(False, "--updates", help="With --all: only notifications that ask nothing of you"),
     json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ) -> None:
     """Mark one notification, or all of them, as read."""
     if all_ == bool(notification_id):
         typer.echo("Give either a notification id or --all.", err=True)
         raise typer.Exit(2)
+    if (needs_you or updates) and not all_:
+        typer.echo("--needs-you and --updates go with --all.", err=True)
+        raise typer.Exit(2)
+    if needs_you and updates:
+        typer.echo("Choose one of --needs-you or --updates.", err=True)
+        raise typer.Exit(2)
     if all_:
-        resp = api_post("/api/notifications/read-all")
+        section = "needs_you" if needs_you else "updates" if updates else None
+        resp = api_post("/api/notifications/read-all", params={"section": section} if section else None)
     else:
         resp = api_post(f"/api/notifications/{encode_segment(notification_id)}/read")
     if resp.status_code == 404:

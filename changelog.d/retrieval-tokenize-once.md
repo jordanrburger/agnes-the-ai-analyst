@@ -1,0 +1,2 @@
+### Fixed
+- **Knowledge searches no longer stall the rest of the instance for as long.** A collection search tokenized every candidate passage up to three times, in Python, while holding the interpreter lock, so on a large collection each search froze every other request on the server process for about a second. Each passage is now tokenized once per search, which cuts that CPU time to roughly 40% with identical results.

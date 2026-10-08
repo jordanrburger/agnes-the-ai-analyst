@@ -233,6 +233,29 @@ the backslash, use `--` for comments, and don't nest comments or put quote
 and comment marks inside one another. The same applies to
 `agnes snapshot create --from-query`.
 
+### When a query is refused
+
+Before a query runs on the server (in the chat, through the connector, or
+with `agnes query` when it runs server-side), {{ brand }} reads it to check
+every table and function it uses against your access. A query it cannot
+check is refused, and the message says why. What to do instead:
+
+- **`PIVOT` or `UNPIVOT` statements** can't be checked. Rewrite the pivot as
+  an aggregate with one `CASE WHEN` per column and a `GROUP BY`, for example
+  `SUM(CASE WHEN month = 1 THEN amount END) AS jan … GROUP BY customer`.
+- **Very long statements** (over the inspection limit, 256 KiB unless an
+  admin changed it) are refused. Split the work into several smaller
+  queries.
+- **Functions that aren't on the allowlist** are refused. Query the
+  registered tables by name. Functions that read files, change settings or
+  inspect the database engine aren't available.
+- **File paths** such as `'data/export.parquet'` are refused. Ask an admin
+  to register the data as a table, then query it by name.
+- **Catalog listings** (`information_schema`, `SHOW TABLES` in any form) are
+  refused. Use `agnes catalog` to see what you can query and `agnes schema
+  <table>` for its columns. In the chat or a connected tool, ask for the
+  catalog instead.
+
 **Use the official metric definitions.** Before calculating a business
 metric, look it up with `agnes catalog --metrics` and use its SQL. Don't
 invent your own formula. See
