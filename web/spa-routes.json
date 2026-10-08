@@ -342,7 +342,8 @@
     },
     {
       "path": "/catalog/r/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Recipe",
       "chrome": "app",
       "admin": false,
