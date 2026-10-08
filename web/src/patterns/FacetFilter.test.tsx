@@ -224,6 +224,36 @@ describe('FacetFilter', () => {
   })
 })
 
+describe('FacetFilter — icon trigger', () => {
+  function IconHarness({ initial = {} }: { initial?: FacetSelection }) {
+    const [sel, setSel] = useState<FacetSelection>(initial)
+    return (
+      <FacetFilter
+        label="Filter the Inbox"
+        facets={facets}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+        trigger="icon"
+      />
+    )
+  }
+
+  it('is an icon named Filter that opens the same menu', () => {
+    render(<IconHarness />)
+    const button = screen.getByRole('button', { name: 'Filter' })
+    expect(button.textContent).toBe('')
+    fireEvent.click(button)
+    expect(screen.getByRole('menu', { name: 'Filter the Inbox' })).toBeTruthy()
+  })
+
+  it('says how many filters are applied', () => {
+    render(<IconHarness initial={{ shared: ['Shared'] }} />)
+    const button = screen.getByRole('button', { name: 'Filter, 1 applied' })
+    expect(button.className).toContain('is-active')
+  })
+})
+
 describe('FacetFilter — add trigger', () => {
   function AddHarness({ initial = {} }: { initial?: FacetSelection }) {
     const [sel, setSel] = useState<FacetSelection>(initial)

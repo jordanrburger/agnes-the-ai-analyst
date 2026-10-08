@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { createAppRouter } from '../router'
+import { InboxTestProviders } from '../features/notifications/testProviders'
 
 const PAGE = '/inbox'
 const LIST = '/api/notifications'
@@ -123,9 +124,11 @@ function mount(
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [at] }))
   render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+    <InboxTestProviders>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </InboxTestProviders>,
   )
   return router
 }
@@ -231,7 +234,7 @@ describe('Inbox', () => {
       { admin: true },
     )
     await screen.findByText('Lucie wants access')
-    await userEvent.click(screen.getByRole('button', { name: /Display/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
     await userEvent.click(screen.getByRole('switch', { name: 'Show unread first' }))
     await waitFor(() =>
       expect(JSON.parse(window.localStorage.getItem('agnes.inbox.display') ?? '{}')).toEqual({
@@ -244,7 +247,9 @@ describe('Inbox', () => {
       '6 submissions need review before publishing',
       'Lucie wants access',
     ])
-    expect(screen.getByText(/\(changed\)/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Display (changed)', hidden: true }),
+    ).toBeInTheDocument()
   })
 
   it('shows the grouping saved in Display', async () => {

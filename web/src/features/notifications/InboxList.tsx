@@ -1,4 +1,4 @@
-import { Circle, CircleCheck } from '@keboola/design/icons'
+import { CircleCheck } from '@keboola/design/icons'
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import type { NotificationItem } from './api'
@@ -53,14 +53,7 @@ function StatusMark({ item }: { item: NotificationItem }) {
         <span className="tw:sr-only">Handled</span>
       </span>
     )
-  if (item.needs_you)
-    return (
-      <span title="Waiting on you" className="tw:flex tw:text-muted-foreground">
-        <Circle aria-hidden size={16} />
-        <span className="tw:sr-only">Waiting on you</span>
-      </span>
-    )
-  return <span aria-hidden className="tw:inline-block tw:size-4" />
+  return null
 }
 
 function InboxRow({

@@ -409,6 +409,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
               onChange={setSelection}
               menu={menu}
               counts
+              trigger="icon"
             />
           ) : null
         }

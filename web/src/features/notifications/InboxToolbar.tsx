@@ -6,6 +6,7 @@ import {
   Select,
   Switch,
   ToggleGroup,
+  Tooltip,
   type SelectItem,
 } from '@keboola/design'
 import { CheckCheck, MoreHorizontal, SlidersHorizontal } from '@keboola/design/icons'
@@ -33,19 +34,25 @@ export function DisplayMenu({
   const changed = !isDefaultInboxDisplay(display)
   return (
     <Popover>
-      <Popover.Trigger asChild>
-        <Button type="button" variant="invisible" size="small">
-          <SlidersHorizontal aria-hidden size={16} />
-          Display
-          {changed && <span className="tw:sr-only">{' (changed)'}</span>}
-          {changed && (
-            <span
-              aria-hidden
-              className="tw:inline-block tw:size-1.5 tw:rounded-full tw:bg-primary"
-            />
-          )}
-        </Button>
-      </Popover.Trigger>
+      <Tooltip tooltip={changed ? 'Display (changed)' : 'Display'} triggerAsChild>
+        <Popover.Trigger asChild>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label={changed ? 'Display (changed)' : 'Display'}
+            className="tw:relative"
+          >
+            <SlidersHorizontal aria-hidden size={16} />
+            {changed && (
+              <span
+                aria-hidden
+                className="tw:absolute tw:top-1 tw:right-1 tw:size-1.5 tw:rounded-full tw:bg-primary"
+              />
+            )}
+          </Button>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Content align="end" collisionPadding={16} className="tw:w-72 tw:p-4">
         <div className="tw:flex tw:flex-col tw:gap-4">
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
