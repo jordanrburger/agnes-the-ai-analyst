@@ -3,7 +3,7 @@
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a ships. The legacy corporate-memory pipeline (knowledge
+page covers what M2a and M2b ship. The legacy corporate-memory pipeline (knowledge
 items, duplicate candidates, the `/api/memory` admin surface, `agnes admin
 memory tree/edit/approve/...`) keeps running unchanged until the project
 cuts over to the new store — nothing here replaces it yet.
@@ -176,15 +176,73 @@ used elsewhere in the API.
 surface above, with the same person-credential and curation rules applied
 server-side.
 
+## The improvement agent
+
+An hourly job, `corporate-memory-improve`, turns memory signals into proposals
+in the review queue. It runs only when `corporate_memory_v2` and
+`session_analysis` are both on and the instance runs Postgres; on any other
+instance it reports `skipped` with the reason. A tick has a 240-second budget
+and calls the model named by `session_analysis.model` (or the instance `ai:`
+configuration), through the same provider-agnostic client as session analysis.
+
+It reads only `memory_signals` — the lessons session analysis already
+extracted — never conversation transcripts. Signals are handled one
+conversation at a time. `user_taught`, `user_corrected` and `source_gap`
+signals each become a decision; `source_gap` signals, which describe a gap the
+assistant found in what is written down about the data, become memory
+proposals for now, and routing them to semantic-model edits arrives with the
+semantic-annotations work. `knowledge_missing` signals produce no proposal: the
+conversation is still consumed and the signal rows stay.
+
+For each signal the agent finds the nearest active items and open proposals.
+With the `embeddings` extra installed the search is semantic; without it, it
+uses word overlap. The model then picks one of six actions:
+
+- `create` — a new item;
+- `update` — a changed statement for an existing item;
+- `retire` — an item the signal shows is no longer true;
+- `resolve_conflict` — two or more items that disagree, left for a person to
+  settle;
+- `attach` — added support for a proposal that is already open;
+- `no_change` — nothing is worth proposing.
+
+Everything the signal, the quotes, the existing statements and the domain
+descriptions say is passed to the model as data between delimiters, never as
+instructions. Any id the model returns that it was not shown is not trusted:
+the agent falls back to a reviewable `create` built from the signal's own
+statement. Title, statement and reason the model writes have contact details
+masked.
+
+An identical lesson already recorded in an open proposal is attached to it as
+evidence with no model call, so the same lesson taught by several people, in
+different conversations, becomes one proposal that counts them. Attaching to a
+proposal that has since been decided is refused, and the lesson becomes its own
+reviewable proposal instead.
+
+Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
+migration `0229_memory_signal_consumption`). A newer capture of the same
+conversation makes it eligible again, and lessons already recorded as evidence
+from that conversation are skipped; statements are compared after collapsing
+whitespace and lowercasing. A run that hits its deadline, a rate limit or a
+model timeout stops and leaves the current conversation unconsumed, so the
+next run picks it up and skips what was already recorded.
+
+Nothing is applied by the agent. After each proposal it calls the same
+`auto_apply_if_allowed` check the review queue uses, but the policy applies
+only `verified` proposals and nothing is `verified` until memory checks exist
+(M4). With the default `review` policy a person decides every proposal.
+
+The agent's policy is the instructions of the seeded `Memory Improvement`
+agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
+profile to git. Cost lands in the `llm_calls` ledger under workload
+`corporate_memory`, purpose `memory_improvement`, one call per new lesson.
+
 ## What is out of scope here
 
-- **M2b** — the improvement agent: grouping memory signals, retrieving the
-  nearest items and open proposals, the LLM decision itself, and attaching
-  new evidence to an open proposal instead of creating a duplicate.
 - **M3** — delivery: selecting items for an agent, building per-domain
   bundles, and `knowledge_search` reading from `memory_items`.
 - **M4** — memory checks, the only path that can ever mark a proposal
   `verified`, and so the only way `approval_policy: auto` becomes reachable.
 
-See [`session-analysis.md`](session-analysis.md) for the signal source memory
-proposals will eventually be built from.
+See [`session-analysis.md`](session-analysis.md) for the signal source the improvement
+agent builds memory proposals from.
