@@ -481,61 +481,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/contribute-skill": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Contribute Skill Page
-         * @description Paste a generated SKILL.md and publish it into the contributed
-         *     marketplace. This is the landing target for an external "Load skill to
-         *     Agnes" button: the external tool copies the skill to the clipboard and
-         *     opens this page (optionally with ?prefill=1 to auto-read the clipboard).
-         */
-        get: operations["admin_contribute_skill_page_admin_contribute_skill_get"];
-        put?: never;
-        /**
-         * Admin Contribute Skill Submit
-         * @description Publish the pasted SKILL.md, then re-render the page with a deep link
-         *     to the new plugin (the "open it in Agnes" advert loop).
-         *
-         *     Declared ``def`` (not ``async def``) so FastAPI dispatches it to the thread
-         *     pool: ``contribute_skill()`` acquires the process-wide marketplace ``_lock``,
-         *     which the nightly bulk sync can hold for minutes across git clones. Blocking
-         *     on it from the event-loop thread would freeze every concurrent request, so
-         *     the blocking work must run off-loop — same rationale as ``trigger_sync_all``
-         *     (app/api/marketplaces.py).
-         */
-        post: operations["admin_contribute_skill_submit_admin_contribute_skill_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/contribute-skill/{name}/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Contribute Skill Delete
-         * @description Delete a contributed skill plugin and redirect back to the list page.
-         */
-        post: operations["admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/corporate-memory": {
         parameters: {
             query?: never;
@@ -31103,29 +31048,6 @@ export interface components {
             /** Git Path */
             git_path: string;
         };
-        /** Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post */
-        Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post: {
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
-        };
-        /** Body_admin_contribute_skill_submit_admin_contribute_skill_post */
-        Body_admin_contribute_skill_submit_admin_contribute_skill_post: {
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
-            /**
-             * Grant Group
-             * @default Admin
-             */
-            grant_group: string;
-            /** Skill Md */
-            skill_md: string;
-        };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
             /** Chat Id */
@@ -44970,109 +44892,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminChatTailTicket"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_page_admin_contribute_skill_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_submit_admin_contribute_skill_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_admin_contribute_skill_submit_admin_contribute_skill_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_delete_admin_contribute_skill__name__delete_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */

@@ -69,6 +69,15 @@
       "admin": true
     },
     {
+      "path": "/admin/contribute-skill",
+      "spa": true,
+      "legacy": false,
+      "title": "Contribute a skill",
+      "chrome": "admin",
+      "guard": "contribute_skill",
+      "admin": true
+    },
+    {
       "path": "/admin/studio",
       "spa": true,
       "legacy": false,
