@@ -27068,6 +27068,17 @@
             "title": "Hint",
             "type": "string"
           },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -125487,56 +125498,6 @@
         "summary": "Marketplace Info",
         "tags": [
           "marketplace"
-        ]
-      }
-    },
-    "/mcp-connect": {
-      "get": {
-        "description": "Headless MCP editor connect page \u2014 generates a PAT + config snippets\nfor Cursor, VS Code / GitHub Copilot, and any client accepting a URL.\n\nAny authenticated user (not admin-only) can reach this page.",
-        "operationId": "mcp_connect_page_mcp_connect_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mcp Connect Page",
-        "tags": [
-          "web"
         ]
       }
     },

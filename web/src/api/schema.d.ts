@@ -27758,29 +27758,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/mcp-connect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Mcp Connect Page
-         * @description Headless MCP editor connect page — generates a PAT + config snippets
-         *     for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-         *
-         *     Any authenticated user (not admin-only) can reach this page.
-         */
-        get: operations["mcp_connect_page_mcp_connect_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/me/activity": {
         parameters: {
             query?: never;
@@ -37512,6 +37489,8 @@ export interface components {
         McpConnectEditor: {
             /** Hint */
             hint: string;
+            /** Icon Url */
+            icon_url?: string | null;
             /** Id */
             id: string;
             /** Label */
@@ -96927,37 +96906,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mcp_connect_page_mcp_connect_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
