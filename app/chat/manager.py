@@ -2063,7 +2063,7 @@ class ChatManager:
         if self._agent_job_turns.get(live.chat_id, turn_id) is None:
             return agent_job_turns.BoundWrite.UNBOUND
         content = frame.get("content", "")
-        if live.turn_error_kind and not content:
+        if live.turn_error_kind and not content and not frame.get("interrupted_reason"):
             self._capture_bound_turn_end(live, turn_id)
             return agent_job_turns.BoundWrite.REJECTED
         repo = agent_job_turns.protocol_repo()
@@ -5582,7 +5582,7 @@ class ChatManager:
                 interrupted_reason = frame.get("interrupted_reason")
                 if isinstance(interrupted_reason, str) and interrupted_reason:
                     live.turn_error_kind = interrupted_reason
-                    live.turn_error_message = interrupted_reason
+                    live.turn_error_message = str(frame.get("interrupted_message") or interrupted_reason)
                     frame["tool_calls"] = [
                         {"interrupted": True, "reason": interrupted_reason},
                         *(frame.get("tool_calls") or []),

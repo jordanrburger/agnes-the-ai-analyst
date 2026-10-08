@@ -1288,7 +1288,7 @@ The provider translates each engine SSE event into at most one runner frame.
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
-| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
 
 **A turn the engine paused for spend.** The engine's per-turn spend fuse
 stops a turn that has used an unusually large amount of AI in one go: the
@@ -1305,8 +1305,11 @@ frame before it closes the turn, so the turn span, the turn outcome and an
 agent run all record the turn as failed with `turn_paused` rather than as a
 success. It persists the answer as the turn's one assistant row, under the
 executing turn's id, with the `{interrupted: true, reason: "turn_paused"}`
-marker ahead of its tool calls; a reload renders the notice under the answer.
-Any other `message-metadata` is ignored.
+marker ahead of its tool calls, even when the answer is empty; a reload
+renders the notice under the answer. A turn bound to an agent job writes that
+row through the job protocol like any answer, with an `error` outcome of kind
+`turn_paused` whose message is `interrupted_message`. Any other
+`message-metadata` is ignored.
 
 Dropped on purpose:
 

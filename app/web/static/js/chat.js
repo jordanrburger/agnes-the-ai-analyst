@@ -8034,7 +8034,7 @@ function renderMessage(m) {
     tailArticle = article;
     nodes.push(article);
   } else if (!parts) {
-    pushTextBubble(m.content);
+    pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
       // markers manager.py stores in place of a real call. Rendering those

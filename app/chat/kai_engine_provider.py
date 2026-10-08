@@ -1644,7 +1644,12 @@ class KaiEngineHandle:
         content = state.text()
         if state.paused_for_spend:
             self.stdout.feed_frame(
-                {"type": "assistant_message", "content": content, "interrupted_reason": TURN_PAUSED_KIND}
+                {
+                    "type": "assistant_message",
+                    "content": content,
+                    "interrupted_reason": TURN_PAUSED_KIND,
+                    "interrupted_message": TURN_PAUSED_MESSAGE,
+                }
             )
         elif content or state.tool_names:
             # tokens/model deliberately absent: the engine does not surface

@@ -4714,6 +4714,7 @@ def test_a_turn_paused_for_spend_ends_on_a_resumable_notice():
         "type": "assistant_message",
         "content": "Launching the analysis agents.",
         "interrupted_reason": "turn_paused",
+        "interrupted_message": notice["message"],
     }
 
 
@@ -4760,7 +4761,8 @@ def test_a_pause_with_nothing_said_still_tells_the_reader():
     )
 
     assert _types(frames)[-3:] == ["assistant_message", "error", "done"]
-    assert frames[-3] == {"type": "assistant_message", "content": "", "interrupted_reason": "turn_paused"}
+    assert frames[-3]["content"] == ""
+    assert frames[-3]["interrupted_reason"] == "turn_paused"
     assert frames[-2]["kind"] == "turn_paused"
 
 
