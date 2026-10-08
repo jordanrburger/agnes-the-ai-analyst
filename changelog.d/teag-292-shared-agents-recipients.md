@@ -28,9 +28,18 @@
 
 ### Changed
 
-- Profile → Effective access links each agent to its page.
+- Profile → Effective access shows names instead of ids for what you can see,
+  and links each agent to its page.
 - Preview no longer tells someone using a shared agent that their work is
   saved.
+- Chat-off wording is the same on the Agents list, the About page and Preview,
+  and an agent card (yours or shared) shows Chat only when you can chat.
+- For someone using an agent they don't own (not an admin), `GET /api/v1/agents`
+  and `GET /api/v1/agents/{id}` return empty `knowledge`, `plugins`,
+  `connections` and `sign_in_modes` and no `scope`, so the ids of what the
+  owner attached are no longer exposed. Owners and admins are unchanged.
+- A notification whose inbox entry already exists (same event) no longer pops
+  up live a second time.
 
 ### Internal
 
