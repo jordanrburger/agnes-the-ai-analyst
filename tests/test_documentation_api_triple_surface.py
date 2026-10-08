@@ -2461,6 +2461,7 @@ _EXEMPT: dict[str, str] = {
         "page render. A CLI/MCP surface would expose nothing `agnes admin` "
         "cannot already reach per-queue."
     ),
+    "/api/mcp-connect": _MCP_CONNECT_REASON,
     "/api/mcp-connect/token": _MCP_CONNECT_REASON,
     "/api/admin/source-connections/{connection_id}": _SOURCE_CONNECTIONS_CRUD_REASON,
     "/api/admin/source-connections/{connection_id}/secret": _SOURCE_CONNECTIONS_CRUD_REASON,

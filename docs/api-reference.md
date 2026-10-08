@@ -6615,6 +6615,14 @@ disabled, or has no tool the caller may run.
 Issues a PAT for headless AI editors (Cursor, GitHub Copilot) that cannot complete the
 interactive OAuth browser flow. The token is returned once and must be saved by the caller.
 
+`GET /api/mcp-connect` returns what the `/mcp-connect` page renders around that token:
+`endpoint_url` (this instance's MCP SSE endpoint, from `PUBLIC_URL` / `server.public_url`, else
+the request's proxy-aware origin) and one `editors[]` entry per editor in the agent registry
+(`id`, `label`, `language`, a `snippet` holding `token_placeholder` where the token goes, and a
+Markdown `hint`). It never carries a token. `404 mcp_connector_ui_disabled` when the
+`mcp_connector_ui` switch is off.
+
+- /api/mcp-connect
 - /api/mcp-connect/token
 
 ### `/api/me` — Current user self-service

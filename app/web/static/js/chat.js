@@ -1445,7 +1445,7 @@ const Tip = (() => {
     });
     document.addEventListener("focusin", (e) => {
       const el = e.target.closest && e.target.closest("[data-tip]");
-      if (el) show(el);
+      if (el && e.target.matches(":focus-visible")) show(el);
     });
     document.addEventListener("focusout", hide);
     // A tooltip anchored to a rect that has since moved is worse than none,
@@ -15868,10 +15868,6 @@ if (_recoveredDraftAttachments.length) {
   const filesStatusEl = $("chat-files-status");
   const filesErrorEl = $("chat-files-error");
 
-  function fmtWhen(iso) {
-    try { return new Date(iso).toLocaleString(); } catch (_) { return ""; }
-  }
-
   function setFilesStatus(msg) {
     if (!filesStatusEl) return;
     filesStatusEl.textContent = msg || "";
@@ -15906,10 +15902,6 @@ if (_recoveredDraftAttachments.length) {
     return true;
   }
 
-  // Opens the shared preview modal on one session file. Defined here rather
-  // than inline so the row's two entry points (the eye button, the name)
-  // cannot drift apart. No-ops when file_preview.js has not loaded — the
-  // download and save actions still work, which is the pre-preview behaviour.
   function openPreview(chatId, f) {
     if (openDeckPreview(chatId, f, false)) return;
     if (typeof window.openFilePreview !== "function") return;
@@ -15926,12 +15918,128 @@ if (_recoveredDraftAttachments.length) {
     });
   }
 
+  function fileDetail(f) {
+    const parts = [];
+    const dir = f.path.endsWith(f.name) ? f.path.slice(0, f.path.length - f.name.length) : "";
+    if (dir && dir !== "outputs/") parts.push(dir);
+    parts.push(fmtSize(f.size_bytes));
+    if (f.modified_at) parts.push(fmtFileWhen(f.modified_at));
+    return parts.filter(Boolean).map((p) => p.replace(/ /g, "\u00a0")).join(" · ");
+  }
+
+  function fmtFileWhen(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) {
+      return "Today, " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    }
+    const day = { month: "short", day: "numeric" };
+    if (d.getFullYear() !== now.getFullYear()) day.year = "numeric";
+    return d.toLocaleDateString(undefined, day);
+  }
+
+  function sessionFileUrl(chatId, f, kind) {
+    return "/api/chat/sessions/" + encodeURIComponent(chatId) +
+      "/files/" + kind + "?path=" + encodeURIComponent(f.path);
+  }
+
+  function followLink(href, attrs) {
+    const a = document.createElement("a");
+    a.href = href;
+    Object.entries(attrs).forEach(([k, v]) => a.setAttribute(k, v));
+    a.hidden = true;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function downloadSessionFile(chatId, f) {
+    followLink(sessionFileUrl(chatId, f, "download"), { download: f.name });
+  }
+
+  async function saveSessionFileToLibrary(chatId, f) {
+    clearDialogError(filesErrorEl);
+    try {
+      const res = await fetch(
+        "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/save-artefact",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: f.path }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        showToast("Saved to your Library", "ok");
+        return data.library_url || "/library";
+      }
+      let msg = "Could not save to Library.";
+      try {
+        const j = await res.json();
+        if (j && j.detail) msg = String(j.detail);
+      } catch (_) {}
+      showDialogError(filesErrorEl, msg);
+    } catch (err) {
+      showDialogError(filesErrorEl, "Could not save to Library: " + String(err));
+    }
+    return null;
+  }
+
+  async function publishSessionFile(chatId, f) {
+    const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
+    if (!opts) return;
+    clearDialogError(filesErrorEl);
+    try {
+      const res = await fetch(
+        "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: f.path, ...opts }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const link = data.url || "";
+        showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
+        if (link && navigator.clipboard) {
+          try { await navigator.clipboard.writeText(link); } catch (_) {}
+        }
+        return;
+      }
+      let msg = "Could not publish.";
+      try {
+        const j = await res.json();
+        const d = j && j.detail;
+        if (d && typeof d === "object") msg = d.message || d.error || msg;
+        else if (typeof d === "string" && d) msg = d;
+      } catch (_) {}
+      showDialogError(filesErrorEl, msg);
+    } catch (err) {
+      showDialogError(filesErrorEl, "Could not publish: " + String(err));
+    }
+  }
+
+  const FILE_ICON_DOWNLOAD =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
+
+  const _fileSaves = new Map();
+  const _fileSavesPending = new Map();
+
   function renderFileRow(chatId, f) {
     const li = document.createElement("li");
     li.className = "cloud-chat-files-row";
+    const pathKey = chatId + "\n" + f.path;
+    const saveKey = pathKey + "\n" + (saveStamp(f) || "");
+    const state = { publishing: false };
+    const saveState = () => ({ libraryUrl: _fileSaves.get(saveKey), saving: _fileSavesPending.has(pathKey) });
+    const publishable = PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name));
 
-    // Extension tile — a scannable anchor per row (textContent only; the
-    // name is agent-chosen).
     const icon = document.createElement("span");
     icon.className = "cloud-chat-files-icon";
     icon.setAttribute("aria-hidden", "true");
@@ -15944,188 +16052,95 @@ if (_recoveredDraftAttachments.length) {
     const name = document.createElement("span");
     name.className = "cloud-chat-files-name";
     name.textContent = f.name;
-    name.setAttribute("data-tip", f.name);
-    const hint = document.createElement("span");
-    hint.className = "cloud-chat-files-hint";
-    // Engine listings carry no mtime (modified_at is null) — skip the segment
-    // rather than render the epoch.
-    hint.textContent =
-      f.path + " · " + fmtSize(f.size_bytes) + (f.modified_at ? " · " + fmtWhen(f.modified_at) : "");
-    meta.appendChild(name);
-    meta.appendChild(hint);
-
-    const actions = document.createElement("div");
-    actions.className = "cloud-chat-files-actions";
-
-    // Static SVG markup only — never interpolate file names into it.
-    const ICON_DOWNLOAD =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M8 2v8.5"/><path d="M4.5 7.5 8 11l3.5-3.5"/><path d="M2.5 13.5h11"/></svg>';
-    const ICON_SAVE =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M12.5 14V6.5L9.5 3.5H3.5v10.5z"/><path d="M5.5 3.5V7h5"/><path d="M5.5 14v-4h5v4"/></svg>';
-    const ICON_IN_LIBRARY =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M3 8.5 6.5 12 13 4.5"/></svg>';
-    const ICON_PREVIEW =
-      '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4z"/>' +
-      '<circle cx="8" cy="8" r="1.75"/></svg>';
-
-    // Preview before download: the deliverable is usually a deck or a
-    // document, and "is this the thing I asked for?" should not cost a
-    // download plus a native app. window.openFilePreview is the same modal
-    // the Library uses (static/js/file_preview.js); the SERVER decides what
-    // is renderable, this only opens the surface.
-    const preview = document.createElement("button");
-    preview.type = "button";
-    preview.className = "cloud-chat-files-btn";
-    preview.innerHTML = ICON_PREVIEW;
-    preview.setAttribute("data-tip", "Preview without downloading");
-    preview.setAttribute("aria-label", "Preview " + f.name);
-    preview.addEventListener("click", () => openPreview(chatId, f));
-
-    // The name is the obvious thing to click, so make it do the obvious
-    // thing rather than leaving preview only on an icon.
     name.setAttribute("role", "button");
     name.setAttribute("tabindex", "0");
+    name.setAttribute("data-tip", f.name);
     name.addEventListener("click", () => openPreview(chatId, f));
     name.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPreview(chatId, f); }
     });
+    const hint = document.createElement("span");
+    hint.className = "cloud-chat-files-hint";
+    hint.textContent = fileDetail(f);
+    meta.appendChild(name);
+    meta.appendChild(hint);
 
-    const dl = document.createElement("a");
-    dl.className = "cloud-chat-files-btn";
-    dl.innerHTML = ICON_DOWNLOAD;
-    dl.setAttribute("data-tip", "Download a copy");
-    dl.setAttribute("aria-label", "Download " + f.name);
-    dl.href =
-      "/api/chat/sessions/" + encodeURIComponent(chatId) +
-      "/files/download?path=" + encodeURIComponent(f.path);
-    dl.setAttribute("download", f.name);
+    const pill = document.createElement("span");
+    pill.className = "cloud-chat-files-saved";
+    pill.setAttribute("role", "status");
 
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "cloud-chat-files-btn";
-    save.innerHTML = ICON_SAVE;
-    save.setAttribute("data-tip", "Save to Library — it outlives this session");
-    save.setAttribute("aria-label", "Save " + f.name + " to Library");
-    save.addEventListener("click", async () => {
-      save.disabled = true;
-      clearDialogError(filesErrorEl);
-      try {
-        const res = await fetch(
-          "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/save-artefact",
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: f.path }),
-          }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          const link = document.createElement("a");
-          link.className = "cloud-chat-files-btn";
-          link.innerHTML = ICON_IN_LIBRARY;
-          link.setAttribute("data-tip", "Open in your Library");
-          link.setAttribute("aria-label", "Saved to Library — open");
-          link.href = data.library_url || "/library";
-          link.target = "_blank";
-          link.rel = "noopener";
-          save.replaceWith(link);
-          // Record the outcome IN THE ROW, not only in a toast that expires
-          // and an icon that explains itself only on hover. This is the
-          // "co se stalo a kam" half of TCRD-212: a reader returning to the
-          // drawer a minute later can still see which files they kept.
-          const saved = document.createElement("span");
-          saved.className = "cloud-chat-files-saved";
-          saved.textContent = "Saved to Library";
-          meta.appendChild(saved);
-          li.classList.add("is-saved");
-          showToast("Saved to your Library", "ok");
-        } else {
-          let msg = "Could not save to Library.";
-          try {
-            const j = await res.json();
-            if (j && j.detail) msg = String(j.detail);
-          } catch (_) {}
-          showDialogError(filesErrorEl, msg);
-          save.disabled = false;
-        }
-      } catch (err) {
-        showDialogError(filesErrorEl, "Could not save to Library: " + String(err));
-        save.disabled = false;
+    function showSaveState() {
+      const st = saveState();
+      if (st.libraryUrl) {
+        pill.textContent = "Saved to Library";
+        pill.classList.remove("is-pending");
+        li.classList.add("is-saved");
+        meta.appendChild(pill);
+      } else if (st.saving) {
+        pill.textContent = "Saving to Library…";
+        pill.classList.add("is-pending");
+        meta.appendChild(pill);
+      } else {
+        pill.remove();
       }
-    });
-
-    actions.appendChild(preview);
-    actions.appendChild(dl);
-    actions.appendChild(save);
-
-    // Publish — only for the extensions an Artifact accepts (spec §9,
-    // §19). A stable button (never replaced on success, unlike Save above):
-    // publishing again creates a NEW Artifact rather than updating one,
-    // so there is no single "open it" state to collapse into.
-    if (PUBLISHABLE_FILE_EXTS.includes(_fileExt(f.name))) {
-      const ICON_PUBLISH =
-        '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        '<path d="M8 1.5v8.5"/><path d="M4.5 5 8 1.5 11.5 5"/>' +
-        '<path d="M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2"/></svg>';
-      const publish = document.createElement("button");
-      publish.type = "button";
-      publish.className = "cloud-chat-files-btn";
-      publish.innerHTML = ICON_PUBLISH;
-      publish.setAttribute("data-tip", "Publish — a stable link anyone with access can open");
-      publish.setAttribute("aria-label", "Publish " + f.name);
-      publish.addEventListener("click", async () => {
-        const opts = await openPublishDialog(f.name.replace(/\.[^.]+$/, ""));
-        if (!opts) return;
-        publish.disabled = true;
-        clearDialogError(filesErrorEl);
-        try {
-          const res = await fetch(
-            "/api/chat/sessions/" + encodeURIComponent(chatId) + "/files/publish",
-            {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ path: f.path, ...opts }),
-            }
-          );
-          if (res.ok) {
-            const data = await res.json();
-            const link = data.url || "";
-            showToast(link ? "Published — " + link : "Published to your Artifacts", "ok", { durationMs: 8000 });
-            if (link && navigator.clipboard) {
-              try { await navigator.clipboard.writeText(link); } catch (_) { /* clipboard denied — toast still has it */ }
-            }
-          } else {
-            let msg = "Could not publish.";
-            try {
-              const j = await res.json();
-              const d = j && j.detail;
-              if (d && typeof d === "object") msg = d.message || d.error || msg;
-              else if (typeof d === "string" && d) msg = d;
-            } catch (_) {}
-            showDialogError(filesErrorEl, msg);
-          }
-        } catch (err) {
-          showDialogError(filesErrorEl, "Could not publish: " + String(err));
-        } finally {
-          publish.disabled = false;
-        }
-      });
-      actions.appendChild(publish);
     }
 
+    async function save() {
+      if (saveState().saving || saveState().libraryUrl) return;
+      _fileSavesPending.set(pathKey, { row: showSaveState });
+      showSaveState();
+      const url = await saveSessionFileToLibrary(chatId, f);
+      const latest = (_fileSavesPending.get(pathKey) || {}).row || showSaveState;
+      _fileSavesPending.delete(pathKey);
+      if (url) _fileSaves.set(saveKey, url);
+      latest();
+    }
+
+    function openLibrary() {
+      followLink(saveState().libraryUrl, { target: "_blank", rel: "noopener" });
+    }
+
+    async function publish() {
+      if (state.publishing) return;
+      state.publishing = true;
+      try {
+        await publishSessionFile(chatId, f);
+      } finally {
+        state.publishing = false;
+      }
+    }
+
+    if (_fileSavesPending.has(pathKey)) _fileSavesPending.get(pathKey).row = showSaveState;
+    showSaveState();
     li.appendChild(icon);
     li.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "cloud-chat-files-actions";
+    const dl = document.createElement("a");
+    dl.className = "cloud-chat-files-btn";
+    dl.innerHTML = FILE_ICON_DOWNLOAD;
+    dl.setAttribute("data-tip", "Download");
+    dl.setAttribute("aria-label", "Download " + f.name);
+    dl.href = sessionFileUrl(chatId, f, "download");
+    dl.setAttribute("download", f.name);
+    actions.appendChild(dl);
+    if (window.chatRowMenu) {
+      const more = window.chatRowMenu.trigger({
+        label: f.name,
+        heading: () => ({ title: f.name, subtitle: fileDetail(f) }),
+        actions: () => [
+          { id: "preview", label: "Preview", run: () => { more.focus(); openPreview(chatId, f); } },
+          { id: "download", label: "Download", run: () => downloadSessionFile(chatId, f) },
+          saveState().libraryUrl
+            ? { id: "library", label: "Open in Library", run: openLibrary }
+            : { id: "save", label: saveState().saving ? "Saving to Library…" : "Save to Library", run: save },
+          publishable ? { id: "publish", label: "Publish as artifact…", run: publish } : null,
+        ],
+      });
+      more.classList.add("cloud-chat-files-more");
+      actions.appendChild(more);
+    }
     li.appendChild(actions);
     return li;
   }
@@ -16157,8 +16172,15 @@ if (_recoveredDraftAttachments.length) {
     }
   }
 
+  function closeFileRowMenu() {
+    if (window.chatRowMenu && filesListEl && filesListEl.querySelector('.chat-rowmenu-btn[aria-expanded="true"]')) {
+      window.chatRowMenu.close();
+    }
+  }
+
   function renderFileList(chatId, files, truncated, supported = true) {
     if (!filesListEl) return;
+    closeFileRowMenu();
     filesListEl.replaceChildren();
     if (!supported) {
       // Engine-backed session whose engine has no files channel — an honest
@@ -16276,6 +16298,8 @@ if (_recoveredDraftAttachments.length) {
   const filesRefreshBtn = $("chat-files-refresh");
   if (filesRefreshBtn) filesRefreshBtn.addEventListener("click", loadSessionFiles);
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || (e.target.closest && e.target.closest(".chat-rowmenu"))) return;
+    if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((m) => m.getClientRects().length)) return;
     if (e.key === "Escape" && drawerOpen()) {
       closeFilesDrawer();
       if (filesBtn) filesBtn.focus();

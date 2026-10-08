@@ -184,7 +184,9 @@ A comment can be formatted with Markdown: the toolbar above the box (or
 Cmd/Ctrl+B, I and K) adds bold, italic, code, links, lists, quotes and code
 blocks, and the box shows the formatting as you type. A comment holds up to
 8,000 characters; the counter under the toolbar shows how many are used.
-Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
+While a report is open and the page is in front, it checks for new replies
+every 10 seconds, so you need not reload, and a comment you are still writing
+stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
