@@ -19,6 +19,7 @@ output. See M7 of the universal-MCP POC spec for context.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
 
@@ -35,7 +36,9 @@ source_app = typer.Typer(help="MCP source registration and inspection")
 tool_app = typer.Typer(help="MCP tool registry CRUD")
 mcp_app.add_typer(source_app, name="source")
 mcp_app.add_typer(tool_app, name="tool")
-member_access_app = typer.Typer(help="Enable a source for groups: they get every tool it offers, including tools found later")
+member_access_app = typer.Typer(
+    help="Enable a source for groups: they get every tool it offers, including tools found later"
+)
 source_app.add_typer(member_access_app, name="member-access")
 
 
@@ -104,6 +107,67 @@ def _resolve_source_id(ref: str) -> str:
     raise typer.Exit(1)
 
 
+def _age(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        seen = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=UTC)
+    seconds = max(0, int((datetime.now(UTC) - seen).total_seconds()))
+    if seconds < 60:
+        return "<1m"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    if seconds < 86400:
+        return f"{seconds // 3600}h"
+    return f"{seconds // 86400}d"
+
+
+def _last_check_cell(row: dict) -> str:
+    last = row.get("last_check") or {}
+    if not last.get("available"):
+        return "unavailable"
+    if not last.get("checked_at"):
+        return "\u2014"
+    outcome = "ok" if last.get("outcome") == "reachable" else str(last.get("outcome") or "?")
+    return f"{outcome} {_age(last.get('checked_at'))}"
+
+
+def _creator_cell(row: dict) -> str:
+    creator = row.get("created_by")
+    if not creator:
+        return "unknown"
+    display = creator.get("label") or creator.get("display") or creator.get("id") or "?"
+    if creator.get("kind") == "agent":
+        funded = creator.get("funded_by") or {}
+        suffix = f" (funded by {funded.get('display') or funded.get('id')})" if funded else ""
+        return f"agent {display}{suffix}"
+    return str(display)
+
+
+def _print_last_check(body: dict) -> None:
+    last = body.get("last_check") or {}
+    if not last.get("available"):
+        typer.echo("  last check         unavailable (needs Postgres)")
+        return
+    if not last.get("checked_at"):
+        typer.echo("  last check         not checked yet")
+    else:
+        typer.echo(f"  last check         {_last_check_cell(body)} ago ({last['checked_at']})")
+        typer.echo(f"  last ok            {last.get('ok_at') or 'never'}")
+    error = last.get("error")
+    if error:
+        parts = [error.get("class") or "?"]
+        if error.get("http_status"):
+            parts.append(f"HTTP {error['http_status']}")
+        if error.get("message"):
+            parts.append(error["message"])
+        typer.echo(f"  last error         {error.get('at')} [{error.get('phase')}] {' - '.join(parts)}")
+
+
 def _print_source_table(rows: list[dict]) -> None:
     table = Table(title=f"MCP sources ({len(rows)})")
     table.add_column("ID", style="cyan", no_wrap=True)
@@ -119,6 +183,9 @@ def _print_source_table(rows: list[dict]) -> None:
     # "ok". `no_wrap` so a narrow render squeezes ENDPOINT, never folds the
     # verdict mid-word.
     table.add_column("URL POLICY", no_wrap=True)
+    table.add_column("ENABLED", no_wrap=True)
+    table.add_column("LAST CHECK", no_wrap=True)
+    table.add_column("CREATED BY")
     for row in rows:
         endpoint = row.get("url") or row.get("command") or ""
         args = row.get("args") or []
@@ -136,6 +203,9 @@ def _print_source_table(rows: list[dict]) -> None:
             str(endpoint),
             str(auth),
             url_policy,
+            "yes" if row.get("enabled", True) else "no",
+            _last_check_cell(row),
+            _creator_cell(row),
         )
     _console.print(table)
 
@@ -392,6 +462,8 @@ def source_show(
             if isinstance(val, (list, dict)):
                 val = json.dumps(val)
             typer.echo(f"  {key:18s} {val}")
+    typer.echo(f"  {'created_by':18s} {_creator_cell(body)}")
+    _print_last_check(body)
 
 
 @source_app.command("delete")
@@ -458,7 +530,9 @@ def _print_member_access(access: dict) -> None:
         typer.echo(f"Member access is off for {access.get('source_id')}")
         return
     writes = "on" if access.get("allow_writes") else "off"
-    typer.echo(f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}")
+    typer.echo(
+        f"Member access for {access.get('source_id')}: groups {', '.join(access.get('group_ids') or [])}; write tools {writes}"
+    )
 
 
 @member_access_app.command("show")
@@ -561,9 +635,7 @@ def tool_grant(
     if allow_mutating is None:
         typer.echo(f"Granted tool {tool_id} to {group} (mutating setting unchanged; new grants are read-only)")
     else:
-        typer.echo(
-            f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)")
-        )
+        typer.echo(f"Granted tool {tool_id} to {group}" + (" (mutating allowed)" if allow_mutating else " (read-only)"))
 
 
 @source_app.command("set-secret")
@@ -740,13 +812,16 @@ def source_test(
         typer.echo(json.dumps(body, indent=2))
         return
     ok = bool(body.get("ok"))
-    typer.echo(f"Source {name_or_id}: {'OK' if ok else 'FAILED'}")
-    for key, val in body.items():
-        if key == "ok":
-            continue
-        if isinstance(val, (list, dict)):
-            val = json.dumps(val)
-        typer.echo(f"  {key:18s} {val}")
+    checked = body.get("checked", True)
+    status = "OK" if ok else ("NOT CHECKED" if not checked else "FAILED")
+    typer.echo(f"Source {name_or_id}: {status}")
+    if not checked:
+        typer.echo(f"  {'blocked_reason':18s} {body.get('blocked_reason')}")
+    for key in ("tool_count", "error"):
+        if body.get(key) is not None:
+            typer.echo(f"  {key:18s} {body[key]}")
+    if checked:
+        _print_last_check(body)
     if not ok:
         raise typer.Exit(1)
 

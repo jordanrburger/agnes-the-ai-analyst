@@ -206,6 +206,22 @@ available to the API as `POST /api/admin/metrics/import` with
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
+  Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
+  on its own page and in `agnes admin mcp source list` / `show`: whether the
+  latest real call to it got through, how long ago that was, and the last
+  error (connect, handshake, call or response, with its class, HTTP status
+  and a short message with credentials removed). It is a record of the last
+  call, not a live health check, so the age is always shown; **Test
+  connection** (`agnes admin mcp source test`) makes a fresh one, and says
+  "not checked" when the URL policy, a disabled source or a missing sign-in
+  stopped it before it dialed. A failure on one person's own sign-in or on an
+  agent's own credential does not count against the source. Changing the
+  URL, the credential or the OAuth client starts the record afresh. The same
+  page names who created the source: the admin who added it or enabled chat
+  tools, or the agent that bought it and the person whose wallet paid. When a
+  call fails, the agent is told that the connection to that source in Agnes
+  failed, not the service behind it. The last check needs Postgres; on an
+  instance still on the older storage it reads **Unavailable**.
   From the command line, `agnes admin mcp source add <name>` takes a name of
   letters, digits and underscores that does not start with a digit, at most
   64 characters (`crm_internal`, not `crm-internal`). To register one tool

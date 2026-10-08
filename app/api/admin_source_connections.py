@@ -2590,6 +2590,12 @@ async def enable_chat_tools(
         else:
             shared_secrets_repo().upsert(spec["id"], previous_secret)
         raise
+    from src import mcp_source_health
+
+    if was_enabled:
+        mcp_source_health.reset_for(spec["id"])
+    else:
+        mcp_source_health.record_creator(spec["id"], "user", _user["id"])
 
     # Registering is a separate failure domain: this one really is "the
     # upstream did not answer", and it is the step most likely to fail on a

@@ -10205,12 +10205,21 @@ async def admin_mcp_source_detail_page(
         connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
     else:
         connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
+    from src import mcp_source_health
+    from src.repositories import mcp_sources_repo
+
+    health = mcp_source_health.health_fields([source_id])[source_id]
+    row = mcp_sources_repo().get(source_id) or {}
+    created_at = row.get("created_at")
     ctx = _build_context(
         request,
         user=user,
         source_id=source_id,
         connect_error=connect_error,
         just_connected=just_connected,
+        last_check=health["last_check"],
+        created_by=health["created_by"],
+        created_at=created_at.isoformat() if hasattr(created_at, "isoformat") else created_at,
     )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
