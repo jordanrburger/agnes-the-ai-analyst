@@ -1,4 +1,4 @@
-import { act } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 
 interface LexicalLike {
   parseEditorState: (json: string) => unknown
@@ -61,21 +61,12 @@ export interface Transfer {
   html?: string
 }
 
-function fileItem(file: File) {
+function item(name: string, file: File, isDirectory: boolean) {
   return {
     kind: 'file',
     type: file.type,
     getAsFile: () => file,
-    webkitGetAsEntry: () => ({ isFile: true, isDirectory: false, name: file.name }),
-  }
-}
-
-function folderItem(name: string) {
-  return {
-    kind: 'file',
-    type: '',
-    getAsFile: () => new File([], name),
-    webkitGetAsEntry: () => ({ isFile: false, isDirectory: true, name }),
+    webkitGetAsEntry: () => ({ isFile: !isDirectory, isDirectory, name }),
   }
 }
 
@@ -83,64 +74,52 @@ function fakeDataTransfer({ files = [], folders = [], text, html }: Transfer) {
   const data = new Map<string, string>()
   if (html !== undefined) data.set('text/html', html)
   if (text !== undefined) data.set('text/plain', text)
-  const carried = files.length + folders.length > 0
+  const folderFiles = folders.map((name) => new File([], name))
   return {
-    types: [...data.keys(), ...(carried ? ['Files'] : [])],
-    files: [...files, ...folders.map((name) => new File([], name))],
-    items: [...files.map(fileItem), ...folders.map(folderItem)],
+    types: [...data.keys(), ...(files.length + folders.length > 0 ? ['Files'] : [])],
+    files: [...files, ...folderFiles],
+    items: [
+      ...files.map((file) => item(file.name, file, false)),
+      ...folderFiles.map((file) => item(file.name, file, true)),
+    ],
     dropEffect: 'none',
     effectAllowed: 'all',
     getData: (type: string) => data.get(type) ?? '',
   }
 }
 
-class DragEvent extends Event {
-  readonly dataTransfer: ReturnType<typeof fakeDataTransfer>
-  readonly clientX = 0
-  readonly clientY = 0
-  constructor(type: string, transfer: Transfer) {
-    super(type, { bubbles: true, cancelable: true })
-    this.dataTransfer = fakeDataTransfer(transfer)
-  }
-}
-
-class ClipboardEvent extends Event {
-  readonly clipboardData: ReturnType<typeof fakeDataTransfer>
-  constructor(type: string, transfer: Transfer) {
-    super(type, { bubbles: true, cancelable: true })
-    this.clipboardData = fakeDataTransfer(transfer)
-  }
-}
+class DragEvent extends Event {}
+class ClipboardEvent extends Event {}
 
 const EVENT_CLASSES = { DragEvent, ClipboardEvent }
 
-function fire(target: Element, event: Event): Event {
+function prevented(dispatch: () => boolean): boolean {
   const installed = Object.entries(EVENT_CLASSES).filter(([name]) => !(name in globalThis))
   for (const [name, value] of installed) {
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
   try {
-    act(() => {
-      target.dispatchEvent(event)
-    })
+    return !dispatch()
   } finally {
     for (const [name] of installed) Reflect.deleteProperty(globalThis, name)
   }
-  return event
 }
 
-export function dragOn(
-  target: Element,
-  type: 'dragenter' | 'dragover' | 'dragleave',
-  transfer: Transfer,
-) {
-  return fire(target, new DragEvent(type, transfer))
+const DRAG = {
+  dragenter: fireEvent.dragEnter,
+  dragover: fireEvent.dragOver,
+  dragleave: fireEvent.dragLeave,
+  drop: fireEvent.drop,
 }
 
-export function dropOn(target: Element, transfer: Transfer) {
-  return fire(target, new DragEvent('drop', transfer))
+export function dragOn(target: Element, type: keyof typeof DRAG, transfer: Transfer): boolean {
+  return prevented(() => DRAG[type](target, { dataTransfer: fakeDataTransfer(transfer) }))
 }
 
-export function pasteInto(target: Element, transfer: Transfer) {
-  return fire(target, new ClipboardEvent('paste', transfer))
+export function dropOn(target: Element, transfer: Transfer): boolean {
+  return dragOn(target, 'drop', transfer)
+}
+
+export function pasteInto(target: Element, transfer: Transfer): boolean {
+  return prevented(() => fireEvent.paste(target, { clipboardData: fakeDataTransfer(transfer) }))
 }

@@ -32,11 +32,6 @@ export function useReplyFileDrop(
   const entered = useRef<EventTarget[]>([])
   const [dragging, setDragging] = useState(false)
 
-  const settle = () => {
-    entered.current = []
-    setDragging(false)
-  }
-
   const form = {
     onDragEnter: (event: DragEvent<HTMLElement>) => {
       if (!carriesFiles(event.dataTransfer)) return
@@ -58,7 +53,8 @@ export function useReplyFileDrop(
     },
     onDropCapture: (event: DragEvent<HTMLElement>) => {
       if (!carriesFiles(event.dataTransfer)) return
-      settle()
+      entered.current = []
+      setDragging(false)
       if (dropZone.current?.contains(event.target as Node)) return
       event.preventDefault()
       event.stopPropagation()

@@ -628,8 +628,7 @@ describe('MyIssuesPage attachments', () => {
     it('attaches an image dropped on the editor and leaves the text alone', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
-      const drop = dropOn(box, { files: [SHOT()] })
-      expect(drop.defaultPrevented).toBe(true)
+      expect(dropOn(box, { files: [SHOT()] })).toBe(true)
       await within(panel).findByText('shot.png')
       expect(chipNames()).toEqual(['shot.png'])
       expect(box.textContent).toBe('Half a sentence')
@@ -673,24 +672,22 @@ describe('MyIssuesPage attachments', () => {
     it('attaches and inserts nothing for a folder dropped on its own', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
-      const drop = dropOn(box, { folders: ['logs'] })
-      expect(drop.defaultPrevented).toBe(true)
-      expect(document.getElementById('iss-attach-chips')).toBeNull()
+      expect(dropOn(box, { folders: ['logs'] })).toBe(true)
+      expect(chipNames()).toEqual([])
       expect(box.textContent).toBe('Half a sentence')
     })
 
     it('leaves a text drop to the editor', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
-      const drop = dropOn(box, { text: 'moved words' })
-      expect(drop.defaultPrevented).toBe(false)
-      expect(document.getElementById('iss-attach-chips')).toBeNull()
+      expect(dropOn(box, { text: 'moved words' })).toBe(false)
+      expect(chipNames()).toEqual([])
     })
 
     it('keeps the browser from opening a file dragged over the reply area', async () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
-      expect(dragOn(box, 'dragover', { files: [SHOT()] }).defaultPrevented).toBe(true)
+      expect(dragOn(box, 'dragover', { files: [SHOT()] })).toBe(true)
     })
 
     it('marks the reply area while a file is dragged over it', async () => {
@@ -736,8 +733,7 @@ describe('MyIssuesPage attachments', () => {
       const panel = await openPanel()
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
-      const paste = pasteInto(box, { files: [SHOT()] })
-      expect(paste.defaultPrevented).toBe(true)
+      expect(pasteInto(box, { files: [SHOT()] })).toBe(true)
       await within(panel).findByText('shot.png')
       expect(chipNames()).toEqual(['shot.png'])
       expect(box.textContent).toBe('Half a sentence')
@@ -759,7 +755,7 @@ describe('MyIssuesPage attachments', () => {
       placeCaretAtEnd(box)
       pasteInto(box, { files: [SHOT()], text: ' cells' })
       await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
-      expect(document.getElementById('iss-attach-chips')).toBeNull()
+      expect(chipNames()).toEqual([])
     })
 
     it('leaves a plain text paste to the editor', async () => {
@@ -768,7 +764,7 @@ describe('MyIssuesPage attachments', () => {
       placeCaretAtEnd(box)
       pasteInto(box, { text: ' and more' })
       await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
-      expect(document.getElementById('iss-attach-chips')).toBeNull()
+      expect(chipNames()).toEqual([])
     })
   })
 
