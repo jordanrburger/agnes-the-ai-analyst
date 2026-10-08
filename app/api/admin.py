@@ -5143,7 +5143,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Keep one Notifications item for every admin while Corporate Memory items wait for review.",
+            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
         },
         "sources": {
             "kind": "object",

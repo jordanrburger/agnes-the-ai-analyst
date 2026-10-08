@@ -108,6 +108,14 @@
   border-color: var(--ds-primary);
 }
 
+.index-row--target td {
+  background: var(--ds-primary-light);
+}
+
+.index-card--target {
+  border-color: var(--ds-primary);
+}
+
 .index-section + .index-section {
   margin-top: 28px;
 }

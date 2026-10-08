@@ -488,7 +488,7 @@ A person's own list of Notifications, newest first, with what they have not read
 _Avoid_: Activity feed, notification center, notification backlog
 
 **Needs you**:
-The part of the Notification inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
+The part of the Notification inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an item waiting in an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
 _Avoid_: To-do, action items, tasks, inbox (for this part alone)
 
 **Update**:
@@ -500,8 +500,8 @@ A Notification whose work is already done, by its recipient or by someone else, 
 _Avoid_: Resolved notification, dismissed notification, closed notification
 
 **Admin queue notification**:
-The one Notification each admin keeps for an admin queue with work waiting, such as store submissions to review; an admin queue is one of the decisions waiting on the admin overview. It carries the queue's current count, becomes unread again when the queue grows rather than when it shrinks, and is a Handled notification once the queue is empty.
-_Avoid_: Admin alert, digest, admin task
+The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
+_Avoid_: Admin alert, digest, admin task, queue notification
 
 ## Access
 

@@ -15,7 +15,6 @@ export function isUnread(item: NotificationItem): boolean {
 
 export interface CellState {
   isNew: (item: NotificationItem) => boolean
-  hideLabel?: (item: NotificationItem) => boolean
 }
 
 function NotificationCell({
@@ -27,7 +26,7 @@ function NotificationCell({
   state: CellState
   trailing?: ReactNode
 }) {
-  const { label, Icon } = kindStyle(item.kind)
+  const { label, Icon } = kindStyle(item.kind, item.target_type)
   const isNew = state.isNew(item)
   const handled = isHandled(item)
   const showReason = item.kind !== 'admin_queue'
@@ -38,7 +37,7 @@ function NotificationCell({
       </span>
       <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-0.5">
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-xs tw:font-medium tw:uppercase tw:tracking-wide tw:text-muted-foreground">
-          {!state.hideLabel?.(item) && label}
+          {label}
           {isNew && (
             <Badge variant="pill" color="blue-inverse">
               New

@@ -645,11 +645,15 @@
 
   var UNREAD_REFRESH_MS = 60000;
 
+  function cappedCount(n) {
+    return n < 100 ? String(n) : "99+";
+  }
+
   function bellLabel(c) {
     var parts = [];
     if (c.needs_you > 0) {
-      parts.push(c.needs_you + " need you");
-      if (c.needs_you_new > 0) parts.push(c.needs_you_new + " new");
+      parts.push(cappedCount(c.needs_you) + " need you");
+      if (c.needs_you_new > 0) parts.push(cappedCount(c.needs_you_new) + " new");
     }
     if (c.updates_unread > 0) parts.push(c.updates_unread + (c.updates_unread === 1 ? " unread update" : " unread updates"));
     return parts.length ? "Notifications — " + parts.join(", ") : "Notifications";
@@ -688,7 +692,7 @@
     row.setAttribute("aria-label", bellLabel(c));
     if (c.needs_you > 0) {
       var badge = marker(row, doc, "data-rail-badge", c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet");
-      badge.textContent = c.needs_you < 10 ? String(c.needs_you) : "9+";
+      badge.textContent = cappedCount(c.needs_you);
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
       if (oldBadge) oldBadge.remove();

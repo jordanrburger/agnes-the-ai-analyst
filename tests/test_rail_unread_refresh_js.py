@@ -121,22 +121,24 @@ def test_without_a_bell_nothing_is_wired():
     assert result == {"timers": [], "listeners": []}
 
 
-def test_the_badge_shows_nine_plus_and_disappears_at_zero():
+def test_the_badge_stops_at_99_plus_and_disappears_at_zero():
     result = _run(
         """
         const p = page({ bell: true, count: 0 });
-        window.AgnesRailUnread.sync({ needs_you: 12, needs_you_new: 0, updates_unread: 0 }, p.doc);
+        window.AgnesRailUnread.sync({ needs_you: 99, needs_you_new: 0, updates_unread: 0 }, p.doc);
+        const edge = badge(p);
+        window.AgnesRailUnread.sync({ needs_you: 100, needs_you_new: 0, updates_unread: 0 }, p.doc);
         const many = badge(p);
         window.AgnesRailUnread.sync({ needs_you: 0, needs_you_new: 0, updates_unread: 0 }, p.doc);
         console.log(JSON.stringify({
-          many, gone: badge(p),
+          edge, many, gone: badge(p),
           label: p.nodes["nav-notifications"].getAttribute("aria-label"),
           dot: p.nodes["rail-collapse-toggle"].classList.contains("has-unread"),
           menu: p.nodes["rail-collapse-toggle"].getAttribute("aria-label"),
         }));
         """
     )
-    assert result == {"many": "9+", "gone": None, "label": "Notifications", "dot": False, "menu": "Menu"}
+    assert result == {"edge": "99", "many": "99+", "gone": None, "label": "Notifications", "dot": False, "menu": "Menu"}
 
 
 def test_the_number_stays_before_the_dot_and_the_phone_dot_is_quiet_for_updates_only():

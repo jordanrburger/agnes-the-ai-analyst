@@ -37,14 +37,31 @@ const KINDS: Record<string, KindStyle> = {
   issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, verb: 'View' },
 }
 
+const ADMIN_QUEUE_LABELS: Record<string, string> = {
+  store_submissions: 'Store submission',
+  store_verification: 'Verification request',
+  agent_share_requests: 'Agent share',
+  memory_items: 'Corporate Memory',
+  studio_suggestions: 'Studio suggestion',
+  issue_reports: 'Issue report',
+}
+
 const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet, verb: 'View' }
 const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell, verb: 'View' }
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
-export function kindStyle(kind: string): KindStyle {
-  if (KINDS[kind]) return KINDS[kind]
+export function kindStyle(kind: string, targetType?: string | null): KindStyle {
+  const known = KINDS[kind]
+  const queueLabel =
+    kind === 'admin_queue' && targetType ? ADMIN_QUEUE_LABELS[targetType] : undefined
+  if (known && queueLabel) return { ...known, label: queueLabel }
+  if (known) return known
   if (WALLET_PREFIXES.some((prefix) => kind.startsWith(prefix))) return WALLET
   return FALLBACK
+}
+
+export function kindLabel(item: { kind: string; target_type?: string | null }): string {
+  return kindStyle(item.kind, item.target_type).label
 }
 
 export function actionLabel(kind: string, needsYou: boolean): string {

@@ -125,6 +125,31 @@ class NotificationsInboxPgRepository:
             )
             return int(result.rowcount or 0)
 
+    def open_target_pairs(self, kind: str, target_type: str) -> list[tuple[str, str]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id, target_id FROM notifications "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
+                ),
+                {"kind": kind, "tt": target_type},
+            ).all()
+        return [(str(user_id), str(target_id)) for user_id, target_id in rows]
+
+    def resolve_target_except_users(
+        self, kind: str, target_type: str, keep_user_ids: list[str], resolution: str | None = None
+    ) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET resolved_at = now(), resolution = CAST(:res AS text) "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL "
+                    "AND NOT (user_id = ANY(CAST(:keep AS text[])))"
+                ),
+                {"kind": kind, "tt": target_type, "keep": list(keep_user_ids), "res": resolution},
+            )
+            return int(result.rowcount or 0)
+
     def list_for_user(
         self,
         user_id: str,

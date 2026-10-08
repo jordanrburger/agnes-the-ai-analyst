@@ -198,6 +198,46 @@ describe('NotificationsPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('labels each admin item with what it is and keeps the summary row generic', async () => {
+    mount(
+      [
+        item('q1', 'Sales Helper 1.2.0 was blocked by review', {
+          kind: 'admin_queue',
+          target_type: 'store_submissions',
+          target_id: 's1',
+          url: '/admin/store/submissions/s1',
+          needs_you: true,
+        }),
+        item('q2', '#42 Export fails', {
+          kind: 'admin_queue',
+          target_type: 'issue_reports',
+          target_id: 'i1',
+          url: '/admin/issues?report=42',
+          needs_you: true,
+        }),
+        item('q3', '120 Corporate Memory items were already waiting', {
+          kind: 'admin_queue',
+          target_type: 'admin_queue',
+          target_id: 'memory_items',
+          url: '/admin/corporate-memory',
+          needs_you: true,
+        }),
+      ],
+      [[]],
+    )
+    expect(await screen.findByText('Store submission')).toBeInTheDocument()
+    expect(screen.getByText('Issue report')).toBeInTheDocument()
+    expect(screen.getByText('Admin queue')).toBeInTheDocument()
+  })
+
+  it('stops the Needs you count at 99+', async () => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+      request(`r${i}`, `Request ${i}`, { read_at: '2026-10-07T08:00:00Z' }),
+    )
+    mount(many, [[]])
+    expect(await screen.findByText('99+ items')).toBeInTheDocument()
+  })
+
   it('shows handled work as handled among the updates', async () => {
     mount(
       [],

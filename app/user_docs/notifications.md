@@ -13,7 +13,7 @@ requires: notifications
 
 ## What the bell tells you
 
-The **Notifications** bell beside your account shows how many things need you.
+The **Notifications** bell beside your account shows how many things need you, up to "99+".
 
 - A **highlighted** number means something in Needs you is new since you last opened Notifications.
 - A **grey** number means the same work is still waiting, but you have seen all of it.
@@ -52,9 +52,15 @@ An access request that closes on its own, because the artifact was moved to the 
 
 ## If you are an admin
 
-Work that waits for an admin is grouped under **Admin queues** at the top of Needs you: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items. Each queue counts once on the bell, however many items it holds.
+Work that waits for an admin is grouped under **Admin queues** at the top of Needs you: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same items as the decisions on [Admin](/admin), and every admin gets the same ones.
 
-You get one notification per queue, such as "3 submissions need review before publishing", never one per item. It keeps its count up to date, comes back as new when more work arrives, and is marked **Handled** for every admin once the queue is empty ("Queue cleared"), whoever cleared it, or when that feature or its notification is turned off ("Turned off"). A smaller count does not make it new again. Counts are checked every few minutes, so a new item can take that long to show up, and a queue only appears when its feature is on.
+Each waiting item is its own notification, such as "Sales Helper 1.2.0 was blocked by review" or "#42 Export fails". It is labelled with what it is ("Store submission", "Verification request", "Agent share", "Corporate Memory", "Studio suggestion" or "Issue report"), and opening it takes you to that one item. Every item counts once on the bell. Items are checked every few minutes, so a new one can take that long to show up, and a queue only appears when its feature is on.
+
+When any admin handles an item, it is marked **Handled** for every admin and stops counting, with how it ended: "Approved by …", "Overridden by …", "Rejected by …", "Verified by …", "Resolved by …" or "Deleted". If the item comes back, because an issue is reopened or a blocked submission is blocked again, it returns to Needs you as new.
+
+Items that were already waiting when a queue switched to this behaviour do not get a notification each. They are summarised in one notification per queue, such as "120 Corporate Memory items were already waiting", which opens the queue, gets smaller as the backlog is worked through and is marked **Handled** ("Queue cleared") when none are left. A queue is also marked **Handled** when its feature is turned off ("Turned off").
+
+The bell and the Needs you heading show "99+" when more than 99 things need you.
 
 To stop the Corporate Memory notification, turn off `notify_on_new_items` in the `corporate_memory` section of [server configuration](/admin/server-config).
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { activityAt, dayGroup } from './format'
+import { activityAt, dayGroup, itemsLabel } from './format'
+import { kindLabel } from './kinds'
 
 const wednesday = new Date(2026, 9, 7, 15, 0)
 
@@ -16,5 +17,43 @@ describe('dayGroup', () => {
   it('puts a handled item at the time it was handled', () => {
     expect(activityAt({ created_at: 'a', resolved_at: 'b' })).toBe('b')
     expect(activityAt({ created_at: 'a', resolved_at: null })).toBe('a')
+  })
+})
+
+describe('itemsLabel', () => {
+  it('counts up to 99 and then stops', () => {
+    expect(itemsLabel(1, false)).toBe('1 item')
+    expect(itemsLabel(99, false)).toBe('99 items')
+    expect(itemsLabel(100, false)).toBe('99+ items')
+    expect(itemsLabel(250, true)).toBe('99+ items')
+  })
+
+  it('says there are more when another page exists', () => {
+    expect(itemsLabel(40, true)).toBe('40+ items')
+  })
+})
+
+describe('kindLabel', () => {
+  it('names the queue an admin item came from', () => {
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'store_submissions' })).toBe(
+      'Store submission',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'store_verification' })).toBe(
+      'Verification request',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'agent_share_requests' })).toBe(
+      'Agent share',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'memory_items' })).toBe('Corporate Memory')
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'studio_suggestions' })).toBe(
+      'Studio suggestion',
+    )
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'issue_reports' })).toBe('Issue report')
+  })
+
+  it('keeps the generic label for the summary row and for other kinds', () => {
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'admin_queue' })).toBe('Admin queue')
+    expect(kindLabel({ kind: 'admin_queue', target_type: null })).toBe('Admin queue')
+    expect(kindLabel({ kind: 'artifact_mention', target_type: 'memory_items' })).toBe('Mention')
   })
 })

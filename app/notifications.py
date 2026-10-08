@@ -38,6 +38,7 @@ _CHANNEL_PREFIX = "notify:"
 INBOX_TITLE_MAX = 200
 INBOX_BODY_MAX = 500
 INBOX_KEY_MAX = 200
+BELL_COUNT_CAP = 99
 
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
@@ -196,12 +197,16 @@ def bell_counts(user_id: str) -> dict[str, int]:
         return dict(_EMPTY_BELL)
 
 
+def capped_count(count: int) -> str:
+    return str(count) if count < BELL_COUNT_CAP + 1 else f"{BELL_COUNT_CAP}+"
+
+
 def bell_label(counts: dict[str, int]) -> str:
     parts = []
     if counts.get("needs_you"):
-        parts.append(f"{counts['needs_you']} need you")
+        parts.append(f"{capped_count(counts['needs_you'])} need you")
         if counts.get("needs_you_new"):
-            parts.append(f"{counts['needs_you_new']} new")
+            parts.append(f"{capped_count(counts['needs_you_new'])} new")
     if counts.get("updates_unread"):
         noun = "update" if counts["updates_unread"] == 1 else "updates"
         parts.append(f"{counts['updates_unread']} unread {noun}")

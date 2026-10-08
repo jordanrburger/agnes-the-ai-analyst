@@ -10,7 +10,7 @@ import {
   notificationColumns,
   type CellState,
 } from '../features/notifications/columns'
-import { activityAt, DAY_GROUPS, dayGroup } from '../features/notifications/format'
+import { activityAt, DAY_GROUPS, dayGroup, itemsLabel } from '../features/notifications/format'
 import { actionLabel } from '../features/notifications/kinds'
 import { LoadMore } from '../features/notifications/LoadMore'
 import { MarkUpdatesRead } from '../features/notifications/MarkUpdatesRead'
@@ -157,9 +157,6 @@ function NotificationsRoute() {
     isNew: (item) => seen.current.has(seenKey(item)) || isUnread(item),
   }
   const columns = notificationColumns(now, cellState)
-  const groupedState: CellState = { ...cellState, hideLabel: (item) => item.kind === 'admin_queue' }
-  const needsColumns = notificationColumns(now, groupedState)
-  const needsCard = notificationCard(now, groupedState)
   const card = notificationCard(now, cellState)
   const view = narrow ? ('cards' as const) : ('table' as const)
 
@@ -230,13 +227,7 @@ function NotificationsRoute() {
         <>
           <IndexSection
             title="Needs you"
-            meta={
-              needsYou.data
-                ? needsYou.hasNextPage
-                  ? `${needsRows.length}+ items`
-                  : plural(needsRows.length, 'item', 'items')
-                : undefined
-            }
+            meta={needsYou.data ? itemsLabel(needsRows.length, needsYou.hasNextPage) : undefined}
             query={{
               data: needsItems,
               isPending: needsYou.isPending,
@@ -245,7 +236,6 @@ function NotificationsRoute() {
             }}
             body={{
               ...body,
-              ...(needsGroups ? { columns: needsColumns, card: needsCard } : {}),
               groups: needsGroups,
               messages: {
                 loading: 'Loading what needs you…',
