@@ -262,6 +262,8 @@ describe('Agents → Requests tab', () => {
     const [, , finance] = (await waitingRows()) as HTMLElement[]
     await userEvent.click(within(finance!).getByText('12 people'))
     await userEvent.click(await screen.findByRole('button', { name: 'Approve for Finance' }))
+    const confirm = await screen.findByRole('dialog', { name: 'Approve for Finance?' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
     expect(
       await screen.findByText('Finance can now use “Pipeline notes”. Dana gets a notification.'),
     ).toBeInTheDocument()

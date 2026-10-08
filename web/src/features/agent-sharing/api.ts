@@ -32,6 +32,20 @@ export function useAgentSharingHistory(client: Client, agentId: string | null) {
   })
 }
 
+/** What the requested group would get through the agent; idle until both ids are known. */
+export function useSharePreview(
+  client: Client,
+  agentId: string | null,
+  groupId: string | null | undefined,
+) {
+  return useQuery({
+    queryKey: [...SHARE_QUERY_KEY, 'preview', agentId, groupId],
+    queryFn: () => client.sharePreview(agentId ?? '', groupId ?? ''),
+    enabled: agentId !== null && !!groupId,
+    retry: false,
+  })
+}
+
 /** Waiting requests, oldest first, narrowed by *filter*. */
 export function useShareRequests(
   rows: readonly AdminAgentRow[] | undefined,

@@ -98,10 +98,10 @@ function columns(now: number, onOpen: (item: ShareRequest) => void): Column<Shar
           askedByOwner(row, request) ? '' : `Asked by ${askerName(row, request)}`,
         ].filter(Boolean)
         return (
-          <>
+          <div className="tw:min-w-0 tw:max-w-full">
             <AgentName item={item} onOpen={onOpen} />
             <div className="tw:truncate tw:text-sm tw:text-muted-foreground">{sub.join(' · ')}</div>
-          </>
+          </div>
         )
       },
     },

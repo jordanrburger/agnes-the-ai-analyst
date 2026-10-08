@@ -48,6 +48,13 @@ class AdminAgentReach(BaseModel):
     plugins_mode: Literal["all", "selected"] = "selected"
     connections_mode: Literal["all", "selected"] = "selected"
     memory_mode: Literal["all", "selected"] = "selected"
+    #: Counts of what the owner attached, by type (the vocabulary the share
+    #: review uses). Attachments whose registry could not be read count nowhere.
+    packages: int = 0
+    collections: int = 0
+    memory_domains: int = 0
+    skills: int = 0
+    connections: int = 0
 
 
 class AdminAgentShare(BaseModel):
@@ -165,7 +172,8 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
-    """``{kind: {id: display name}}`` for what owners attach to agents.
+    """``{kind: {id: display name}}`` for what owners attach to agents
+    (``knowledge`` is the union of ``package``, ``domain`` and ``collection``).
 
     One whole-table read per registry (the same batched posture as the rest
     of the inventory), never one lookup per agent. A registry that fails to
@@ -173,19 +181,20 @@ def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
     from src.repositories import data_packages_repo, file_corpora_repo, mcp_sources_repo, memory_domains_repo
 
     readers = {
-        "knowledge": (
-            lambda: data_packages_repo().list(limit=100000),
-            lambda: memory_domains_repo().list(limit=100000),
-            lambda: file_corpora_repo().list_all(),
-        ),
+        "package": (lambda: data_packages_repo().list(limit=100000),),
+        "domain": (lambda: memory_domains_repo().list(limit=100000),),
+        "collection": (lambda: file_corpora_repo().list_all(),),
         "connection": (lambda: mcp_sources_repo().list_all(),),
     }
-    out: Dict[str, Dict[str, str]] = {"knowledge": {}, "connection": {}}
+    out: Dict[str, Dict[str, str]] = {"knowledge": {}, "connection": {}, "package": {}, "domain": {}, "collection": {}}
     for kind, fns in readers.items():
         for fn in fns:
             try:
                 for item in fn() or []:
-                    out[kind][str(item["id"])] = str(item.get("name") or item["id"])
+                    name = str(item.get("name") or item["id"])
+                    out[kind][str(item["id"])] = name
+                    if kind != "connection":
+                        out["knowledge"][str(item["id"])] = name
             except Exception:  # noqa: BLE001 — names degrade to ids
                 logger.warning("admin agents: %s name read failed; showing ids", kind, exc_info=True)
     return out
@@ -349,10 +358,17 @@ def build_inventory() -> Dict[str, Any]:
         shares = sorted(grants_by_agent.get(raw["id"], []), key=lambda g: str(g["group"]).lower())
         connection_ids = _connection_ids(scope_by_agent.get(raw["id"], []))
         reach = reach_of({**raw, "knowledge": knowledge, "plugins": plugins, "connections": connection_ids})
-        reach.update(knowledge_names=[], plugin_names=[])
+        reach.update(
+            knowledge_names=[], plugin_names=[], packages=0, collections=0, memory_domains=0, skills=0, connections=0
+        )
         if knowledge or plugins or connection_ids:
             if attachment_names is None:
                 attachment_names = _attachment_name_lookup()
+            reach["packages"] = sum(1 for k in knowledge if str(k) in attachment_names["package"])
+            reach["collections"] = sum(1 for k in knowledge if str(k) in attachment_names["collection"])
+            reach["memory_domains"] = sum(1 for k in knowledge if str(k) in attachment_names["domain"])
+            reach["skills"] = len(plugins)
+            reach["connections"] = len(connection_ids)
             reach["knowledge_names"] = [attachment_names["knowledge"].get(str(k), str(k)) for k in knowledge]
             reach["plugin_names"] = [_plugin_label(str(p)) for p in plugins] + [
                 attachment_names["connection"].get(c, c) for c in connection_ids

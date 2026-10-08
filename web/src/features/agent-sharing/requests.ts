@@ -70,33 +70,53 @@ export function askedByOwner(row: AdminAgentRow, request: AdminAgentPendingShare
   return !email || email === (row.owner_email ?? '').toLowerCase()
 }
 
+/** The owner's account is deactivated or gone: nobody can answer for the agent. */
+export const ownerIsGone = (row: AdminAgentRow): boolean =>
+  row.owner_state === 'deactivated' || row.owner_state === 'missing'
+
 export interface RequestChips {
   /** What is attached. */
   neutral: string[]
-  /** What opens up wide: needs a closer look. */
+  /** What opens up wide, or leaves the agent without an owner: needs a closer look. */
   risk: string[]
-  /** Something is off with the agent or its owner. */
+  /** Something is unfinished. */
   caution: string[]
+}
+
+/** “1 package”, “2 skills”: what was attached, by type. */
+function typedCounts(reach: AdminAgentRow['reach']): string[] {
+  const counted = (n: number | undefined, one: string, many: string) =>
+    n ? [`${n} ${n === 1 ? one : many}`] : []
+  return [
+    ...counted(reach.packages, 'package', 'packages'),
+    ...counted(reach.collections, 'collection', 'collections'),
+    ...counted(reach.memory_domains, 'memory domain', 'memory domains'),
+    ...counted(reach.skills, 'skill', 'skills'),
+    ...counted(reach.connections, 'connection', 'connections'),
+  ]
 }
 
 export function requestChips(row: AdminAgentRow, request: AdminAgentPendingShare): RequestChips {
   const { reach } = row
   const owner = firstName(row.owner_name)
-  const neutral: string[] = []
-  if (reach.knowledge > 0) neutral.push(`${reach.knowledge} knowledge`)
-  if (reach.plugins > 0) neutral.push(`${reach.plugins} ${reach.plugins === 1 ? 'tool' : 'tools'}`)
+  let neutral = typedCounts(reach)
+  if (neutral.length === 0) {
+    // An inventory without the typed counts: the mixed totals are all there is.
+    if (reach.knowledge > 0) neutral.push(`${reach.knowledge} knowledge`)
+    if (reach.plugins > 0)
+      neutral.push(`${reach.plugins} ${reach.plugins === 1 ? 'skill' : 'skills'}`)
+  }
+  neutral = [...neutral]
   const risk: string[] = []
   if (request.is_everyone) risk.push('Everyone')
   if (reach.tables_mode === 'all') risk.push(`All of ${owner}’s data`)
   if (reach.connections_mode === 'all') risk.push(`All of ${owner}’s connections`)
+  if (ownerIsGone(row)) risk.push('Owner deactivated')
   if (neutral.length === 0 && !risk.some((r) => r.startsWith('All of'))) {
     neutral.push('Nothing attached')
   }
   const caution: string[] = []
   if (row.status !== 'ready') caution.push('Draft')
-  if (row.owner_state === 'deactivated' || row.owner_state === 'missing') {
-    caution.push('Owner deactivated')
-  }
   return { neutral, risk, caution }
 }
 

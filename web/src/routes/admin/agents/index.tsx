@@ -15,7 +15,6 @@ import {
 import { adminAgentsApi } from '../../../features/admin-agents/api'
 import { withRequestCount } from '../../../features/agent-sharing/api'
 import { AgentPanel } from '../../../features/admin-agents/AgentPanel'
-import { useShareDecisions } from '../../../features/admin-agents/decisions'
 import {
   agentColumns,
   AGENT_FACETS,
@@ -121,7 +120,6 @@ function AdminAgentsRoute() {
     setSelection((current) => withFlag(current, WAITING_FACET_KEY, WAITING_ONLY, !!pendingOnly))
   }, [pendingOnly])
 
-  const decisions = useShareDecisions({ client, queryClient, queryKey: QUERY_KEY, toast })
   const openRow = openId ? (q.data?.rows.find((r) => r.id === openId) ?? null) : null
   const history = useQuery({
     queryKey: [...QUERY_KEY, 'history', openId],
@@ -285,14 +283,7 @@ function AdminAgentsRoute() {
         onCancel={() => setPending(null)}
         onConfirm={confirm}
       />
-      {!openRow && decisions.dialogs}
-      <AgentPanel
-        row={openRow}
-        history={history}
-        pending={decisions.actions}
-        onClose={() => setOpenId(null)}
-        dialogs={openRow ? decisions.dialogs : null}
-      />
+      <AgentPanel row={openRow} history={history} onClose={() => setOpenId(null)} />
     </IndexPage>
   )
 }

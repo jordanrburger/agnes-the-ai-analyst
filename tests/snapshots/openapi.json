@@ -1197,6 +1197,16 @@
       },
       "AdminAgentReach": {
         "properties": {
+          "collections": {
+            "default": 0,
+            "title": "Collections",
+            "type": "integer"
+          },
+          "connections": {
+            "default": 0,
+            "title": "Connections",
+            "type": "integer"
+          },
           "connections_mode": {
             "default": "selected",
             "enum": [
@@ -1226,6 +1236,11 @@
             "title": "Knowledge Names",
             "type": "array"
           },
+          "memory_domains": {
+            "default": 0,
+            "title": "Memory Domains",
+            "type": "integer"
+          },
           "memory_mode": {
             "default": "selected",
             "enum": [
@@ -1234,6 +1249,11 @@
             ],
             "title": "Memory Mode",
             "type": "string"
+          },
+          "packages": {
+            "default": 0,
+            "title": "Packages",
+            "type": "integer"
           },
           "plugin_names": {
             "default": [],
@@ -1255,6 +1275,11 @@
             ],
             "title": "Plugins Mode",
             "type": "string"
+          },
+          "skills": {
+            "default": 0,
+            "title": "Skills",
+            "type": "integer"
           },
           "tables_mode": {
             "default": "selected",
@@ -38359,6 +38384,199 @@
         "title": "SetupTokenItem",
         "type": "object"
       },
+      "SharePreview": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "everything_areas": {
+            "items": {
+              "enum": [
+                "data",
+                "skills",
+                "connections",
+                "memory"
+              ],
+              "type": "string"
+            },
+            "title": "Everything Areas",
+            "type": "array"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePreviewItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "other_access": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Other Access",
+            "type": "array"
+          },
+          "owner_only_connections": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Owner Only Connections",
+            "type": "array"
+          },
+          "truncated": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Truncated",
+            "type": "object"
+          },
+          "unresolved_areas": {
+            "default": [],
+            "items": {
+              "enum": [
+                "data",
+                "skills",
+                "connections",
+                "memory"
+              ],
+              "type": "string"
+            },
+            "title": "Unresolved Areas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "group_id",
+          "group_name",
+          "is_everyone",
+          "items",
+          "everything_areas",
+          "flags"
+        ],
+        "title": "SharePreview",
+        "type": "object"
+      },
+      "SharePreviewItem": {
+        "properties": {
+          "acts_as_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acts As Owner"
+          },
+          "area": {
+            "enum": [
+              "data",
+              "skills",
+              "connections",
+              "memory"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "can_change_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Change Data"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "group_has": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Has"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "data_package",
+              "collection",
+              "table",
+              "memory_domain",
+              "skill",
+              "connection"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "area",
+          "id",
+          "name"
+        ],
+        "title": "SharePreviewItem",
+        "type": "object"
+      },
       "ShareRequestDecisionRequest": {
         "properties": {
           "decision": {
@@ -52300,6 +52518,81 @@
           }
         },
         "summary": "Admin Revoke Agent Tokens",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/share-preview": {
+      "get": {
+        "description": "What an admin approves by letting one group use this agent: the data\npackages, collections, memory domains, skills and connections the group\nwould reach through the owner's access, with what is inside them, what\nthe group already holds, and what acts as the owner or can change data.\n`group_id` is a group id, or the Everyone carrier / `everyone` sentinel.",
+        "operationId": "admin_agent_share_preview_api_admin_agents__agent_id__share_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agent Share Preview",
         "tags": [
           "admin-agents"
         ]

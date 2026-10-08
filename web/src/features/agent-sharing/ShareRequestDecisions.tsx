@@ -10,6 +10,7 @@ import {
   SHARE_QUERY_KEY,
   useAgentInventory,
   useAgentSharingHistory,
+  useSharePreview,
   useShareRequests,
   type ShareRequestFilter,
 } from './api'
@@ -43,6 +44,7 @@ export function ShareRequestDecisions({
   const { requests } = useShareRequests(inventory.data?.rows, { agentId, requestedBy })
   const open = openId ? (requests.find((r) => r.request.request_id === openId) ?? null) : null
   const history = useAgentSharingHistory(client, open?.row.id ?? null)
+  const preview = useSharePreview(client, open?.row.id ?? null, open?.request.group_id)
 
   // After a decision the review moves to the agent's next waiting request, or closes.
   const requestsRef = useRef(requests)
@@ -115,6 +117,7 @@ export function ShareRequestDecisions({
               )
             : []
         }
+        preview={preview}
         history={history}
         actions={decisions.actions}
         onSwitch={(item) => setOpenId(item.request.request_id)}

@@ -1,6 +1,6 @@
-import { Badge, Button } from '@keboola/design'
+import { Badge, ButtonInline } from '@keboola/design'
 import { formatDay } from './format'
-import type { AdminAgentPendingShare, AdminAgentRow } from './types'
+import type { AdminAgentPendingShare, AdminAgentRow, SharePreview } from './types'
 
 export function firstName(name: string | null | undefined): string {
   const first = (name ?? '').trim().split(/\s+/)[0]
@@ -17,20 +17,19 @@ export function groupLabel(request: Pick<AdminAgentPendingShare, 'group' | 'is_e
 
 export interface PendingActions {
   busy: boolean
-  onApprove: (row: AdminAgentRow, request: AdminAgentPendingShare) => void
+  onApprove: (row: AdminAgentRow, request: AdminAgentPendingShare, preview?: SharePreview) => void
   onDecline: (row: AdminAgentRow, request: AdminAgentPendingShare) => void
 }
 
-/** One owner request to share an agent, with the two decisions. Stacks its
-    own content so it stays readable in a narrow column. */
+/** One owner request to share an agent, as a pointer: the decision is made
+    on the Requests tab, where what the group would get is laid out. Stacks
+    its own content so it stays readable in a narrow column. */
 export function PendingBlock({
   row,
   request,
-  actions,
 }: {
   row: AdminAgentRow
   request: AdminAgentPendingShare
-  actions: PendingActions
 }) {
   const target = groupLabel(request)
   const asker = request.requested_by_owner
@@ -59,28 +58,14 @@ export function PendingBlock({
         Asked by {asker}
         {day ? ` · ${day}` : ''}
       </small>
-      <div className="tw:flex tw:flex-wrap tw:gap-2">
-        <Button
-          type="button"
-          size="small"
-          variant="outline"
-          disabled={actions.busy}
-          aria-label={`Decline sharing “${row.name}” with ${target}`}
-          onClick={() => actions.onDecline(row, request)}
+      <ButtonInline asChild variant="link">
+        <a
+          href={`/admin/agents/requests#request-${request.request_id}`}
+          aria-label={`Review request to share “${row.name}” with ${target}`}
         >
-          Decline
-        </Button>
-        <Button
-          type="button"
-          size="small"
-          variant="primary"
-          disabled={actions.busy}
-          aria-label={`Approve sharing “${row.name}” with ${target}`}
-          onClick={() => actions.onApprove(row, request)}
-        >
-          Approve
-        </Button>
-      </div>
+          Review request
+        </a>
+      </ButtonInline>
     </div>
   )
 }

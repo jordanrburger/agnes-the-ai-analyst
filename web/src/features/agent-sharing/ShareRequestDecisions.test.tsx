@@ -48,6 +48,11 @@ const REACH = {
   plugins: 3,
   knowledge_names: ['Ledger', 'Close checklist'],
   plugin_names: ['SQL', 'CSV', 'Slack'],
+  packages: 1,
+  collections: 1,
+  memory_domains: 0,
+  skills: 2,
+  connections: 1,
   tables_mode: 'selected',
   plugins_mode: 'selected',
   connections_mode: 'selected',
@@ -80,6 +85,50 @@ const LONG_NAME = 'Quarterly EMEA revenue reconciliation for the whole finance o
 let inventory: { rows: ReturnType<typeof agent>[]; pending_total: number | null }
 let decided: { id: string; body: unknown }[]
 let failWith: number | null
+let failDetail = 'nope'
+let historyEvents: unknown[] = []
+let preview: (agentId: string, groupId: string) => Response
+
+const item = (extra: Record<string, unknown>) => ({
+  type: 'data_package',
+  area: 'data',
+  id: 'p1',
+  name: 'Finance data',
+  detail: '3 tables · gl_entries, gl_accounts, fx_rates',
+  href: '/catalog/p/finance',
+  acts_as_owner: null,
+  can_change_data: null,
+  group_has: false,
+  ...extra,
+})
+
+const previewFor = (extra: Record<string, unknown> = {}) => ({
+  agent_id: 'a1',
+  group_id: 'g-r1',
+  group_name: 'Finance',
+  is_everyone: false,
+  items: [
+    item({}),
+    item({
+      type: 'connection',
+      area: 'connections',
+      id: 'c1',
+      name: 'Tracker',
+      detail: '2 tools',
+      href: null,
+      acts_as_owner: true,
+      can_change_data: true,
+      group_has: true,
+    }),
+  ],
+  everything_areas: [],
+  truncated: {},
+  unresolved_areas: [],
+  other_access: [],
+  owner_only_connections: [],
+  flags: ['acts_as_owner', 'can_change_data', 'new_for_group'],
+  ...extra,
+})
 
 function freshInventory() {
   return {
@@ -106,6 +155,10 @@ function freshInventory() {
             ...REACH,
             knowledge: 0,
             plugins: 0,
+            packages: 0,
+            collections: 0,
+            skills: 0,
+            connections: 0,
             tables_mode: 'all',
             connections_mode: 'all',
           },
@@ -126,7 +179,15 @@ function freshInventory() {
           status: 'draft',
           owner_state: 'deactivated',
           owner_email: 'max@example.com',
-          reach: { ...REACH, knowledge: 0, plugins: 0 },
+          reach: {
+            ...REACH,
+            knowledge: 0,
+            plugins: 0,
+            packages: 0,
+            collections: 0,
+            skills: 0,
+            connections: 0,
+          },
         },
       ),
     ],
@@ -145,15 +206,21 @@ beforeEach(() => {
   inventory = freshInventory()
   decided = []
   failWith = null
+  failDetail = 'nope'
+  historyEvents = []
+  preview = () => json(previewFor())
   toasts.length = 0
   vi.stubGlobal('appToast', (opts: { msg: string }) => toasts.push(opts.msg))
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
     if (req.method === 'GET' && pathname === '/api/admin/agents') return json(inventory)
-    if (req.method === 'GET' && pathname.endsWith('/sharing-history')) return json({ events: [] })
+    if (req.method === 'GET' && pathname.endsWith('/sharing-history'))
+      return json({ events: historyEvents })
+    if (req.method === 'GET' && pathname.endsWith('/share-preview'))
+      return preview(pathname.split('/')[4]!, new URL(req.url).searchParams.get('group_id')!)
     if (req.method === 'PATCH' && pathname.startsWith('/api/admin/share-requests/')) {
-      if (failWith) return json({ detail: 'nope' }, failWith)
+      if (failWith) return json({ detail: failDetail }, failWith)
       const id = pathname.split('/').pop()!
       decided.push({ id, body: await req.json() })
       for (const row of inventory.rows)
@@ -200,6 +267,11 @@ function mount(props: ShareRequestDecisionsProps = {}, hash = '') {
 }
 
 const findConfirm = async () => (await screen.findAllByRole('dialog')).at(-1)!
+const approveFrom = async (panel: HTMLElement, name: string) => {
+  await userEvent.click(within(panel).getByRole('button', { name }))
+  const confirm = await findConfirm()
+  await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
+}
 const bodyRows = () => screen.getAllByRole('row', { hidden: true }).slice(1)
 const rows = async () => {
   await screen.findByTestId('request-summary')
@@ -226,8 +298,10 @@ describe('ShareRequestDecisions list', () => {
     expect(within(finance).getByText('Monthly close checker')).toBeInTheDocument()
     expect(within(finance).getByText('Dana Novak · Ready')).toBeInTheDocument()
     expect(within(finance).getByText('3 days')).toBeInTheDocument()
-    expect(within(finance).getByText('2 knowledge')).toBeInTheDocument()
-    expect(within(finance).getByText('3 tools')).toBeInTheDocument()
+    expect(within(finance).getByText('1 package')).toBeInTheDocument()
+    expect(within(finance).getByText('1 collection')).toBeInTheDocument()
+    expect(within(finance).getByText('2 skills')).toBeInTheDocument()
+    expect(within(finance).getByText('1 connection')).toBeInTheDocument()
     expect(within(everyone).getByText('214 people')).toBeInTheDocument()
     expect(within(everyone).getByText('1 day')).toBeInTheDocument()
     expect(within(sales).getByText('5 h')).toBeInTheDocument()
@@ -288,14 +362,15 @@ describe('ShareRequestDecisions list', () => {
     await rows()
     const filters = screen.getByRole('radiogroup', { name: 'Filter requests' })
     expect(
-      within(filters).getByRole('radio', { name: 'Needs a closer look 1' }),
+      within(filters).getByRole('radio', { name: 'Needs a closer look 2' }),
     ).toBeInTheDocument()
     expect(within(filters).getByRole('radio', { name: 'Everyone 1' })).toBeInTheDocument()
     expect(within(filters).getByRole('radio', { name: 'Over 2 days 1' })).toBeInTheDocument()
 
     await userEvent.click(within(filters).getByRole('radio', { name: /Needs a closer look/ }))
-    expect(await rows()).toHaveLength(1)
+    expect(await rows()).toHaveLength(2)
     expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
+    expect(screen.getByText(LONG_NAME)).toBeInTheDocument()
 
     await userEvent.click(within(filters).getByRole('radio', { name: /Over 2 days/ }))
     expect(bodyRows()).toHaveLength(1)
@@ -349,13 +424,25 @@ describe('ShareRequestDecisions review', () => {
     expect(
       within(panel).getByText('Asked by Dana Novak · waiting 3 days · 12 people in Finance'),
     ).toBeInTheDocument()
+    expect(await within(panel).findByText('What Finance would get')).toBeInTheDocument()
+    expect(within(panel).getByText('through Dana’s access')).toBeInTheDocument()
+    const items = within(panel).getAllByTestId('share-item')
+    expect(items).toHaveLength(2)
+    expect(within(items[0]!).getByText('Data package')).toBeInTheDocument()
+    expect(within(items[0]!).getByRole('link', { name: 'Finance data' })).toHaveAttribute(
+      'href',
+      '/catalog/p/finance',
+    )
     expect(
-      within(panel).getByText(
-        /Finance members would use this agent with Dana’s access, limited to what’s below/,
-      ),
+      within(items[0]!).getByText('3 tables · gl_entries, gl_accounts, fx_rates'),
     ).toBeInTheDocument()
-    expect(within(panel).getByText('Data')).toBeInTheDocument()
-    expect(within(panel).getAllByText('Only what’s attached')).toHaveLength(4)
+    expect(within(items[0]!).getByText('New for Finance')).toBeInTheDocument()
+    expect(within(items[1]!).getByText('Connection')).toBeInTheDocument()
+    expect(within(items[1]!).getByText('Finance can already use this')).toBeInTheDocument()
+    expect(within(items[1]!).getByText('Acts as Dana')).toBeInTheDocument()
+    expect(within(items[1]!).getByText('Can change data')).toBeInTheDocument()
+    expect(within(panel).getByTestId('review-flags')).toHaveTextContent('Acts as Dana')
+    expect(within(panel).getByText('About the agent')).toBeInTheDocument()
     expect(within(panel).getByText('Dana gets a notification either way.')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Approve for Finance' })).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeInTheDocument()
@@ -374,12 +461,24 @@ describe('ShareRequestDecisions review', () => {
   })
 
   it('names what an everyone request opens up', async () => {
+    preview = () =>
+      json(
+        previewFor({
+          is_everyone: true,
+          everything_areas: ['data'],
+          flags: ['everyone', 'all_data'],
+        }),
+      )
     mount()
     const list = await rows()
     await userEvent.click(within(list[1]!).getByText('214 people'))
     const panel = await screen.findByRole('dialog')
     expect(within(panel).getByText('Let everyone use “Partner deal-desk”?')).toBeInTheDocument()
-    expect(within(panel).getAllByText('Everything Ada has')).toHaveLength(2)
+    expect(
+      await within(panel).findByText(
+        'All of Ada’s data, as of today. This grows whenever Ada gets more access.',
+      ),
+    ).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Approve for everyone' })).toBeInTheDocument()
   })
 
@@ -410,7 +509,7 @@ describe('ShareRequestDecisions review', () => {
     const [finance] = await rows()
     await userEvent.click(within(finance!).getByText('12 people'))
     let panel = await screen.findByRole('dialog')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for Finance' }))
+    await approveFrom(panel, 'Approve for Finance')
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith('r1', 'approve'))
     expect(decided[0]).toMatchObject({ id: 'r1', body: { decision: 'approve' } })
     expect(toasts).toContain(
@@ -420,7 +519,7 @@ describe('ShareRequestDecisions review', () => {
     await waitFor(() => expect(bodyRows()).toHaveLength(3))
 
     panel = await screen.findByRole('dialog')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for Sales' }))
+    await approveFrom(panel, 'Approve for Sales')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(bodyRows()).toHaveLength(2)
   })
@@ -432,9 +531,9 @@ describe('ShareRequestDecisions review', () => {
     const panel = await screen.findByRole('dialog')
     await userEvent.click(within(panel).getByRole('button', { name: 'Approve for everyone' }))
     const confirm = await findConfirm()
-    expect(within(confirm).getByText('Let everyone use “Partner deal-desk”?')).toBeInTheDocument()
+    expect(within(confirm).getByText('Approve for everyone?')).toBeInTheDocument()
     expect(decided).toHaveLength(0)
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Let everyone use it' }))
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(decided[0]).toMatchObject({ id: 'r3' }))
   })
 
@@ -459,7 +558,7 @@ describe('ShareRequestDecisions review', () => {
     await userEvent.click(within(finance!).getByText('12 people'))
     const panel = await screen.findByRole('dialog')
     failWith = 404
-    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for Finance' }))
+    await approveFrom(panel, 'Approve for Finance')
     await waitFor(() => expect(toasts).toContain('That request was already decided or withdrawn.'))
   })
 
@@ -470,9 +569,126 @@ describe('ShareRequestDecisions review', () => {
     await userEvent.click(within(finance!).getByText('12 people'))
     const panel = await screen.findByRole('dialog')
     failWith = 500
-    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for Finance' }))
+    await approveFrom(panel, 'Approve for Finance')
     await waitFor(() => expect(toasts.some((t) => t.includes('Nothing was changed'))).toBe(true))
     expect(onDecided).not.toHaveBeenCalled()
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0)
+  })
+
+  it('collapses who can use it and the history by default', async () => {
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    for (const title of ['Who can use it now', 'History']) {
+      const summary = within(panel).getByText(title)
+      expect(summary.closest('details')).not.toHaveAttribute('open')
+    }
+  })
+
+  it('says nothing is attached when the preview is empty', async () => {
+    preview = () => json(previewFor({ items: [], flags: [] }))
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    expect(
+      await within(panel).findByText('Nothing attached, so it reaches nothing.'),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to the name lists when the preview fails', async () => {
+    preview = () => json({ detail: 'down' }, 500)
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByText('Knowledge: Ledger, Close checklist')).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Approve for Finance' })).toBeEnabled()
+  })
+
+  it('cautions about a deactivated owner and blocks approving', async () => {
+    mount()
+    const list = await rows()
+    await userEvent.click(within(list[3]!).getByText('1 person'))
+    const panel = await screen.findByRole('dialog')
+    expect(
+      within(panel).getByText(
+        /Max Weber’s account is deactivated. The agent can’t answer anyone until it has a new owner./,
+      ),
+    ).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Approve for Ops' })).toBeDisabled()
+    expect(within(panel).queryByText(/gets a notification/)).toBeNull()
+  })
+
+  it('shows a stale request’s reason without a retry hint and refreshes (409)', async () => {
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    failWith = 409
+    failDetail = 'The agent was deleted'
+    await approveFrom(panel, 'Approve for Finance')
+    await waitFor(() => expect(toasts).toContain('The agent was deleted.'))
+    expect(toasts.some((t) => t.includes('try again'))).toBe(false)
+  })
+
+  it('shows the most recent past decline with its reason', async () => {
+    const declined = (group: string, at: string, note: string) => ({
+      kind: 'declined',
+      group,
+      is_everyone: false,
+      at,
+      note,
+      via: 'admin',
+      pending: false,
+    })
+    historyEvents = [
+      declined('People Ops', '2026-10-01T10:00:00Z', 'Too broad'),
+      declined('Legal', '2026-09-20T10:00:00Z', 'Not yet'),
+    ]
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    expect(
+      await within(panel).findByText(/Declined for People Ops on .*“Too broad” and 1 more/),
+    ).toBeInTheDocument()
+  })
+
+  it('lists what only the owner can use and the other access it carries', async () => {
+    preview = () =>
+      json(previewFor({ other_access: ['semantic models'], owner_only_connections: ['Mailbox'] }))
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    expect(
+      await within(panel).findByText('It can also use Dana’s access to semantic models.'),
+    ).toBeInTheDocument()
+    expect(within(panel).getByText(/Mailbox can only be used by Dana/)).toBeInTheDocument()
+  })
+
+  it('summarises who and what in the approve dialog', async () => {
+    mount()
+    const [finance] = await rows()
+    await userEvent.click(within(finance!).getByText('12 people'))
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('What Finance would get')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for Finance' }))
+    const confirm = await findConfirm()
+    expect(within(confirm).getByText('Approve for Finance?')).toBeInTheDocument()
+    expect(
+      within(confirm).getByText(
+        '12 people in Finance will get “Monthly close checker” with Dana’s access.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(confirm).getByText('Tracker runs with Dana’s own login.')).toBeInTheDocument()
+    expect(within(confirm).getByText('Tracker can change data.')).toBeInTheDocument()
+    expect(
+      within(confirm).getByText('Opens Finance data, which Finance doesn’t have yet.'),
+    ).toBeInTheDocument()
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(decided).toHaveLength(0)
   })
 })
