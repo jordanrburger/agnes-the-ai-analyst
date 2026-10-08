@@ -51,8 +51,9 @@ call as it happens, and still does after a reload.
 1. Open your [profile](/me/profile) and find **Phone numbers**.
 2. Enter your number in international format, starting with `+` and the
    country code, and choose **Verify by call**.
-3. {{ brand }} calls that number and reads a six-digit code twice. Type the
-   code into **Verification code** and choose **Confirm** within 10 minutes.
+3. {{ brand }} calls that number and, after a short pause, reads a six-digit
+   code slowly in English, digit by digit, three times. Type the code into
+   **Verification code** and choose **Confirm** within 10 minutes.
 
 A few rules keep this safe:
 
