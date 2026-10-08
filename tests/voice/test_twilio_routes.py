@@ -219,6 +219,7 @@ def test_unregistered_number_rejected_with_hint(signed):
         "unregistered_number",
         "+420600000999",
     )
+    assert row["caller_user_id"] is None
 
 
 def test_unregistered_foreign_number_hears_english(signed):

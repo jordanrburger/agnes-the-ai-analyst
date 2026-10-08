@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
-from app.auth.dependencies import require_session_or_user_pat
+from app.auth.dependencies import require_session_or_user_pat, require_session_token
 from src.audit_helpers import log_safe
 from src.repositories import agents_repo, chat_session_repo, user_phone_numbers_repo, voice_calls_repo
 from src.voice.config import VoiceNotConfigured
@@ -16,6 +16,7 @@ from src.voice.enrolment import EnrolmentError, start_enrolment, verify_enrolmen
 router = APIRouter(prefix="/api/me", tags=["me-phone-numbers"])
 
 current_user = require_session_or_user_pat()
+session_user = require_session_token
 
 
 class PhoneNumber(BaseModel):
@@ -97,7 +98,7 @@ def list_phone_numbers(user: dict = Depends(current_user)) -> PhoneNumbers:
     response_model=EnrolmentStarted,
     responses={409: {"description": "number_taken"}, 429: {"description": "enrolment_rate_limited"}},
 )
-def start_phone_number_enrolment(body: EnrolmentStartBody, user: dict = Depends(current_user)) -> Any:
+def start_phone_number_enrolment(body: EnrolmentStartBody, user: dict = Depends(session_user)) -> Any:
     """Start verifying a phone number: Agnes calls it and reads a six-digit code twice."""
     try:
         started = start_enrolment(user, body.number)
@@ -123,7 +124,7 @@ def start_phone_number_enrolment(body: EnrolmentStartBody, user: dict = Depends(
         410: {"description": "challenge_burned or challenge_expired"},
     },
 )
-def verify_phone_number(challenge_id: str, body: EnrolmentVerifyBody, user: dict = Depends(current_user)) -> Any:
+def verify_phone_number(challenge_id: str, body: EnrolmentVerifyBody, user: dict = Depends(session_user)) -> Any:
     """Confirm a phone number with the code the verification call read."""
     try:
         row = verify_enrolment(user, challenge_id, body.code)
@@ -133,7 +134,7 @@ def verify_phone_number(challenge_id: str, body: EnrolmentVerifyBody, user: dict
 
 
 @router.delete("/phone-numbers/{number_id}", status_code=204, response_class=Response, responses={404: {}})
-def delete_phone_number(number_id: str, user: dict = Depends(current_user)) -> Response:
+def delete_phone_number(number_id: str, user: dict = Depends(session_user)) -> Response:
     """Remove one of the caller's phone numbers. Calls from it stop reaching agents at once."""
     if not user_phone_numbers_repo().delete(user["id"], number_id):
         return JSONResponse(status_code=404, content={"error": "phone_number_not_found"})

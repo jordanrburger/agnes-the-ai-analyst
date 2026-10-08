@@ -190,6 +190,19 @@ class TestPhoneNumbersSmoke:
         assert responses["delete"].status_code == 404
         assert responses["report"].status_code == 404
 
+    def test_enrolment_refuses_a_personal_access_token(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        pat = TestCliAuthRescopeSmoke._mint_pat("analyst1", "analyst@test.com", surface="all")
+        h = {"Authorization": f"Bearer {pat}"}
+        refused = {
+            "start": c.post("/api/me/phone-numbers", json={"number": "+420600000001"}, headers=h),
+            "verify": c.post("/api/me/phone-numbers/missing/verify", json={"code": "123456"}, headers=h),
+            "delete": c.delete("/api/me/phone-numbers/missing", headers=h),
+        }
+        assert {k: r.status_code for k, r in refused.items()} == dict.fromkeys(refused, 403)
+        listed = c.get("/api/me/phone-numbers", headers=h)
+        assert listed.status_code == (501 if seeded_app_both["backend"] == "duckdb" else 200)
+
 
 class TestTwilioWebhooksSmoke:
     COVERED_ROUTES = {

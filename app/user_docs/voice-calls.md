@@ -125,6 +125,17 @@ it. The number has to be one your admin has set up with the telephone
 carrier, and one number reaches one agent. The same place shows how many
 calls the agent had this month and how many minutes they used.
 
+From the {{ brand }} CLI, the same settings are:
+
+```bash
+agnes agent voice-settings <slug>                        # settings and this month's usage
+agnes agent voice-settings <slug> --enabled --language cs --twilio-number +15555550100
+agnes agent voice-settings <slug> --disabled
+agnes agent instruction-artifact <slug>                  # where the instructions come from
+agnes agent instruction-artifact <slug> --set <artifact-id>
+agnes agent instruction-artifact <slug> --clear          # back to the typed instructions
+```
+
 ## Tips
 
 - Say what you want in the first sentence, as you would on a real call.

@@ -32,7 +32,7 @@ def upgrade() -> None:
         "voice_calls",
         sa.Column("id", sa.String(), nullable=False),
         sa.Column("agent_id", sa.String(), nullable=False),
-        sa.Column("caller_user_id", sa.String(), nullable=False),
+        sa.Column("caller_user_id", sa.String(), nullable=True),
         sa.Column("channel", sa.String(), nullable=False),
         sa.Column("twilio_call_sid", sa.String(), nullable=True),
         sa.Column("caller_number", sa.String(), nullable=True),

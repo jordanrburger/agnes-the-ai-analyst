@@ -37,7 +37,6 @@ STREAM_TOKEN_TTL_SECONDS = 60
 STREAM_START_TIMEOUT_S = 10.0
 STREAM_PATH = "/api/voice/twilio/stream"
 FAILED_ATTESTATION_PREFIX = "TN-Validation-Failed"
-UNKNOWN_CALLER = ""
 TWILIO_TERMINAL_STATUSES = ("completed", "busy", "failed", "no-answer", "canceled")
 _HTTP_SCHEMES = {"ws": "http", "wss": "https", "http": "http", "https": "https"}
 _WS_SCHEMES = {"http": "ws", "https": "wss", "ws": "ws", "wss": "wss"}
@@ -185,7 +184,7 @@ def _reject(
     row = voice_calls_repo().record_rejected(
         call_id=new_call_id(),
         agent_id=agent_id,
-        caller_user_id=user_id or UNKNOWN_CALLER,
+        caller_user_id=user_id,
         channel="phone",
         reason=reason,
         twilio_call_sid=call_sid,

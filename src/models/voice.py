@@ -46,7 +46,7 @@ class VoiceCall(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     agent_id: Mapped[str] = mapped_column(String, nullable=False)
-    caller_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    caller_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
     channel: Mapped[str] = mapped_column(String, nullable=False)
     twilio_call_sid: Mapped[str | None] = mapped_column(String, nullable=True)
     caller_number: Mapped[str | None] = mapped_column(String, nullable=True)

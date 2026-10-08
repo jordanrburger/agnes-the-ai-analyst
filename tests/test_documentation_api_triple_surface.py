@@ -1795,14 +1795,17 @@ _EXEMPT: dict[str, str] = {
         "with is a privilege-escalation seam, not a convenience"
     ),
     "/api/v1/agents/{agent_id}/instruction-artifact": (
-        "agent instruction-artifact binding (owner/admin) - configured on the "
-        "/agents page next to the agent's call settings; CLI and MCP surfaces "
-        "are a voice-calls follow-up"
+        "agent instruction-artifact binding (owner/admin) - CLI-reachable via "
+        "`agnes agent instruction-artifact <slug> [--set <id> | --clear]`, "
+        "deliberately no MCP tool: binding the artifact an agent takes its "
+        "instructions from is owner configuration of the agent's identity, "
+        "not an action an agent invokes"
     ),
     "/api/v1/agents/{agent_id}/voice-settings": (
-        "agent voice-call settings and usage (owner/admin) - configured on the "
-        "/agents page next to the call button; CLI and MCP surfaces are a "
-        "voice-calls follow-up"
+        "agent voice-call settings and usage (owner/admin) - CLI-reachable via "
+        "`agnes agent voice-settings <slug>`, deliberately no MCP tool: "
+        "configuring an agent's voice line and the phone number that reaches "
+        "it is owner configuration, not an action an agent invokes"
     ),
     "/api/v1/agents/{slug}/voice/ticket": (
         "one-shot 60 s ticket that admits a browser call and opens its audio "
@@ -1839,18 +1842,19 @@ _EXEMPT: dict[str, str] = {
         "privilege-escalation seam, not a convenience"
     ),
     "/api/me/phone-numbers": (
-        "caller's own phone numbers and verification-call enrolment - the "
-        "profile page only; CLI and MCP are out of this release by the voice "
-        "design (spec 4.6), and an agent-invokable tool that registers the "
-        "number agents trust as the caller would be an identity seam"
+        "caller's own phone numbers and verification-call enrolment - profile "
+        "page only; registering the number the phone channel trusts as the "
+        "caller is an identity binding, session-only"
     ),
     "/api/me/phone-numbers/{challenge_id}/verify": (
-        "phone-number enrolment code entry - profile page only, see "
-        "/api/me/phone-numbers (spec 4.6)"
+        "phone-number enrolment code entry - profile page only; registering "
+        "the number the phone channel trusts as the caller is an identity "
+        "binding, session-only"
     ),
     "/api/me/phone-numbers/{number_id}": (
-        "removing one of the caller's phone numbers - profile page only, see "
-        "/api/me/phone-numbers (spec 4.6)"
+        "removing one of the caller's phone numbers - profile page only; "
+        "registering the number the phone channel trusts as the caller is an "
+        "identity binding, session-only"
     ),
     "/api/me/phone-calls": (
         "caller's own recent phone calls, the spoofing mitigation of the voice "

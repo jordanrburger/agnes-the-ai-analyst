@@ -6696,8 +6696,10 @@ which instance it is talking to.
 
 A person's verified phone numbers: a phone call to an agent is accepted only
 from one of them and runs as that person (caller ID). Session token or user
-PAT, own rows only. Postgres-only (`501 requires_postgres_backend` on DuckDB).
-Errors are `{"error": ...}`.
+PAT, own rows only; adding, verifying and removing a number needs a browser
+session (a personal access token gets `403`), because the number is what the
+phone channel trusts as the caller. Postgres-only (`501
+requires_postgres_backend` on DuckDB). Errors are `{"error": ...}`.
 
 `GET /api/me/phone-numbers` → `200 {numbers: [{id, e164, verified_at}]}`.
 
@@ -7537,8 +7539,10 @@ the agent's scope), `404 artifacts_disabled` when Artifacts are switched off.
 
 Every session start for an artifact-bound agent (web chat, agent API, Slack)
 refuses a caller without `read` on the Artifact with `403`, code
-`instructions_not_accessible`, without naming it. No CLI or MCP surface yet; set
-on the `/agents` page.
+`instructions_not_accessible`, without naming it. Set on the `/agents` page or
+with `agnes agent instruction-artifact <slug> [--set <artifact_id> | --clear]
+[--json]` (no flag shows the binding). No MCP tool: binding an agent's
+instructions is owner configuration, not an action an agent invokes.
 
 - /api/v1/agents/{agent_id}/instruction-artifact
 
@@ -7608,9 +7612,14 @@ signature check on the handshake plus a single-use stream token issued by the
 webhook.
 
 Audit actions `voice.call.*` and `voice.twilio.incoming` carry agent, channel,
-outcome and, for phone calls, the numbers; never transcript text. No CLI or MCP
-surface: audio is browser- and phone-only, and the settings live on the
-`/agents` page.
+outcome and, for phone calls, the numbers; never transcript text. The settings
+are on the `/agents` page and in `agnes agent voice-settings <slug>
+[--enabled|--disabled] [--voice NAME] [--language auto|cs|en] [--twilio-number
++E164] [--json]` (no option shows the settings and usage; an empty `--voice` or
+`--twilio-number` clears it). Calls themselves are browser and phone audio,
+which no CLI or MCP client carries, and there is no MCP tool for the settings:
+configuring an agent's phone line is owner configuration, not an action an
+agent invokes.
 
 - /api/v1/agents/{agent_id}/voice-settings
 - /api/v1/agents/{slug}/voice/ticket

@@ -225,6 +225,19 @@ def test_wrong_origin_and_reused_ticket_refused(env, fake_provider):
     assert fake_provider.connect_configs == []
 
 
+def test_access_lost_between_ticket_and_socket_refused(env, fake_provider):
+    from src.repositories import agents_repo
+
+    t = _ticket(env)
+    agents_repo().soft_delete("agent-ceo")
+    with pytest.raises(WebSocketDisconnect) as refused, env["c"].websocket_connect(_url(t), headers=ORIGIN):
+        pass
+    assert refused.value.code == 4403
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("failed", "agent_not_accessible")
+    assert fake_provider.connect_configs == []
+
+
 @pytest.fixture
 def artifacts_env(monkeypatch):
     from tests.artifacts.fakes import FakeObjectStore

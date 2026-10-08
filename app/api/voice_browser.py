@@ -20,7 +20,7 @@ from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.roles import Role, role_enabled
 from src.repositories import voice_calls_repo
-from src.voice.lifecycle import AdmissionRefused, admit_call, finalize_call, lease_owner
+from src.voice.lifecycle import AdmissionRefused, admit_call, caller_may_run_agent, finalize_call, lease_owner
 from src.voice.session import VoiceSession, make_provider, voice_registry
 
 logger = logging.getLogger(__name__)
@@ -242,6 +242,16 @@ def _ringing_call(call_id: str, user_id: str) -> dict | None:
     return call
 
 
+def _caller_still_allowed(call: dict) -> bool:
+    from src.repositories import agents_repo, users_repo
+
+    user = users_repo().get_by_id(str(call["caller_user_id"]))
+    agent = agents_repo().get_by_id(str(call["agent_id"]))
+    if user is None or agent is None:
+        return False
+    return caller_may_run_agent(dict(user), dict(agent))
+
+
 @ws_router.websocket("/api/v1/agents/{slug}/voice")
 async def voice_call_socket(ws: WebSocket, slug: str, ticket: str = "") -> None:
     if not role_enabled(Role.GATEWAY) or voice_registry().draining:
@@ -263,6 +273,10 @@ async def voice_call_socket(ws: WebSocket, slug: str, ticket: str = "") -> None:
     call = await asyncio.to_thread(_ringing_call, call_id, claims["user_id"])
     if call is None:
         await ws.close(code=4403, reason="call_not_ringing")
+        return
+    if not await asyncio.to_thread(_caller_still_allowed, call):
+        await asyncio.to_thread(finalize_call, call_id, "failed", "agent_not_accessible")
+        await ws.close(code=4403, reason="agent_not_accessible")
         return
     await ws.accept()
     session = VoiceSession(call, BrowserTransport(ws), make_provider(), process_id=lease_owner())

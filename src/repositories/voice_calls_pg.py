@@ -151,7 +151,7 @@ class VoiceCallsPgRepository:
         *,
         call_id: str,
         agent_id: str,
-        caller_user_id: str,
+        caller_user_id: str | None,
         channel: str,
         reason: str,
         twilio_call_sid: str | None = None,

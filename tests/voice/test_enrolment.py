@@ -90,6 +90,7 @@ def _client_for(user: dict) -> TestClient:
     app = FastAPI()
     app.include_router(me_phone_numbers.router)
     app.dependency_overrides[me_phone_numbers.current_user] = lambda: user
+    app.dependency_overrides[me_phone_numbers.session_user] = lambda: user
     return TestClient(app)
 
 
