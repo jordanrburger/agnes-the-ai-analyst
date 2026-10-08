@@ -3347,8 +3347,29 @@ async def agents_page(
         agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
         wallet_spending=_wallet_spending(user["id"]),
+        voice_state=_voice_page_state(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _voice_page_state() -> dict[str, bool]:
+    from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
+
+    try:
+        available = bool(voice_config().enabled)
+    except Exception:
+        logger.warning("agents page: voice configuration read failed", exc_info=True)
+        return {"available": False, "ready": False}
+    if not available:
+        return {"available": False, "ready": False}
+    try:
+        require_voice_ready()
+    except VoiceNotConfigured:
+        return {"available": True, "ready": False}
+    except Exception:
+        logger.warning("agents page: voice readiness check failed", exc_info=True)
+        return {"available": True, "ready": False}
+    return {"available": True, "ready": True}
 
 
 def _wallet_spending(user_id: str) -> dict[str, Any] | None:
@@ -10814,10 +10835,18 @@ async def profile_page(
     except Exception:
         external_identity = None
 
+    try:
+        from src.voice.config import voice_config
+
+        voice_enabled = voice_config().enabled
+    except Exception:
+        voice_enabled = False
+
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
+        voice_enabled=voice_enabled,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own

@@ -7,6 +7,7 @@ import {
   type Column,
   type DetailSection,
   type Fact,
+  useNarrow,
 } from '../../patterns'
 import { dateOnly, formatBytes, latestSync, queryModes } from './format'
 import type { DataPackageDetail, DataPackageDetailTable } from './types'
@@ -59,30 +60,64 @@ function syncedText(table: DataPackageDetailTable): string {
   return `${dateOnly(table.last_sync) || '—'}${size ? ` · ${size}` : ''}`
 }
 
+function tableLink(t: DataPackageDetailTable) {
+  return <a href={`/catalog/t/${encodeURIComponent(t.id)}`}>{t.name}</a>
+}
+
+function modeBadge(t: DataPackageDetailTable) {
+  return <Badge color="gray-inverse">{t.query_mode || 'local'}</Badge>
+}
+
+function docsDetails(t: DataPackageDetailTable) {
+  return (
+    <details>
+      <summary>Details</summary>
+      <TableDocs table={t} />
+    </details>
+  )
+}
+
 const TABLE_COLUMNS: Column<DataPackageDetailTable>[] = [
-  {
-    id: 'name',
-    header: 'Table',
-    cell: (t) => <a href={`/catalog/t/${encodeURIComponent(t.id)}`}>{t.name}</a>,
-  },
-  {
-    id: 'mode',
-    header: 'Query mode',
-    cell: (t) => <Badge color="gray-inverse">{t.query_mode || 'local'}</Badge>,
-  },
+  { id: 'name', header: 'Table', cell: tableLink },
+  { id: 'mode', header: 'Query mode', cell: modeBadge },
   { id: 'description', header: 'Description', cell: (t) => t.description || '' },
   { id: 'synced', header: 'Last sync', cell: syncedText },
-  {
-    id: 'docs',
-    header: 'Documentation',
-    cell: (t) => (
-      <details>
-        <summary>Details</summary>
-        <TableDocs table={t} />
-      </details>
-    ),
-  },
+  { id: 'docs', header: 'Documentation', cell: docsDetails },
 ]
+
+const CARDS_QUERY = '(max-width: 767px)'
+
+function TableCard({ table }: { table: DataPackageDetailTable }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-2">
+      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+        <span className="tw:min-w-0 tw:font-semibold tw:break-words">{tableLink(table)}</span>
+        {modeBadge(table)}
+      </div>
+      {table.description && <p className="tw:text-sm">{table.description}</p>}
+      <p className="tw:text-xs tw:text-muted-foreground">
+        {table.last_sync ? `Last sync ${syncedText(table)}` : 'Not synced yet'}
+      </p>
+      {docsDetails(table)}
+    </div>
+  )
+}
+
+function PackageTables({ tables }: { tables: DataPackageDetailTable[] }) {
+  const narrow = useNarrow(CARDS_QUERY)
+  return (
+    <IndexBody<DataPackageDetailTable>
+      columns={TABLE_COLUMNS}
+      rows={tables}
+      rowKey={(t) => t.id}
+      state={tables.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: null, empty: 'No tables in this package yet.' }}
+      view={narrow ? 'cards' : 'table'}
+      card={(t) => <TableCard table={t} />}
+    />
+  )
+}
 
 export function mainSections(pkg: DataPackageDetail): DetailSection[] {
   const sections: DetailSection[] = []
@@ -121,16 +156,7 @@ export function mainSections(pkg: DataPackageDetail): DetailSection[] {
   sections.push({
     id: 'pkg-tables',
     title: 'Tables in this package',
-    body: (
-      <IndexBody<DataPackageDetailTable>
-        columns={TABLE_COLUMNS}
-        rows={pkg.tables}
-        rowKey={(t) => t.id}
-        state={pkg.tables.length === 0 ? 'empty' : 'ready'}
-        tableClassName="ds-table"
-        messages={{ loading: null, empty: 'No tables in this package yet.' }}
-      />
-    ),
+    body: <PackageTables tables={pkg.tables} />,
   })
 
   if (pkg.example_questions.length > 0) {

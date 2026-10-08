@@ -3844,6 +3844,25 @@ section of `/api/admin/server-config`; a patch carrying `api_token` or
 - /api/admin/jira-secrets
 - /api/admin/jira-secrets/{name}
 
+### `/api/admin/voice-secrets` - voice-call secret management
+
+Admin-only, write-only vault for the three voice-call secrets: `gemini_api_key`
+(Google Gemini Live), `twilio_account_sid` and `twilio_auth_token` (phone
+calls and Phone Enrolment), stored as `system_secrets` rows `voice/<name>`.
+`GET` returns `{"secrets": [{name, has_value}]}` (never a value); `PUT {name}`
+with `{"value": "..."}` stores or rotates it and answers `{name, has_value}`
+(400 `unknown_voice_secret`, 400 for an empty value, 409
+`vault_key_not_configured` without `AGNES_VAULT_KEY`); `DELETE {name}` clears
+it (204). Read on every call, so a write applies to the next call without a
+restart. There is no environment-variable fallback. CLI:
+`agnes admin voice-secret status|set|clear` (the value comes from a hidden
+prompt or `--value-stdin`). Audit actions `voice.secret.set|clear|read`,
+params always empty. Deliberately not MCP-exposed. Set-up of the rest
+of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
+
+- /api/admin/voice-secrets
+- /api/admin/voice-secrets/{name}
+
 ### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
 Singleton runtime config for the optional external-identity login (`sso`
@@ -6767,6 +6786,51 @@ which instance it is talking to.
 - /api/me/stats/sync
 - /api/me/stats/tokens
 
+### `/api/me/phone-numbers` and `/api/me/phone-calls` — Phone Enrolment and phone-call history
+
+A person's verified phone numbers: a phone call to an agent is accepted only
+from one of them and runs as that person (caller ID). Session token or user
+PAT, own rows only; adding, verifying and removing a number needs a browser
+session (a personal access token gets `403`), because the number is what the
+phone channel trusts as the caller. Postgres-only (`501
+requires_postgres_backend` on DuckDB). Errors are `{"error": ...}`.
+
+`GET /api/me/phone-numbers` → `200 {numbers: [{id, e164, verified_at}]}`.
+
+`POST /api/me/phone-numbers` with `{"number": "+<country><number>"}` → `202
+{challenge_id, expires_at}`: Agnes calls the number from
+`voice.enrolment_from_number` and reads a six-digit code twice (the code is
+never returned). `400 invalid_phone_number`, `409 number_taken` (verified to
+someone else), `429 enrolment_rate_limited` (three calls a day), `502
+enrolment_call_failed`, `503 voice_enrolment_not_configured` (no from-number),
+`503 voice_not_configured` (voice off or no Twilio credentials).
+
+`POST /api/me/phone-numbers/{challenge_id}/verify` with `{"code": "123456"}`
+→ `200 {id, e164, verified_at}`. `400 wrong_code` (with `attempts_left`),
+`410 challenge_burned` (five wrong codes), `410 challenge_expired` (10
+minutes), `409 number_taken` (someone else verified it first).
+
+`DELETE /api/me/phone-numbers/{number_id}` → `204`; calls from it stop
+reaching agents at once. `404 phone_number_not_found`.
+
+`GET /api/me/phone-calls` → `200 {calls: [{id, agent_id, agent_name,
+caller_number, state, end_reason, started_at, ended_at, consumed_seconds,
+reported_at}]}`, the person's recent phone calls, newest first.
+
+`POST /api/me/phone-calls/{call_id}/report` — the person did not make this
+call → `200 {id, reported_at, session_deleted}`; its chat session is deleted.
+`404 phone_call_not_found`.
+
+Audit actions `phone.enrolment.*`, `phone.number.*` and `phone.call.report`
+carry the number, never the code. No CLI or MCP surface in this release; the
+page is `/me/profile`.
+
+- /api/me/phone-numbers
+- /api/me/phone-numbers/{challenge_id}/verify
+- /api/me/phone-numbers/{number_id}
+- /api/me/phone-calls
+- /api/me/phone-calls/{call_id}/report
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory
@@ -7544,6 +7608,128 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 - /api/v1/agents/{agent_id}/credentials
 - /api/v1/agents/{agent_id}/credentials/{kind}/{ref}
+
+### `/api/v1/agents/{agent_id}/instruction-artifact` — instructions from an artifact
+
+An agent can follow an Artifact's latest version as its instructions, in chat
+and in voice calls, instead of its stored prompt. Owner or admin, session token
+or user PAT; any other caller is refused like on the other owner routes.
+Requires `agent_profiles` and the `voice_calls` switch (off: `404
+{"kind": "voice_calls_disabled"}`); Postgres-only
+(`501 requires_postgres_backend` on DuckDB). Errors are
+`{"detail": {"error", "message"}}`.
+
+`GET` → `200 {agent_id, source_mode, artifact_id, title, editors: [{kind, id, name}], warning}`.
+`source_mode` is `editor` (the stored prompt), `git` or `artifact`; `editors` are the people and
+groups who can change the agent's behaviour by editing the Artifact; `warning`
+is set when the agent can no longer read it (the agent then fails closed: its
+text sessions run a fixed "instructions unavailable" persona and calls are
+refused, never the old stored prompt). A viewer who cannot read the Artifact
+gets `title: null`.
+
+`PUT` with `{"artifact_id": "..."}` binds it → `200`, same shape. `404
+artifact_not_found` (missing, trashed, or the caller cannot read it), `409
+prompt_bound_to_git` (an admin must unbind the template-repo prompt first),
+`422 instructions_too_long` (over 40 000 characters of text), `422
+instruction_artifact_out_of_scope` (the agent itself cannot read it; add it to
+the agent's scope), `404 artifacts_disabled` when Artifacts are switched off.
+
+`DELETE` unbinds → `204`; the agent goes back to its stored prompt.
+
+Every session start for an artifact-bound agent (web chat, agent API, Slack)
+refuses a caller without `read` on the Artifact with `403`, code
+`instructions_not_accessible`, without naming it. Set on the `/agents` page or
+with `agnes agent instruction-artifact <slug> [--set <artifact_id> | --clear]
+[--json]` (no flag shows the binding). No MCP tool: binding an agent's
+instructions is owner configuration, not an action an agent invokes.
+
+- /api/v1/agents/{agent_id}/instruction-artifact
+
+### Voice calls — `/api/v1/agents/{agent_id}/voice-settings`, `/api/v1/agents/{slug}/voice*`, `/api/v1/voice/calls/current`, `/api/voice/twilio/*`
+
+Spoken calls to an agent from the browser or by phone (design
+`docs/superpowers/specs/2026-10-08-agent-voice-calls-design.md`). Off by
+default behind the `voice_calls` switch; needs `agent_profiles` and the
+Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
+the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
+credentials), calls are refused with `503 voice_not_configured`. A call and
+its transcript are private to the caller; after it ends the caller gets a chat
+session `voice-<call_id>` with the transcript and, from the `voice-call-post`
+worker job, a summary.
+
+`GET /api/v1/agents/{agent_id}/voice-settings` — owner or admin. → `200
+{agent_id, enabled, voice_name, language_hint, twilio_number, updated_at,
+usage: {calls_this_month, minutes_this_month, active_calls}, limits:
+{max_concurrent_calls, monthly_minutes, max_call_minutes}}`. Usage never names
+a caller.
+
+`PUT /api/v1/agents/{agent_id}/voice-settings` — owner, or admin on any agent.
+Body `{enabled, voice_name?, language_hint: "auto"|"cs"|"en", twilio_number?}`
+(`twilio_number` in E.164; `422` on a malformed value) → `200`, same shape.
+`409 twilio_number_taken` when another agent answers that number. Turning calls
+off stops new calls; running calls finish.
+
+`POST /api/v1/agents/{slug}/voice/ticket` — anyone who may run the agent
+(owner, grantee, admin), session token or user PAT. Body `{lang?}` (the
+browser's language, used when the agent's hint is `auto`). Admits the call and
+→ `201 {call_id, ticket, ws_url, allowance_seconds, agent: {id, slug, name}}`;
+the ticket is single-use and lives 60 seconds. Refusals are `{"error",
+"message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `409 agent_voice_disabled`,
+`409 instructions_too_long`, `409 line_busy` (instance, agent or caller at its
+concurrency limit, or less than two minutes left under a minute cap), `503
+instructions_unavailable`, `503 voice_not_configured`, `503
+coordination_unavailable`.
+
+`WS /api/v1/agents/{slug}/voice` — the call's audio socket, browser
+only: PCM16 16 kHz up, 24 kHz down, JSON control frames. `{slug}` is the same
+identifier the ticket was issued for (the agent's id for a shared agent). The
+ticket never travels in the URL: the first message must be the text frame
+`{"type": "auth", "ticket": "…"}`, sent within 5 seconds. The `Origin` must be
+the instance's own origin. Close codes: `4401 missing_or_invalid_auth` /
+`invalid_or_expired_ticket`, `4403 forbidden` / `call_not_ringing` /
+`agent_not_accessible`, `4503 voice_gateway_unavailable` (not a gateway-role
+process, or draining). Closing the socket ends the call (`client_disconnected`).
+
+`GET /api/v1/voice/calls/current` — the caller's own ringing or connected call
+→ `200 {call_id, agent_id, agent_slug, agent_name, channel, state, started_at,
+connected_at}` or `200 null`, so a reloaded page restores a phone call's
+presence. Live updates arrive as `{"type": "voice_call", ...}` frames on
+`/api/chat/status/stream`.
+
+`POST /api/voice/twilio/incoming` — Twilio's voice webhook for an agent's
+number. Authenticated by `X-Twilio-Signature` over the instance's public URL
+(`AGNES_BASE_URL`, then `SERVER_URL`, else the request host) and the
+account SID; `403 invalid_signature|account_mismatch|twilio_not_configured`,
+`400 missing_call_sid`. Answers TwiML: a stream to `/api/voice/twilio/stream`
+for a caller whose number passed Phone Enrolment, otherwise a spoken refusal
+and hang-up (unregistered number, failed caller-ID attestation, an agent that
+does not take calls, no access, line busy). A retried webhook for the same
+`CallSid` gets the same answer and creates nothing new.
+
+`POST /api/voice/twilio/status` — Twilio's status callback, same signature
+check → `204`. A terminal `CallStatus` closes the call.
+
+`WS /api/voice/twilio/stream` — Twilio Media Streams (µ-law 8 kHz), same
+signature check on the handshake plus a single-use stream token issued by the
+webhook.
+
+Audit actions `voice.call.*` and `voice.twilio.incoming` carry agent, channel,
+outcome and, for phone calls, the numbers; never transcript text. The settings
+are on the `/agents` page and in `agnes agent voice-settings <slug>
+[--enabled|--disabled] [--voice NAME] [--language auto|cs|en] [--twilio-number
++E164] [--json]` (no option shows the settings and usage; an empty `--voice` or
+`--twilio-number` clears it). Calls themselves are browser and phone audio,
+which no CLI or MCP client carries, and there is no MCP tool for the settings:
+configuring an agent's phone line is owner configuration, not an action an
+agent invokes.
+
+- /api/v1/agents/{agent_id}/voice-settings
+- /api/v1/agents/{slug}/voice/ticket
+- /api/v1/agents/{slug}/voice
+- /api/v1/voice/calls/current
+- /api/voice/twilio/incoming
+- /api/voice/twilio/status
+- /api/voice/twilio/stream
 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 

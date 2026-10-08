@@ -351,6 +351,12 @@ POSTURE: dict[str, str] = {
     # -- app.api.admin_support_secrets -----------------------------------------
     "DELETE /api/admin/support-secrets/{name}": "support.secret.clear",
     "PUT /api/admin/support-secrets/{name}": "support.secret.set",
+    "DELETE /api/admin/voice-secrets/{name}": "voice.secret.clear",
+    "PUT /api/admin/voice-secrets/{name}": "voice.secret.set",
+    "POST /api/me/phone-numbers": "phone.enrolment.start",
+    "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
+    "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
+    "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_disable",
@@ -433,6 +439,12 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
+    "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
+    "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
+    "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
+    "POST /api/voice/twilio/incoming": "voice.twilio.incoming",
+    "POST /api/voice/twilio/status": "voice.twilio.status",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
     # -- app.api.agent_credentials ---------------------------------------------
@@ -1351,6 +1363,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/jira-secrets": "jira.secret.read",
     # -- app.api.admin_support_secrets --
     "GET /api/admin/support-secrets": "support.secret.read",
+    "GET /api/admin/voice-secrets": "voice.secret.read",
+    "GET /api/me/phone-numbers": "phone.number.read",
+    "GET /api/me/phone-calls": "exempt:self",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -1765,6 +1780,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/agents": "admin.agents_browse",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
+    "GET /api/v1/agents/{agent_id}/voice-settings": "exempt:ui_support",
+    "GET /api/v1/voice/calls/current": "voice.call.current_read",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
     "GET /api/admin/prompts/iwt-files": "exempt:ui_support",
     "GET /api/admin/prompts/{kind}": "exempt:ui_support",
@@ -2354,6 +2372,8 @@ WS_POSTURE: dict[str, str] = {
     # The caller's OWN conversations' status changes (running / awaiting input /
     # idle) — no content, no other user's data; its ticket issuance is audited.
     "WS /api/chat/status/stream": "exempt:self",
+    "WS /api/v1/agents/{slug}/voice": "exempt:self",
+    "WS /api/voice/twilio/stream": "exempt:noise",
     # -- app.api.mcp_streamable / app.api.mcp_sse --------------------------------
     # Transport-level mounts; the actual tool invocations they carry are audited
     # per-call elsewhere (`mcp.tool_call`, `mcp.passthrough_call`).
@@ -2546,6 +2566,8 @@ JOB_POSTURE: dict[str, str] = {
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",
     "agent_run": "job.run",
+    "voice-call-post": "job.run",
+    "voice-call-sweep": "job.run",
 }
 
 # MCP foundation tools (app/api/mcp/foundation_tools.py::FOUNDATION_TOOL_NAMES,
