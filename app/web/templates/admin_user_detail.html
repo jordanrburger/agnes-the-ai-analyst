@@ -1170,7 +1170,16 @@ document.getElementById("reset-pw-btn").addEventListener("click", async () => {
     return;
   }
   const data = await r.json();
-  toast(data.email_sent ? "Reset link emailed" : "Reset token: " + data.reset_token, "success");
+  if (data.email_sent) {
+    toast("Reset link emailed", "success");
+    return;
+  }
+  await promptModal({
+    title: "Email not sent",
+    message: "Copy this reset link and send it to " + (userState && userState.email) + ".",
+    defaultValue: data.reset_url,
+    confirmText: "Done",
+  });
 });
 
 document.getElementById("toggle-active-btn").addEventListener("click", async () => {

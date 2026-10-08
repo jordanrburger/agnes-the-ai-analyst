@@ -38929,6 +38929,15 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** PageInfo */
+        PageInfo: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
         /**
          * PassthroughToolDTO
          * @description Slimmed-down tool_registry row for the stdio client's tool list.
@@ -40222,6 +40231,13 @@ export interface components {
             surface: string;
             /** Token */
             token: string;
+        };
+        /** ResetPasswordResponse */
+        ResetPasswordResponse: {
+            /** Email Sent */
+            email_sent: boolean;
+            /** Reset Url */
+            reset_url: string;
         };
         /** ResolveBody */
         ResolveBody: {
@@ -43476,6 +43492,41 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** UserActivityResponse */
+        UserActivityResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserActivityRow"][];
+        };
+        /** UserActivityRow */
+        UserActivityRow: {
+            /** Action */
+            action: string;
+            /** Client Ip */
+            client_ip?: string | null;
+            /** Client Kind */
+            client_kind?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Id */
+            id: string;
+            /** Params */
+            params?: unknown;
+            /** Params Before */
+            params_before?: unknown;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
         /** UserMembershipResponse */
         UserMembershipResponse: {
             /** Added At */
@@ -43546,6 +43597,45 @@ export interface components {
             name: string | null;
             /** Role */
             role: string;
+        };
+        /** UserSessionRow */
+        UserSessionRow: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Processed */
+            processed: boolean;
+            /** Session File */
+            session_file: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number | null;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** UserSessionsResponse */
+        UserSessionsResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserSessionRow"][];
         };
         /** ValidateGwsBody */
         ValidateGwsBody: {
@@ -65856,7 +65946,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserActivityResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -66191,7 +66281,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserSessionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -87810,7 +87900,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResetPasswordResponse"];
                 };
             };
             /** @description Not authenticated */
