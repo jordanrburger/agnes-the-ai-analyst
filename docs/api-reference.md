@@ -3236,8 +3236,13 @@ creation does (`403 allowance_missing`, `403 allowance_frozen`). The edit is aud
 `wallet.mandate.updated` with the before and after limits and revisions, never the
 task text. A purchase whose intent check ran before the edit is refused with
 `mandate_changed` and the agent retries it. Both `POST /mandates` and the edit refuse a
-task that is only interface text (`422 task_is_placeholder`). Answers `501
-requires_postgres_backend` on DuckDB.
+task that is only interface text (`422 task_is_placeholder`). Every mandate view
+(`POST`/`PATCH`/`GET /mandates` and the finance reads below) carries
+`authorization_ceiling_seconds`, the payment window for newly signed payments
+(`wallet.authorization_validity_seconds`, default 900, read on every call; a
+merchant's `maxTimeoutSeconds` is honoured up to it), and
+`authorization_ceiling_error`, set with a `null` window when the instance value
+is invalid. Answers `501 requires_postgres_backend` on DuckDB.
 
 `GET /finance/mandates` (manager or Finance Reader; `status`
 `active|revoked|expired`, `user_id`, `agent_id`, `cursor`, `limit` 1..200
@@ -3474,9 +3479,19 @@ nothing to buy; its funding person edits the task), `intent_rejected` (its
 quotes the mandate task it was judged against), ...); malformed
 input is `422 invalid_request`, an unreachable merchant `502
 merchant_unreachable`, an unreachable chain `503 chain_unavailable`, and any
-other failure `503 purchase_failed` with no detail. `GET
+other failure `503 purchase_failed` with no detail. An invalid
+`wallet.authorization_validity_seconds` is `402 authorization_ceiling_invalid`:
+nothing is signed and the purchase is released. `duplicate_intent` covers an
+identical request on the same mandate that is still `signed` (whatever its age)
+or was reserved or settled within `wallet.duplicate_window_seconds`. Each send of
+a signed purchase, the first included, re-checks the wallet, the allowance, the
+mandate, the merchant's origin and the run; a refused send comes back as a `200`
+outcome with `state: signed`, `delivered: false` and `refusal` naming the reason,
+and the purchase stays outstanding until the chain resolves it. `GET
 /status` returns the mandate's task, remaining and outstanding USD, recent
-purchases, and the wallet's network (`network`, `network_caip2`,
+purchases, the payment window for newly signed payments
+(`authorization_ceiling_seconds`, `authorization_ceiling_error`, also without an
+active mandate), and the wallet's network (`network`, `network_caip2`,
 `network_label`) with `funds`: `real` on Base mainnet, `test` on Base Sepolia.
 An `unsupported_terms` refusal names both the wallet's network and what the
 merchant offered. Answers `501 requires_postgres_backend` on DuckDB.
