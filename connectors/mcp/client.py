@@ -294,7 +294,7 @@ def resolve_source_credential(
             pass
 
     if scope == "per_user" and caller_user_id:
-        return None, "none"
+        raise PerUserCredentialUnavailable(source_id or "")
     secret_env = source.get("auth_secret_env")
     if secret_env and secret_env in os.environ:
         return os.environ[secret_env], "env"

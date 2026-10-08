@@ -663,7 +663,7 @@ def test_per_user_read_error_sends_no_authorization_header(monkeypatch):
 def test_identified_per_user_caller_never_reaches_the_env_credential(monkeypatch):
     import builtins
 
-    from connectors.mcp.client import resolve_source_credential
+    from connectors.mcp.client import PerUserCredentialUnavailable, resolve_source_credential
 
     monkeypatch.setenv("SR_M05_SERVICE_TOKEN", "service-account-token")
     real_import = builtins.__import__
@@ -675,4 +675,5 @@ def test_identified_per_user_caller_never_reaches_the_env_credential(monkeypatch
 
     monkeypatch.setattr(builtins, "__import__", _no_repositories)
     src = {"id": "src_pu", "scope": "per_user", "auth_secret_env": "SR_M05_SERVICE_TOKEN"}
-    assert resolve_source_credential(src, caller_user_id="analyst1") == (None, "none")
+    with pytest.raises(PerUserCredentialUnavailable):
+        resolve_source_credential(src, caller_user_id="analyst1")
