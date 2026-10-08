@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { createAppRouter } from '../router'
+import { hasOpenDialog } from '../features/notifications/openDialog'
 import { InboxTestProviders } from '../features/notifications/testProviders'
 
 const PAGE = '/inbox'
@@ -74,6 +75,10 @@ beforeEach(() => {
   calls.length = 0
   synced.length = 0
   document.body.innerHTML = ''
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<div id="issue-dialog" class="modal-backdrop" role="dialog" aria-modal="true" style="display:none"></div>',
+  )
   ;(window as unknown as { AgnesRailUnread: unknown }).AgnesRailUnread = {
     sync: (counts: unknown) => synced.push(counts),
   }
@@ -1156,6 +1161,49 @@ async function chooseAction(name: string) {
   await userEvent.click(await screen.findByRole('button', { name: 'Inbox actions' }))
   await userEvent.click(await screen.findByRole('menuitem', { name }))
 }
+
+describe('Inbox keys and dialogs', () => {
+  it('works with the page’s hidden dialogs in the document', async () => {
+    expect(document.getElementById('issue-dialog')).not.toBeNull()
+    const router = mount(
+      [
+        request('r1', 'First request', { read_at: read }),
+        request('r2', 'Second request', { read_at: read }),
+      ],
+      [[]],
+    )
+    await screen.findByText('First request')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('First request')).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(router.state.location.search).toEqual({ item: 'r1' }))
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
+  })
+
+  it('stops while a dialog is actually shown', async () => {
+    mount([request('r1', 'First request', { read_at: read })], [[]])
+    await screen.findByText('First request')
+    const dialog = document.getElementById('issue-dialog')!
+    dialog.style.display = 'flex'
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('First request')).not.toHaveFocus()
+    dialog.style.display = 'none'
+    await userEvent.keyboard('{ArrowDown}')
+    expect(row('First request')).toHaveFocus()
+  })
+
+  it('treats hidden, aria-hidden and closed dialogs as not open', () => {
+    const host = document.createElement('div')
+    host.innerHTML =
+      '<div role="dialog" hidden></div><div role="dialog" aria-hidden="true"></div><div role="dialog" data-state="closed"></div><dialog></dialog><div hidden><div role="alertdialog"></div></div>'
+    expect(hasOpenDialog(host)).toBe(false)
+    host.insertAdjacentHTML('beforeend', '<div role="alertdialog"></div>')
+    document.body.appendChild(host)
+    expect(hasOpenDialog(host)).toBe(true)
+    host.remove()
+  })
+})
 
 describe('Inbox status tooltip', () => {
   it('explains a mark in a tooltip on hover', async () => {

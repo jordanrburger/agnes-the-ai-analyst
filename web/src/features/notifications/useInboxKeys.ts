@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { NotificationItem } from './api'
 import { PANE_ID } from './InboxPane'
+import { hasOpenDialog } from './openDialog'
 import type { RowActions } from './rowActions'
 
 const TYPING =
@@ -46,7 +47,7 @@ export function useInboxKeys({ order, openId, rows, open, close, paused, actions
       if (copy && window.getSelection()?.toString()) return
       const target = event.target instanceof HTMLElement ? event.target : document.body
       if (paused || target.closest(TYPING) || target.closest(OVERLAY)) return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      if (hasOpenDialog()) return
       if (event.key === 'Escape') {
         if (!openId) return
         event.preventDefault()
