@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import asyncio
 import html as html_mod
-from xml.sax.saxutils import quoteattr
 import json
 import logging
 import mimetypes
@@ -823,8 +822,15 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
         if not value:
             continue
         attribute = "name" if name.startswith("twitter:") else "property"
-        content = value
-        lines.append("<meta " + attribute + "=" + quoteattr(name) + " content=" + quoteattr(content) + ">\n")
+        lines.append(
+            "<meta "
+            + attribute
+            + '="'
+            + html_mod.escape(name, quote=True)
+            + '" content="'
+            + html_mod.escape(value, quote=True)
+            + '">\n'
+        )
     return "".join(lines).encode("utf-8")
 
 
