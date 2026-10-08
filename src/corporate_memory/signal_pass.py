@@ -108,14 +108,22 @@ def _is_year_label(text: str, match: re.Match[str]) -> bool:
     return len(match.group(1)) == 4 and text[: match.start()].rstrip().lower().endswith("fy")
 
 
-def _year_forms(value: Decimal) -> frozenset[Decimal]:
-    if 2000 <= value <= 2099:
-        return frozenset({value, value - 2000})
-    return frozenset({value})
+def _is_plain_year(match: re.Match[str], value: Decimal) -> bool:
+    return len(match.group(1)) == 4 and not match.group(2) and 2000 <= value <= 2099
 
 
-def _number_readings(text: str) -> list[frozenset[Decimal]]:
-    readings: list[frozenset[Decimal]] = []
+def _reading(text: str, match: re.Match[str], value: Decimal) -> frozenset[tuple[str, Decimal]]:
+    if _is_short_year(text, match):
+        return frozenset({("year", value + 2000)})
+    if _is_year_label(text, match):
+        return frozenset({("year", value)})
+    if _is_plain_year(match, value):
+        return frozenset({("number", value), ("year", value)})
+    return frozenset({("number", value)})
+
+
+def _number_readings(text: str) -> list[frozenset[tuple[str, Decimal]]]:
+    readings: list[frozenset[tuple[str, Decimal]]] = []
     for match in _NUMBER.finditer(text):
         digits, suffix = match.group(1), match.group(2)
         try:
@@ -126,20 +134,18 @@ def _number_readings(text: str) -> list[frozenset[Decimal]]:
             value *= _SCALE[suffix.strip().lower()]
         if _is_negative(text, match.start()):
             value = -value
-        if _is_short_year(text, match):
-            readings.append(frozenset({value, value + 2000}))
-        else:
-            readings.append(_year_forms(value) if _is_year_label(text, match) else frozenset({value}))
+        readings.append(_reading(text, match, value))
     return readings
 
 
 def unsupported_numbers(statement: str, excerpt: str) -> set[Decimal]:
     present = set().union(*_number_readings(excerpt))
-    return {
-        max(reading, key=abs)
-        for reading in _number_readings(statement)
-        if max(abs(value) for value in reading) >= MIN_CHECKED_NUMBER and not reading & present
-    }
+    unsupported: set[Decimal] = set()
+    for reading in _number_readings(statement):
+        values = [value for _, value in reading]
+        if max(abs(value) for value in values) >= MIN_CHECKED_NUMBER and not reading & present:
+            unsupported.add(max(values, key=abs))
+    return unsupported
 
 
 def _entities(raw: Any) -> tuple[str, ...]:
