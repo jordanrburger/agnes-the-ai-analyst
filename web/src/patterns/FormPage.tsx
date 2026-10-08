@@ -253,10 +253,12 @@ const MEBIBYTE = 1024 * 1024
 
 function formatSize(bytes: number): string {
   if (bytes >= MEBIBYTE) {
-    const mb = bytes / MEBIBYTE
-    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`
+    return `${Math.floor((bytes / MEBIBYTE) * 10) / 10} MB`
   }
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  if (bytes >= 1024) {
+    return `${Math.floor(bytes / 1024)} KB`
+  }
+  return `${bytes} bytes`
 }
 
 function formatTypes(accept: FileAccept): string {
@@ -338,9 +340,10 @@ function FileInput({
           setRejected([])
           onChange(files[0] ?? null)
         }}
-        onFilesRejected={(rejections) =>
+        onFilesRejected={(rejections) => {
           setRejected(rejections.map((rejection) => rejectionMessage(spec, rejection)))
-        }
+          onChange(null)
+        }}
       >
         <FileUpload.DropZone inputId={inputId} />
         {file && (
@@ -568,7 +571,11 @@ function DirtyReporter({
 }
 
 function testedState(state: SectionForm['state']): string {
-  return JSON.stringify([state.values, state.submissionAttempts])
+  return JSON.stringify([state.values, state.submissionAttempts], (_key, value: unknown) =>
+    value instanceof File
+      ? { name: value.name, size: value.size, type: value.type, lastModified: value.lastModified }
+      : value,
+  )
 }
 
 function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {

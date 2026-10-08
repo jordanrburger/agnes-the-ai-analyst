@@ -649,4 +649,53 @@ describe('FormPage — file field', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('icon')
   })
+
+  it('drops the earlier choice when a replacement is rejected', async () => {
+    const user = userEvent.setup()
+    const onSubmit = renderSource()
+    const input = await screen.findByLabelText('Icon')
+    await user.upload(input, new File(['png'], 'icon.png', { type: 'image/png' }))
+    expect(await screen.findByText('icon.png')).toBeInTheDocument()
+    const huge = new File(['png'], 'huge.png', { type: 'image/png' })
+    Object.defineProperty(huge, 'size', { value: 4096 })
+    await user.upload(input, huge)
+    expect(await screen.findByText('huge.png is larger than 1 KB.')).toBeInTheDocument()
+    expect(screen.queryByText('icon.png')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('icon')
+  })
+
+  it('states a size limit rounded down, never above the real cap', async () => {
+    const onSubmit = vi.fn<FormSection['onSubmit']>().mockResolvedValue(undefined)
+    const section = sourceSection(onSubmit)
+    renderPage(
+      props({
+        sections: () => [
+          {
+            ...section,
+            fields: section.fields.map((field) =>
+              field.kind === 'file' ? { ...field, maxSize: 1536 } : field,
+            ),
+          },
+        ],
+      }),
+    )
+    expect(await screen.findByText('PNG, up to 1 KB.')).toBeInTheDocument()
+  })
+
+  it('hides a test result once a different file is chosen', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn().mockResolvedValue({ ok: true, message: 'Icon looks fine' })
+    const onSubmit = vi.fn<FormSection['onSubmit']>().mockResolvedValue(undefined)
+    renderPage(
+      props({ sections: () => [{ ...sourceSection(onSubmit), test: { label: 'Test', run } }] }),
+    )
+    const input = await screen.findByLabelText('Icon')
+    await user.upload(input, new File(['a'], 'first.png', { type: 'image/png' }))
+    await user.click(screen.getByRole('button', { name: 'Test' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Icon looks fine')
+    await user.upload(input, new File(['bb'], 'second.png', { type: 'image/png' }))
+    await waitFor(() => expect(screen.queryByText('Icon looks fine')).toBeNull())
+  })
 })
