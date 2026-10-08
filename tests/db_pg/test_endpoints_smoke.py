@@ -1469,6 +1469,17 @@ class TestSetupAdvancedSmoke:
         assert "## Plugins" in r.json()["markdown"]
 
 
+class TestMcpConnectConfigSmoke:
+    COVERED_ROUTES = {"GET /api/mcp-connect"}
+
+    def test_config_has_no_token(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/mcp-connect", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200
+        body = r.json()
+        assert body["endpoint_url"].endswith("/api/mcp/sse")
+        assert all(body["token_placeholder"] in editor["snippet"] for editor in body["editors"])
+
+
 # ---------------------------------------------------------------------------
 # Memory
 # ---------------------------------------------------------------------------

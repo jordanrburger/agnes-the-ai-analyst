@@ -1614,6 +1614,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/documentation": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
+    "GET /api/mcp-connect": "exempt:ui_support",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",

@@ -18495,6 +18495,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp-connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Connect Config
+         * @description Editor setup for headless MCP clients: this instance's SSE endpoint and a
+         *     ready-to-paste config per editor, each holding ``token_placeholder`` where
+         *     the token from ``POST /api/mcp-connect/token`` goes. Never carries a token.
+         */
+        get: operations["get_mcp_connect_config_api_mcp_connect_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp-connect/token": {
         parameters: {
             query?: never;
@@ -37476,6 +37498,31 @@ export interface components {
             lister: boolean;
             /** Tool Id */
             tool_id?: string | null;
+        };
+        /** McpConnectConfig */
+        McpConnectConfig: {
+            /** Editors */
+            editors: components["schemas"]["McpConnectEditor"][];
+            /** Endpoint Url */
+            endpoint_url: string;
+            /** Token Placeholder */
+            token_placeholder: string;
+        };
+        /** McpConnectEditor */
+        McpConnectEditor: {
+            /** Hint */
+            hint: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Language
+             * @enum {string}
+             */
+            language: "bash" | "json";
+            /** Snippet */
+            snippet: string;
         };
         /**
          * McpDraft
@@ -78711,6 +78758,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketplaceSyncResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_connect_config_api_mcp_connect_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectConfig"];
                 };
             };
             /** @description Not authenticated */

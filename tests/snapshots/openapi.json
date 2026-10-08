@@ -27036,6 +27036,69 @@
         "title": "MaterializeRequest",
         "type": "object"
       },
+      "McpConnectConfig": {
+        "properties": {
+          "editors": {
+            "items": {
+              "$ref": "#/components/schemas/McpConnectEditor"
+            },
+            "title": "Editors",
+            "type": "array"
+          },
+          "endpoint_url": {
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "token_placeholder": {
+            "title": "Token Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_url",
+          "token_placeholder",
+          "editors"
+        ],
+        "title": "McpConnectConfig",
+        "type": "object"
+      },
+      "McpConnectEditor": {
+        "properties": {
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "bash",
+              "json"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "language",
+          "snippet",
+          "hint"
+        ],
+        "title": "McpConnectEditor",
+        "type": "object"
+      },
       "McpDraft": {
         "description": "The panel as it stands. Untrusted; used only to build the prompt.",
         "properties": {
@@ -97979,6 +98042,62 @@
         "summary": "Trigger Sync",
         "tags": [
           "marketplaces"
+        ]
+      }
+    },
+    "/api/mcp-connect": {
+      "get": {
+        "description": "Editor setup for headless MCP clients: this instance's SSE endpoint and a\nready-to-paste config per editor, each holding ``token_placeholder`` where\nthe token from ``POST /api/mcp-connect/token`` goes. Never carries a token.",
+        "operationId": "get_mcp_connect_config_api_mcp_connect_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Connect Config",
+        "tags": [
+          "mcp-connect"
         ]
       }
     },
