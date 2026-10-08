@@ -223,6 +223,57 @@ def test_store_bytes_removes_temp_file_when_rename_fails(tmp_path, monkeypatch):
     assert not list((tmp_path / "file_corpora" / "col_b").iterdir())
 
 
+class _FailingUpload(UploadFile):
+    def __init__(self, error: BaseException):
+        super().__init__(filename="f.bin", file=io.BytesIO(b""))
+        self.error = error
+        self.reads = 0
+
+    async def read(self, size: int = -1) -> bytes:
+        self.reads += 1
+        if self.reads == 1:
+            return b"partial"
+        raise self.error
+
+
+def test_store_read_failure_propagates_and_leaves_no_part(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.file_storage import store_corpus_file
+
+    upload = _FailingUpload(RuntimeError("socket closed"))
+    with pytest.raises(RuntimeError, match="socket closed"):
+        asyncio.run(store_corpus_file("col_fail", "f.bin", upload))
+
+    assert not list((tmp_path / "file_corpora" / "col_fail").iterdir())
+
+
+def test_store_cancellation_leaves_no_part(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.file_storage import store_corpus_file
+
+    upload = _FailingUpload(asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(store_corpus_file("col_cancel", "f.bin", upload))
+
+    assert not list((tmp_path / "file_corpora" / "col_cancel").iterdir())
+
+
+def test_store_rename_failure_leaves_no_part(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from pathlib import Path
+
+    from src.file_storage import store_corpus_file
+
+    def boom(self, target):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    with pytest.raises(OSError, match="rename failed"):
+        asyncio.run(store_corpus_file("col_ren", "f.bin", _make_upload(b"data", "f.bin")))
+
+    assert not list((tmp_path / "file_corpora" / "col_ren").iterdir())
+
+
 def test_store_leaves_no_part_file_after_empty_upload(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from fastapi import HTTPException
