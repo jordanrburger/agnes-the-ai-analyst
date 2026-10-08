@@ -366,15 +366,18 @@ opening figure.
 #### Mandate remaining
 
 What a Spending Mandate still allows in its window: the current UTC month for
-a monthly mandate, all time otherwise. It is not guaranteed spending power:
+a monthly mandate, all time otherwise, less any pending purchase from an
+earlier month. It is headroom, not guaranteed spending power:
 the person's allowance, the per-purchase caps, merchant limits and the
 wallet's available balance can stop a purchase first, and the page lists
 them next to the figure.
 
 #### Allowance used
 
-Settled and pending purchases counted against a person's Spending Allowance
-for the day and the month, UTC.
+Settled purchases of the current day and month (UTC), plus every pending
+purchase, whenever it was reserved, counted against a person's Spending
+Allowance. A purchase still unresolved from an earlier day or month keeps
+reducing the headroom until it settles or is released.
 
 ### Which date is used
 
@@ -382,7 +385,8 @@ Three dates are in play, and the page always says which one a figure uses.
 
 - **Purchase date** (reservation date): when the purchase was reserved. Spend
   per day, per month, per allowance and per mandate is counted by it, because
-  that is when the limits were checked.
+  that is when the limits were checked. Purchases still pending are the one
+  exception: they count against the limits whenever they were reserved.
 - **Chain date**: the time of the block that moved the money. Cash, the
   ledger and reconciliation are dated by it, so a payment that settles hours
   after the purchase lands on the day it left the wallet.
