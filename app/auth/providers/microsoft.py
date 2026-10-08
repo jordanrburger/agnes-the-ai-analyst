@@ -34,7 +34,6 @@ import os
 import logging
 from urllib.parse import quote
 
-from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -289,7 +288,11 @@ async def microsoft_callback(request: Request):
         return RedirectResponse(url="/login?error=microsoft_not_configured")
 
     try:
-        token = await oauth.microsoft.authorize_access_token(request)
+        try:
+            token = await oauth.microsoft.authorize_access_token(request)
+        except Exception as exc:
+            logger.error("Microsoft OAuth token exchange failed: %s", type(exc).__name__)
+            return RedirectResponse(url="/login?error=microsoft_oauth_failed")
         user_info = token.get("userinfo", {})
         # `email` first; `preferred_username` (the UPN) only as a narrowed
         # fallback — Entra work/school accounts often omit `email`, but a B2B
@@ -385,9 +388,6 @@ async def microsoft_callback(request: Request):
         )
         return response
 
-    except OAuthError as e:
-        logger.error("Microsoft OAuth error: %s", type(e).__name__)
-        return RedirectResponse(url="/login?error=microsoft_oauth_failed")
     except Exception:
         logger.exception("Microsoft OAuth callback failed")
         return RedirectResponse(url="/login?error=microsoft_oauth_failed")

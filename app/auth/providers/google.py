@@ -13,7 +13,6 @@ import os
 import logging
 from urllib.parse import quote
 
-from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
@@ -160,7 +159,11 @@ async def google_callback(request: Request):
         return retry
 
     try:
-        token = await oauth.google.authorize_access_token(request)
+        try:
+            token = await oauth.google.authorize_access_token(request)
+        except Exception as exc:
+            logger.error("Google OAuth token exchange failed: %s", type(exc).__name__)
+            return RedirectResponse(url="/login?error=oauth_failed")
         user_info = token.get("userinfo", {})
         email = user_info.get("email", "")
         name = user_info.get("name", "")
@@ -253,9 +256,6 @@ async def google_callback(request: Request):
         )
         return response
 
-    except OAuthError as e:
-        logger.error("Google OAuth error: %s", type(e).__name__)
-        return RedirectResponse(url="/login?error=oauth_failed")
     except Exception:
         logger.exception("Google OAuth callback failed")
         return RedirectResponse(url="/login?error=oauth_failed")
