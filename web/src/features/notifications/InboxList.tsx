@@ -53,12 +53,6 @@ const CLAMP_TWO: CSSProperties = {
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
 }
-const DOT: CSSProperties = {
-  width: 6,
-  height: 6,
-  borderRadius: 999,
-  background: 'var(--ds-primary)',
-}
 const SELECTED_BAR = 'inset 2px 0 0 color-mix(in srgb, var(--ds-text-primary) 55%, transparent)'
 
 const STATUS: Record<Exclude<RowStatus, null>, { Icon: typeof CircleCheck; color: string }> = {
@@ -92,10 +86,14 @@ function StatusMark({ item }: { item: NotificationItem }) {
   )
 }
 
-function titleStyle(item: NotificationItem, isNew: boolean, needsYouTab: boolean): CSSProperties {
-  if (isHandled(item) && !isNew) return { fontWeight: 400, color: 'var(--ds-text-muted)' }
-  if (isNew || needsYouTab) return { fontWeight: 500, color: 'var(--ds-text-primary)' }
-  return { fontWeight: 400, color: 'var(--ds-text-secondary)' }
+export function titleStyle(isNew: boolean): CSSProperties {
+  return isNew
+    ? { fontWeight: 600, color: 'var(--ds-text-primary)' }
+    : { fontWeight: 400, color: 'var(--ds-text-secondary)' }
+}
+
+export function detailColor(isNew: boolean): string {
+  return isNew ? 'var(--ds-text-secondary)' : 'var(--ds-text-muted)'
 }
 
 function rowBackground(open: boolean, hover: boolean): string {
@@ -203,9 +201,9 @@ function InboxRow({
         style={{
           position: 'relative',
           display: 'grid',
-          gridTemplateColumns: '12px 28px minmax(0, 1fr)',
+          gridTemplateColumns: '28px minmax(0, 1fr)',
           minHeight: 54,
-          padding: state.phone ? 12 : '8px 12px 8px 6px',
+          padding: state.phone ? 12 : '8px 12px',
           borderRadius: 8,
           color: 'var(--ds-text-primary)',
           background: sliding ? 'var(--ds-surface)' : rowBackground(open, hover),
@@ -220,10 +218,6 @@ function InboxRow({
           onOpen(item)
         }}
       >
-        <span style={{ alignSelf: 'start', paddingTop: 6 }}>
-          {isNew && <span style={{ ...DOT, display: 'block' }} aria-hidden data-new-dot />}
-          {isNew && <span className="tw:sr-only">Unread:</span>}
-        </span>
         <KindTile
           kind={item.kind}
           targetType={item.target_type}
@@ -248,10 +242,11 @@ function InboxRow({
                 fontSize: 13,
                 lineHeight: '18px',
                 ...(state.phone ? CLAMP_TWO : ONE_LINE),
-                ...titleStyle(item, isNew, state.needsYouTab),
+                ...titleStyle(isNew),
               }}
               title={item.title}
             >
+              {isNew && <span className="tw:sr-only">Unread:</span>}
               {item.title}
             </span>
             {!showMore && <StatusMark item={item} />}
@@ -263,7 +258,7 @@ function InboxRow({
                 minWidth: 0,
                 fontSize: 12,
                 lineHeight: '16px',
-                color: 'var(--ds-text-muted)',
+                color: detailColor(isNew),
                 ...ONE_LINE,
               }}
             >
@@ -276,7 +271,7 @@ function InboxRow({
                 flex: '0 0 auto',
                 fontSize: 12,
                 lineHeight: '16px',
-                color: 'var(--ds-text-muted)',
+                color: detailColor(isNew),
                 fontVariantNumeric: 'tabular-nums',
                 textAlign: 'right',
               }}
@@ -346,9 +341,9 @@ function BacklogRow({
         className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
         style={{
           display: 'grid',
-          gridTemplateColumns: '12px 28px minmax(0, 1fr)',
+          gridTemplateColumns: '28px minmax(0, 1fr)',
           minHeight: 54,
-          padding: state.phone ? 12 : '8px 12px 8px 6px',
+          padding: state.phone ? 12 : '8px 12px',
           borderRadius: 8,
           color: 'var(--ds-text-primary)',
           background: rowBackground(open, hover),
@@ -363,7 +358,6 @@ function BacklogRow({
           onOpen(backlog)
         }}
       >
-        <span aria-hidden />
         <KindTile
           kind="admin_queue"
           targetType={group.key}
@@ -421,13 +415,16 @@ function GroupHeader({
   group,
   first,
   folded,
+  phone,
   onToggle,
 }: {
   group: InboxGroup
   first: boolean
   folded: boolean
+  phone: boolean
   onToggle: (key: string) => void
 }) {
+  const [hover, setHover] = useState(false)
   const total = groupTotal(group)
   return (
     <h2
@@ -438,6 +435,7 @@ function GroupHeader({
         zIndex: 1,
         background: 'var(--ds-surface)',
         borderTop: first ? undefined : '1px solid var(--ds-border)',
+        padding: `${first ? 8 : 12}px 0 2px`,
       }}
     >
       <Button
@@ -445,32 +443,55 @@ function GroupHeader({
         variant="invisible"
         aria-expanded={!folded}
         onClick={() => onToggle(group.key)}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        className="tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-start',
           gap: 6,
-          width: '100%',
-          height: 'auto',
-          padding: '12px 18px 4px 14px',
-          borderRadius: 0,
+          width: 'calc(100% - 12px)',
+          margin: '0 6px',
+          height: phone ? 32 : 28,
+          padding: '0 12px',
+          borderRadius: 6,
           fontSize: 12,
           lineHeight: '16px',
           fontWeight: 500,
-          color: 'var(--ds-text-muted)',
+          color: 'var(--ds-text-secondary)',
+          background: hover ? 'var(--ds-surface-dim)' : 'transparent',
         }}
       >
-        {folded ? (
-          <ChevronRight aria-hidden size={14} data-chevron="folded" />
-        ) : (
-          <ChevronDown aria-hidden size={14} data-chevron="open" />
-        )}
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: 16,
+            height: 16,
+            flex: '0 0 auto',
+            color: 'var(--ds-text-muted)',
+          }}
+        >
+          {folded ? (
+            <ChevronRight aria-hidden size={12} data-chevron="folded" />
+          ) : (
+            <ChevronDown aria-hidden size={12} data-chevron="open" />
+          )}
+        </span>
         {isQueueKey(group.key) && (
           <KindTile kind="admin_queue" targetType={group.key} size={16} glyph={10} radius={4} />
         )}
         <span>{group.label}</span>
         {total > 0 && (
-          <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 400 }}>
+          <span
+            style={{
+              fontVariantNumeric: 'tabular-nums',
+              fontWeight: 400,
+              color: 'var(--ds-text-muted)',
+            }}
+          >
             {cappedCount(total)}
           </span>
         )}
@@ -496,7 +517,7 @@ export function InboxList({
   footer,
 }: InboxListProps) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', paddingTop: groups[0]?.label ? 0 : 6 }}>
       {groups.map((group, index) => {
         const isFolded = group.label !== null && folded.has(group.key)
         return (
@@ -506,6 +527,7 @@ export function InboxList({
                 group={group}
                 first={index === 0}
                 folded={isFolded}
+                phone={state.phone}
                 onToggle={onToggleGroup}
               />
             )}

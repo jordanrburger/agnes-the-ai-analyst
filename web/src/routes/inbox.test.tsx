@@ -597,6 +597,17 @@ describe('Inbox', () => {
       expect(more).toHaveStyle({ minHeight: '54px' })
     })
 
+    it('insets the header like a row, with a hairline above every header but the first', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const first = screen.getByRole('button', { name: /^For you/ })
+      const later = screen.getByRole('button', { name: /^Issue reports/ })
+      expect(later).toHaveStyle({ height: '28px', borderRadius: '6px', padding: '0 12px' })
+      expect(later.querySelector('[data-chevron]')?.getAttribute('width')).toBe('12')
+      expect(first.closest('h2')?.style.borderTop).toBe('')
+      expect(later.closest('h2')?.style.borderTop).toContain('var(--ds-border)')
+    })
+
     it('folds a group from its header, remembers it, and skips it with the arrow keys', async () => {
       mount(adminQueues(), [[]], { admin: true })
       await screen.findByText('Lucie wants access')
@@ -722,19 +733,49 @@ describe('Inbox', () => {
         { at: `${PAGE}?tab=updates` },
       )
       await screen.findByText('Unread mention')
-      const dotted = (title: string) => row(title).querySelector('[data-new-dot]') !== null
-      expect(dotted('Unread mention')).toBe(true)
-      expect(dotted('Read mention')).toBe(false)
-      expect(dotted('Handled elsewhere')).toBe(false)
+      const unread = (title: string) => row(title).textContent?.startsWith('Unread:') ?? false
+      expect(unread('Unread mention')).toBe(true)
+      expect(unread('Read mention')).toBe(false)
+      expect(unread('Handled elsewhere')).toBe(false)
+      expect(screen.getByText('Unread mention')).toHaveStyle({ fontWeight: '600' })
       expect(screen.getByText('Read mention')).toHaveStyle({ fontWeight: '400' })
-      expect(screen.getByText('Unread mention')).toHaveStyle({ fontWeight: '500' })
+      expect(screen.getByText('Handled elsewhere')).toHaveStyle({ fontWeight: '400' })
+      expect(row('Unread mention').querySelector('[data-new-dot]')).toBeNull()
     })
 
-    it('keeps Needs you rows at primary weight once they are read', async () => {
+    it('greys a read Needs you row and bolds an unread one, with the second line following', async () => {
+      mount(
+        [
+          request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
+          request('r2', 'Marek wants access', { read_at: null }),
+        ],
+        [[]],
+      )
+      await screen.findByText('Lucie wants access')
+      expect(screen.getByText('Lucie wants access')).toHaveStyle({
+        fontWeight: '400',
+        color: 'var(--ds-text-secondary)',
+      })
+      expect(screen.getByText('Marek wants access')).toHaveStyle({
+        fontWeight: '600',
+        color: 'var(--ds-text-primary)',
+      })
+      const detail = (title: string) =>
+        row(title).querySelector('time')?.previousElementSibling as HTMLElement
+      expect(detail('Lucie wants access')).toHaveStyle({ color: 'var(--ds-text-muted)' })
+      expect(detail('Marek wants access')).toHaveStyle({ color: 'var(--ds-text-secondary)' })
+      expect(row('Lucie wants access').querySelector('time')).toHaveStyle({
+        color: 'var(--ds-text-muted)',
+      })
+    })
+
+    it('lays a row out without a dot column', async () => {
       mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
-      const title = await screen.findByText('Lucie wants access')
-      expect(title).toHaveStyle({ fontWeight: '500' })
-      expect(row('Lucie wants access').querySelector('[data-new-dot]')).toBeNull()
+      await screen.findByText('Lucie wants access')
+      expect(row('Lucie wants access')).toHaveStyle({
+        gridTemplateColumns: '28px minmax(0, 1fr)',
+        padding: '8px 12px',
+      })
     })
 
     it('refreshes the counts when a list refetches', async () => {
