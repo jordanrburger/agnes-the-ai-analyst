@@ -5,6 +5,8 @@ import logging
 import re
 from datetime import UTC, datetime
 
+from src.notification_wording import person_name, row_body, thing_name
+
 logger = logging.getLogger(__name__)
 
 OWNER_DAILY_NOTIFY_CAP = 20
@@ -122,7 +124,8 @@ def _notify_owner(request_id: str) -> None:
             "artifact_id": artifact["id"],
             "request_id": request["id"],
             "url": f"/artifacts/{artifact['id']}#access-requests",
-            "title": f"{name} requests access to “{title}”",
+            "title": title,
+            "body": row_body("Wants access", person_name(requester)),
             "event_key": f"access_request:{request['id']}:created",
             "target_type": "artifact_access_request",
             "target_id": request["id"],
@@ -158,6 +161,7 @@ def notify_declined(request: dict) -> None:
 
 def _notify_declined(request: dict) -> None:
     from app.notifications import publish_notification
+    from src.repositories import artifacts_repo
     from src.artifacts.share_notify import send_user_chat, send_user_email
     from src.repositories import users_repo
 
@@ -165,11 +169,17 @@ def _notify_declined(request: dict) -> None:
     if requester is None or requester.get("active") is False:
         return
     try:
+        artifact = artifacts_repo().get(request["artifact_id"]) or {}
+        decider_id = request.get("decided_by") or artifact.get("owner_user_id")
+        decider = users_repo().get_by_id(decider_id) if decider_id else None
         publish_notification(
             str(requester["id"]),
             {
                 "kind": "artifact_access_request_declined",
-                "title": DECLINED_SENTENCE.rstrip("."),
+                "title": thing_name(artifact.get("title"), "Untitled"),
+                "body": row_body("Access declined", person_name(decider, "The owner"))
+                if decider
+                else "Access declined",
                 "event_key": f"access_request:{request['id']}:declined",
                 "target_type": "artifact_access_request",
                 "target_id": request["id"],

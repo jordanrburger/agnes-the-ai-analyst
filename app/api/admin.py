@@ -16173,7 +16173,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason, actor=user)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -16586,7 +16586,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    await run_in_threadpool(_notify_submitter, sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted", actor=user)
 
 
 # ---------------------------------------------------------------------------

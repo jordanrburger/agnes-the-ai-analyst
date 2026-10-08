@@ -173,11 +173,29 @@ def test_inapp_payload_has_no_message(wired):
         "artifact_id": "art1",
         "request_id": "rq1",
         "url": "/artifacts/art1#access-requests",
-        "title": "Rob <b>Req</b> requests access to “Q3 <Plan>”",
+        "title": "Q3 <Plan>",
+        "body": "Wants access · Rob <b>Req</b>",
         "event_key": "access_request:rq1:created",
         "target_type": "artifact_access_request",
         "target_id": "rq1",
     }
+
+
+def test_a_person_without_a_name_is_shown_by_a_humanised_email_never_the_address(wired):
+    _sent, users, *_ = wired
+    users["req1"]["name"] = None
+    users["req1"]["email"] = "marek.svoboda@test.com"
+    n.notify_owner("rq1")
+    _user, payload = wired[0]["inapp"][0]
+    assert payload["body"] == "Wants access · Marek Svoboda"
+    assert "@" not in payload["body"]
+
+
+def test_the_request_message_never_reaches_the_inbox_row(wired):
+    n.notify_owner("rq1")
+    _user, payload = wired[0]["inapp"][0]
+    assert "script" not in (payload["title"] + payload["body"])
+    assert "evil" not in (payload["title"] + payload["body"])
 
 
 def test_the_inbox_notice_survives_an_email_failure(wired, monkeypatch):
@@ -198,7 +216,8 @@ def test_decline_writes_a_neutral_inbox_notice(wired):
     assert user == "req1"
     assert payload == {
         "kind": "artifact_access_request_declined",
-        "title": "Your access request was declined",
+        "title": "Q3 <Plan>",
+        "body": "Access declined · Olivia Owner",
         "event_key": "access_request:rq1:declined",
         "target_type": "artifact_access_request",
         "target_id": "rq1",
