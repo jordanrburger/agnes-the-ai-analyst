@@ -301,3 +301,14 @@ def test_revalidating_an_unchanged_manifest_reuses_the_sql_verdicts(monkeypatch)
     assert _validate([_q(sql="SELECT 13 AS n FROM orders_remote")], remote_allowed=True, catalog=moved).names == [
         "revenue"
     ]
+
+
+def test_a_refusal_is_recomputed_so_a_transient_parser_fallback_does_not_stick(monkeypatch):
+    import src.artifacts.queries as queries_module
+
+    verdicts = iter(["transient refusal", None])
+    monkeypatch.setattr(queries_module, "_sql_error", lambda sql: next(verdicts))
+    manifest = [_q(sql="SELECT 21 AS n FROM orders")]
+
+    assert _findings(manifest)
+    assert _validate(manifest).names == ["revenue"]

@@ -195,9 +195,9 @@ def validate_manifest(raw: Any, *, remote_allowed: bool, catalog: Any) -> Manife
     sql_limit = max_sql_bytes()
     rows_fingerprint = _rows_fingerprint(remote_rows)
     for index, query in enumerate(manifest.queries):
-        error = _memoized(_SQL_ERROR_CACHE, (query.sql, sql_limit), lambda sql=query.sql: _sql_error(sql))
+        error = _memoized_allowance(_SQL_ERROR_CACHE, (query.sql, sql_limit), lambda sql=query.sql: _sql_error(sql))
         if error is None and not remote_allowed:
-            remote = _memoized(
+            remote = _memoized_allowance(
                 _REMOTE_REFERENCE_CACHE,
                 (query.sql, rows_fingerprint),
                 lambda sql=query.sql: _remote_reference(sql, remote_rows),
@@ -310,13 +310,14 @@ _REMOTE_REFERENCE_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
 _CACHE_LOCK = threading.Lock()
 
 
-def _memoized(cache: LRUCache, key: tuple, compute: Any) -> str | None:
+def _memoized_allowance(cache: LRUCache, key: tuple, compute: Any) -> str | None:
     with _CACHE_LOCK:
         if key in cache:
-            return cache[key]
+            return None
     verdict = compute()
-    with _CACHE_LOCK:
-        cache[key] = verdict
+    if verdict is None:
+        with _CACHE_LOCK:
+            cache[key] = True
     return verdict
 
 
