@@ -411,6 +411,23 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
     assert "cut at the size limit" in sidecar_note([sidecar])
 
 
+def test_a_sidecar_at_the_extraction_cap_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
+    """``_extract_capped_text`` itself cuts at ``MAX_TURN_UPLOAD_BYTES`` before
+    ``text_sidecars`` ever compares against the turn's remaining budget — a
+    budget larger than that cap must not hide the fact that the real document
+    was longer than what came back."""
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, sidecar_note, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * MAX_TURN_UPLOAD_BYTES)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
+
+    assert sidecar.truncated is True
+    assert "cut at the size limit" in sidecar_note([sidecar])
+
+
 def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars

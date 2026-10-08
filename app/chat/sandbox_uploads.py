@@ -506,6 +506,8 @@ _MAX_SIDECARS_PER_TURN = 8
 
 _MAX_NAMES_IN_NOTE = 5
 
+_EXTRACTION_CAP_UTF8_TRIM_SLACK_BYTES = 3
+
 _EXTRACTION_WORKERS = 2
 
 _FINISHED_EXTRACTIONS_KEPT = 8
@@ -610,7 +612,9 @@ def text_sidecars(
             unreadable.append(entry)
             continue
         encoded = text.encode("utf-8")
-        truncated = len(encoded) > remaining
+        truncated = (
+            len(encoded) > remaining or len(encoded) >= MAX_TURN_UPLOAD_BYTES - _EXTRACTION_CAP_UTF8_TRIM_SLACK_BYTES
+        )
         if truncated:
             text = encoded[:remaining].decode("utf-8", "ignore")
         sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))

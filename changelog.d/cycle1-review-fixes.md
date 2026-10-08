@@ -24,6 +24,14 @@
   `agent_list` returns, instead of a bare `agent_not_found`.
 - **The broad-share confirmation for a linked data app no longer recommends
   switching to viewer identity,** which a linked app cannot do.
+- **A confirmed broad data-app share is audited only once the share actually
+  writes,** not before — a `set_shares` failure, or an `everyone` share with
+  no carrier group to hold it, used to leave a `data_app.broad_share_confirmed`
+  row for a share that never took effect.
+- **A large document's sidecar now says when its end is missing even when the
+  turn has room to spare.** The extraction cap could silently cut the cached
+  text below what the remaining budget would have allowed, answering with an
+  unflagged, incomplete document.
 
 ### Changed
 - **Confirming a broad data-app share is recorded in the audit log** as

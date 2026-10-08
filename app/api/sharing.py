@@ -401,7 +401,7 @@ async def get_share_state(
     }
 
 
-def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool, actor_id: str) -> None:
+def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirmed: bool, actor_id: str) -> dict | None:
     """Refuse an unconfirmed BROAD share on a data app in either of two
     independent risky states (issue #2554):
 
@@ -480,18 +480,13 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
     missing = missing_package_grants(package_ids, newly_added_group_ids)
     if confirmed:
         if owner_risk or missing:
-            log_safe(
-                user_id=actor_id,
-                action="data_app.broad_share_confirmed",
-                resource=f"data_app:{resource_id}",
-                params={
-                    "group_ids": newly_added_group_ids,
-                    "data_package_ids": package_ids,
-                    "rls_package_ids": packages_with_row_policy(package_ids) if owner_risk else [],
-                    "missing_package_grants": sorted(missing),
-                },
-            )
-        return
+            return {
+                "group_ids": newly_added_group_ids,
+                "data_package_ids": package_ids,
+                "rls_package_ids": packages_with_row_policy(package_ids) if owner_risk else [],
+                "missing_package_grants": sorted(missing),
+            }
+        return None
     if owner_risk:
         if linked:
             lead = f"This app declares data package(s) {', '.join(package_ids)} and is being shared broadly."
@@ -527,6 +522,27 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
                 ),
             },
         )
+
+
+def _audit_confirmed_data_app_broad_share(
+    pending: dict | None, actor_id: str, resource_id: str, written_group_ids: list[str]
+) -> None:
+    """Writes the ``data_app.broad_share_confirmed`` row ``_guard_data_app_
+    broad_share`` found a reason for — but only once the share it describes
+    is actually in ``written_group_ids``, the post-write group set. The guard
+    runs before ``set_shares`` writes anything, so auditing there unconditionally
+    would record a confirmed broad share that a later failure, or a skipped
+    ``everyone`` grant with no carrier group, never committed."""
+    if pending is None:
+        return
+    if not (set(pending["group_ids"]) & set(written_group_ids)):
+        return
+    log_safe(
+        user_id=actor_id,
+        action="data_app.broad_share_confirmed",
+        resource=f"data_app:{resource_id}",
+        params=pending,
+    )
 
 
 def _guard_artifact_audience(
@@ -1045,7 +1061,11 @@ async def put_share_state(
         forbidden = {g for g in payload.group_ids if g} - shareable_group_ids(user["id"], is_admin=admin)
         if forbidden:
             raise HTTPException(status_code=403, detail="group_not_shareable")
-        _guard_data_app_broad_share(resource_id, payload.group_ids, payload.confirm_broad_share, user["id"])
+        pending_broad_share_audit = _guard_data_app_broad_share(
+            resource_id, payload.group_ids, payload.confirm_broad_share, user["id"]
+        )
+    else:
+        pending_broad_share_audit = None
     artifact_levels: dict[str, str] | None = None
     read_groups: list[str] = []
     if resource_type == "artifact" and payload.levels is not None:
@@ -1061,6 +1081,9 @@ async def put_share_state(
         user,
         admin,
         read_groups,
+    )
+    _audit_confirmed_data_app_broad_share(
+        pending_broad_share_audit, user["id"], resource_id, result.get("group_ids") or []
     )
     logger.info(
         "sharing: %s %s/%s -> %s (added=%s removed=%s queued=%s) by %s",

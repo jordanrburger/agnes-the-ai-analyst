@@ -1991,20 +1991,6 @@ async def patch_data_app(
                         },
                     )
 
-        if confirmed_risks:
-            _audit(
-                conn,
-                user["id"],
-                "data_app.broad_share_confirmed",
-                f"data_app:{slug}",
-                {
-                    "data_package_ids": confirmed_risks["data_package_ids"],
-                    "group_ids": confirmed_risks["group_ids"],
-                    "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
-                    "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
-                },
-            )
-
         # --- Phase 2: every check passed — now write. ---
         # Identity FIRST: a redeploy failure leaves the row in `error`, which a
         # subsequent description/package write should still be allowed to land
@@ -2036,6 +2022,20 @@ async def patch_data_app(
                 "data_app.set_data_package_ids",
                 f"data_app:{slug}",
                 {"count": len(payload.data_package_ids)},
+            )
+
+        if confirmed_risks:
+            _audit(
+                conn,
+                user["id"],
+                "data_app.broad_share_confirmed",
+                f"data_app:{slug}",
+                {
+                    "data_package_ids": confirmed_risks["data_package_ids"],
+                    "group_ids": confirmed_risks["group_ids"],
+                    "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
+                    "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
+                },
             )
     finally:
         if op_lease_holder is not None:

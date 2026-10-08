@@ -1073,3 +1073,25 @@ def test_confirmed_share_without_any_risk_writes_no_confirmation_audit(tmp_path,
     )
     assert r.status_code == 200, r.text
     assert _confirmation_audits("data_app:calm-audit") == []
+
+
+def test_a_confirmed_everyone_share_with_no_carrier_group_writes_no_false_audit(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.services import library_sharing
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import data_apps_repo
+
+    detail_pkg = _package_with_table("rls-no-carrier-pkg", "rls_no_carrier_tbl", "SELECT * FROM rls_no_carrier_tbl")
+    data_apps_repo().create(slug="rls-no-carrier", name="Rls No Carrier", owner_user_id="owner1")
+    data_apps_repo().set_data_package_ids("rls-no-carrier", [detail_pkg])
+    monkeypatch.setattr(library_sharing, "carrier_group_id", lambda: None)
+
+    r = client.put(
+        "/api/sharing/data_app/rls-no-carrier",
+        json={"group_ids": [EVERYONE_TARGET_ID], "confirm_broad_share": True},
+        headers=_auth(owner_token),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["group_ids"] == []
+    assert _confirmation_audits("data_app:rls-no-carrier") == []
