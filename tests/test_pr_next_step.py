@@ -160,7 +160,7 @@ STATE_CASES = [
         {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
         30,
         State.DEVIN_REPLY_UNSEEN,
-        Verdict.ACT,
+        Verdict.ESCALATE,
     ),
     ({"base_ref": "feature-parent", "parent_pr": 7, "auto_merge_since": _at(21)}, 30, State.STACKED_ARMED, Verdict.ACT),
     ({"base_ref": "integration"}, 30, State.BASE_WITHOUT_PARENT, Verdict.ESCALATE),

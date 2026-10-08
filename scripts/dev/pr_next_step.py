@@ -378,11 +378,12 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         State.DEVIN_REPLY_UNSEEN,
-        Verdict.ACT,
+        Verdict.ESCALATE,
         lambda s, now: bool(s.replies_after_devin),
-        "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. A reply does not "
-        "start an analysis; only a push does, and Devin re-checks its open threads on every push. Fix not pushed "
-        "yet: push it. Nothing to push (a rebuttal): this is devin-reply-unanswered, ask a teammate.",
+        "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. Devin will not "
+        "see it on this head: a reply starts no analysis, only a push does. If the reply points to a fix you have "
+        "not pushed, push it first. Otherwise ask a teammate on the PR: 'Please read my reply on Devin's finding "
+        "and resolve the thread if you agree.'",
     ),
     Rule(
         State.DEVIN_REPLY_UNANSWERED,
