@@ -1037,6 +1037,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Postgres-only. Experimental - off by default."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",

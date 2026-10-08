@@ -130,6 +130,36 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestVoiceSecretsSmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/voice-secrets",
+        "PUT /api/admin/voice-secrets/{name}",
+        "DELETE /api/admin/voice-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/voice-secrets/gemini_api_key"
+            assert c.put(path, json={"value": "g" * 40}, headers=h).status_code == 200
+            r = c.get("/api/admin/voice-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["gemini_api_key"]["has_value"] is True
+            assert rows["twilio_auth_token"]["has_value"] is False
+            assert "g" * 40 not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+            assert c.put("/api/admin/voice-secrets/other", json={"value": "x"}, headers=h).status_code == 400
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestSourceCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/source-credentials",
