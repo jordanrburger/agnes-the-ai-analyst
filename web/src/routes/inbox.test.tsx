@@ -68,6 +68,7 @@ const request = (id: string, title: string, extra: Partial<Item> = {}) =>
   })
 
 beforeEach(() => {
+  window.localStorage.clear()
   handlers.clear()
   calls.length = 0
   synced.length = 0
@@ -132,6 +133,10 @@ function mount(
 const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.path + c.search)
 const row = (title: string) => screen.getByText(title).closest('a') as HTMLAnchorElement
 const tab = (name: RegExp) => screen.getByRole('radio', { name })
+const rowTitles = () =>
+  Array.from(document.querySelectorAll('[data-inbox-row]'), (row) =>
+    row.querySelector('[title]')?.getAttribute('title'),
+  )
 
 const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
   item(id, title, {
@@ -169,36 +174,105 @@ describe('Inbox', () => {
     expect(screen.queryByText('Jana mentioned you in “Q3 plan”')).not.toBeInTheDocument()
     await userEvent.click(tab(/Updates/))
     expect(await screen.findByText('Jana mentioned you in “Q3 plan”')).toBeInTheDocument()
-    expect(screen.getByText('Today')).toBeInTheDocument()
+    expect(screen.queryByText('Today')).not.toBeInTheDocument()
   })
 
   it('records that you looked at new work, but keeps it marked new during the visit', async () => {
     mount([request('r1', 'Lucie wants access')], [[]])
     await screen.findByText('Lucie wants access')
     await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=needs_you`))
-    expect(screen.getByText('New')).toBeInTheDocument()
+    expect(screen.getByText('Unread:')).toBeInTheDocument()
     await waitFor(() => expect(synced.length).toBeGreaterThan(0))
   })
 
   it('does not record a look when nothing that needs you is new', async () => {
     mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
     await screen.findByText('Lucie wants access')
-    expect(screen.queryByText('New')).not.toBeInTheDocument()
+    expect(screen.queryByText('Unread:')).not.toBeInTheDocument()
     expect(posts()).toEqual([])
   })
 
-  it('groups admin queues apart from your own work', async () => {
+  it('lists admin queues and your own work in one list, newest first', async () => {
     mount(
       [
-        queue('q1', '6 submissions need review before publishing'),
-        request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
+        queue('q1', '6 submissions need review before publishing', {
+          created_at: '2026-10-07T09:00:00Z',
+        }),
+        request('r1', 'Lucie wants access', {
+          read_at: '2026-10-07T08:00:00Z',
+          created_at: '2026-10-07T10:00:00Z',
+        }),
       ],
       [[]],
       { admin: true },
     )
-    expect(await screen.findByText('Admin queues')).toBeInTheDocument()
-    expect(screen.getByText('Your work')).toBeInTheDocument()
+    await screen.findByText('Lucie wants access')
+    expect(screen.queryByText('Admin queues')).not.toBeInTheDocument()
+    expect(rowTitles()).toEqual([
+      'Lucie wants access',
+      '6 submissions need review before publishing',
+    ])
     expect(screen.queryByText('You are an admin on this instance')).not.toBeInTheDocument()
+  })
+
+  it('groups and orders the list from Display, and remembers it', async () => {
+    mount(
+      [
+        queue('q1', '6 submissions need review before publishing', {
+          created_at: '2026-10-07T09:00:00Z',
+          read_at: null,
+        }),
+        request('r1', 'Lucie wants access', {
+          read_at: '2026-10-07T08:00:00Z',
+          created_at: '2026-10-07T10:00:00Z',
+        }),
+      ],
+      [[]],
+      { admin: true },
+    )
+    await screen.findByText('Lucie wants access')
+    await userEvent.click(screen.getByRole('button', { name: /Display/ }))
+    await userEvent.click(screen.getByRole('switch', { name: 'Show unread first' }))
+    await waitFor(() =>
+      expect(JSON.parse(window.localStorage.getItem('agnes.inbox.display') ?? '{}')).toEqual({
+        ordering: 'newest',
+        grouping: 'none',
+        unreadFirst: true,
+      }),
+    )
+    expect(rowTitles()).toEqual([
+      '6 submissions need review before publishing',
+      'Lucie wants access',
+    ])
+    expect(screen.getByText(/\(changed\)/)).toBeInTheDocument()
+  })
+
+  it('shows the grouping saved in Display', async () => {
+    window.localStorage.setItem(
+      'agnes.inbox.display',
+      JSON.stringify({ ordering: 'oldest', grouping: 'type', unreadFirst: false }),
+    )
+    mount(
+      [
+        queue('q1', '6 submissions need review before publishing', {
+          created_at: '2026-10-07T09:00:00Z',
+        }),
+        request('r1', 'Lucie wants access', {
+          read_at: '2026-10-07T08:00:00Z',
+          created_at: '2026-10-07T10:00:00Z',
+        }),
+      ],
+      [[]],
+      { admin: true },
+    )
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Admin queue' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Access request' })).toBeInTheDocument()
+    expect(rowTitles()).toEqual([
+      '6 submissions need review before publishing',
+      'Lucie wants access',
+    ])
   })
 
   it('filters by type within the tab and keeps the filter in the address', async () => {
@@ -400,7 +474,8 @@ describe('Inbox', () => {
     handlers.set(`POST ${READ_ALL}`, () => json({ marked: 3 }))
     mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
-    await userEvent.click(screen.getByRole('button', { name: 'Mark updates as read' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Inbox actions' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark all updates as read' }))
     await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=updates`))
     await waitFor(() =>
       expect(appToast).toHaveBeenCalledWith({ msg: 'Marked 3 updates as read', kind: 'success' }),
