@@ -52,6 +52,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import typer
 from typer.core import TyperGroup
 
@@ -1249,7 +1250,7 @@ class _TurnOutcome(Enum):
     UNKNOWN = "unknown"
 
 
-_STREAM_ONLY_ERROR_CODES = frozenset({"idle_timeout"})
+_STREAM_ONLY_ERROR_CODES = frozenset({"idle_timeout", "stream_overflow"})
 
 
 def _turn_outcome(result: TurnResult) -> _TurnOutcome:
@@ -1824,10 +1825,16 @@ _UNKNOWN_COMPLETION_MESSAGE = (
 )
 
 
+def _is_connect_phase_failure(exc: AgnesTransportError) -> bool:
+    return isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
 def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
     exc = result.transport_error
-    if exc is not None and not result.admitted:
+    if exc is not None and not result.admitted and _is_connect_phase_failure(exc):
         typer.echo(f"Error: could not connect to the server to stream the turn: {exc.user_message}", err=True)
+    elif exc is not None and not result.admitted:
+        typer.echo(f"Error: no response from the server; the turn may have started: {exc.user_message}", err=True)
     elif exc is not None:
         typer.echo(f"Error: the stream was interrupted: {exc.user_message}", err=True)
     else:

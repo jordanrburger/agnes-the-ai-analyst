@@ -251,6 +251,14 @@ connection drops before you see an answer, rerun the same prompt with
 soon as the server accepts the run. `agnes agent job <job-id> --wait` stops waiting after
 `--timeout` seconds, but the run itself keeps going.
 
+**When `agnes chat --once` loses the connection.** `agnes chat <slug> --once` and piped
+input to `agnes chat <slug>` open a conversation for one message and close it when the
+answer arrives. If the connection drops or the stream stops before the CLI can confirm
+the turn finished, the conversation is kept instead, because the agent may still be
+working on it. The error names the session: read what it saved with
+`agnes chat transcript <id>` before you send the prompt again, so an action the agent
+already took is not repeated.
+
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
 15 minutes after it was accepted (an admin can change this in Server configuration), it

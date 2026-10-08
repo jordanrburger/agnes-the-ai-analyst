@@ -3537,11 +3537,24 @@ def _mid_stream_cut(path, json=None, on_headers=None, **_kwargs):
 
 
 def _connect_failure(path, json=None, on_headers=None, **_kwargs):
+    import httpx
+
     raise AgnesTransportError(
         f"Can't reach the agnes server for POST {path} (stream).",
         hint=f"Check the server URL with `agnes status`.\nFull traceback: {_LOG_PATH}",
         logfile_path=_LOG_PATH,
-    )
+    ) from httpx.ConnectError("connection refused")
+    yield
+
+
+def _no_response_before_headers(path, json=None, on_headers=None, **_kwargs):
+    import httpx
+
+    raise AgnesTransportError(
+        f"Server didn't respond within the read timeout (320s) on POST {path} (stream).",
+        hint=f"Re-run; if persistent, check the server.\nFull traceback: {_LOG_PATH}",
+        logfile_path=_LOG_PATH,
+    ) from httpx.ReadTimeout("timed out")
     yield
 
 
@@ -3572,6 +3585,10 @@ _TRUNCATED = _events({"type": "RUN_STARTED"}, {"type": "TEXT_MESSAGE_CONTENT", "
 _IDLE_TIMEOUT = _events(
     {"type": "RUN_STARTED"},
     {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
+)
+_STREAM_OVERFLOW = _events(
+    {"type": "RUN_STARTED"},
+    {"type": "RUN_ERROR", "message": "stream buffer overflow — consumer too slow", "code": "stream_overflow"},
 )
 _SUCCESS = _events(*EVENTS_HI)
 _RUNNER_ERROR = _events(*EVENTS_ERROR)
@@ -3609,8 +3626,15 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
     @pytest.mark.parametrize("mode", ["once", "piped"])
     @pytest.mark.parametrize(
         "fake_sse",
-        [_mid_stream_cut, _connect_failure, _TRUNCATED, _IDLE_TIMEOUT],
-        ids=["transport-mid-stream", "transport-before-stream", "truncated-eof", "idle-timeout"],
+        [_mid_stream_cut, _connect_failure, _no_response_before_headers, _TRUNCATED, _IDLE_TIMEOUT, _STREAM_OVERFLOW],
+        ids=[
+            "transport-mid-stream",
+            "transport-connect",
+            "transport-before-headers",
+            "truncated-eof",
+            "idle-timeout",
+            "stream-overflow",
+        ],
     )
     def test_unknown_completion_keeps_the_owned_session(self, monkeypatch, mode, fake_sse):
         result, deleted = self._run(monkeypatch, mode, fake_sse)
@@ -3667,6 +3691,14 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
         stderr = _clean(result.stderr)
         assert "could not connect" in stderr
         assert "stream was interrupted" not in stderr
+        assert "may have started" not in stderr
+        assert f"Full traceback: {_LOG_PATH}" in stderr
+
+    def test_no_response_before_headers_does_not_claim_a_connect_failure(self, monkeypatch):
+        result, _deleted = self._run(monkeypatch, "once", _no_response_before_headers)
+        stderr = _clean(result.stderr)
+        assert "no response from the server; the turn may have started" in stderr
+        assert "could not connect" not in stderr
         assert f"Full traceback: {_LOG_PATH}" in stderr
 
     @pytest.mark.parametrize("fake_sse", [_mid_stream_cut, _TRUNCATED, _IDLE_TIMEOUT])
