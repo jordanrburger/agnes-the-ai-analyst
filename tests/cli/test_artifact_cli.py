@@ -1931,3 +1931,258 @@ def test_read_help_names_the_limit_cap(runner):
     result = runner.invoke(app, ["artifact", "read", "--help"])
     assert result.exit_code == 0
     assert "1-200000" in result.output
+
+
+def _sha(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class _PagedText:
+    def __init__(self, text: str, *, version: int = 3, legacy: bool = False) -> None:
+        self.texts = {version: text}
+        self.head = version
+        self.legacy = legacy
+        self.requests: list[dict] = []
+        self.override: dict[int, dict] = {}
+
+    def __call__(self, **kwargs) -> httpx.Response:
+        params = dict(kwargs["params"])
+        self.requests.append(params)
+        number = params.get("version", self.head)
+        text = self.texts[number]
+        offset, limit = params["offset"], params["limit"]
+        content = text[offset : offset + limit]
+        truncated = offset + limit < len(text)
+        if self.legacy:
+            body = {"offset": offset, "truncated": truncated, "content": content}
+        else:
+            body = {
+                "artifact_id": "p1",
+                "title": "Report",
+                "url": "https://hub.agnes.example.com/p/s1",
+                "version": number,
+                "representation": "author_markdown",
+                "sha256": _sha(text),
+                "total_chars": len(text),
+                "offset": offset,
+                "truncated": truncated,
+                "next_offset": offset + len(content) if truncated else None,
+                "content": content,
+            }
+        body.update(self.override.get(len(self.requests), {}))
+        return httpx.Response(200, json=body)
+
+
+def test_read_all_joins_pages_and_pins_the_version(runner, api):
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE
+
+    text = "abcdefghij"
+    server = _PagedText(text)
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4"])
+    assert result.exit_code == 0, result.output
+    assert [r["offset"] for r in server.requests] == [0, 4, 8]
+    assert "version" not in server.requests[0]
+    assert [r.get("version") for r in server.requests[1:]] == [3, 3]
+    lines = result.stdout.split("\n")
+    assert lines[0] == "Artifact: Report (v3)"
+    assert UNTRUSTED_CONTENT_NOTICE in lines
+    assert lines.count(text) == 1
+    assert sum(line.startswith("<<<") for line in lines) == 2
+
+
+def test_read_all_defaults_to_the_largest_page(runner, api):
+    server = _PagedText("hello")
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all"])
+    assert result.exit_code == 0, result.output
+    assert server.requests[0]["limit"] == 200_000
+
+
+def test_read_all_raw_is_byte_exact_for_non_ascii_text(runner, api):
+    text = "Příliš žluťoučký kůň 🐎\núpěl ďábelské ódy\n"
+    api.route("GET", "/api/artifacts/p1/content", _PagedText(text))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "3", "--raw"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == text
+
+
+def test_read_all_checks_the_hash_over_utf8_bytes(runner, api):
+    text = "čau 🐎"
+    server = _PagedText(text)
+    server.override[1] = {"sha256": __import__("hashlib").sha256(text.encode("latin-1", "ignore")).hexdigest()}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--raw"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "hash_mismatch" in result.stderr
+
+
+def test_read_all_pages_an_older_server_without_next_offset(runner, api):
+    text = "abcdefghij"
+    server = _PagedText(text, legacy=True)
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == text
+    assert [r["offset"] for r in server.requests] == [0, 4, 8]
+
+
+def test_read_all_refuses_a_repeated_cursor(runner, api):
+    server = _PagedText("abcdefghij")
+    server.override[2] = {"next_offset": 4}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "no_progress" in result.stderr
+    assert len(server.requests) == 2
+
+
+def test_read_all_refuses_an_empty_truncated_page(runner, api):
+    server = _PagedText("abcdefghij", legacy=True)
+    server.override[1] = {"content": ""}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "no_progress" in result.stderr
+
+
+def test_read_all_refuses_a_page_at_the_wrong_offset(runner, api):
+    server = _PagedText("abcdefghij")
+    server.override[2] = {"offset": 0}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "offset_mismatch" in result.stderr
+
+
+def test_read_all_refuses_a_version_published_mid_read(runner, api):
+    server = _PagedText("abcdefghij")
+    server.override[2] = {"sha256": _sha("abcdXXXXij"), "total_chars": 10}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    for flags in ([], ["--raw"], ["--json"]):
+        result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", *flags])
+        assert result.exit_code == 1, flags
+        assert result.stdout == "", flags
+        assert "content_changed" in result.stderr
+        assert "sha256" in result.stderr
+        server.requests.clear()
+
+
+def test_read_all_refuses_a_changed_total(runner, api):
+    server = _PagedText("abcdefghij")
+    server.override[3] = {"total_chars": 11}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "total_chars" in result.stderr
+
+
+def test_read_all_refuses_over_the_cap_before_a_second_request(runner, api):
+    server = _PagedText("abcdefghij")
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--max-chars", "5"])
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "too_large" in result.stderr and "10 characters" in result.stderr
+    assert len(server.requests) == 1
+
+
+def test_read_all_cap_counts_from_the_offset(runner, api):
+    server = _PagedText("abcdefghij")
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(
+        app, ["artifact", "read", "p1", "--all", "--limit", "4", "--max-chars", "5", "--offset", "6", "--raw"]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "ghij"
+
+
+def test_read_all_caps_received_text_when_the_server_reports_no_total(runner, api):
+    server = _PagedText("abcdefghij", legacy=True)
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--max-chars", "6", "--raw"])
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert len(server.requests) == 2
+
+
+def test_read_all_prints_nothing_when_a_later_page_fails(runner, api):
+    server = _PagedText("abcdefghij")
+    calls = {"n": 0}
+
+    def flaky(**kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            return httpx.Response(429, json={"detail": {"error": "rate_limited", "message": "export limit reached"}})
+        return server(**kwargs)
+
+    api.route("GET", "/api/artifacts/p1/content", flaky)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "export limit reached" in result.stderr
+
+
+def test_read_all_refuses_a_cursor_gap_or_overlap(runner, api):
+    for start, page, bad in ((0, 2, 9), (0, 1, 3), (2, 1, 7), (2, 1, 5)):
+        server = _PagedText("abcdefghijklmnop")
+        server.override[page] = {"next_offset": bad}
+        api.route("GET", "/api/artifacts/p1/content", server)
+        result = runner.invoke(
+            app, ["artifact", "read", "p1", "--all", "--limit", "4", "--offset", str(start), "--raw"]
+        )
+        assert result.exit_code == 1, (start, page, bad)
+        assert result.stdout == ""
+        assert "cursor_mismatch" in result.stderr
+
+
+def test_read_all_refuses_a_short_join(runner, api):
+    server = _PagedText("abcdefghij")
+    server.override[3] = {"truncated": False, "content": "i"}
+    api.route("GET", "/api/artifacts/p1/content", server)
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "incomplete" in result.stderr
+
+
+def test_read_all_past_the_end_is_an_empty_read(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", _PagedText("abcdefghij"))
+    for flags, expected in (([], None), (["--raw"], "")):
+        result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--offset", "25", *flags])
+        assert result.exit_code == 0, result.output
+        if expected is not None:
+            assert result.stdout == expected
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--offset", "25", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["content"] == ""
+
+
+def test_read_all_json_keeps_the_untrusted_envelope(runner, api):
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE
+
+    text = "abcdefghij"
+    api.route("GET", "/api/artifacts/p1/content", _PagedText(text))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--json"])
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.stdout)
+    assert body["content"] == text
+    assert body["untrusted"] is True
+    assert body["notice"] == UNTRUSTED_CONTENT_NOTICE
+    assert body["truncated"] is False and body["next_offset"] is None
+    assert body["offset"] == 0 and body["pages"] == 3
+    assert body["sha256"] == _sha(text) and body["total_chars"] == 10
+
+
+def test_read_without_all_keeps_the_40000_default_page(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json=dict(_READ_PAGE)))
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["limit"] == 40000

@@ -165,4 +165,4 @@ the deploy, the command fails and the app shows the state **error**; read
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
-you a way to clone and push to it from your own machine.
+you a way to clone and push to it from your own machine. Inside the {{ brand }} chat sandbox git goes through a relay, so no credential is ever handed to the conversation.

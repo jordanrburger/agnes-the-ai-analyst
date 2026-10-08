@@ -211,6 +211,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/v1/wallet/resume-scan": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "POST /api/voice/twilio/incoming": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/status": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
 }
 
 

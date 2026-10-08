@@ -15,7 +15,6 @@ import { actionLabel } from '../features/notifications/kinds'
 import { LoadMore } from '../features/notifications/LoadMore'
 import { MarkUpdatesRead } from '../features/notifications/MarkUpdatesRead'
 import { syncRailBadge } from '../features/notifications/railBadge'
-import { useNarrow } from '../features/notifications/useNarrow'
 import { failureText } from '../features/user-memory/format'
 import {
   IndexPage,
@@ -23,6 +22,7 @@ import {
   RowActions,
   type IndexBodyProps,
   type RowAction,
+  useNarrow,
 } from '../patterns'
 
 type Groups = NonNullable<IndexBodyProps<NotificationItem>['groups']>

@@ -439,6 +439,20 @@ class ChatSessionPgRepository:
             ).all()
         return {r[0]: r[1] for r in rows}
 
+    def openable_session_ids(self, session_ids: list[str], user_email: str) -> set[str]:
+        if not session_ids:
+            return set()
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(:ids) AND (s.user_email = :email"
+                    " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
+                    " AND p.user_email = :email AND p.left_at IS NULL))"
+                ),
+                {"ids": list(session_ids), "email": user_email},
+            ).all()
+        return {r[0] for r in rows}
+
     def restore_session_if_archived(self, chat_id: str) -> bool:
         """Un-archive ``chat_id`` only if it IS archived — mirrors
         ``ChatRepository.restore_session_if_archived`` (see it for why the

@@ -636,6 +636,7 @@ from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
 from app.api.memory_signals import router as memory_signals_router
+from app.api.memory_review import router as memory_review_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -667,6 +668,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
@@ -679,6 +681,10 @@ from app.api.cli_auth import router as cli_auth_router
 from app.api.tokens import router as tokens_router, admin_router as tokens_admin_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
 from app.api.agents_admin import router as agents_admin_router
+from app.api.agent_instructions import router as agent_instructions_router
+from app.api.agent_voice import router as agent_voice_router
+from app.api.voice_browser import router as voice_browser_router, ws_router as voice_browser_ws_router
+from app.api.voice_twilio import router as voice_twilio_router, ws_router as voice_twilio_ws_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.agent_runtime import router as agent_runtime_router  # noqa: E402
 from app.api.agent_sessions import router as agent_sessions_router  # noqa: E402
@@ -720,6 +726,8 @@ from app.api.wallet_notice_settings import router as wallet_notice_settings_rout
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_voice_secrets import router as admin_voice_secrets_router
+from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -749,6 +757,7 @@ from app.api.memory_mining import (
 )
 from app.api.uploads import router as admin_uploads_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
+from app.api.collection_folder_reindex import router as collection_folder_reindex_router
 
 # `app.api.agents` is gone — /api/agents was retired into /api/v1/agents
 # (Task C1.2) and the module deleted on main, so only the builder routers
@@ -2479,6 +2488,14 @@ async def lifespan(app):
                 await _chat_mgr.shutdown(budget_s=drain_budget_s())
             except Exception:
                 logger.exception("chat session drain failed during shutdown (non-fatal)")
+        try:
+            from app.api.health_probes import drain_budget_s
+            from src.voice.config import voice_config
+            from src.voice.session import voice_registry
+
+            await voice_registry().drain(min(float(voice_config().drain_timeout_s), drain_budget_s()))
+        except Exception:
+            logger.exception("voice call drain failed during shutdown (non-fatal)")
         if _worker_task is not None:
             _worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -3338,6 +3355,7 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_review_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3371,6 +3389,12 @@ def create_app() -> FastAPI:
     app.include_router(tokens_admin_router)
     app.include_router(admin_service_accounts_router)
     app.include_router(agents_admin_router)
+    app.include_router(agent_instructions_router)
+    app.include_router(agent_voice_router)
+    app.include_router(voice_browser_router)
+    app.include_router(voice_browser_ws_router)
+    app.include_router(voice_twilio_router)
+    app.include_router(voice_twilio_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
@@ -3404,6 +3428,8 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_voice_secrets_router)
+    app.include_router(me_phone_numbers_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3432,6 +3458,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_mining_admin_router)
     app.include_router(admin_uploads_router)
     app.include_router(collections_router)
+    app.include_router(collection_folder_reindex_router)
     app.include_router(agent_builder_router)
     app.include_router(entity_builder_router)
     app.include_router(package_builder_router)
@@ -3549,6 +3576,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
+    app.include_router(admin_kai_e2b_key_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.

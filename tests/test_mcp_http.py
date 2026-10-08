@@ -397,6 +397,7 @@ class TestToolRegistration:
             # with GET /api/collections/{cid}/files/{fid}/preview +
             # `agnes collections cat`.
             "collection_file_read",
+            "collection_folder_reindex",
             # Unified knowledge search (K2, #797) — one query across
             # Collections chunks + knowledge items + table catalog cards.
             # Triple-surface with GET /api/knowledge/search + `agnes search`.
@@ -662,6 +663,7 @@ class TestToolRegistration:
             # tests/test_documentation_api_triple_surface.py.
             "agent_runs",
             "agent_run_get",
+            "agent_run_transcript",
             "agent_attention",
             "notifications_list",
             "notification_mark_read",
@@ -671,6 +673,7 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "agent_run_cancel",
             "wallet_overview",
             "wallet_purchases",
             "wallet_purchase",
@@ -689,6 +692,7 @@ class TestToolRegistration:
             "wallet_status",
             "wallet_my_purchases",
             "wallet_discover",
+            "wallet_catalog_status",
             "wallet_buy_access",
             "wallet_access_list",
             "wallet_access_share",
@@ -770,6 +774,8 @@ class TestToolRegistration:
             "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
+            "artifact_set_cover",
+            "artifact_clear_cover",
             "artifact_suggest_summary",
             "artifact_versions",
             "artifact_diff",

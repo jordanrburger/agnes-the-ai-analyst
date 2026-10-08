@@ -170,6 +170,26 @@ def test_lane_slot_counts():
     assert _LANE_CONCURRENCY == {HEAVY_LANE: 1, LIGHT_LANE: 2, EXTRACTION_LANE: 1, AGENT_LANE: 4}
 
 
+def test_register_kind_accepts_only_allow_listed_kinds_on_the_interactive_lane():
+    from app.worker.registry import INTERACTIVE_LANE, JOB_KINDS, JobKind, register_kind
+
+    with pytest.raises(ValueError, match="interactive lane"):
+        register_kind(JobKind(name="interactive_sanity", handler=lambda payload: None, lane=INTERACTIVE_LANE))
+    register_kind(JobKind(name="sharepoint-folder-reindex", handler=lambda payload: None, lane=INTERACTIVE_LANE))
+    assert JOB_KINDS["sharepoint-folder-reindex"].lane == INTERACTIVE_LANE
+
+
+def test_the_interactive_lane_is_spawned_only_next_to_extraction_and_is_no_lane_token(monkeypatch):
+    from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, INTERACTIVE_LANE
+    from app.worker.runtime import selected_lanes, spawned_lanes
+
+    assert spawned_lanes((HEAVY_LANE,)) == (HEAVY_LANE,)
+    assert spawned_lanes((HEAVY_LANE, EXTRACTION_LANE)) == (HEAVY_LANE, EXTRACTION_LANE, INTERACTIVE_LANE)
+    monkeypatch.setenv("AGNES_WORKER_LANES", INTERACTIVE_LANE)
+    with pytest.raises(ValueError):
+        selected_lanes()
+
+
 def test_kinds_for_lane_returns_extraction_kinds():
     from app.worker.registry import EXTRACTION_LANE, HEAVY_LANE, JobKind, register_kind
     from app.worker.runtime import _kinds_for_lane
@@ -362,6 +382,7 @@ def test_worker_loop_default_spawns_heavy_light_and_agent_but_not_extraction(wor
     assert sum(n.startswith("worker-light-") for n in names) == 2
     assert sum(n.startswith("worker-agent-") for n in names) == 4
     assert sum(n.startswith("worker-extraction-") for n in names) == 0
+    assert sum(n.startswith("worker-interactive-") for n in names) == 0
 
 
 def test_worker_handlers_run_on_the_worker_executor_with_the_callers_context(worker_db, monkeypatch):
@@ -436,6 +457,7 @@ def test_worker_loop_spawns_extraction_only_lane_selected(worker_db, monkeypatch
     assert sum(n.startswith("worker-extraction-") for n in names) == 1
     assert sum(n.startswith("worker-heavy-") for n in names) == 0
     assert sum(n.startswith("worker-light-") for n in names) == 0
+    assert sum(n.startswith("worker-interactive-") for n in names) == 2
 
 
 def test_worker_loop_spawns_all_three_lanes_when_selected(worker_db, monkeypatch):
@@ -1579,6 +1601,72 @@ def test_reap_exhausted_corpus_extraction_closes_its_extraction_run(worker_db, m
     row = repo.get(job["id"])
     assert row["status"] == "failed"
     assert calls == [(job["id"], "lease expired after max attempts")]
+
+
+def _register_folder_reindex(handler, *, retry_in_seconds):
+    from app.worker.registry import LIGHT_LANE, JobKind, register_kind
+    from connectors.sharepoint.folder_reindex import FOLDER_REINDEX_JOB_KIND
+
+    register_kind(
+        JobKind(
+            name=FOLDER_REINDEX_JOB_KIND,
+            handler=handler,
+            lane=LIGHT_LANE,
+            lease_seconds=30,
+            retry_in_seconds=retry_in_seconds,
+        )
+    )
+    return FOLDER_REINDEX_JOB_KIND
+
+
+def _record_folder_reindex_notices(monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(
+        "app.services.folder_reindex_notify.notify_folder_reindex_finished",
+        lambda payload, *, result, failure: sent.append((payload["notify_user_id"], result, failure)),
+    )
+    return sent
+
+
+def test_a_folder_reindex_notifies_once_the_job_is_done(worker_db, monkeypatch):
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    kind = _register_folder_reindex(lambda payload: {"files_indexed": 1}, retry_in_seconds=None)
+    sent = _record_folder_reindex_notices(monkeypatch)
+    job = jobs_repo().enqueue(kind, {"notify_user_id": "u1"}, max_attempts=3)
+
+    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.3, until=lambda: sent))
+
+    assert jobs_repo().get(job["id"])["status"] == "done"
+    assert sent == [("u1", {"files_indexed": 1}, None)]
+
+
+def test_a_folder_reindex_that_will_be_retried_does_not_notify_yet(worker_db, monkeypatch):
+    from app.worker.runtime import worker_loop
+    from src.repositories import jobs_repo
+
+    def boom(payload: dict) -> None:
+        raise RuntimeError("flaky")
+
+    kind = _register_folder_reindex(boom, retry_in_seconds=600)
+    sent = _record_folder_reindex_notices(monkeypatch)
+    job = jobs_repo().enqueue(kind, {"notify_user_id": "u1"}, max_attempts=3)
+
+    asyncio.run(
+        _run_and_cancel(
+            worker_loop(worker_id="test-worker", poll_interval_s=0.05),
+            0.3,
+            until=lambda: (
+                (jobs_repo().get(job["id"]) or {}).get("attempts", 0) >= 1
+                and jobs_repo().get(job["id"])["status"] == "queued"
+            ),
+        )
+    )
+
+    row = jobs_repo().get(job["id"])
+    assert (row["status"], row["attempts"]) == ("queued", 1)
+    assert sent == []
 
 
 def test_finalize_extraction_run_for_job_is_a_noop_for_non_owning_kinds(monkeypatch):

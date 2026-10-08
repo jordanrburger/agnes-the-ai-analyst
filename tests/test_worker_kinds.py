@@ -100,6 +100,7 @@ class TestRegisterAllKinds:
         "corpus-extraction-shard",
         "sharepoint-acl-sync",
         "sharepoint-subtree-sweep",
+        "sharepoint-folder-reindex",
         "sharepoint-facts-extraction",
         "conversation-export",
         "artifacts-blob-delete",
@@ -114,6 +115,8 @@ class TestRegisterAllKinds:
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",
+        "voice-call-post",
+        "voice-call-sweep",
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",
@@ -1284,3 +1287,23 @@ class TestJiraWebhookEnqueues:
 
         rows = jobs_repo().list(kind="jira-refresh")
         assert len(rows) == 2  # still exactly 1 running + 1 queued follow-up
+
+
+def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own_authority(monkeypatch):
+    from app.worker import kinds
+
+    seen: dict = {}
+    monkeypatch.setattr("app.instance_config.feature_enabled", lambda *a, **k: True)
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority", lambda agent_id: {"collection": frozenset({"col1"})}
+    )
+
+    def _run(payload, *, can_access):
+        seen["col1"], seen["col2"] = can_access("col1"), can_access("col2")
+        return {}
+
+    monkeypatch.setattr("connectors.sharepoint.folder_reindex.run_folder_reindex", _run)
+
+    kinds._run_sharepoint_folder_reindex({"requested_by": "u1", "requested_by_agent": "agent_1"})
+
+    assert seen == {"col1": True, "col2": False}

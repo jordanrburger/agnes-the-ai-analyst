@@ -77,6 +77,7 @@ from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
+    is_chat_session_credential,
     reject_keboola_header_credential,
     revocable_credential_id,
 )
@@ -1100,6 +1101,13 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     slug = row["slug"]
     base = get_public_url() or (os.environ.get("SERVER_URL") or "").strip().rstrip("/") or AGNES_INTERNAL_URL
     return _clone_url_with_credential(base, jwt_token, slug)
+
+
+def _git_url_for_caller(row: dict, request: Request) -> str:
+    if is_chat_session_credential(request):
+        _require_owner_can_author(row)
+        return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
+    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
 
 
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
@@ -2438,6 +2446,10 @@ async def mint_git_credential(
 ):
     """Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
 
+    A chat-session caller gets the credential-free relay URL
+    (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
+    push token reaches the conversation transcript.
+
     Deliberately gated by `get_current_user`, NOT `require_session_token`:
     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
     (`cli/config.py::get_token`), and the same is true of this route's MCP
@@ -2463,7 +2475,7 @@ async def mint_git_credential(
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
     try:
-        url = await run_in_threadpool(_mint_git_credential, row, parent_token_id=revocable_credential_id(request))
+        url = await run_in_threadpool(_git_url_for_caller, row, request)
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
@@ -2606,9 +2618,7 @@ async def create_draft(
         # own credential, exactly as `mint_git_credential` does it: this route
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
-        git_url = await run_in_threadpool(
-            _mint_git_credential, parent, parent_token_id=revocable_credential_id(request)
-        )
+        git_url = await run_in_threadpool(_git_url_for_caller, parent, request)
     except OwnerNotFoundError:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,

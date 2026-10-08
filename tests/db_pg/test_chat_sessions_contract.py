@@ -1019,3 +1019,26 @@ def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, 
     else:
         assert found == []
     assert repo.list_delegated_children("no-such-parent", "u@x.com") == []
+
+
+def _participants(repo):
+    if hasattr(repo, "add_session_participant"):
+        return repo
+    from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
+
+    return ChatSessionParticipantPgRepository(repo._engine)
+
+
+def test_openable_session_ids_is_owner_or_live_participant(repo):
+    mine = repo.create_session(user_email="me@x.com", surface=Surface.WEB)
+    joined = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
+    left = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
+    foreign = repo.create_session(user_email="other@x.com", surface=Surface.WEB)
+    participants = _participants(repo)
+    participants.add_session_participant(session_id=joined.id, user_email="me@x.com", user_id="u_me", role="driver")
+    participants.add_session_participant(session_id=left.id, user_email="me@x.com", user_id="u_me", role="driver")
+    participants.remove_participant(left.id, "me@x.com")
+    ids = [mine.id, joined.id, left.id, foreign.id, "chat_missing"]
+    assert repo.openable_session_ids(ids, "me@x.com") == {mine.id, joined.id}
+    assert repo.openable_session_ids(ids, "other@x.com") == {joined.id, left.id, foreign.id}
+    assert repo.openable_session_ids([], "me@x.com") == set()

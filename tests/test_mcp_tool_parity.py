@@ -486,6 +486,7 @@ _TITLE_VERBS = {
     "read",
     "create",
     "update",
+    "reindex",
     "delete",
     "add",
     "remove",
@@ -712,3 +713,17 @@ def test_collections_search_offers_folder_scoping_on_both_servers():
 
     assert "path_prefix" in http["collections_search"]
     assert "path_prefix" in stdio["collections_search"]
+
+
+def test_server_module_docs_state_no_tool_count():
+    import ast
+    import re
+
+    count = re.compile(r"\b\d+\s+(?:foundation\s+)?(?:server-side\s+)?tools\b|\bof\s+\d+\s+(?:foundation\s+)?tools\b")
+    for path in (
+        "app/api/mcp_http.py",
+        "app/api/mcp_streamable.py",
+        "app/api/mcp/foundation_tools.py",
+    ):
+        doc = ast.get_docstring(ast.parse(Path(path).read_text())) or ""
+        assert not count.search(doc), f"{path} docstring states a tool count"

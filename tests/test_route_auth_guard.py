@@ -86,6 +86,14 @@ _EXEMPT: dict[str, str] = {
     "/api/slack/events": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/commands": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/interactivity": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
+    "/api/voice/twilio/incoming": (
+        "Twilio voice webhook — authenticated by the X-Twilio-Signature HMAC over the public URL and form "
+        "params under the vault's Twilio auth token, plus an AccountSid match, verified in the handler body"
+    ),
+    "/api/voice/twilio/status": (
+        "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
+        "/api/voice/twilio/incoming, verified in the handler body"
+    ),
     "/api/auth/exchange-setup-token": (
         "the one deliberately unauthenticated bootstrap endpoint — exchanges a "
         "one-time setup token for a PAT; documented in app/api/cowork_bundle.py's "

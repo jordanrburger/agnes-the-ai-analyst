@@ -260,15 +260,16 @@ def _usage(
         raise ValueError(f"invalid usage scope: {sorted(scope)}")
     clauses = [f"{k} = :{k}" for k in scope]
     params: dict[str, Any] = dict(scope)
+    window = ["state = 'settled'"]
     if since is not None:
-        clauses.append("reserved_at >= :since")
+        window.append("reserved_at >= :since")
         params["since"] = since
     if until is not None:
-        clauses.append("reserved_at < :until")
+        window.append("reserved_at < :until")
         params["until"] = until
     row = conn.execute(
         sa.text(
-            "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'), 0) AS settled,"
+            f"SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE {' AND '.join(window)}), 0) AS settled,"
             " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
             f" FROM wallet_purchases WHERE {' AND '.join(clauses)}"
         ),
@@ -283,8 +284,8 @@ _SAME_ADDRESS_WALLETS = (
 )
 
 
-def _lock(conn: Connection, table: str, column: str, value: Any) -> dict[str, Any] | None:
-    return _row(conn.execute(sa.text(f"SELECT * FROM {table} WHERE {column} = :v FOR UPDATE"), {"v": value}).first())
+def _lock(conn: Connection, table: str, column: str, value: Any, mode: str = "FOR UPDATE") -> dict[str, Any] | None:
+    return _row(conn.execute(sa.text(f"SELECT * FROM {table} WHERE {column} = :v {mode}"), {"v": value}).first())
 
 
 def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str, chain_id: int, event: Any) -> bool:
@@ -329,16 +330,21 @@ def _run_fence(conn: Connection, session_id: str | None) -> Refusal | None:
 
 
 def _lock_chain(
-    conn: Connection, wallet_id: str, funding_user_id: str, mandate_id: str, merchant_id: str | None
+    conn: Connection,
+    wallet_id: str,
+    funding_user_id: str,
+    mandate_id: str,
+    merchant_id: str | None,
+    mode: str = "FOR UPDATE",
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
-    wallet = _lock(conn, "wallets", "id", wallet_id)
-    allowance = _lock(conn, "wallet_allowances", "user_id", funding_user_id)
-    mandate = _lock(conn, "spending_mandates", "id", mandate_id)
+    wallet = _lock(conn, "wallets", "id", wallet_id, mode)
+    allowance = _lock(conn, "wallet_allowances", "user_id", funding_user_id, mode)
+    mandate = _lock(conn, "spending_mandates", "id", mandate_id, mode)
     if merchant_id is None:
         return wallet, allowance, mandate, None
     rows = conn.execute(
         sa.text(
-            "SELECT * FROM merchants WHERE origin = (SELECT origin FROM merchants WHERE id = :v) ORDER BY id FOR UPDATE"
+            f"SELECT * FROM merchants WHERE origin = (SELECT origin FROM merchants WHERE id = :v) ORDER BY id {mode}"
         ),
         {"v": merchant_id},
     ).all()
@@ -1080,6 +1086,49 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    def purchases_for_turn(self, session_id: str, turn_id: str, *, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.state, p.amount_atomic, w.network, m.origin AS merchant_origin,"
+                    " p.reserved_at, p.resolved_at, p.refusal"
+                    " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    " JOIN wallets w ON w.id = p.wallet_id"
+                    " WHERE p.session_id = :s AND p.turn_id = :t ORDER BY p.reserved_at, p.id LIMIT :limit"
+                ),
+                {"s": session_id, "t": turn_id, "limit": limit},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def turn_exposure(self, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT state, funding_user_id, count(*) AS n, COALESCE(sum(amount_atomic), 0) AS amount_atomic"
+                    " FROM wallet_purchases WHERE session_id = :s AND turn_id = :t"
+                    " GROUP BY state, funding_user_id ORDER BY state, funding_user_id"
+                ),
+                {"s": session_id, "t": turn_id},
+            ).all()
+        return [
+            {
+                "state": r.state,
+                "funding_user_id": r.funding_user_id,
+                "count": int(r.n),
+                "amount_atomic": int(r.amount_atomic),
+            }
+            for r in rows
+        ]
+
+    def count_unattributed_purchases(self, session_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM wallet_purchases WHERE session_id = :s AND turn_id IS NULL"),
+                    {"s": session_id},
+                ).scalar_one()
+            )
+
     def record_manifest(
         self,
         merchant_id: str,
@@ -1185,7 +1234,8 @@ class WalletPgRepository:
             duplicate = conn.execute(
                 sa.text(
                     "SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND request_sha256 = :sha"
-                    " AND state IN ('reserved', 'signed', 'settled') AND reserved_at >= :since LIMIT 1"
+                    " AND (state = 'signed' OR (state IN ('reserved', 'settled') AND reserved_at >= :since))"
+                    " LIMIT 1"
                 ),
                 {
                     "m": mandate_id,
@@ -1410,6 +1460,35 @@ class WalletPgRepository:
                 valid_before=valid_before,
                 signed_at=now,
             )
+
+    def send_authority_refusal(self, purchase_id: str, now: datetime) -> Refusal | None:
+        with self._engine.begin() as conn:
+            purchase = _row(
+                conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
+            )
+            if purchase is None:
+                return Refusal.purchase_released
+            wallet, allowance, mandate, merchant = _lock_chain(
+                conn,
+                purchase["wallet_id"],
+                purchase["funding_user_id"],
+                purchase["mandate_id"],
+                purchase["merchant_id"],
+                "FOR SHARE",
+            )
+            refusal = _authority_refusal(
+                wallet,
+                allowance,
+                mandate,
+                merchant,
+                purchase["merchant_id"],
+                purchase["wallet_id"],
+                purchase["funding_user_id"],
+                now,
+            )
+            if refusal is None:
+                refusal = _run_fence(conn, purchase.get("session_id"))
+            return refusal
 
     def _transition(
         self, conn: Connection, purchase_id: str, from_states: tuple[str, ...], to_state: str, **values: Any

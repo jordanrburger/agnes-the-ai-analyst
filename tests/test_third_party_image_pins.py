@@ -77,7 +77,6 @@ def _render_with_side_cars(**overrides) -> str:
         kai_agent_enabled=True,
         kai_agent_image="example.registry/kai-agent:1",
         kai_agent_jwt_secret="kai-host-jwt-secret",
-        kai_agent_e2b_key_secret="e2b-api-key",
         dispatcher_enabled=True,
         dispatcher_image="example.registry/dispatcher:1",
         dispatcher_key_secret="dispatcher-key",

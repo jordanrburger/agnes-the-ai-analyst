@@ -4,7 +4,7 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
 
@@ -89,6 +89,7 @@ class TurnEnvelope:
     error_message: str | None = None
     unattended_denials: int | None = None
     unattended_denied_tool: str | None = None
+    completion: str | None = None
 
 
 OutcomeProcessor = Callable[[TurnEnvelope], Awaitable[None]]
@@ -209,6 +210,12 @@ class BoundTurns:
             return None
         self._captured[key] = envelope
         return envelope
+
+    def stamp_completion(self, chat_id: str, turn_id: str, completion: str | None) -> None:
+        key = (chat_id, turn_id)
+        envelope = self._captured.get(key)
+        if envelope is not None:
+            self._captured[key] = replace(envelope, completion=completion)
 
     def captured(self, chat_id: str, turn_id: str) -> TurnEnvelope | None:
         return self._captured.get((chat_id, turn_id))
