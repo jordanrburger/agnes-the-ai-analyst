@@ -11,6 +11,7 @@ and a failure keeping the last good data.
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -105,6 +106,11 @@ class FakeCatalog:
         return [r for r in self.list_all() if r.get("source_type") == source_type]
 
 
+def _patch_catalog_factory(monkeypatch, factory) -> None:
+    importlib.import_module("app.api.query")
+    monkeypatch.setattr("src.repositories.table_registry_repo", factory, raising=False)
+
+
 class FakeUsers:
     def __init__(self) -> None:
         self.rows = {
@@ -169,7 +175,7 @@ def repos(pg_engine, monkeypatch):
     from src.repositories.artifacts_pg import ArtifactsPgRepository
 
     # The service resolves the catalog through the factory at call time.
-    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
+    _patch_catalog_factory(monkeypatch, lambda: FakeCatalog())
     return {
         "pub": ArtifactsPgRepository(pg_engine),
         "data": ArtifactDataPgRepository(pg_engine),
@@ -246,7 +252,7 @@ def live(repos, store, runner, cache, limits, audience, access, monkeypatch):
         audience_check=audience.covers,
         table_access=access.can_read,
     )
-    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: service.catalog)
+    _patch_catalog_factory(monkeypatch, lambda: service.catalog)
     return service
 
 
