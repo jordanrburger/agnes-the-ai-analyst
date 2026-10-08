@@ -163,6 +163,7 @@ def _number_check(statement, evidence):
         ("The margin changed by 20% last quarter.", "the margin changed by -20% last quarter"),
         ("The margin changed by -20% last quarter.", "the margin changed by 20% last quarter"),
         ("FY2026 budgets use a 15% reserve.", "FY2025 budgets use a 15% reserve"),
+        ("FY2026 budgets use a 15% reserve.", "FY25 budgets use a 15% reserve"),
     ],
 )
 def test_a_changed_figure_drops_the_signal(statement, evidence):
@@ -178,6 +179,8 @@ def test_a_changed_figure_drops_the_signal(statement, evidence):
         ("Allocations run between 100 and 125 hours.", "allocations run 100-125 hours"),
         ("Rows dated before 2020-01-01 are placeholders.", "rows dated before 2020-01-01 are placeholders"),
         ("FY2025 budgets use a 15% reserve.", "FY2025 budgets use a 15% reserve"),
+        ("FY2025 budgets use a 15% reserve.", "FY25 budgets use a 15% reserve"),
+        ("FY25 budgets use a 15% reserve.", "FY2025 budgets use a 15% reserve"),
     ],
 )
 def test_equivalent_numbers_written_differently_keep_the_signal(statement, evidence):
