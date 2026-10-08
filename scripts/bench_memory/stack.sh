@@ -39,7 +39,7 @@ secrets() {
   {
     echo "DATA_DIR=$STATE/data"
     echo "CONFIG_DIR=$STATE/config"
-    echo "DATABASE_URL=postgresql://bench:bench@127.0.0.1:$PG_PORT/agnes_bench"
+    echo "DATABASE_URL=postgresql+psycopg://bench:bench@127.0.0.1:$PG_PORT/agnes_bench"
     echo "JWT_SECRET_KEY=$(cat "$STATE/jwt.secret")"
     echo "SESSION_SECRET=$(cat "$STATE/session.secret")"
     echo "KAI_HOST_JWT_SECRET=$(cat "$STATE/kai_host_jwt.secret")"
