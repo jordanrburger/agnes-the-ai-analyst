@@ -1130,7 +1130,7 @@ async def _stream_to_temp(
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise

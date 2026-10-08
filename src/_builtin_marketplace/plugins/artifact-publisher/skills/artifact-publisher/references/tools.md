@@ -49,6 +49,8 @@ array of queries; CLI: a `queries.json` file). Update only: `base_version`
 | `artifact_password` | `agnes artifact password ID [--clear]` | `PUT` / `DELETE /api/artifacts/{id}/password` | owner |
 | `artifact_rotate_link` | `agnes artifact rotate-link ID` | `POST /api/artifacts/{id}/rotate-link` | owner |
 | `artifact_trash` | `agnes artifact trash ID` | `DELETE /api/artifacts/{id}` | owner, Editors |
+| `artifact_set_cover` | `agnes artifact cover set ID FILE` | `PUT /api/artifacts/{id}/cover` | Editors |
+| `artifact_clear_cover` | `agnes artifact cover clear ID` | `DELETE /api/artifacts/{id}/cover` | Editors |
 | `artifact_restore` | `agnes artifact restore ID` | `POST /api/artifacts/{id}/restore` | owner, admin |
 | `artifact_purge(confirm=True)` | `agnes artifact purge ID --yes` | `DELETE /api/artifacts/{id}/purge` | owner |
 

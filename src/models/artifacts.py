@@ -167,6 +167,9 @@ class Artifact(Base):
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
     chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -239,6 +242,8 @@ class ArtifactVersion(Base):
     # many re-runs since ``code_review_rerun_window_at`` (admins are not counted).
     code_review_reruns: Mapped[int | None] = mapped_column(Integer, nullable=True)
     code_review_rerun_window_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

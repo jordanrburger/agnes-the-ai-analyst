@@ -3463,6 +3463,7 @@ class TestExtractionTriggerShardRerun:
         class FakeExtractionRunsRepo:
             def __init__(self):
                 self.started = []
+                self.partial = []
 
             def get_running(self, connection_id):
                 return None
@@ -3473,6 +3474,9 @@ class TestExtractionTriggerShardRerun:
             def start(self, *, connection_id, job_id=None, phase="crawl", **shard_kwargs):
                 self.started.append({"connection_id": connection_id, **shard_kwargs})
                 return "er_new_parent"
+
+            def mark_partial_shard_rerun(self, run_id):
+                self.partial.append(run_id)
 
         runs = FakeExtractionRunsRepo()
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: runs)
@@ -3545,6 +3549,7 @@ class TestExtractionTriggerShardRerun:
         assert body["mode"] == "sharded"
         assert body["shards_total"] == 1
         assert body["parent_run_id"] == "er_new_parent"
+        assert runs.partial == ["er_new_parent"]
 
         assert len(jobs.enqueued) == 1
         assert jobs.enqueued[0]["kind"] == "corpus-extraction-shard"
@@ -3573,6 +3578,9 @@ class TestExtractionTriggerShardRerun:
 
             def start(self, *, connection_id, job_id=None, phase="crawl", **shard_kwargs):
                 return "er_new_parent"
+
+            def mark_partial_shard_rerun(self, run_id):
+                pass
 
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: FakeExtractionRunsRepo())
 

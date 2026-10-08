@@ -53,6 +53,7 @@ CONTROL_PATHS = (
     "/acknowledgement",
     "/resolution",
     "/notice-settings",
+    "/api/admin/wallet/catalog/refreshes",
 )
 
 REAL_CLIENT = httpx.AsyncClient
@@ -211,6 +212,7 @@ def test_no_finance_control_tool_exists(mcp):
         "wallet_status",
         "wallet_my_purchases",
         "wallet_discover",
+        "wallet_catalog_status",
         "wallet_access_overview",
         "wallet_buy_access",
         "wallet_access_list",
@@ -220,6 +222,7 @@ def test_no_finance_control_tool_exists(mcp):
     source = inspect.getsource(foundation_tools)
     for path in CONTROL_PATHS:
         assert path not in source, path
+    assert tools["wallet_catalog_status"].annotations.read_only_hint is True
 
 
 def test_finance_tools_hide_behind_the_wallet_switch(monkeypatch):

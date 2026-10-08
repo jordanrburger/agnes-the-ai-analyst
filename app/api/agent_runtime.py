@@ -58,6 +58,13 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.agent_run_access import (
+    run_provenance,
+    started_and_ran_as,
+    transcript_basis,
+    transcript_history,
+    transcript_scope,
+)
 from app.api.chat_session_files import (
     SessionFilesResponse,
     _attachment_headers,
@@ -81,23 +88,30 @@ from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
 from app.services.agent_attention_notify import resolve_if_settled, resolve_schedule_attention
 from app.worker.registry import job_max_attempts
+from src import transcript_parts
 from src.agent_runs import (
     RUN_STATUSES,
+    TERMINAL_STATUSES,
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
+    end_reason,
+    completion_verified,
     failure_attention_reason,
     fix_for,
     needs_attention,
+    public_end_detail,
     summarize_answer,
     unattended_denial_outcome,
     unattended_denied_tool,
@@ -115,13 +129,15 @@ from src.repositories import (
     jobs_repo,
     llm_usage_repo,
     use_pg,
+    wallet_repo,
 )
 from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
-from src.repositories.agent_runs_pg import RunDispatchRefused
+from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
+from src.wallet.units import atomic_to_usd
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +327,7 @@ def require_agent_usage_principal(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentRuntimePrincipal:
-    """Auth dependency for `GET /agents/{slug}/usage` ONLY (C2.4).
+    """Auth dependency for `GET /agents/{slug}/usage` and the run transcript (C2.4).
 
     Same owned-or-runnable chain as `require_agent_runtime_principal`,
     PLUS an admin READ fallback: an admin with no run grant on the agent
@@ -454,6 +470,7 @@ def _serialize_error(raw_error: str | None) -> Any:
         _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
         _MANDATE_REFUSED_ERROR_PREFIX,
         START_DEADLINE_ERROR_PREFIX,
+        *(f"{code}: " for code in agent_outcome.CANCELLED_ERROR_CODES),
     ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
@@ -717,6 +734,7 @@ def _close_sync_run(
         agent_runs_repo().close_run,
         run_id,
         status,
+        completion_verified=completion_verified(run_result.get("completion")),
         summary=summarize_answer(run_result.get("answer")) if ok and not private else None,
         session_id=run_result.get("chat_id"),
         outcome=None if private else outcome,
@@ -737,6 +755,39 @@ def _close_sync_run(
         # this sits on the request's success path.
         cost_usd=cost,
     )
+
+
+def _cancelled_sync_body(run_id: str, run_result: dict[str, Any], usage: dict[str, int]) -> dict[str, Any] | None:
+    try:
+        run = agent_runs_repo().get(run_id)
+    except Exception:
+        logger.warning("agent run %s: could not read its committed status", run_id, exc_info=True)
+        return None
+    if not run or run.get("status") != "cancelled" or run.get("cancel_requested_at") is None:
+        return None
+    code = agent_outcome.cancel_code_for(run.get("cancel_requested_by"))
+    return {
+        "code": code,
+        "message": agent_outcome.cancel_message(code),
+        "session_id": run_result.get("chat_id"),
+        "usage": usage,
+        "partial_answer": agent_outcome.first_answer(run_result.get("answer")),
+        "run_id": run_id,
+    }
+
+
+def _refused_sync_body(run_id: str | None, exc: RunDispatchRefused) -> dict[str, Any]:
+    code = RUN_CANCELLED
+    try:
+        run = agent_runs_repo().get(run_id) if run_id else None
+        if run:
+            code = agent_outcome.cancel_code_for(run.get("cancel_requested_by"))
+    except Exception:
+        logger.warning("agent run %s: could not read who cancelled it", run_id, exc_info=True)
+    body: dict[str, Any] = {"code": code, "message": agent_outcome.cancel_message(code), "partial_answer": None}
+    if run_id:
+        body["run_id"] = run_id
+    return body
 
 
 async def _create_agent_response_impl(
@@ -901,6 +952,8 @@ async def _create_agent_response_impl(
             mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
             if run_id:
                 mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
+                mandate_kwargs["run_id"] = run_id
+            refused: RunDispatchRefused | None = None
             try:
                 run_result = await run_one_shot(
                     manager,
@@ -917,7 +970,9 @@ async def _create_agent_response_impl(
                 raise _mandate_refusal(exc) from None
             except RunDispatchRefused as exc:
                 _abandon_run(run_id, exc.code, str(exc))
-                raise _run_record_unavailable(exc.code) from None
+                if exc.code != RUN_CANCELLED:
+                    raise _run_record_unavailable(exc.code) from None
+                refused = exc
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same
@@ -926,7 +981,10 @@ async def _create_agent_response_impl(
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
 
-            if run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
+            if refused is not None:
+                status_code = 409
+                result_body = _refused_sync_body(run_id, refused)
+            elif run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
                 # keeps running server-side — this only bounds the WAIT.
                 # Degrade to a background job that resumes waiting on the SAME
@@ -940,6 +998,8 @@ async def _create_agent_response_impl(
                     "metadata": metadata,
                     "response_format": response_format,
                 }
+                if run_result.get("turn_id"):
+                    continue_payload["expected_turn_id"] = run_result["turn_id"]
                 job = jobs_repo().enqueue(
                     JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
@@ -1057,6 +1117,9 @@ async def _create_agent_response_impl(
                         result_body,
                         outcome=parsed if persist_outcome else None,
                     )
+                    cancelled_body = _cancelled_sync_body(run_id, run_result, usage)
+                    if cancelled_body is not None:
+                        status_code, result_body = 409, cancelled_body
 
     response.status_code = status_code
 
@@ -1172,6 +1235,9 @@ def _durable_sync_response(
             body["tools_unavailable"] = result["tools_unavailable"]
         return 200, body
     error = str(job.get("error") or "")
+    cancelled = agent_outcome.parse_cancelled_error(error)
+    if cancelled is not None:
+        return 409, agent_outcome.cancelled_response_body(cancelled)
     if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         raise HTTPException(
             status_code=429,
@@ -1327,7 +1393,13 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
-def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
+async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> ConversationLinks:
+    return await asyncio.to_thread(
+        ConversationLinks.resolve, viewer_email(user), [row.get("session_id") for row in rows]
+    )
+
+
+def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1348,6 +1420,7 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
+        "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
         "error_code": row.get("error_code"),
         "error_message": row.get("error_message"),
@@ -1367,7 +1440,42 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "cleared_by": cleared_by(row),
         # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
         "fix": fix_for(row),
+        "end_reason": end_reason(row),
+        "compactions": row.get("compactions"),
+        "end_detail": public_end_detail(row.get("end_detail")),
+        "content_withheld": False,
     }
+
+
+_WITHHELD_RUN_FIELDS = (
+    "trigger_ref",
+    "triggered_by_user_id",
+    "attention_reason",
+    "summary",
+    "session_id",
+    "job_id",
+    "error_message",
+    "cost_usd",
+    "cleared_by",
+    "fix",
+    "url",
+    "end_reason",
+    "compactions",
+    "end_detail",
+)
+
+
+def _withhold_content(serialized: dict[str, Any]) -> dict[str, Any]:
+    return {
+        **serialized,
+        **dict.fromkeys(_WITHHELD_RUN_FIELDS),
+        "usage": dict.fromkeys(("input", "output", "cache_read", "cache_creation")),
+        "content_withheld": True,
+    }
+
+
+def _caller_sees_all_runs(principal: AgentRuntimePrincipal, conn: duckdb.DuckDBPyConnection) -> bool:
+    return principal.agent["owner_user_id"] == principal.user["id"] or is_user_admin(principal.user["id"], conn)
 
 
 def _encode_cursor(row: dict[str, Any]) -> str:
@@ -1416,6 +1524,41 @@ class RunUsageOut(BaseModel):
     cache_creation: int | None = None
 
 
+EndReasonName = Literal[
+    "not_started",
+    "waiting_for_input",
+    "cancelled",
+    "timed_out",
+    "budget_exhausted",
+    "max_turns",
+    "context_exhausted",
+    "error",
+    "output_truncated",
+    "refused",
+    "interrupted",
+    "background_wait",
+    "completed",
+    "unknown",
+]
+
+
+class AgentRunEndDetailOut(BaseModel):
+    """What the engine reported when the turn ended. Only closed vocabularies and
+    counts; never message text, tool names or error strings."""
+
+    engine: Literal["claude-code", "kai-agent"] | None = None
+    local_cause: str | None = None
+    result_subtype: str | None = None
+    stop_reason: str | None = None
+    terminal_reason: str | None = None
+    num_turns: int | None = None
+    is_error: bool | None = None
+    api_error_status: int | None = None
+    context_exhausted: bool = False
+    background_tasks_pending: int | None = None
+    compactions_complete: bool = False
+
+
 class AgentRunOut(BaseModel):
     """Public shape of one run — mirrors :func:`_serialize_run`."""
 
@@ -1430,6 +1573,7 @@ class AgentRunOut(BaseModel):
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
+    url: str | None = None
     job_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -1441,6 +1585,10 @@ class AgentRunOut(BaseModel):
     acknowledged_at: str | None = None
     cleared_by: Literal["person", "later_success"] | None = None
     fix: RunFixOut | None = None
+    end_reason: EndReasonName | None = None
+    compactions: int | None = None
+    end_detail: AgentRunEndDetailOut | None = None
+    content_withheld: bool = False
 
 
 class AgentRunListOut(BaseModel):
@@ -1468,8 +1616,15 @@ async def list_agent_runs(
     limit: int = 50,
     cursor: str | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """This agent's runs, newest first — every trigger in one list.
+
+    A person the agent is shared with sees what a run said (its prompt,
+    summary, errors and usage) only for runs they started themselves; for
+    everyone else's runs the row says only that the run happened, its status
+    and its timestamps (`content_withheld: true`). The agent's owner and an
+    Admin see every run in full.
 
     One list rather than a page per trigger kind, because "how did it go" is
     the same question whatever started the run; `trigger_kind` is a filter,
@@ -1511,8 +1666,16 @@ async def list_agent_runs(
     )
     has_more = len(rows) > page_size
     rows = rows[:page_size]
+    links = await _conversation_links(principal.user, rows)
+    sees_all = _caller_sees_all_runs(principal, conn)
+    cache: dict[str, str | None] = {}
     return {
-        "data": [_serialize_run(r) for r in rows],
+        "data": [
+            _serialize_run(r, links)
+            if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
+            else _withhold_content(_serialize_run(r, links))
+            for r in rows
+        ],
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -1525,15 +1688,215 @@ async def get_agent_run(
     slug: str,
     run_id: str,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
     """One run, including the prompt it was given.
 
     The prompt is on the detail read only, never in the list: a runs table
     shows what happened, and repeating every prompt inline would make the
-    list both wide and expensive.
+    list both wide and expensive. A person the agent is shared with gets the
+    prompt, summary and outcome only for a run they started themselves; for
+    anyone else's run they are `null` and `content_withheld` is true.
     """
     row = _load_own_run(principal.agent, run_id)
-    return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+    links = await _conversation_links(principal.user, [row])
+    if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
+        row, principal.agent, principal.user["id"], {}
+    ):
+        return {**_withhold_content(_serialize_run(row, links)), "prompt": None, "outcome": None}
+    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+
+
+TRANSCRIPT_DEFAULT_PAGE_SIZE = 50
+TRANSCRIPT_MAX_PAGE_SIZE = 200
+RUN_TRANSCRIPT_FORBIDDEN = "run_transcript_forbidden"
+_RUN_TRANSCRIPT_FORBIDDEN_MESSAGE = (
+    "Only the agent owner (for runs under the owner's own permissions), the person who started the run, "
+    "or an Admin can read its transcript."
+)
+
+
+class RunTranscriptMessageOut(BaseModel):
+    id: str
+    role: str
+    created_at: str | None = None
+    parts: list[dict[str, Any]]
+    parts_omitted: int = 0
+
+
+class RunTranscriptPurchaseOut(BaseModel):
+    id: str
+    state: str
+    amount_atomic: int
+    amount_usd: str
+    network: str | None = None
+    merchant_origin: str | None = None
+    reserved_at: str | None = None
+    resolved_at: str | None = None
+    refusal: str | None = None
+
+
+class AgentRunTranscriptOut(BaseModel):
+    """Body of `GET /api/v1/agents/{slug}/runs/{run_id}/transcript`."""
+
+    run_id: str
+    status: str
+    session_id: str | None = None
+    turn_id: str | None = None
+    complete: bool
+    scope: Literal["turn", "unavailable"]
+    history: Literal["exact", "ambiguous", "missing"]
+    messages: list[RunTranscriptMessageOut]
+    messages_truncated: bool = False
+    next_cursor: str | None = None
+    purchases: list[RunTranscriptPurchaseOut]
+    purchases_truncated: bool = False
+    unattributed_purchases: int = 0
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else (str(value) if value is not None else None)
+
+
+def _transcript_messages(
+    run: dict[str, Any], scope: str, after_id: str | None, page_size: int
+) -> tuple[list[dict[str, Any]], bool, str | None]:
+    session_id = run.get("session_id")
+    if scope == "unavailable" or not session_id:
+        return [], False, None
+    repo = chat_message_repo()
+    if after_id is not None and not repo.turn_has_message(session_id, run["turn_id"], after_id):
+        raise_invalid_cursor()
+    rows = repo.list_messages_for_turn(session_id, run["turn_id"], after_id=after_id, limit=page_size + 1)
+    more = len(rows) > page_size
+    budget = transcript_parts.PAGE_CHAR_BUDGET
+    out: list[dict[str, Any]] = []
+    used = 0
+    cut = False
+    for row in rows[:page_size]:
+        message = transcript_parts.transcript_message(
+            {
+                "id": row.id,
+                "role": row.role,
+                "created_at": _iso(row.created_at),
+                "content": row.content,
+                "parts": row.parts,
+                "tool_calls": row.tool_calls,
+            }
+        )
+        size = transcript_parts.serialized_size(message)
+        if out and used + size > budget:
+            cut = True
+            break
+        if not out and size > budget:
+            message = transcript_parts.fit_message(message, budget)
+            size = transcript_parts.serialized_size(message)
+        out.append(message)
+        used += size
+    next_cursor = encode_id_cursor(out[-1]["id"], scope=run["id"]) if out and (cut or more) else None
+    return out, cut, next_cursor
+
+
+def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[str, Any]], bool, int]:
+    session_id = run.get("session_id")
+    if scope == "unavailable" or not session_id:
+        return [], False, 0
+    cap = transcript_parts.MAX_PURCHASES
+    repo = wallet_repo()
+    rows = repo.purchases_for_turn(session_id, run["turn_id"], limit=cap + 1)
+    unattributed = repo.count_unattributed_purchases(session_id)
+    purchases = [
+        {
+            "id": r["id"],
+            "state": r["state"],
+            "amount_atomic": int(r["amount_atomic"]),
+            "amount_usd": atomic_to_usd(int(r["amount_atomic"])),
+            "network": r.get("network"),
+            "merchant_origin": r.get("merchant_origin"),
+            "reserved_at": _iso(r.get("reserved_at")),
+            "resolved_at": _iso(r.get("resolved_at")),
+            "refusal": r.get("refusal"),
+        }
+        for r in rows[:cap]
+    ]
+    return purchases, len(rows) > cap, unattributed
+
+
+@router.get("/agents/{slug}/runs/{run_id}/transcript", response_model=AgentRunTranscriptOut)
+async def get_agent_run_transcript(
+    slug: str,
+    run_id: str,
+    cursor: str | None = None,
+    limit: int | None = None,
+    principal: AgentRuntimePrincipal = Depends(require_agent_usage_principal),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> dict:
+    """What one run said and did: its messages, the tool calls with their
+    results, and the purchases it made.
+
+    Readable by the person who started the run (when the run ran as them),
+    by the agent's owner for runs that ran under the owner's own permissions,
+    and by an Admin; anyone else who may run the agent gets
+    `403 run_transcript_forbidden`. Still requires the right to run the agent
+    (or Admin) and chat access. Header values that look like credentials are
+    masked; nothing else in arguments or results is. Paged by `cursor`;
+    purchases come on the first page only.
+    """
+    check_limit(limit, TRANSCRIPT_MAX_PAGE_SIZE)
+    if limit is not None and limit < 1:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "invalid_query", "message": f"limit must be between 1 and {TRANSCRIPT_MAX_PAGE_SIZE}"},
+        )
+    run = _load_own_run(principal.agent, run_id)
+    user = principal.user
+    provenance = run_provenance(run, principal.agent)
+    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
+    if basis is None or session_audience.hidden_under_view_as(provenance.session, user):
+        log_safe(
+            user_id=user["id"],
+            action="agent_run.transcript_denied",
+            resource=f"agent_run:{run_id}",
+            params=audit_params,
+            result="denied",
+        )
+        raise HTTPException(
+            status_code=403, detail={"code": RUN_TRANSCRIPT_FORBIDDEN, "message": _RUN_TRANSCRIPT_FORBIDDEN_MESSAGE}
+        )
+    try:
+        after_id = decode_id_cursor(cursor, scope=run_id)
+    except ValueError:
+        raise_invalid_cursor()
+    scope = transcript_scope(run)
+    messages, messages_truncated, next_cursor = _transcript_messages(
+        run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE
+    )
+    purchases, purchases_truncated, unattributed = (
+        _transcript_purchases(run, scope) if after_id is None else ([], False, 0)
+    )
+    log_safe(
+        user_id=user["id"],
+        action="agent_run.transcript_view",
+        resource=f"agent_run:{run_id}",
+        params={**audit_params, "basis": basis, "scope": scope},
+        result="success",
+    )
+    return {
+        "run_id": run_id,
+        "status": run["status"],
+        "session_id": run.get("session_id"),
+        "turn_id": run.get("turn_id"),
+        "complete": run["status"] in TERMINAL_STATUSES,
+        "scope": scope,
+        "history": transcript_history(provenance, scope),
+        "messages": messages,
+        "messages_truncated": messages_truncated,
+        "next_cursor": next_cursor,
+        "purchases": purchases,
+        "purchases_truncated": purchases_truncated,
+        "unattributed_purchases": unattributed,
+    }
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
@@ -1558,7 +1921,8 @@ async def acknowledge_agent_run(
             f"Dismissed by {person_name(principal.user)}",
             by_user_id=str(principal.user["id"]),
         )
-    return _serialize_run(_load_own_run(principal.agent, run_id))
+    acknowledged = _load_own_run(principal.agent, run_id)
+    return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1856,7 +2220,7 @@ async def record_agent_run_outcome(
 
     updated = _load_own_run(agent, run_id)
     return {
-        **_serialize_run(updated),
+        **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
         "feedback_id": feedback["id"],
         "turn_id": turn_id,
@@ -1878,7 +2242,8 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+    links = await _conversation_links(user, rows)
+    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):

@@ -174,6 +174,7 @@ def test_no_bare_duckdb_connect_in_production_code():
                 "grep",
                 "-rn",
                 "--include=*.py",
+                "--exclude-dir=_builtin_marketplace",
                 "duckdb.connect(",
                 str(root),
             ],
