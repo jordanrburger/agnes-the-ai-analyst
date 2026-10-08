@@ -135,6 +135,11 @@ class Env:
 
         self.counter += 1
         group = user_groups_repo().get_by_name("Everyone")
+        self.sql(
+            "INSERT INTO agents (id, owner_user_id, name, slug) VALUES (:id, 'analyst1', :name, :id)",
+            id=f"agent{self.counter}",
+            name=f"agent{self.counter}",
+        )
         row = share_requests_repo().create(
             resource_type="agent",
             resource_id=f"agent{self.counter}",
@@ -240,7 +245,7 @@ def test_a_new_item_gives_every_admin_one_unread_row_that_opens_it(env):
             lambda e: e.share(),
             "Analyst wants to share agent{n} with Everyone",
             "Please approve",
-            lambda i: f"/admin/store?share={i}",
+            lambda i: f"/admin/agents/requests#request-{i}",
         ),
         (
             "memory_items",
@@ -352,6 +357,27 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     assert env.item_row(admin, "memory_items", mem)["resolution"] == "Approved by Admin"
     assert env.item_row(admin, "studio_suggestions", sug)["resolution"] == "Approved by Admin"
     assert env.item_row(admin, "issue_reports", iss)["resolution"] == "Resolved by Admin"
+
+
+def test_a_share_request_whose_agent_was_deleted_leaves_the_queue(env):
+    shr = env.share()
+    env.run()
+    env.sql("UPDATE agents SET deleted_at = now() WHERE id = (SELECT resource_id FROM share_requests WHERE id = :id)", id=shr)
+    env.run()
+    assert env.item_row(env.admins[0], "agent_share_requests", shr)["resolution"] == "Agent deleted"
+
+
+def test_a_withdrawn_share_request_names_the_owner_who_withdrew_it(env):
+    shr = env.share()
+    env.run()
+    env.sql("UPDATE share_requests SET status = 'withdrawn', decided_by = 'analyst1' WHERE id = :id", id=shr)
+    env.run()
+    assert env.item_row(env.admins[0], "agent_share_requests", shr)["resolution"] == "Withdrawn by Analyst"
+    other = env.share()
+    env.run()
+    env.sql("UPDATE share_requests SET status = 'withdrawn' WHERE id = :id", id=other)
+    env.run()
+    assert env.item_row(env.admins[0], "agent_share_requests", other)["resolution"] == "Withdrawn"
 
 
 def test_memory_outcome_without_an_audit_row_is_the_status_word(env):

@@ -77,7 +77,7 @@ def _share_card(row: dict) -> dict:
     return {
         "title": f"{requester} wants to share {resource} with {group}",
         "body": row.get("note"),
-        "url": f"/admin/store?share={quote(str(row['id']), safe='')}",
+        "url": f"/admin/agents/requests#request-{quote(str(row['id']), safe='')}",
     }
 
 
@@ -142,6 +142,8 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
     "agent_share_requests": {
         "approved": lambda actor: _by("Approved", actor),
         "rejected": lambda actor: _by("Rejected", actor),
+        "withdrawn": lambda actor: _by("Withdrawn", actor),
+        "pending": lambda actor: "Agent deleted",
     },
     "memory_items": {
         "approved": lambda actor: _by("Approved", actor),

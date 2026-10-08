@@ -51,6 +51,8 @@ def test_the_bell_number_stops_at_99_plus_and_the_label_follows(seeded_app, monk
     over = seeded_app["client"].get("/dashboard", headers=headers).text
     assert 'data-rail-badge="notifications" aria-hidden="true">99+</span>' in over
     assert 'aria-label="Notifications — 99+ need you, 99+ new"' in over
+    assert 'class="rail-i-attn is-wide" data-rail-badge' in over
+    assert "is-wide" not in at_cap
 
 
 def test_the_duckdb_backend_hides_the_bell(seeded_app, duckdb_backend_pinned):

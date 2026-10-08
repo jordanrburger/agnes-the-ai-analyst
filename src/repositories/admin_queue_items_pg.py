@@ -56,7 +56,8 @@ _QUEUES: dict[str, _Queue] = {
         "LEFT JOIN users ru ON ru.id = r.requested_by",
         item_id="r.id",
         since="COALESCE(r.created_at, 'epoch'::timestamptz)",
-        waiting="r.status = 'pending'",
+        waiting="r.status = 'pending' AND r.resource_type = 'agent' "
+        "AND EXISTS (SELECT 1 FROM agents wa WHERE wa.id = r.resource_id AND wa.deleted_at IS NULL)",
         display="COALESCE(ag.name, r.resource_id) AS resource_name, ug.name AS group_name, "
         "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester, r.note AS note",
         state=f"r.status AS state, {_actor('r.decided_by')} AS actor",
