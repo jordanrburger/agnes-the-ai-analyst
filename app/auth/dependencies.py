@@ -680,11 +680,7 @@ def is_chat_session_credential(request: Request) -> bool:
     from app.auth.jwt import verify_token
 
     payload = verify_token(token) or {}
-    return bool(
-        payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES
-        or payload.get("scope") == "chat"
-        or payload.get("chat_session_id")
-    )
+    return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
 
 
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:

@@ -2788,10 +2788,7 @@ def _chat_headers(extra_claims: dict, typ: str = "session") -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-CHAT_CLAIMS = [
-    pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="native-sandbox"),
-    pytest.param({"scope": "mcp-oauth", "chat_session_id": "s1"}, id="kai-engine"),
-]
+CHAT_CLAIMS = [pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="native-sandbox")]
 
 
 class TestChatSessionGetsRelayUrlNotCredential:
@@ -2834,6 +2831,12 @@ class TestChatSessionGetsRelayUrlNotCredential:
             "/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"}
         )
         assert r.status_code == 403
+
+    def test_kai_engine_token_still_gets_the_credential_url(self, api_env, seeded_repo_with_commit):
+        headers = _chat_headers({"scope": "mcp-oauth", "chat_session_id": "s1"})
+        d = api_env["client"].post("/api/data-apps/sapp/drafts", json={"branch": "init"}, headers=headers)
+        assert d.status_code == 201, d.text
+        assert d.json()["git_clone_url"].startswith("http://agnes:")
 
     def test_pat_caller_still_gets_the_credential_url(self, client_as_user, seeded_repo_with_commit):
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
