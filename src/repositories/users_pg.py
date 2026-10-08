@@ -406,6 +406,12 @@ class UsersPgRepository:
                 {"user_id": user_id},
             )
             conn.execute(
+                sa.text(
+                    "UPDATE voice_calls SET caller_user_id = NULL, caller_number = NULL WHERE caller_user_id = :user_id"
+                ),
+                {"user_id": user_id},
+            )
+            conn.execute(
                 sa.text("DELETE FROM users WHERE id = :user_id"),
                 {"user_id": user_id},
             )
