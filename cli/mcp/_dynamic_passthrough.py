@@ -62,7 +62,12 @@ def _make_rest_passthrough_callable(
     — the CLI runs on the analyst's laptop and has no DuckDB access.
     """
     props: Dict[str, Dict[str, Any]] = (input_schema or {}).get("properties") or {}
-    required = set((input_schema or {}).get("required") or [])
+    raw_required = (input_schema or {}).get("required") or []
+    if not isinstance(props, dict):
+        raise TypeError("input_schema.properties must be an object")
+    if not isinstance(raw_required, list) or not all(isinstance(n, str) for n in raw_required):
+        raise TypeError("input_schema.required must be a list of strings")
+    required = set(raw_required)
     safe_props = [name for name in props if _safe_ident(name)]
     fallback_kwargs = len(safe_props) != len(props)
 
@@ -147,13 +152,13 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
         description = tool.get("description") or (
             f"Passthrough to {tool.get('source_name', tool_id)}.{exposed_name}"
         )
-        fn = _make_rest_passthrough_callable(tool_id, input_schema)
         # Namespace the exposed_name with source so two upstream servers
         # exposing identically-named tools (e.g. both have "search") don't
         # collide. mcp_http.py uses raw exposed_name; the cowork stdio
         # surface is a fresh process so we can be stricter here.
         client_exposed = f"{tool.get('source_name', 'src')}.{exposed_name}"
         try:
+            fn = _make_rest_passthrough_callable(tool_id, input_schema)
             mcp_instance.add_tool(
                 fn,
                 name=client_exposed,
@@ -167,6 +172,10 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
             )
         except Exception as exc:
             logger.warning("could not register passthrough tool %s: %s", client_exposed, exc)
+            print(
+                f"[agnes mcp] skipped passthrough tool {client_exposed}: {exc}",
+                file=sys.stderr,
+            )
             continue
 
         if input_schema:

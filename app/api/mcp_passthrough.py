@@ -131,6 +131,20 @@ def source_sign_in(source: dict[str, Any] | None) -> str:
     return "personal_oauth" if (source.get("auth_method") or "").lower() == "oauth" else "personal"
 
 
+def _schema_is_valid(schema: Any) -> bool:
+    if schema is None:
+        return True
+    if not isinstance(schema, dict):
+        return False
+    properties = schema.get("properties")
+    required = schema.get("required")
+    if properties is not None and not isinstance(properties, dict):
+        return False
+    return required is None or (
+        isinstance(required, list) and all(isinstance(n, str) for n in required)
+    )
+
+
 def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> PassthroughToolDTO:
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
@@ -308,6 +322,12 @@ async def list_passthrough_tools(
         if source is None:
             # Source disabled or absent — skip silently, matches the
             # behavior of ``tools_generator.register_passthrough_tools``.
+            continue
+        if not _schema_is_valid(tool.get("input_schema")):
+            logger.warning(
+                "passthrough tool %s omitted from catalog: input_schema is not a valid JSON Schema object",
+                tool.get("tool_id"),
+            )
             continue
         out.append(_to_dto(tool, source["name"], source_sign_in(source)))
     return out

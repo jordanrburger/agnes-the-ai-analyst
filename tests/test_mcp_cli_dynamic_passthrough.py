@@ -227,3 +227,28 @@ def test_the_two_annotation_helpers_agree():
 
     for mutating in (True, False, None, 1, 0):
         assert server_side(mutating) == cli_side(mutating)
+
+
+def _tool(name, schema):
+    return {
+        "tool_id": f"src.{name}",
+        "source_id": "src",
+        "source_name": "src",
+        "exposed_name": name,
+        "description": name,
+        "input_schema": schema,
+        "mutating": False,
+    }
+
+
+def test_a_malformed_required_skips_only_that_tool(capsys):
+    mcp_inst = _fresh_mcp()
+    tools = [
+        _tool("first", {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}),
+        _tool("middle", {"type": "object", "properties": {"b": {"type": "string"}}, "required": 7}),
+        _tool("third", {"type": "object", "properties": {"c": {"type": "string"}}}),
+    ]
+    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=tools):
+        registered = register_passthrough_tools(mcp_inst)
+    assert registered == ["src.first", "src.third"]
+    assert "src.middle" in capsys.readouterr().err
