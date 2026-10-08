@@ -286,6 +286,9 @@ __all__ = [
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
+    "voice_calls_repo",
+    "user_phone_numbers_repo",
+    "agent_voice_settings_repo",
 ]
 
 
@@ -1063,6 +1066,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_topics": {
         PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
+    },
+    "voice_calls": {
+        PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
+    },
+    "user_phone_numbers": {
+        PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "agent_voice_settings": {
+        PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
     },
 }
 
@@ -1852,3 +1864,15 @@ def session_facet_embeddings_repo() -> Any:
 
 def session_topics_repo() -> Any:
     return _build("session_topics")
+
+
+def voice_calls_repo() -> Any:
+    return _build("voice_calls")
+
+
+def user_phone_numbers_repo() -> Any:
+    return _build("user_phone_numbers")
+
+
+def agent_voice_settings_repo() -> Any:
+    return _build("agent_voice_settings")

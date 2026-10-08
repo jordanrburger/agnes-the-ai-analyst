@@ -2258,6 +2258,18 @@ def _run_agent_job_sweep(payload: dict) -> dict:
     return run_agent_job_sweep(payload)
 
 
+def _run_voice_call_post(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_post
+
+    return run_voice_call_post(payload)
+
+
+def _run_voice_call_sweep(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_sweep
+
+    return run_voice_call_sweep(payload)
+
+
 def _run_wallet_catalog_sync(payload: dict) -> dict:
     from app.worker.kinds_wallet_catalog_sync import run_wallet_catalog_sync
 
@@ -2629,6 +2641,24 @@ def register_all_kinds() -> None:
         JobKind(
             name="agent-job-sweep",
             handler=_run_agent_job_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-post",
+            handler=_run_voice_call_post,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-sweep",
+            handler=_run_voice_call_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
