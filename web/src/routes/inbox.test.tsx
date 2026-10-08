@@ -860,6 +860,20 @@ describe('Inbox display per tab', () => {
     expect(await screen.findByRole('button', { name: 'Display' })).toBeInTheDocument()
   })
 
+  it('renders the Display popover inside the themed portal and keeps focus off the first field', async () => {
+    const portal = document.createElement('div')
+    portal.setAttribute('data-agnes-spa-portal', '')
+    document.body.appendChild(portal)
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
+    const toggle = await screen.findByRole('switch', { name: 'Show unread first' })
+    expect(toggle.closest('[data-agnes-spa-portal]')).toBe(portal)
+    expect(screen.getByRole('combobox', { name: 'Ordering' })).not.toHaveFocus()
+    await userEvent.tab()
+    expect(screen.getByRole('combobox', { name: 'Ordering' })).toHaveFocus()
+  })
+
   it('does not offer Sections on Updates', async () => {
     mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
