@@ -9,6 +9,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { PaneHostContext } from './PaneHost'
 import { SidePanel } from './SidePanel'
 
 function Harness({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
@@ -149,5 +150,53 @@ describe('SidePanel — URL-addressable open state', () => {
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(router.state.location.search).toEqual({})
+  })
+})
+
+describe('SidePanel hosted in a pane', () => {
+  function Hosted({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
+    const [element, setElement] = useState<HTMLElement | null>(null)
+    return (
+      <>
+        <button type="button">Outside</button>
+        <div data-testid="pane">
+          <PaneHostContext.Provider value={{ element }}>
+            <SidePanel open onOpenChange={(next) => onOpenChange?.(next)} title="Record alpha">
+              <p>Body content</p>
+            </SidePanel>
+          </PaneHostContext.Provider>
+          <div ref={setElement} data-testid="host" />
+        </div>
+      </>
+    )
+  }
+
+  it('renders inside the pane host, filling it, without an overlay', async () => {
+    render(<Hosted />)
+    const dialog = await screen.findByRole('dialog', { name: 'Record alpha' })
+    expect(screen.getByTestId('host')).toContainElement(dialog)
+    expect(dialog.style.position).toBe('absolute')
+    expect(dialog.style.width).toBe('100%')
+    expect(screen.getByTestId('host').children).toHaveLength(1)
+  })
+
+  it('stays open when something outside it is pressed, and closes on its own close button', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<Hosted onOpenChange={onOpenChange} />)
+    await screen.findByRole('dialog', { name: 'Record alpha' })
+    await user.click(screen.getByRole('button', { name: 'Outside' }))
+    expect(onOpenChange).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /close/i }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('closes on Escape', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<Hosted onOpenChange={onOpenChange} />)
+    await screen.findByRole('dialog', { name: 'Record alpha' })
+    await user.keyboard('{Escape}')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

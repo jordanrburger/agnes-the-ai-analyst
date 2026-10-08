@@ -1,6 +1,7 @@
 import { Badge, Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { PaneHostContext } from '../../patterns/PaneHost'
 import { FactList, StateView, type Fact } from '../../patterns'
 import type { NotificationItem } from './api'
 import { isHandled } from './state'
@@ -70,6 +71,14 @@ function PageLink({
 
 const ICON_STYLE = { color: 'var(--ds-text-muted)' } as const
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
+const WRAP_STYLE = {
+  position: 'relative',
+  flex: 1,
+  minHeight: 0,
+  display: 'flex',
+  flexDirection: 'column',
+} as const
+const HOST_STYLE = { position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2 } as const
 const BODY_STYLE = { flex: 1, minHeight: 0, overflow: 'auto' } as const
 
 function Summary({
@@ -156,6 +165,8 @@ export function InboxPane({
   const [current, setCurrent] = useState(nativeHref)
   useEffect(() => setCurrent(nativeHref), [nativeHref])
   const fullHref = current ?? item?.url ?? null
+  const [hostElement, setHostElement] = useState<HTMLElement | null>(null)
+  const host = useMemo(() => ({ element: hostElement }), [hostElement])
   return (
     <section
       id={PANE_ID}
@@ -242,26 +253,31 @@ export function InboxPane({
           )}
         </div>
       </div>
-      <div style={BODY_STYLE}>
-        {!item && loading ? (
-          <PaneSkeleton />
-        ) : !item ? (
-          <StateView
-            state="not_found"
-            message="This notification is not in your Inbox any more, or it is further down the list."
-          />
-        ) : nativeHref ? (
-          <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
-            <NativePage
-              href={nativeHref}
-              stylesheets={content.kind === 'native' ? content.stylesheets : []}
-              onLocation={setCurrent}
-              onLeave={onLeave}
+      <div style={WRAP_STYLE}>
+        <div style={BODY_STYLE}>
+          {!item && loading ? (
+            <PaneSkeleton />
+          ) : !item ? (
+            <StateView
+              state="not_found"
+              message="This notification is not in your Inbox any more, or it is further down the list."
             />
-          </div>
-        ) : (
-          <Summary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
-        )}
+          ) : nativeHref ? (
+            <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
+              <PaneHostContext.Provider value={host}>
+                <NativePage
+                  href={nativeHref}
+                  stylesheets={content.kind === 'native' ? content.stylesheets : []}
+                  onLocation={setCurrent}
+                  onLeave={onLeave}
+                />
+              </PaneHostContext.Provider>
+            </div>
+          ) : (
+            <Summary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
+          )}
+        </div>
+        <div ref={setHostElement} data-pane-host style={HOST_STYLE} />
       </div>
     </section>
   )

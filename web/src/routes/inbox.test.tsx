@@ -365,7 +365,9 @@ describe('Inbox', () => {
       { at: `${PAGE}?tab=updates&item=s1` },
     )
     const region = await screen.findByRole('region', { name: 'Support replied to your report' })
-    expect(await within(region).findByRole('heading', { name: 'My reports' })).toBeInTheDocument()
+    await waitFor(() => expect(region.querySelector('.index-page')).not.toBeNull())
+    expect(within(region).queryByRole('heading', { name: 'My reports' })).not.toBeInTheDocument()
+    expect(region.querySelector('[data-pane-host]')).not.toBeNull()
     expect(within(region).getByRole('link', { name: /Open full page/ })).toBeInTheDocument()
   })
 
@@ -384,7 +386,7 @@ describe('Inbox', () => {
       { at: `${PAGE}?tab=updates&item=s1` },
     )
     const region = await screen.findByRole('region', { name: 'Support replied to your report' })
-    await within(region).findByRole('heading', { name: 'My reports' })
+    await waitFor(() => expect(region.querySelector('.index-page')).not.toBeNull())
     const sheet = () => document.head.querySelector('link[href="/static/css/issues.css?v=1"]')
     expect(sheet()).not.toBeNull()
     await waitFor(() => expect(posts()).toEqual(['/api/notifications/s1/read']))

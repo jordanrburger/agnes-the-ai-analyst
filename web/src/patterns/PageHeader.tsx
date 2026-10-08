@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { usePaneHost } from './PaneHost'
 
 export interface PageHeaderProps {
   eyebrow?: string
@@ -13,6 +14,17 @@ export interface PageHeaderProps {
     is a plain link placed above the title, not a new class; its arrow is
     decoration (`aria-hidden`), so the link's name is the label alone. */
 export function PageHeader({ eyebrow, title, subtitle, back, actions }: PageHeaderProps) {
+  const host = usePaneHost()
+  if (host)
+    return actions ? (
+      <div
+        className="page-header__actions"
+        data-pane-actions
+        style={{ justifyContent: 'flex-end' }}
+      >
+        {actions}
+      </div>
+    ) : null
   return (
     <section
       className={`page-header page-header--plain${actions ? ' page-header--with-actions' : ''}`}
