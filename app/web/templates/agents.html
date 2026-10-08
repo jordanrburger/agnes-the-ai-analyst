@@ -280,6 +280,7 @@
   .ag-abt-muted { color: var(--ds-text-muted); font-size: 13px; }
   .ag-abt-p { margin: 0 0 6px; font-size: 14px; color: var(--ds-text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
   p.ag-abt-muted { margin: 0; }
+  #ag-abt-reach { display: flex; flex-direction: column; gap: 16px; }
   .ag-abt-sec { border-top: 1px solid var(--ds-border); padding-top: 14px; }
   .ag-abt-h { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
   .ag-abt-reach { display: flex; flex-direction: column; gap: 10px; }
@@ -298,6 +299,11 @@
     .ag-abt { padding: 12px 16px 40px; }
     .ag-abt-reach-row { grid-template-columns: 1fr; gap: 2px; }
     body.ag-building .ag-build-head { padding: 12px 16px; }
+    /* Back and the actions share the first row; the name gets a row of its own
+       instead of being squeezed to nothing between them. */
+    .ag-abt-wrap .ag-build-head > div:nth-child(2) { order: 3; flex: 1 1 100%; }
+    .ag-abt-wrap .ag-build-head h2 { white-space: normal; }
+    .ag-abt-wrap .ag-build-actions { margin-left: auto; }
   }
 </style>
 {% endblock %}
@@ -3472,7 +3478,9 @@
       icon: CUBE_SVG,
       emptyText: 'Talk to ' + a.name + ' the way your team will.',
       greeting: previewGreeting(a),
-      noteText: 'A real session with this agent, using the configuration on the right.',
+      noteText: isRecipient(a)
+        ? 'A real session with this agent, as its owner saved it.'
+        : 'A real session with this agent, using the configuration on the right.',
       stale: previewStale(a),
       placeholder: 'Ask ' + a.name + '…',
       locked: (a.name || '').trim()
@@ -3775,7 +3783,7 @@
     var role = (cardOf(a).role || a.role || '').trim();
     var greeting = (a.greeting || '').trim();
     var instr = (a.instructions || '').trim();
-    builderView.innerHTML =
+    builderView.innerHTML = '<div class="ag-abt-wrap">' +
       BuilderShell.head({
         backLabel: 'All agents',
         title: a.name || 'Untitled',
@@ -3797,7 +3805,7 @@
         '<details class="ag-abt-details"><summary>How it’s instructed</summary>' +
           (instr ? '<pre class="ag-abt-instr">' + esc(instr) + '</pre>' : '<p class="ag-abt-muted">No instructions written yet.</p>') +
         '</details>' +
-      '</div>';
+      '</div></div>';
     if (aboutPreview) scrollConvToEnd();
   }
 
