@@ -26,7 +26,7 @@ MIN_EVIDENCE_WORDS = 3
 
 MIN_CHECKED_NUMBER = 10
 
-_NUMBER = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*)(\s?[kKmM]\b)?")
+_NUMBER = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)*)(\s?[kKmM]\b)?")
 
 _MINUS_SIGNS = frozenset("-\u2212")
 
