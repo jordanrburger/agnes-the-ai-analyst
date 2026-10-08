@@ -66,7 +66,10 @@
     {
       "path": "/admin/agents",
       "maxDiffRatio": 0.001,
-      "masks": [".adm-ag-pill", "[data-slot=\"badge\"]"],
+      "masks": [
+        ".adm-ag-pill",
+        "[data-slot=\"badge\"]"
+      ],
       "reason": "The status and owner chips (Ready / Draft / Default / Left / System / Account gone) are design-system Badges in React, which lay out as their own line, while the legacy pill sits inline beside the name (`Memory CuratorReady`); the chip text is asserted by the unit tests, so the gate compares everything around it."
     },
     {
@@ -194,6 +197,16 @@
     },
     {
       "path": "/admin/server-config",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/server-config-next",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/server-config-next/history",
       "maxDiffRatio": 0.001,
       "masks": []
     },
@@ -662,22 +675,16 @@
       "seed": "data-package"
     },
     {
-      "path": "/catalog/p/{slug}",
-      "maxDiffRatio": 0.001,
-      "masks": [],
-      "seed": "catalog-package"
-    },
-    {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "mcp-tool"
     },
     {
-      "path": "/connections/{source_id}",
+      "path": "/catalog/p/{slug}",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "seed": "mcp-connection"
+      "seed": "catalog-package"
     },
     {
       "path": "/catalog/r/{slug}",
@@ -686,16 +693,22 @@
       "seed": "recipe"
     },
     {
-      "path": "/documentation/{slug}",
-      "maxDiffRatio": 0.001,
-      "masks": [],
-      "seed": "doc-page"
-    },
-    {
       "path": "/catalog/t/{table_id}",
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "table"
+    },
+    {
+      "path": "/connections/{source_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "mcp-connection"
+    },
+    {
+      "path": "/documentation/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "doc-page"
     },
     {
       "path": "/semantic-layer/{slug}/{_splat:path}",

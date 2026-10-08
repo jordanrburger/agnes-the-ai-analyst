@@ -6847,7 +6847,7 @@ async def get_connection_tests(user: dict = Depends(require_admin)) -> Connectio
     return response
 
 
-@router.post("/server-config/connection-tests", response_model=ConnectionTestResult)
+@router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
 async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
     """Record the result of a connection test run from the page (audited as
     ``connection.test``; the plain result only, never a key)."""

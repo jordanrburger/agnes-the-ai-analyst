@@ -475,9 +475,9 @@ def test_a_recorded_test_is_read_back_and_the_newest_wins(seeded_app):
     client, auth = seeded_app["client"], _auth(seeded_app)
     first = {"connection": "card-source-keboola", "ok": False, "text": "Keboola turned the key down."}
     second = {"connection": "card-source-keboola", "ok": True, "text": "Agnes reached Keboola."}
-    assert client.post(TESTS_URL, json=first, headers=auth).status_code == 200
+    assert client.post(TESTS_URL, json=first, headers=auth).status_code == 201
     saved = client.post(TESTS_URL, json=second, headers=auth)
-    assert saved.status_code == 200
+    assert saved.status_code == 201
     assert saved.json()["ok"] is True
     results = client.get(TESTS_URL, headers=auth).json()["results"]
     assert results["card-source-keboola"]["ok"] is True
