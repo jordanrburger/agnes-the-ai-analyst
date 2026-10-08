@@ -1431,7 +1431,7 @@ variable "kai_agent_env" {
 
     The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
     HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL. E2B_API_KEY (or,
-    without a key, SANDBOX_BACKEND_DEFAULT=keboola) comes from the Agnes vault
+    without a key, the placeholder not-configured) comes from the Agnes vault
     in a managed block the boot appends AFTER this map, so it wins over any
     entry here. The engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)

@@ -10,7 +10,7 @@
 - A new host helper, `scripts/ops/agnes-kai-e2b-key-sync.sh`, has two modes:
   - `boot`, called by the startup script in place of the `gcloud secrets` fetch: it writes a managed block at the end of `/opt/agnes/kai-agent/.env`, and the existing boot steps then build the template and start the engine;
   - `apply`, run by an operator over IAP after the key is entered or changed: it writes the same block, builds the E2B sandbox template and recreates only the `kai-agent` container (`up -d --no-deps --force-recreate kai-agent`).
-- When there is no key, the block sets `SANDBOX_BACKEND_DEFAULT=keboola`. The engine then starts, and E2B sandbox turns answer "offline" instead of crash-looping.
+- When there is no key, the block sets the placeholder `E2B_API_KEY=not-configured`. The engine then starts on every VM, with or without the sandbox gateway, and E2B sandbox turns fail instead of the engine crash-looping. The helper never writes `SANDBOX_BACKEND_DEFAULT`; a docker-backend VM keeps the startup script's own `SANDBOX_BACKEND_DEFAULT=keboola`.
 - There is no automatic propagation: the key is set once when an instance is configured and rarely changes, so the manual step is documented.
 
 **Tech Stack:** FastAPI + Pydantic (app), Postgres-backed vault (`system_secrets_repo()`), bash host script, Terraform module `infra/modules/customer-instance`, vanilla JS in `app/web/templates/admin_server_config.html`, fleet repo skill + runbook.
@@ -46,7 +46,7 @@
 1. **A failed key read during `apply` must not wipe a working key.** If `get` exits 1 (DB or app down), `apply` exits non-zero and changes neither the env file nor the container. Pinned in Task 3.
 2. **A malformed value must not inject env lines.** A value with a newline, `=`, a space or a non-`e2b_` prefix is rejected by the API, by the CLI `set`, and again by the helper before it writes. Pinned in Tasks 1 and 3.
 3. **The key must not leak.** It must never appear in the API response, the audit row, or the helper's stdout/stderr, which an operator sees in the terminal. Pinned in Tasks 1 and 3.
-4. **Clearing the key must not crash-loop the engine.** After a clear plus `apply` on an e2b-backend VM, the engine starts with `SANDBOX_BACKEND_DEFAULT=keboola` and stays up. Pinned in Task 3 (block content); verified live in Task 6.
+4. **Clearing the key must not crash-loop the engine.** After a clear plus `apply` on an e2b-backend VM, the engine starts with the placeholder `E2B_API_KEY=not-configured` and stays up, including on a VM without the sandbox gateway. Pinned in Task 3 (block content); verified live in Task 6.
 5. **The boot must not abort when the vault is unreachable.** `boot` with a failed read writes the no-key block and returns 0, so the rest of the boot (template build skipped, engine start) proceeds. Pinned in Task 3.
 
 ---
@@ -345,7 +345,7 @@ write_block() {
         if [ -n "$KEY" ]; then
             printf 'E2B_API_KEY=%s\n' "$KEY"
         else
-            printf 'SANDBOX_BACKEND_DEFAULT=keboola\n'
+            printf 'E2B_API_KEY=not-configured\n'
         fi
         printf '%s\n' "$END_MARK"
     } >> "$tmp"
@@ -376,7 +376,7 @@ case "$MODE" in
         write_block
         build_template "$@"
         dc "$@" up -d --no-deps --force-recreate kai-agent >/dev/null 2>&1 || { say "kai-agent failed to recreate"; exit 1; }
-        if [ -n "$KEY" ]; then say "applied: the engine runs with the vault's E2B key"; else say "applied: no E2B key, new chats default to the keboola backend"; fi
+        if [ -n "$KEY" ]; then say "applied: the engine runs with the vault's E2B key"; else say "applied: no E2B key; the engine runs with a placeholder and E2B sandbox turns fail until a key is entered"; fi
         ;;
     *)
         say "usage: agnes-kai-e2b-key-sync.sh boot|apply [compose-arg ...]"
@@ -399,7 +399,7 @@ The boot does not build the template here: it keeps its existing template-build 
     - exit 0;
     - stdout is empty and stderr does not contain `e2b_abc` (Review Focus 3).
   - **apply, `FAKE_GET_RC=1`:** exit 1, the env file is byte-identical, and there is no `up`/`run` call (Review Focus 1).
-  - **apply, `FAKE_GET_RC=3`:** the block holds `SANDBOX_BACKEND_DEFAULT=keboola`, no `E2B_API_KEY` line exists anywhere in the file, the build is skipped, the recreate happens, exit 0 (Review Focus 4).
+  - **apply, `FAKE_GET_RC=3`:** the block holds `E2B_API_KEY=not-configured` and no `SANDBOX_BACKEND_DEFAULT` line, the build is skipped, the recreate happens, exit 0 (Review Focus 4).
   - **apply, `FAKE_KEY=$'e2b_a\nFOO=1'`, rc 0:** exit 1, nothing written, no `FOO=` in the file (Review Focus 2).
   - **apply with `KAI_SANDBOX_BACKEND=docker` in `.env`:** no `run` call, the recreate happens.
   - **boot, key `e2b_abc`:** the block is written, there is no `up`/`run` call, exit 0.
@@ -491,7 +491,7 @@ variable "kai_agent_e2b_key_secret" {
     - the recreate interrupts turns in flight: Docker stops the engine after 10 s, so long turns end without the engine's restart notice;
     - change the key outside working hours;
     - a key from a different E2B team cannot reach sandboxes created under the old one;
-    - without a key, new chats default to the keboola backend and E2B turns answer offline.
+    - without a key, the engine runs with the placeholder `E2B_API_KEY=not-configured` and E2B sandbox turns fail.
   - Write the fragment:
 
 ```markdown
@@ -549,8 +549,8 @@ gcloud secrets versions access latest --secret="<slug>-kai-e2b-key" --project="<
    - `sudo grep -c '^E2B_API_KEY=e2b_' /opt/agnes/kai-agent/.env` prints `1`;
    - the engine log shows `backend: "e2b"`;
    - the serial console shows the template build.
-6. Live test on one dev instance:
-   - Clear the key in the panel and run `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply`. The engine is recreated and stays up (`docker ps` shows `kai-agent` Up), and a new chat answers sandbox offline.
+6. Live test on one dev instance with the sandbox gateway and on hackathon-2026, which has no gateway:
+   - Clear the key in the panel and run `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply`. The engine is recreated with the placeholder `E2B_API_KEY=not-configured` and stays up (`docker ps` shows `kai-agent` Up a minute later), chat answers, and an E2B sandbox turn fails.
    - Re-enter the key and run `apply` again. A chat runs a sandbox turn.
    - `docker ps` shows that the `app` container's uptime did not change during either step.
 7. Fleet PR B (Task 8) after every instance passes step 5.
@@ -586,7 +586,7 @@ gcloud secrets versions access latest --secret="<slug>-kai-e2b-key" --project="<
   - Replace "reboot the VM" and the `vm_revision` bump with the `apply` step; a reboot also works.
   - The verification at 695-708:
     - key present: `sudo grep -c '^E2B_API_KEY=e2b_' /opt/agnes/kai-agent/.env` answers `1`;
-    - no key: the managed block shows `SANDBOX_BACKEND_DEFAULT=keboola`;
+    - no key: the managed block shows `E2B_API_KEY=not-configured`;
     - the `curl https://api.<domain>/sandboxes` check stays.
 
 - [ ] **Step 3: Update the skill.** In `.claude/skills/creating-a-fleet-instance/SKILL.md` step 7:

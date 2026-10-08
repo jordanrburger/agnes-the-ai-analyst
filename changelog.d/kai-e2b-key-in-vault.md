@@ -7,9 +7,10 @@
   It is stored in the Agnes secrets vault and read at boot; after entering or changing it, the
   operator applies it with `agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
   An existing instance must have its key entered in Server config before its next boot on this
-  module, otherwise its E2B sandbox turns answer offline.
+  module, otherwise the engine starts with a placeholder key and its E2B sandbox turns fail.
 
 ### Removed
 
 - **BREAKING** **The `kai_agent_e2b_key_secret` module input is retired.** Passing a non-empty value
-  fails the plan; a per-instance value is ignored.
+  fails the plan; a per-instance value is ignored. This module version needs an Agnes image from the
+  same release or later, which ships the sync helper and the `scripts.kai_e2b_key` CLI.

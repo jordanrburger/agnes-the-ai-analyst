@@ -1402,10 +1402,12 @@ engine container. The recreate interrupts the turns in flight: Docker stops the
 engine after 10 s, so a long turn ends without the engine's restart notice.
 Change the key outside working hours. A key from a different E2B team cannot
 reach the sandboxes created under the old one, so chats whose sandbox lives in
-the old team lose it. Without a key, the boot writes
-`SANDBOX_BACKEND_DEFAULT=keboola`: new chats default to the `keboola` backend,
-and a turn on an E2B chat answers offline. If E2B chats answer offline after
-a reboot, the boot could not read the vault: run the apply command again. The
+the old team lose it. Without a key, the boot writes the placeholder
+`E2B_API_KEY=not-configured`: the engine starts and chat works, but every E2B
+sandbox turn fails until a key is entered and applied. The boot writes the same
+placeholder when it cannot read the vault or the image has no sync helper; if
+E2B sandbox turns fail after a reboot while Server config shows the key as set,
+run the apply command again. The
 `kai_agent_e2b_key_secret`
 module input is retired; a non-empty value fails the plan.
 
