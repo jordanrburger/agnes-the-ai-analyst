@@ -189,7 +189,7 @@ def verdict():
         data = yaml.safe_load(source)
     except Exception:
         return "UNKNOWN"
-    if any(line.startswith(("---", "...", "%")) for line in source.splitlines()):
+    if any(is_marker(line) for line in source.splitlines()):
         return "UNKNOWN"
     if node is None:
         return "ABSENT"
@@ -206,6 +206,10 @@ def verdict():
     if identity(current) == identity(sys.argv[2]):
         return "SAME"
     return "DIFFERENT " + current.strip()
+
+
+def is_marker(line):
+    return line.rstrip() in ("---", "...") or line.startswith(("--- ", "---\t", "... ", "...\t", "%"))
 
 
 def identity(url):

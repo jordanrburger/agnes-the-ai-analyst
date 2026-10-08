@@ -519,3 +519,17 @@ def test_install_keeps_the_original_when_the_merged_config_does_not_read_back(tm
     assert cfg.read_text() == original
     assert "would not leave a readable CLI config" in result.stderr
     assert [p.name for p in cfg.parent.iterdir()] == ["config.yaml"]
+
+
+def test_install_accepts_keys_that_start_with_marker_characters(tmp_path):
+    original = "---metadata: x\n...note: y\nworkspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 0, result.stderr
+    assert cfg.read_text() == original + "server: https://agnes.example.com\n"
+
+
+def test_install_treats_a_marker_followed_by_content_as_a_marker(tmp_path):
+    original = "--- # header\nworkspace_root: /ws\n"
+    result, cfg = _install_over(tmp_path, original)
+    assert result.returncode == 1
+    assert cfg.read_text() == original
