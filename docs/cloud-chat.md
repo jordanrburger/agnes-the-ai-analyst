@@ -259,7 +259,7 @@ during the linger window, the session is **paused** — `docker pause`
 (SIGSTOP, process memory preserved while the daemon lives) under the
 docker provider; bookkeeping only under kai-agent, where the engine keeps
 the transcript and parks its own sandbox. The exception is an API session
-(an agent run, a schedule, `agnes chat <slug>`): pausing or destroying it
+(an agent run, a schedule, `agnes chat <slug>`): pausing, killing or destroying it
 asks the engine to end its sandbox (`DELETE /api/chat/{id}/sandbox`), so a
 batch of one-shot runs does not hold a paused sandbox each for the
 retention window. A later turn on that session gets a fresh sandbox; the

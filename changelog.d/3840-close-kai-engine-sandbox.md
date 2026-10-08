@@ -1,6 +1,6 @@
 ### Fixed
 - **A one-shot API run on the kai-agent engine no longer leaves its sandbox
-  paused for two weeks.** When Agnes pauses or destroys an API session (an
+  paused for two weeks.** When Agnes pauses, kills or destroys an API session (an
   agent run, a schedule, `agnes chat <slug>`), it asks the engine to end that
   chat's sandbox (`DELETE /api/chat/{id}/sandbox`) and release its storage. A
   later turn on the session builds a fresh sandbox from the engine's
