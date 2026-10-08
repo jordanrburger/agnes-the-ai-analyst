@@ -20,9 +20,8 @@ from __future__ import annotations
 
 import logging
 from collections import OrderedDict
-from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 from urllib.parse import quote
 
 import duckdb
@@ -36,12 +35,24 @@ from app.auth.access import (
     is_user_admin,
     require_resource_access,
 )
+
+from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
+from src.repositories import (
+    audit_repo,
+    marketplace_plugins_repo,
+    marketplace_registry_repo,
+    reports_repo,
+    store_entities_repo,
+    store_submissions_repo,
+    user_curated_subscriptions_repo,
+    user_store_installs_repo,
+    users_repo,
+)
 from app.auth.dependencies import _get_db, get_current_user
 from app.chat.session_principal_guard import refuse_principal_read
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
-from src.images.variants import ALLOWED_WIDTHS, coerce_width, variant_path
 from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
@@ -54,17 +65,6 @@ from src.marketplace_filter import (
 )
 from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
-from src.repositories import (
-    audit_repo,
-    marketplace_plugins_repo,
-    marketplace_registry_repo,
-    reports_repo,
-    store_entities_repo,
-    store_submissions_repo,
-    user_curated_subscriptions_repo,
-    user_store_installs_repo,
-    users_repo,
-)
 from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
@@ -97,21 +97,21 @@ class MarketplaceItem(BaseModel):
     source: Literal["curated", "flea"]
     name: str
     type: Literal["skill", "agent", "plugin"]
-    category: str | None = None
-    description: str | None = None
-    owner: str | None = None
-    version: str | None = None
-    photo_url: str | None = None
-    added: str | None = None
+    category: Optional[str] = None
+    description: Optional[str] = None
+    owner: Optional[str] = None
+    version: Optional[str] = None
+    photo_url: Optional[str] = None
+    added: Optional[str] = None
     installed: bool = False
-    marketplace_slug: str | None = None
-    marketplace_name: str | None = None
+    marketplace_slug: Optional[str] = None
+    marketplace_name: Optional[str] = None
     detail_url: str
     # v32+ quarantine UX: surface the card's visibility + an
     # is_viewer_owner flag so the listing template can render an
     # "Under review" / "Quarantined" corner badge on the submitter's
     # own non-approved cards. Approved cards omit both fields.
-    visibility_status: str | None = None
+    visibility_status: Optional[str] = None
     is_viewer_owner: bool = False
     # Drives the "Required" pill on the curated browse cards: TRUE when an
     # audience the caller is in holds this plugin at
@@ -125,8 +125,8 @@ class MarketplaceItem(BaseModel):
     # falls back to `name` / `description` when these are missing, so the
     # card renders identically to pre-enrichment behaviour for any plugin
     # whose curator hasn't filled the new fields yet.
-    display_name: str | None = None
-    tagline: str | None = None
+    display_name: Optional[str] = None
+    tagline: Optional[str] = None
     # telemetry (v46): populated from usage_marketplace_item_window. Both
     # windows are surfaced so the listing can drive different sections
     # off different horizons (Most Popular → 7d, detail headline → 30d).
@@ -134,7 +134,7 @@ class MarketplaceItem(BaseModel):
     distinct_users_30d: int = 0
     invocations_7d: int = 0
     distinct_users_7d: int = 0
-    trend_pct: float | None = None
+    trend_pct: Optional[float] = None
     # v104 trust line — one vocabulary across BOTH sources, which is what lets
     # the Curated / Flea shelves collapse into a single Publisher facet.
     #   * curated plugins are organization-published by construction: an admin
@@ -145,7 +145,7 @@ class MarketplaceItem(BaseModel):
     # `verification_state` is advisory and only ever meaningful on
     # user-published items; nothing here gates access.
     publisher_kind: str = "user"
-    publisher_name: str | None = None
+    publisher_name: Optional[str] = None
     verification_state: str = "none"
     # stack_count = how many users have this item in their stack.
     # - Curated: COUNT(*) on user_plugin_optouts (post-v28 PRESENCE = subscribed),
@@ -159,7 +159,7 @@ class MarketplaceItem(BaseModel):
 
 
 class ItemListResponse(BaseModel):
-    items: list[MarketplaceItem]
+    items: List[MarketplaceItem]
     total: int
     page: int
     page_size: int
@@ -169,7 +169,7 @@ class ItemListResponse(BaseModel):
     # the prior-week threshold cleared somewhere). Frontend hides the
     # trending dropdown option when it's missing instead of letting the
     # user select a sort that would render an empty grid.
-    available_sorts: list[str] = ["recent", "most_used", "most_adopted"]
+    available_sorts: List[str] = ["recent", "most_used", "most_adopted"]
 
 
 class CategoryEntry(BaseModel):
@@ -179,7 +179,7 @@ class CategoryEntry(BaseModel):
 
 
 class CategoriesResponse(BaseModel):
-    items: list[CategoryEntry]
+    items: List[CategoryEntry]
 
 
 class MarketplaceFormatGuide(BaseModel):
@@ -189,13 +189,13 @@ class MarketplaceFormatGuide(BaseModel):
 
 class InnerItemSummary(BaseModel):
     name: str
-    description: str | None = None
-    detail_url: str | None = None  # nested detail for skill/agent only
+    description: Optional[str] = None
+    detail_url: Optional[str] = None  # nested detail for skill/agent only
     # v32: marketplace-metadata-driven cover photo for the skill/agent card on the
     # parent plugin detail page. Already in served-URL form (internal /asset/
     # endpoint, mirrored /mirrored/ endpoint, or pass-through external URL).
     # None → frontend renders initials placeholder ("SK" / "AG").
-    cover_photo_url: str | None = None
+    cover_photo_url: Optional[str] = None
     # Per-item engagement signal so the plugin detail page's inner card grid
     # can render the same funnel chip the marketplace listing cards show.
     # Sourced from usage_marketplace_item_window + usage_marketplace_item_daily
@@ -206,7 +206,7 @@ class InnerItemSummary(BaseModel):
     # same gate as listing cards.
     invocations_30d: int = 0
     distinct_users_30d: int = 0
-    trend_pct: float | None = None
+    trend_pct: Optional[float] = None
     # Adoption inherited from the parent plugin — inner items can't be
     # installed on their own, so the chip's "installed" segment reads the
     # parent's stack count (curated) / install_count (flea).
@@ -215,19 +215,19 @@ class InnerItemSummary(BaseModel):
 
 class CommandEntry(BaseModel):
     name: str
-    description: str | None = None
+    description: Optional[str] = None
 
 
 class HookEntry(BaseModel):
     name: str
-    event: str | None = None  # "—" rendered client-side when None
-    description: str | None = None
+    event: Optional[str] = None  # "—" rendered client-side when None
+    description: Optional[str] = None
 
 
 class McpEntry(BaseModel):
     name: str
-    type: str | None = None  # declared `type`, else inferred "stdio" / "http"
-    description: str | None = None
+    type: Optional[str] = None  # declared `type`, else inferred "stdio" / "http"
+    description: Optional[str] = None
 
 
 class FileEntry(BaseModel):
@@ -319,9 +319,9 @@ class PluginDetailResponse(BaseModel):
 
     source: Literal["curated", "flea"]
     # IDs / breadcrumbs
-    marketplace_id: str | None = None  # curated only
-    marketplace_name: str | None = None  # curated only
-    entity_id: str | None = None  # flea only
+    marketplace_id: Optional[str] = None  # curated only
+    marketplace_name: Optional[str] = None  # curated only
+    entity_id: Optional[str] = None  # flea only
     plugin_name: str
     manifest_name: str
     # Trust axis — the same two stored fields `MarketplaceItem` (the listing
@@ -335,16 +335,16 @@ class PluginDetailResponse(BaseModel):
     publisher_kind: str = "user"
     verification_state: str = "none"
     # Display
-    description: str | None = None
-    version: str | None = None
-    category: str | None = None
-    author_name: str | None = None  # curated curator / flea owner
-    curator_email: str | None = None  # curated only — surfaced for "contact curator"
-    owner_display: str | None = None  # flea: users.name → email → owner_username
-    homepage: str | None = None
-    cover_photo_url: str | None = None  # /api/store/.../photo for flea, marketplace-metadata for curated
-    video_url: str | None = None  # v32: external (YouTube/Vimeo/Loom) embed URL
-    bundle_size: int | None = None  # bytes; None when unknown
+    description: Optional[str] = None
+    version: Optional[str] = None
+    category: Optional[str] = None
+    author_name: Optional[str] = None  # curated curator / flea owner
+    curator_email: Optional[str] = None  # curated only — surfaced for "contact curator"
+    owner_display: Optional[str] = None  # flea: users.name → email → owner_username
+    homepage: Optional[str] = None
+    cover_photo_url: Optional[str] = None  # /api/store/.../photo for flea, marketplace-metadata for curated
+    video_url: Optional[str] = None  # v32: external (YouTube/Vimeo/Loom) embed URL
+    bundle_size: Optional[int] = None  # bytes; None when unknown
     install_count: int = 0  # flea only; curated leaves at 0
     # stack_count: how many users currently have this plugin in their
     # stack — curated reads user_plugin_optouts (post-v28 PRESENCE =
@@ -353,23 +353,23 @@ class PluginDetailResponse(BaseModel):
     # renders as "N installed" — surfaced here so the detail hero
     # can show the matching figure.
     stack_count: int = 0
-    released_at: str | None = None  # ISO timestamp
-    updated_at: str | None = None  # ISO timestamp
+    released_at: Optional[str] = None  # ISO timestamp
+    updated_at: Optional[str] = None  # ISO timestamp
     installed: bool = False
     # Internal structure
-    skills: list[InnerItemSummary] = []
-    agents: list[InnerItemSummary] = []
-    commands: list[CommandEntry] = []
-    hooks: list[HookEntry] = []
-    mcps: list[McpEntry] = []
+    skills: List[InnerItemSummary] = []
+    agents: List[InnerItemSummary] = []
+    commands: List[CommandEntry] = []
+    hooks: List[HookEntry] = []
+    mcps: List[McpEntry] = []
     # Bundle contents — used by the redesigned skill/agent/plugin detail pages
-    files: list[FileEntry] = []
-    docs: list[DocEntry] = []
+    files: List[FileEntry] = []
+    docs: List[DocEntry] = []
     content_systems: list[ContentSystemEntry] = []
     # v32+ quarantine: surface the entity's visibility so the JS install
     # path can refuse to render the install button when non-approved.
     # Curated entries omit (always live).
-    visibility_status: str | None = None
+    visibility_status: Optional[str] = None
     # Whether THIS caller's POST /install would be accepted. `visibility_status`
     # alone cannot answer that: `hidden` is written both by the author choosing
     # Private and by guardrail quarantine, and only the first is installable —
@@ -386,7 +386,7 @@ class PluginDetailResponse(BaseModel):
     # reload the page when an LLM review lands; visibility alone is
     # insufficient because `blocked_llm` keeps the entity at
     # `visibility_status='pending'`.
-    submission_status: str | None = None
+    submission_status: Optional[str] = None
     # Drives the disabled install button on the curated plugin detail page,
     # and the "Required" pill on the browse cards via
     # /api/marketplace/items. TRUE when an audience the caller is in holds
@@ -403,13 +403,13 @@ class PluginDetailResponse(BaseModel):
     # `description_long_html` is server-side rendered + sanitized markdown
     # (see app/markdown_render.render_safe). It powers the "What it does"
     # panel; the raw `description` from marketplace.json is the fallback.
-    display_name: str | None = None
-    tagline: str | None = None
-    description_long_html: str | None = None
-    use_cases: list[UseCase] = []
-    sample_interaction: SampleInteraction | None = None
+    display_name: Optional[str] = None
+    tagline: Optional[str] = None
+    description_long_html: Optional[str] = None
+    use_cases: List[UseCase] = []
+    sample_interaction: Optional[SampleInteraction] = None
     # telemetry (Phase B.1)
-    telemetry: dict[str, Any] | None = None
+    telemetry: Optional[Dict[str, Any]] = None
 
 
 # Legacy alias kept so any unmigrated import continues to resolve. The new
@@ -422,16 +422,16 @@ class InnerDetailResponse(BaseModel):
     plugin_name: str
     kind: Literal["skill", "agent"]
     name: str
-    description: str | None = None
+    description: Optional[str] = None
     body: str
     relpath: str  # path inside plugin_dir for diagnostics
     # Parent plugin metadata + bundle contents — populated so the redesigned
     # skill/agent detail page can render hero badges, sidebar rows, and the
     # Files section without a second roundtrip to the parent plugin endpoint.
     marketplace_name: str = ""
-    category: str | None = None
-    parent_author_name: str | None = None
-    parent_updated_at: str | None = None
+    category: Optional[str] = None
+    parent_author_name: Optional[str] = None
+    parent_updated_at: Optional[str] = None
     # Trust axis — see the twin fields on `PluginDetailResponse`. An inner
     # skill/agent inherits its PARENT's trust: it ships inside that bundle and
     # is not separately publishable, so a per-inner claim would be a second
@@ -445,18 +445,18 @@ class InnerDetailResponse(BaseModel):
     # Parent plugin's curator-friendly display name from marketplace-metadata.json
     # (same value the plugin detail hero prefers over manifest_name). Null when
     # curator hasn't set it; the frontend then falls back to manifest_name.
-    parent_display_name: str | None = None
-    bundle_size: int | None = None
-    files: list[FileEntry] = []
+    parent_display_name: Optional[str] = None
+    bundle_size: Optional[int] = None
+    files: List[FileEntry] = []
     # v32: per-skill / per-agent enrichment from marketplace-metadata.json sub-tree.
     # Read at request time from the cloned working tree (not cached in DB) so
     # curators can update one inner asset without paying the cost of a full
     # plugin-cache rewrite. Three-typed cover URL layout matches plugin
     # detail: internal → /asset/, mirror status not yet checked here so
     # external URLs pass through unmirrored (we don't run sync mid-request).
-    cover_photo_url: str | None = None
-    video_url: str | None = None
-    docs: list[DocEntry] = []
+    cover_photo_url: Optional[str] = None
+    video_url: Optional[str] = None
+    docs: List[DocEntry] = []
     # Rich user-facing fields (parity with plugin-level rich content from
     # the 2026-05-12 redesign). All optional — UI hides each section when
     # the corresponding field is absent.
@@ -469,19 +469,19 @@ class InnerDetailResponse(BaseModel):
     # `invocation`: curator-provided literal command string ("…&lt;arg&gt;"
     # forms welcome). When absent, the template falls back to its computed
     # "<manifest_name>:<inner_name>" string.
-    display_name: str | None = None
-    tagline: str | None = None
-    description_long_html: str | None = None
-    use_cases: list[UseCase] = []
-    sample_interaction: SampleInteraction | None = None
-    when_to_use_html: str | None = None
-    invocation: str | None = None
+    display_name: Optional[str] = None
+    tagline: Optional[str] = None
+    description_long_html: Optional[str] = None
+    use_cases: List[UseCase] = []
+    sample_interaction: Optional[SampleInteraction] = None
+    when_to_use_html: Optional[str] = None
+    invocation: Optional[str] = None
     # v46: per-item telemetry — 30d invocations + distinct users for this
     # specific skill/agent (lookup keyed by parent_plugin + name in the
     # usage_marketplace_item_window snapshot). Always present so the
     # frontend chip can decide visibility from (parent_stack_count > 0
     # OR invocations_30d > 0), matching the plugin detail page.
-    telemetry: dict[str, object] | None = None
+    telemetry: Optional[Dict[str, object]] = None
     # parent_stack_count: how many users currently have the *parent
     # plugin* in their stack. Skills/agents inherit adoption from their
     # plugin — there's no per-skill subscription model — so the hero
@@ -522,7 +522,7 @@ def _audit(
     actor_id: str,
     action: str,
     target: str,
-    params: dict | None = None,
+    params: Optional[dict] = None,
 ) -> None:
     # Backend-aware: routes through audit_repo(); no connection needed.
     try:
@@ -551,7 +551,7 @@ def _frontmatter_body(text: str) -> str:
     return text[m[2] :].lstrip("\n") if m else text
 
 
-def _to_iso(value: Any) -> str | None:
+def _to_iso(value: Any) -> Optional[str]:
     if value is None:
         return None
     try:
@@ -560,7 +560,7 @@ def _to_iso(value: Any) -> str | None:
         return str(value)
 
 
-def _icon_key_for(category: str | None) -> str:
+def _icon_key_for(category: Optional[str]) -> str:
     """Stable key used by the frontend to look up the inline SVG icon
     (registered in ``src/category_icons.py``). Matches our taxonomy 1:1."""
     return category or "Other"
@@ -574,7 +574,7 @@ def _flea_detail_url(entity_id: str) -> str:
     return f"/marketplace/flea/{entity_id}"
 
 
-def _curated_stack_sets(conn: duckdb.DuckDBPyConnection | None, user_id: str) -> tuple[set, set]:
+def _curated_stack_sets(conn: Optional[duckdb.DuckDBPyConnection], user_id: str) -> Tuple[set, set]:
     """``(in_stack, required)`` curated plugin key sets for a user.
 
     ``in_stack`` is the union ``resolve_user_marketplace`` actually serves:
@@ -597,7 +597,7 @@ def _curated_stack_sets(conn: duckdb.DuckDBPyConnection | None, user_id: str) ->
     return subs | required, required
 
 
-def _resolve_marketplace_meta(conn: duckdb.DuckDBPyConnection, marketplace_id: str) -> dict[str, str | None]:
+def _resolve_marketplace_meta(conn: duckdb.DuckDBPyConnection, marketplace_id: str) -> Dict[str, Optional[str]]:
     """Look up display name + curator metadata in one DB hit.
 
     Returns a dict with keys ``name``, ``curator_name``, ``curator_email``.
@@ -625,9 +625,9 @@ def _curated_to_item(
     plugin_row: dict,
     *,
     subs: set,
-    marketplace_meta: dict[str, dict[str, str | None]],
-    stats: dict[str, dict] | None = None,
-    stack_counts: dict[tuple[str, str], int] | None = None,
+    marketplace_meta: Dict[str, Dict[str, Optional[str]]],
+    stats: Optional[Dict[str, Dict]] = None,
+    stack_counts: Optional[Dict[Tuple[str, str], int]] = None,
     required_keys: set = frozenset(),
 ) -> MarketplaceItem:
     marketplace_id = plugin_row["marketplace_id"]
@@ -693,9 +693,9 @@ def _flea_to_item(
     entity: dict,
     *,
     installed_set: set,
-    users_display: dict[str, tuple[str | None, str | None]],
-    viewer_id: str | None = None,
-    stats: dict[str, dict] | None = None,
+    users_display: Dict[str, Tuple[Optional[str], Optional[str]]],
+    viewer_id: Optional[str] = None,
+    stats: Optional[Dict[str, Dict]] = None,
 ) -> MarketplaceItem:
     from app.api.store import entity_cover_url
 
@@ -775,7 +775,7 @@ def _flea_to_item(
 def _build_telemetry(
     source: str,
     name: str,
-) -> dict[str, Any] | None:
+) -> Optional[Dict[str, Any]]:
     """Build the plugin-level telemetry dict for detail endpoints.
 
     `name` is the plugin name (curated) or flea entity name. Returns
@@ -800,7 +800,7 @@ def _build_telemetry(
     }
 
 
-def _load_curated_stack_counts() -> dict[tuple[str, str], int]:
+def _load_curated_stack_counts() -> Dict[Tuple[str, str], int]:
     """Return {(marketplace_id, plugin_name): subscriber_count} for every
     curated plugin with at least one subscriber.
 
@@ -824,7 +824,7 @@ def _load_curated_stack_counts() -> dict[tuple[str, str], int]:
     return counts
 
 
-def _available_sorts(stats_dicts: list[dict[str, dict]]) -> list[str]:
+def _available_sorts(stats_dicts: List[Dict[str, Dict]]) -> List[str]:
     """Decide which sort options the listing UI should expose.
 
     Recent / most_used / most_adopted always sort correctly (raw / count
@@ -846,9 +846,9 @@ def _available_sorts(stats_dicts: list[dict[str, dict]]) -> list[str]:
 
 
 def _apply_sort(
-    items: list[MarketplaceItem],
+    items: List[MarketplaceItem],
     sort: str,
-) -> list[MarketplaceItem]:
+) -> List[MarketplaceItem]:
     """Sort a list of MarketplaceItem objects in-place and return it.
 
     - ``recent``        — preserve existing order (no-op).
@@ -881,11 +881,11 @@ async def _browse_items(
     *,
     conn: duckdb.DuckDBPyConnection,
     user: dict,
-    publisher: str | None,
-    verification: str | None,
-    q: str | None,
-    category: str | None,
-    type: str | None,
+    publisher: Optional[str],
+    verification: Optional[str],
+    q: Optional[str],
+    category: Optional[str],
+    type: Optional[str],
     sort: str,
     page: int,
     page_size: int,
@@ -923,7 +923,7 @@ async def _browse_items(
     # silently treating "no state" as one or the other.
     if verification is not None:
         include_curated = False
-    curated_items: list[MarketplaceItem] = []
+    curated_items: List[MarketplaceItem] = []
     curated_total = 0
     curated_stats = reports_repo().invocation_stats("curated")
     if include_curated:
@@ -936,7 +936,7 @@ async def _browse_items(
             skip=0,
             limit=10000 if sort != "recent" else window,
         )
-        marketplace_meta: dict[str, dict[str, str | None]] = {}
+        marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         for mp_id in {r["marketplace_id"] for r in curated_rows}:
             marketplace_meta[mp_id] = _resolve_marketplace_meta(conn, mp_id)
         curated_stack_counts = _load_curated_stack_counts()
@@ -954,9 +954,9 @@ async def _browse_items(
         ]
 
     # ---- authored side ------------------------------------------------------
-    publisher_kind: str | None = None
-    facet_owner: str | None = None
-    exclude_owner: str | None = None
+    publisher_kind: Optional[str] = None
+    facet_owner: Optional[str] = None
+    exclude_owner: Optional[str] = None
     if publisher == "organization":
         publisher_kind = "organization"
     elif publisher == "me":
@@ -965,7 +965,7 @@ async def _browse_items(
     elif publisher == "other_users":
         publisher_kind = "user"
         exclude_owner = user["id"]
-    verification_states: list[str] | None = None
+    verification_states: Optional[List[str]] = None
     if verification == "verified":
         verification_states = ["verified"]
     elif verification == "unverified":
@@ -973,7 +973,7 @@ async def _browse_items(
 
     if is_admin:
         # Everything except soft-deleted rows — see ADMIN_BROWSE_VISIBILITY.
-        visibility_filter: list[str] | None = list(ADMIN_BROWSE_VISIBILITY)
+        visibility_filter: Optional[List[str]] = list(ADMIN_BROWSE_VISIBILITY)
         include_owner = None
     else:
         visibility_filter = ["approved"]
@@ -993,7 +993,7 @@ async def _browse_items(
     )
     flea_stats = reports_repo().invocation_stats("flea")
     installed_set = {row["id"] for row in user_store_installs_repo().list_for_user(user["id"])}
-    flea_users_display = _load_users_display(r["owner_user_id"] for r in flea_rows)
+    flea_users_display = _load_users_display((r["owner_user_id"] for r in flea_rows))
     flea_items = [
         _flea_to_item(
             r,
@@ -1029,11 +1029,11 @@ async def _browse_items(
 @router.get("/items", response_model=ItemListResponse)
 async def list_items(
     tab: Literal["browse", "curated", "flea", "my"] = Query("curated"),
-    publisher: Literal["organization", "me", "other_users"] | None = Query(None),
-    verification: Literal["verified", "unverified"] | None = Query(None),
-    q: str | None = Query(None),
-    category: str | None = Query(None),
-    type: Literal["skill", "agent", "plugin"] | None = Query(None),
+    publisher: Optional[Literal["organization", "me", "other_users"]] = Query(None),
+    verification: Optional[Literal["verified", "unverified"]] = Query(None),
+    q: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    type: Optional[Literal["skill", "agent", "plugin"]] = Query(None),
     sort: Literal["recent", "most_used", "most_adopted", "trending"] = Query("recent"),
     page: int = Query(1, ge=1),
     page_size: int = Query(24, ge=1, le=100),
@@ -1100,7 +1100,7 @@ async def list_items(
                 skip=skip,
                 limit=page_size,
             )
-        marketplace_meta: dict[str, dict[str, str | None]] = {}
+        marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
         if all_rows:
             distinct_ids = {r["marketplace_id"] for r in all_rows}
             for mp_id in distinct_ids:
@@ -1192,11 +1192,11 @@ async def list_items(
         )
 
     # tab == "my" — see docstring; read directly from source-of-truth tables.
-    items: list[MarketplaceItem] = []
+    items: List[MarketplaceItem] = []
 
     granted = resolve_allowed_plugins(conn, user)
     subs, required = _curated_stack_sets(conn, user["id"])
-    marketplace_meta: dict[str, dict[str, str | None]] = {}
+    marketplace_meta: Dict[str, Dict[str, Optional[str]]] = {}
 
     # Pull the enriched rows the Curated tab uses (cover_photo_url, video_url,
     # category override, doc_links from marketplace-metadata.json) so the My Stack
@@ -1207,7 +1207,7 @@ async def list_items(
     # ``?tab=curated`` and with a gradient placeholder on ``?tab=my``.
     plugin_repo = marketplace_plugins_repo()
     subscribed_mp_ids = {mp_id for (mp_id, _) in subs}
-    enriched_lookup: dict[tuple[str, str], dict[str, Any]] = {}
+    enriched_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for mp_id in subscribed_mp_ids:
         for row in plugin_repo.list_for_marketplace(mp_id):
             enriched_lookup[(mp_id, row["name"])] = row
@@ -1332,7 +1332,7 @@ async def format_guide(user: dict = Depends(get_current_user)) -> MarketplaceFor
 @router.get("/categories", response_model=CategoriesResponse)
 async def list_categories(
     tab: Literal["browse", "curated", "flea", "my"] = Query("curated"),
-    type: Literal["skill", "agent", "plugin"] | None = Query(None),
+    type: Optional[Literal["skill", "agent", "plugin"]] = Query(None),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1346,7 +1346,7 @@ async def list_categories(
     ``browse`` (v104, the unified shelf) sums BOTH sources so the category rail
     annotates the same result set the grid renders.
     """
-    counts: dict[str, int] = {}
+    counts: Dict[str, int] = {}
 
     if tab == "browse" and (type is None or type == "plugin"):
         group_ids = _user_group_ids(user["id"], conn) or set()
@@ -1414,14 +1414,14 @@ async def list_categories(
 # ---------------------------------------------------------------------------
 
 
-def _list_inner_skills(plugin_root: Path) -> list[InnerItemSummary]:
+def _list_inner_skills(plugin_root: Path) -> List[InnerItemSummary]:
     """Build ``InnerItemSummary`` objects from the shared listing helper.
 
     The shared helper (``src.marketplace_listing.list_inner_skills``) returns
     plain names; the API layer re-reads each SKILL.md to populate the
     ``description`` field used on the detail page.
     """
-    out: list[InnerItemSummary] = []
+    out: List[InnerItemSummary] = []
     skills_dir = plugin_root / "skills"
     if not skills_dir.is_dir():
         return out
@@ -1446,9 +1446,9 @@ def _list_inner_skills(plugin_root: Path) -> list[InnerItemSummary]:
     return out
 
 
-def _list_inner_agents(plugin_root: Path) -> list[InnerItemSummary]:
+def _list_inner_agents(plugin_root: Path) -> List[InnerItemSummary]:
     """Build ``InnerItemSummary`` objects from the shared listing helper."""
-    out: list[InnerItemSummary] = []
+    out: List[InnerItemSummary] = []
     agents_dir = plugin_root / "agents"
     if not agents_dir.is_dir():
         return out
@@ -1470,7 +1470,7 @@ def _list_inner_agents(plugin_root: Path) -> list[InnerItemSummary]:
     return out
 
 
-def _list_commands(plugin_root: Path) -> list[CommandEntry]:
+def _list_commands(plugin_root: Path) -> List[CommandEntry]:
     """Return ``commands/*.md`` as ``CommandEntry`` objects from frontmatter.
 
     Names from the shared ``src.marketplace_listing.list_commands`` helper
@@ -1479,7 +1479,7 @@ def _list_commands(plugin_root: Path) -> list[CommandEntry]:
     d = plugin_root / "commands"
     if not d.is_dir():
         return []
-    out: list[CommandEntry] = []
+    out: List[CommandEntry] = []
     for p in sorted(d.iterdir()):
         if not p.is_file() or p.suffix != ".md":
             continue
@@ -1515,7 +1515,7 @@ def _read_plugin_json(plugin_root: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _list_hooks(plugin_root: Path) -> list[HookEntry]:
+def _list_hooks(plugin_root: Path) -> List[HookEntry]:
     """Combine hook declarations from plugin.json with files in ``hooks/``.
 
     Two declaration paths exist:
@@ -1523,7 +1523,7 @@ def _list_hooks(plugin_root: Path) -> list[HookEntry]:
       2. Bare scripts in ``<plugin_root>/hooks/`` — event unknown, rendered
          as ``"—"`` so the table still surfaces them.
     """
-    out: list[HookEntry] = []
+    out: List[HookEntry] = []
     seen_names: set[str] = set()
 
     # Path 1: structured declaration in plugin.json.
@@ -1566,7 +1566,7 @@ def _list_hooks(plugin_root: Path) -> list[HookEntry]:
     return out
 
 
-def _list_mcps(plugin_root: Path) -> list[McpEntry]:
+def _list_mcps(plugin_root: Path) -> List[McpEntry]:
     """Parse MCP server declarations from ``.mcp.json`` (or legacy
     ``mcp_servers.json``). Returns ``[(name, type, description)]``.
 
@@ -1589,7 +1589,7 @@ def _list_mcps(plugin_root: Path) -> list[McpEntry]:
         plugin_root / ".mcp.json",
         plugin_root / "mcp_servers.json",
     ]
-    out: list[McpEntry] = []
+    out: List[McpEntry] = []
     for path in candidates:
         if not path.is_file():
             continue
@@ -1607,8 +1607,8 @@ def _list_mcps(plugin_root: Path) -> list[McpEntry]:
                 out.append(McpEntry(name=str(name)))
                 continue
             declared = cfg.get("type")
-            kind: str | None = declared.strip() if isinstance(declared, str) and declared.strip() else None
-            description: str | None = None
+            kind: Optional[str] = declared.strip() if isinstance(declared, str) and declared.strip() else None
+            description: Optional[str] = None
             if "command" in cfg:
                 kind = kind or "stdio"
                 description = str(cfg.get("command"))
@@ -1629,7 +1629,7 @@ def _list_mcps(plugin_root: Path) -> list[McpEntry]:
     return out
 
 
-def _bundle_size(plugin_root: Path) -> int | None:
+def _bundle_size(plugin_root: Path) -> Optional[int]:
     """Sum of served file sizes under ``plugin_root``. None if path missing.
 
     Counts exactly what ``_walk_files`` lists — see there for why the
@@ -1650,7 +1650,7 @@ def _bundle_size(plugin_root: Path) -> int | None:
     return total
 
 
-def _walk_files(root: Path) -> list[FileEntry]:
+def _walk_files(root: Path) -> List[FileEntry]:
     """Recursive file listing under ``root``.
 
     Returns sorted ``[FileEntry(path, size)]`` with paths relative to ``root``
@@ -1670,7 +1670,7 @@ def _walk_files(root: Path) -> list[FileEntry]:
     """
     if not root.is_dir():
         return []
-    out: list[FileEntry] = []
+    out: List[FileEntry] = []
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
@@ -1706,7 +1706,7 @@ def _resolve_owner_display(
 
 def _load_users_display(
     user_ids: Iterable[str],
-) -> dict[str, tuple[str | None, str | None]]:
+) -> Dict[str, Tuple[Optional[str], Optional[str]]]:
     """Batch-fetch ``(name, email)`` for a set of user_ids — single round-trip.
 
     Returns a dict keyed by user_id. Use with ``_owner_display_from_map``
@@ -1725,7 +1725,7 @@ def _load_users_display(
 
 
 def _owner_display_from_map(
-    users_display: dict[str, tuple[str | None, str | None]],
+    users_display: Dict[str, Tuple[Optional[str], Optional[str]]],
     owner_user_id: str,
     fallback: str,
 ) -> str:
@@ -1738,10 +1738,10 @@ def _owner_display_from_map(
 
 
 def _get_plugin_row(
-    conn: duckdb.DuckDBPyConnection | None,
+    conn: Optional[duckdb.DuckDBPyConnection],
     marketplace_id: str,
     plugin_name: str,
-) -> dict | None:
+) -> Optional[dict]:
     """Fetch a single ``marketplace_plugins`` row as a dict, or ``None``.
 
     ``conn`` retained for signature stability; ignored. Looks up via the
@@ -1782,8 +1782,8 @@ def _require_visible_plugin(
 def _curated_plugin_root(
     marketplace_id: str,
     plugin_name: str,
-    plugin_row: dict | None = None,
-) -> Path | None:
+    plugin_row: Optional[dict] = None,
+) -> Optional[Path]:
     """On-disk root of a curated plugin, honoring the catalog's declared
     ``source`` — a root-source plugin (``source: "./"``) lives at the clone
     root, not under ``plugins/<name>/``. Delegates path containment to
@@ -1907,7 +1907,7 @@ def curated_detail_payload(
     # `marketplace.json::author.name` is intentionally not used here so we
     # have a single source of truth for "who runs this".
     meta = _resolve_marketplace_meta(conn, marketplace_id)
-    doc_link_entries: list[DocEntry] = []
+    doc_link_entries: List[DocEntry] = []
     raw_links = plugin_row.get("doc_links")
     if isinstance(raw_links, list):
         for link in raw_links:
@@ -2085,7 +2085,7 @@ async def flea_detail(
 
     # doc_paths is a JSON array of relative paths the uploader picked at upload
     # time; `app/api/store.py` serves them by basename via /api/store/.../docs/{filename}.
-    docs: list[DocEntry] = []
+    docs: List[DocEntry] = []
     for raw_path in entity.get("doc_paths") or []:
         if not isinstance(raw_path, str) or not raw_path.strip():
             continue
@@ -2108,7 +2108,7 @@ async def flea_detail(
     # quarantine banner's auto-refresh JS has a signal to poll on.
     # Visibility alone is not enough because `blocked_llm` keeps the
     # entity at `visibility_status='pending'`.
-    submission_status: str | None = None
+    submission_status: Optional[str] = None
     is_owner = entity.get("owner_user_id") == user.get("id")
     is_admin_user = is_user_admin(user["id"], conn)
     if is_owner or is_admin_user:
@@ -2311,7 +2311,7 @@ def _reject_unsafe_segment(*segments: str) -> None:
             raise HTTPException(status_code=404, detail="not_found")
 
 
-def _safe_join(plugin_root: Path, *parts: str) -> Path | None:
+def _safe_join(plugin_root: Path, *parts: str) -> Optional[Path]:
     """Join ``parts`` onto ``plugin_root`` and return the resolved path only if
     it actually lives under ``plugin_root``. Defends against ``..`` segments,
     Windows ``\\`` separators that slip past Starlette's ``[^/]+`` path-param
@@ -2337,7 +2337,7 @@ def _read_inner(
     name: str,
     *,
     is_dir_layout: bool,
-) -> tuple[str, str] | None:
+) -> Optional[tuple[str, str]]:
     """Return (text, relpath) for a skill (sub='skills', is_dir=True) or
     agent (sub='agents', is_dir=False) inside the plugin tree, or None if
     the file is missing or escapes ``plugin_root`` (see ``_safe_join``).
@@ -2363,7 +2363,7 @@ def _curated_inner_parent_fields(
     conn: duckdb.DuckDBPyConnection,
     marketplace_id: str,
     plugin_name: str,
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Pull the parent-plugin metadata that the redesigned skill/agent detail
     page renders in the hero badges, meta-row, and sidebar.
 
@@ -2392,7 +2392,7 @@ def _curated_inner_parent_fields(
 
 def _flea_inner_parent_fields(
     entity: dict,
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Flea sibling of ``_curated_inner_parent_fields``: build the parent-plugin
     metadata block for an inner skill/agent that lives inside a flea plugin
     entity. Sourced entirely from ``store_entities`` columns — no curator
@@ -2422,7 +2422,7 @@ def _flea_inner_parent_fields(
     }
 
 
-def _load_mirror_manifest(marketplace_id: str) -> dict[tuple[str, str], Any]:
+def _load_mirror_manifest(marketplace_id: str) -> Dict[Tuple[str, str], Any]:
     """Read the asset-mirror manifest for one marketplace, keyed by
     ``(plugin_name, url)``.
 
@@ -2440,9 +2440,9 @@ def _resolve_external_via_mirror(
     marketplace_id: str,
     plugin_name: str,
     url: str,
-    manifest: dict[tuple[str, str], Any],
-    version: str | None = None,
-) -> str | None:
+    manifest: Dict[Tuple[str, str], Any],
+    version: Optional[str] = None,
+) -> Optional[str]:
     """Translate one external URL into the Agnes-served `/mirrored/` URL when
     the asset mirror successfully cached it for THIS plugin; ``None`` otherwise.
 
@@ -2467,7 +2467,7 @@ def _resolve_external_via_mirror(
 def _marketplace_asset_version(
     marketplace_id: str,
     conn: duckdb.DuckDBPyConnection,
-) -> str | None:
+) -> Optional[str]:
     """8-char prefix of the cloned marketplace's git HEAD, or ``None``.
 
     Used as the ``?v=`` cache-busting fingerprint on every cover-photo URL
@@ -2485,7 +2485,7 @@ def _marketplace_asset_version(
     return sha or None
 
 
-def _safe_use_case(raw: Any) -> UseCase | None:
+def _safe_use_case(raw: Any) -> Optional[UseCase]:
     """Build a ``UseCase`` from curator JSON, skipping malformed entries.
 
     Curator-authored input — a missing or empty ``title`` / ``description`` /
@@ -2502,7 +2502,7 @@ def _safe_use_case(raw: Any) -> UseCase | None:
     return UseCase(title=title, description=description, prompt=prompt)
 
 
-def _safe_sample_interaction(raw: Any) -> SampleInteraction | None:
+def _safe_sample_interaction(raw: Any) -> Optional[SampleInteraction]:
     """Build a ``SampleInteraction`` from curator JSON, skipping malformed input.
 
     Same rationale as :func:`_safe_use_case` — partial curator JSON should
@@ -2528,8 +2528,8 @@ def _curated_inner_enrichment(
     plugin_name: str,
     kind: str,
     inner_name: str,
-    version: str | None = None,
-) -> dict[str, Any]:
+    version: Optional[str] = None,
+) -> Dict[str, Any]:
     """Load marketplace-metadata.json sub-tree for a single skill/agent.
 
     Lives here (not in the sync pipeline) so curators can update marketplace-metadata
@@ -2566,7 +2566,7 @@ def _curated_inner_enrichment(
 
     manifest = _load_mirror_manifest(marketplace_id)
 
-    cover_url: str | None = None
+    cover_url: Optional[str] = None
     cover_ref = resolved.get("cover_photo_ref")
     if isinstance(cover_ref, tuple):
         ref_kind, target = cover_ref
@@ -2588,7 +2588,7 @@ def _curated_inner_enrichment(
                 version=version,
             )
 
-    docs: list[DocEntry] = []
+    docs: List[DocEntry] = []
     for link in resolved.get("doc_links") or []:
         if not hasattr(link, "kind"):
             continue
@@ -2615,7 +2615,7 @@ def _curated_inner_enrichment(
 
     from app.markdown_render import render_safe
 
-    out: dict[str, Any] = {
+    out: Dict[str, Any] = {
         "cover_photo_url": cover_url,
         "video_url": resolved.get("video_url"),
         "docs": docs,
@@ -2669,10 +2669,10 @@ def _curated_inner_enrichment(
 # so the cap silently failed and memory grew linearly. The bounded LRU here
 # guarantees the dict size never exceeds _PLUGIN_METADATA_CACHE_MAX.
 _PLUGIN_METADATA_CACHE_MAX = 256
-_PLUGIN_METADATA_CACHE: OrderedDict[tuple[str, int], dict[str, Any]] = OrderedDict()
+_PLUGIN_METADATA_CACHE: "OrderedDict[Tuple[str, int], Dict[str, Any]]" = OrderedDict()
 
 
-def _read_metadata_cached(marketplace_id: str) -> dict[str, Any]:
+def _read_metadata_cached(marketplace_id: str) -> Dict[str, Any]:
     """Return the parsed marketplace-metadata.json for a given marketplace.
 
     Cached by mtime so curator edits land at next request without explicit
@@ -2711,7 +2711,7 @@ def _read_metadata_cached(marketplace_id: str) -> dict[str, Any]:
 def _curated_plugin_enrichment(
     marketplace_id: str,
     plugin_name: str,
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     """Load plugin-level rich content from marketplace-metadata.json.
 
     Returns a dict shaped for direct merge into ``PluginDetailResponse``:
@@ -2738,7 +2738,7 @@ def _curated_plugin_enrichment(
     if not resolved:
         return {}
 
-    out: dict[str, Any] = {}
+    out: Dict[str, Any] = {}
     # Presence check (`in`) so future falsy-but-valid resolver fields
     # (bool / int / "" with explicit-empty semantics) survive — see the
     # parallel comment in `_curated_inner_enrichment` for the trap rationale.
@@ -2768,10 +2768,10 @@ def _curated_inner_cover(
     plugin_name: str,
     kind: str,
     inner_name: str,
-    manifest: dict[tuple[str, str], Any] | None = None,
-    metadata: dict[str, Any] | None = None,
-    version: str | None = None,
-) -> str | None:
+    manifest: Optional[Dict[Tuple[str, str], Any]] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    version: Optional[str] = None,
+) -> Optional[str]:
     """Cheap helper: just the cover URL for one inner item.
 
     Used by ``curated_detail`` to populate ``InnerItemSummary.cover_photo_url``
