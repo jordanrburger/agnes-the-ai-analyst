@@ -310,6 +310,46 @@ def test_store_sweeps_stale_part_files_and_keeps_fresh_ones(tmp_path, monkeypatc
     assert fresh.exists()
 
 
+def test_failed_sweep_scan_is_retried_on_the_next_store(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from src import file_storage
+
+    monkeypatch.setattr(file_storage, "_last_sweep", {})
+    real_glob = Path.glob
+    calls = {"n": 0}
+
+    def flaky_glob(self, pattern):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("transient")
+        return real_glob(self, pattern)
+
+    monkeypatch.setattr(Path, "glob", flaky_glob)
+
+    file_storage._sweep_stale_parts(tmp_path)
+    assert tmp_path not in file_storage._last_sweep
+
+    file_storage._sweep_stale_parts(tmp_path)
+    assert calls["n"] == 2
+    assert tmp_path in file_storage._last_sweep
+
+
+def test_sweep_cache_drops_entries_older_than_the_interval(tmp_path, monkeypatch):
+    from src import file_storage
+
+    gone = tmp_path / "deleted_collection"
+    live = tmp_path / "live_collection"
+    gone.mkdir()
+    live.mkdir()
+    monkeypatch.setattr(file_storage, "_last_sweep", {gone: -file_storage._SWEEP_INTERVAL_SECONDS * 2})
+
+    file_storage._sweep_stale_parts(live)
+
+    assert gone not in file_storage._last_sweep
+    assert live in file_storage._last_sweep
+
+
 def test_store_leaves_no_part_file_after_empty_upload(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from fastapi import HTTPException

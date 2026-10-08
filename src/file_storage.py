@@ -66,17 +66,21 @@ def _sweep_stale_parts(directory: Path) -> None:
     last = _last_sweep.get(directory)
     if last is not None and now - last < _SWEEP_INTERVAL_SECONDS:
         return
-    _last_sweep[directory] = now
     cutoff = time.time() - _STALE_PART_SECONDS
     try:
-        for part in directory.glob("*.part"):
-            try:
-                if part.stat().st_mtime < cutoff:
-                    part.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("could not sweep stale part file: %s", type(exc).__name__)
+        parts = list(directory.glob("*.part"))
     except OSError as exc:
         logger.warning("could not scan for stale part files: %s", type(exc).__name__)
+        return
+    for part in parts:
+        try:
+            if part.stat().st_mtime < cutoff:
+                part.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("could not sweep stale part file: %s", type(exc).__name__)
+    for seen in [d for d, t in _last_sweep.items() if now - t >= _SWEEP_INTERVAL_SECONDS]:
+        del _last_sweep[seen]
+    _last_sweep[directory] = now
 
 
 def _write_chunk(fh, sha, chunk: bytes) -> None:
