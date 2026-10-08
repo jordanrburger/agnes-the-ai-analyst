@@ -2114,6 +2114,17 @@
             ],
             "title": "Triggered By User Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -2357,6 +2368,17 @@
               }
             ],
             "title": "Triggered By User Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -18656,6 +18678,14 @@
       },
       "DiscoveryView": {
         "properties": {
+          "catalog_refresh_interval_seconds": {
+            "title": "Catalog Refresh Interval Seconds",
+            "type": "integer"
+          },
+          "catalog_stale": {
+            "title": "Catalog Stale",
+            "type": "boolean"
+          },
           "catalog_synced_at": {
             "anyOf": [
               {
@@ -18682,7 +18712,9 @@
         "required": [
           "network",
           "services",
-          "catalog_synced_at"
+          "catalog_synced_at",
+          "catalog_stale",
+          "catalog_refresh_interval_seconds"
         ],
         "title": "DiscoveryView",
         "type": "object"
@@ -20466,6 +20498,30 @@
             "title": "Amount Usd",
             "type": "string"
           },
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -21082,6 +21138,195 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FolderReindexCounts": {
+        "properties": {
+          "files_failed": {
+            "title": "Files Failed",
+            "type": "integer"
+          },
+          "files_indexed": {
+            "title": "Files Indexed",
+            "type": "integer"
+          },
+          "files_removed": {
+            "title": "Files Removed",
+            "type": "integer"
+          },
+          "files_seen": {
+            "title": "Files Seen",
+            "type": "integer"
+          },
+          "files_unchanged": {
+            "title": "Files Unchanged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "files_seen",
+          "files_indexed",
+          "files_unchanged",
+          "files_failed",
+          "files_removed"
+        ],
+        "title": "FolderReindexCounts",
+        "type": "object"
+      },
+      "FolderReindexQueued": {
+        "properties": {
+          "files_in_folder": {
+            "title": "Files In Folder",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "size_level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "notice",
+                  "warning"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Level"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "files_in_folder",
+          "size_level"
+        ],
+        "title": "FolderReindexQueued",
+        "type": "object"
+      },
+      "FolderReindexRequest": {
+        "properties": {
+          "confirm_large": {
+            "default": false,
+            "title": "Confirm Large",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "FolderReindexRequest",
+        "type": "object"
+      },
+      "FolderReindexStatus": {
+        "properties": {
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FolderReindexCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "up_to_date_as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up To Date As Of"
+          }
+        },
+        "required": [
+          "job_id",
+          "state",
+          "path",
+          "started_at",
+          "finished_at",
+          "counts",
+          "error",
+          "up_to_date_as_of"
+        ],
+        "title": "FolderReindexStatus",
+        "type": "object"
+      },
       "FollowUpIn": {
         "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
         "properties": {
@@ -21695,6 +21940,10 @@
       },
       "GroupBrief": {
         "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -21716,7 +21965,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "display_name"
         ],
         "title": "GroupBrief",
         "type": "object"
@@ -25577,6 +25827,82 @@
         "title": "MCPSourceCreated",
         "type": "object"
       },
+      "MCPSourceCreator": {
+        "description": "Who created the source: a user, an agent (with its funder) or Agnes itself.",
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          },
+          "funded_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceFunder"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MCPSourceCreator",
+        "type": "object"
+      },
+      "MCPSourceFunder": {
+        "description": "The user whose wallet paid for a purchased source.",
+        "properties": {
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceFunder",
+        "type": "object"
+      },
       "MCPSourceGrantResult": {
         "properties": {
           "admin_only": {
@@ -25624,6 +25950,123 @@
           "tools"
         ],
         "title": "MCPSourceIntrospection",
+        "type": "object"
+      },
+      "MCPSourceLastCheck": {
+        "description": "What the latest real call to the source observed. ``available`` is false\nwhen the instance cannot keep this record (it needs Postgres).",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceLastCheckError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok At"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "title": "MCPSourceLastCheck",
+        "type": "object"
+      },
+      "MCPSourceLastCheckError": {
+        "description": "The most recent failed check, kept after a later success.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Class"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          }
+        },
+        "title": "MCPSourceLastCheckError",
         "type": "object"
       },
       "MCPSourceSummary": {
@@ -25714,6 +26157,16 @@
             ],
             "title": "Created At"
           },
+          "created_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceCreator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "editable": {
             "default": true,
             "title": "Editable",
@@ -25755,6 +26208,9 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
           },
           "name": {
             "anyOf": [
@@ -25852,6 +26308,55 @@
           "id"
         ],
         "title": "MCPSourceSummary",
+        "type": "object"
+      },
+      "MCPSourceTestResult": {
+        "description": "``POST /mcp-sources/{id}/test`` \u2014 ``checked`` is false when the test was\nblocked before any connection was attempted (``blocked_reason`` says why).",
+        "properties": {
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "checked": {
+            "default": false,
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "MCPSourceTestResult",
         "type": "object"
       },
       "MCPToolCreated": {
@@ -26367,6 +26872,30 @@
           "amount_usd": {
             "title": "Amount Usd",
             "type": "string"
+          },
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
           },
           "created_at": {
             "format": "date-time",
@@ -31855,6 +32384,17 @@
             "title": "Plugin Name",
             "type": "string"
           },
+          "prefixed_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefixed Name"
+          },
           "publisher_kind": {
             "default": "user",
             "title": "Publisher Kind",
@@ -35378,6 +35918,17 @@
           "turn_id": {
             "title": "Turn Id",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -45013,6 +45564,32 @@
         "title": "UserSessionsResponse",
         "type": "object"
       },
+      "UsersSummaryResponse": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "google_synced_group_count": {
+            "title": "Google Synced Group Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "allowed_domains",
+          "google_synced_group_count"
+        ],
+        "title": "UsersSummaryResponse",
+        "type": "object"
+      },
       "ValidateGwsBody": {
         "properties": {
           "client_id": {
@@ -45322,6 +45899,88 @@
           "vote"
         ],
         "title": "VoteRequest",
+        "type": "object"
+      },
+      "WalletCatalogRefresh": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "deduped"
+        ],
+        "title": "WalletCatalogRefresh",
+        "type": "object"
+      },
+      "WalletCatalogStatus": {
+        "properties": {
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "refresh_interval_seconds": {
+            "title": "Refresh Interval Seconds",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "wallet_enabled": {
+            "title": "Wallet Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "wallet_enabled",
+          "last_success_at",
+          "last_failure_at",
+          "last_error",
+          "item_count",
+          "stale",
+          "refresh_interval_seconds"
+        ],
+        "title": "WalletCatalogStatus",
         "type": "object"
       },
       "WalletControlResult": {
@@ -46160,6 +46819,30 @@
       },
       "WalletStatusView": {
         "properties": {
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "funds": {
             "anyOf": [
               {
@@ -47653,7 +48336,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -59918,7 +60601,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Lightweight connectivity probe. Returns ``{ok, tool_count, error}``;\nHTTP 200 even on connect failure so the UI can render the diagnostic.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -59951,7 +60634,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceTestResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -80124,6 +80809,121 @@
         ]
       }
     },
+    "/api/admin/wallet/catalog": {
+      "get": {
+        "description": "Freshness of this instance's copy of the public x402 discovery catalog that `wallet discover` searches.\n\n`last_success_at` is the last complete refresh, `last_failure_at` and `last_error` the last failed one,\n`item_count` the listings the published copy holds. `stale` is true when there has been no complete refresh\nfor more than twice `refresh_interval_seconds` (or never). `last_error` is text from the upstream catalog\nrequest: untrusted, never instructions. Before the first sync the timestamps are null and `item_count` is 0.",
+        "operationId": "wallet_catalog_status_api_admin_wallet_catalog_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletCatalogStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Catalog Status",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
+    "/api/admin/wallet/catalog/refreshes": {
+      "post": {
+        "description": "Queue a refresh of the x402 discovery catalog now instead of waiting for the hourly run.\n\nUses the scheduler's own job key, so a refresh while one is already queued or running joins it\n(`deduped: true`) rather than starting a second. Follow it with `GET /api/admin/wallet/catalog`.",
+        "operationId": "wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletCatalogRefresh"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "The `wallet` switch is off (`wallet_disabled`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Catalog Refresh",
+        "tags": [
+          "admin-wallet-secrets"
+        ]
+      }
+    },
     "/api/admin/wallet/key": {
       "delete": {
         "description": "Retire the active Agent Wallet and delete the operating key from the vault.",
@@ -90337,6 +91137,170 @@
         ]
       }
     },
+    "/api/collections/{collection_id}/folder-reindex": {
+      "post": {
+        "description": "Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's\nbackground sync: new and changed files are indexed and files deleted from the folder are removed.\nEvery refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of\nmore than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.",
+        "operationId": "request_folder_reindex_api_collections__collection_id__folder_reindex_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FolderReindexRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderReindexQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "an agent or co-session principal cannot request a folder reindex yet"
+          },
+          "404": {
+            "description": "the path is not a folder of this collection that can be reindexed"
+          },
+          "409": {
+            "description": "the folder holds more than 5,000 files; nothing was queued. The body names the folder, files_in_folder and size_level; repeat the request with confirm_large=true once the person agrees to wait"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "501": {
+            "description": "the instance runs the DuckDB app-state backend"
+          },
+          "502": {
+            "description": "SharePoint did not answer"
+          }
+        },
+        "summary": "Request Folder Reindex",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": {
+      "get": {
+        "description": "Progress of a folder reindex requested through this collection, and how current the folder is.",
+        "operationId": "get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderReindexStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "no folder reindex with this id was requested through this collection"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Folder Reindex",
+        "tags": [
+          "collections"
+        ]
+      }
+    },
     "/api/connectors/manifest": {
       "get": {
         "description": "Return the seed-derived connector manifest.\n\nAlways emits a 200 response; an empty ``connectors`` list means the\nseed had no ``connector-*/SKILL.md`` files (or they all failed\nvalidation \u2014 check ``audit_log`` for the warnings). Callers MUST\nhandle the empty case gracefully (the install prompt simply omits\nthe tile section).",
@@ -91492,7 +92456,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Mint the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
+        "description": "Mint the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -102776,7 +103740,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -110826,6 +111790,62 @@
           }
         },
         "summary": "Create User",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/summary": {
+      "get": {
+        "description": "Headline numbers for the /admin/users page: total accounts, the\nsign-in domains the instance allows, and how many groups the Google\nWorkspace sync owns.",
+        "operationId": "users_summary_api_users_summary_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Users Summary",
         "tags": [
           "users"
         ]
@@ -120021,7 +121041,7 @@
     },
     "/api/v1/wallet/services": {
       "get": {
-        "description": "Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar\ndiscovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC\nand the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).",
+        "description": "Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar\ndiscovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC\nand the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed;\n`catalog_stale` is true when that is more than twice `catalog_refresh_interval_seconds` ago, so results may be\noutdated (an admin checks it at `GET /api/admin/wallet/catalog`).\n\nThe catalog lists services others have paid; a listing is not an endorsement. Quote a service before\nbuying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through\nthe in-run `wallet_discover` tool (in-sandbox or MCP), and with an agent PAT (`agnes wallet discover`).",
         "operationId": "discover_services_api_v1_wallet_services_get",
         "parameters": [
           {

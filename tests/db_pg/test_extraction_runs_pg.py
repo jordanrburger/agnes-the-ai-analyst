@@ -775,3 +775,31 @@ def test_children_for_strips_failed_and_skipped_items_but_keeps_shard_key(pg_eng
     assert rows[0]["shard_label"] == "Docs"
     assert "failed_items" not in rows[0]["report"]
     assert rows[0]["report"]["new"] == 5
+
+
+def test_latest_covering_start_is_the_newest_clean_top_level_done_run_for_the_scope(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    covering = repo.start(connection_id="conn_a")
+    repo.finish(covering, status="done", report={"scope_errors": []})
+    errored = repo.start(connection_id="conn_a")
+    repo.finish(errored, status="done", report={"scope_errors": [{"scope": "scope_x", "error": "boom"}]})
+    failed = repo.start(connection_id="conn_a")
+    repo.finish(failed, status="failed", report={})
+    partial = repo.start(connection_id="conn_a", shards_total=1)
+    repo.mark_partial_shard_rerun(partial)
+    repo.finish(partial, status="done", report={**repo.get(partial)["report"], "shards_total": 1})
+    child = repo.start(connection_id="conn_a", parent_run_id=covering, shard_key="b!d")
+    repo.finish(child, status="done", report={})
+    repo.start(connection_id="conn_a")
+
+    assert repo.latest_covering_start("conn_a", "scope_x").isoformat() == repo.get(covering)["started_at"]
+    assert repo.latest_covering_start("conn_a", "scope_y").isoformat() == repo.get(errored)["started_at"]
+    assert repo.latest_covering_start("conn_b", "scope_x") is None
+
+
+def test_mark_partial_shard_rerun_keeps_the_rest_of_the_report(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    run_id = repo.start(connection_id="conn_a", shards_total=2)
+    repo.mark_partial_shard_rerun(run_id)
+
+    assert repo.get(run_id)["report"] == {"partial_shard_rerun": True}
