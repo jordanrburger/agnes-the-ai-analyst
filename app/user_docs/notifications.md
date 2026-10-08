@@ -32,7 +32,7 @@ The number stays current while the page is open. On a phone or tablet, a dot on 
 
 ## What each row tells you
 
-Each row has two lines, a coloured icon for the kind of thing it is, and the time:
+Each row has two lines, the same icon and colour the rest of {{ brand }} uses for that kind of thing (an artifact, a store entry, a Corporate Memory item, an agent, an issue report, a Studio suggestion), and the time:
 
 - **The name of the thing**, such as the artifact, schedule, agent, store entry or issue, for example "Q3 plan". It is never a sentence. There is no dot: a bold name means the row is unread, and a grey name means you have read it, in both tabs. Work that still needs you turns grey once you have read it; it stays in Needs you until it is handled.
 - **What happened**, in a few words, followed by the person involved by name where there is one, for example "Wants access · Jana Nováková", "Expires in 3 days · Oct 14", "Mentioned you · Marek Svoboda" or "Shared with you · Jana Nováková · Editor". Other examples are "Run failed", "Live data on hold · security check", "Blocked by AI review", "Support replied · #42" and, for the Agent Wallet, "Agent Wallet" with "Topped up · 5 USD". When there is nothing more to say, this line says why you got the notification, for example "You own this artifact". A handled item shows how it ended instead.

@@ -1,3 +1,5 @@
+import { Wallet } from '@keboola/design/icons'
+import { KindGlyph } from '../../patterns/KindGlyph'
 import { TONES, kindStyle } from './kinds'
 
 export function KindTile({
@@ -17,7 +19,7 @@ export function KindTile({
   dimmed?: boolean
   badge?: string
 }) {
-  const { Icon, tone } = kindStyle(kind, targetType)
+  const { glyph: name, tone } = kindStyle(kind, targetType)
   return (
     <span
       aria-hidden
@@ -35,7 +37,11 @@ export function KindTile({
         opacity: dimmed ? 0.7 : 1,
       }}
     >
-      <Icon size={glyph} strokeWidth={1.75} aria-hidden />
+      {name === 'wallet' ? (
+        <Wallet size={glyph} strokeWidth={1.75} aria-hidden />
+      ) : (
+        <KindGlyph kind={name} size={glyph} />
+      )}
       {badge && (
         <span
           data-tile-badge
