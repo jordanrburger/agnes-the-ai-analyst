@@ -2577,12 +2577,14 @@ the live-data checks itself:
   stderr repeats `next_offset`. `--all` pages from `--offset` to the end
   (200,000 characters a page unless `--limit` is given) and prints the whole
   text once, in any of the three forms: after page 1 it pins `version`, every
-  page must start where the last one ended, move forward and carry the same
+  page must start exactly where the last one ended (`offset + len(content)`), move forward and carry the same
   `version`, `representation`, `sha256` and `total_chars`; the joined length
-  must equal `total_chars - offset`, and from offset 0 its UTF-8 SHA-256 must
+  must equal `total_chars - offset` (zero past the end), and from offset 0 its UTF-8 SHA-256 must
   equal `sha256`. Any failure exits 1 (`offset_mismatch`, `no_progress`,
-  `content_changed`, `incomplete`, `hash_mismatch`) with nothing on stdout,
-  `--raw` included, since output is held until the checks pass. A text over
+  `cursor_mismatch`, `content_changed`, `incomplete`, `hash_mismatch`) with nothing on stdout,
+  `--raw` included, since output is held until the checks pass (the shell
+  still truncates a `> file` target first, so write to a temp file and `mv`
+  it on success). A text over
   `--max-chars` (default 5,000,000) is refused with exit 2 before the second
   request. `--json` keeps `untrusted` and `notice` and adds `pages`. Every
   page is charged against the same hourly export unit, so a read crossing a

@@ -938,13 +938,19 @@ def _read_all_pages(
                 "no_progress",
                 f"the page at offset {expected} did not move the read forward (next offset {next_offset})",
             )
+        if next_offset != expected + len(content):
+            _read_all_refuse(
+                "cursor_mismatch",
+                f"the page at offset {expected} holds {len(content)} characters "
+                f"but the server says the next page starts at {next_offset}",
+            )
         expected = next_offset
     joined = "".join(pages)
     total = first.get("total_chars")
-    if isinstance(total, int) and len(joined) != total - start:
+    if isinstance(total, int) and len(joined) != max(0, total - start):
         _read_all_refuse(
             "incomplete",
-            f"received {len(joined)} characters from offset {start}, the text has {total - start}",
+            f"received {len(joined)} characters from offset {start}, the text has {max(0, total - start)}",
         )
     expected_hash = first.get("sha256")
     if (

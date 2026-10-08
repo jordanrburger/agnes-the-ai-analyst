@@ -2130,14 +2130,39 @@ def test_read_all_prints_nothing_when_a_later_page_fails(runner, api):
     assert "export limit reached" in result.stderr
 
 
+def test_read_all_refuses_a_cursor_gap_or_overlap(runner, api):
+    for start, page, bad in ((0, 2, 9), (0, 1, 3), (2, 1, 7), (2, 1, 5)):
+        server = _PagedText("abcdefghijklmnop")
+        server.override[page] = {"next_offset": bad}
+        api.route("GET", "/api/artifacts/p1/content", server)
+        result = runner.invoke(
+            app, ["artifact", "read", "p1", "--all", "--limit", "4", "--offset", str(start), "--raw"]
+        )
+        assert result.exit_code == 1, (start, page, bad)
+        assert result.stdout == ""
+        assert "cursor_mismatch" in result.stderr
+
+
 def test_read_all_refuses_a_short_join(runner, api):
     server = _PagedText("abcdefghij")
-    server.override[2] = {"next_offset": 9}
+    server.override[3] = {"truncated": False, "content": "i"}
     api.route("GET", "/api/artifacts/p1/content", server)
     result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--limit", "4", "--raw"])
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "incomplete" in result.stderr
+
+
+def test_read_all_past_the_end_is_an_empty_read(runner, api):
+    api.route("GET", "/api/artifacts/p1/content", _PagedText("abcdefghij"))
+    for flags, expected in (([], None), (["--raw"], "")):
+        result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--offset", "25", *flags])
+        assert result.exit_code == 0, result.output
+        if expected is not None:
+            assert result.stdout == expected
+    result = runner.invoke(app, ["artifact", "read", "p1", "--all", "--offset", "25", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["content"] == ""
 
 
 def test_read_all_json_keeps_the_untrusted_envelope(runner, api):
