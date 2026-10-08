@@ -9,6 +9,7 @@ _SENSITIVE_HEADER_RE = re.compile(
     r"(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])",
     re.IGNORECASE,
 )
+_HEADER_LINE_RE = re.compile(r"([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)")
 MASKED_HEADER_VALUE = "•" * 8
 
 
@@ -23,17 +24,32 @@ def _mask_header_map(headers: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _mask_header_line(line: str) -> str:
+    ending = "\r" if line.endswith("\r") else ""
+    body = line[: len(line) - len(ending)]
+    match = _HEADER_LINE_RE.fullmatch(body)
+    if match is None or not match.group(4).strip() or not _SENSITIVE_HEADER_RE.search(match.group(2)):
+        return line
+    return f"{match.group(1)}{match.group(2)}{match.group(3)}{MASKED_HEADER_VALUE}{ending}"
+
+
+def _mask_header_lines(text: str) -> str:
+    lines = text.split("\n")
+    masked = [_mask_header_line(line) for line in lines]
+    return text if masked == lines else "\n".join(masked)
+
+
 def mask_secret_headers(value: Any) -> Any:
     if isinstance(value, str):
         head = value.lstrip()[:1]
-        if head not in ("{", "["):
-            return value
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            return value
-        masked = mask_secret_headers(parsed)
-        return value if masked is parsed else json.dumps(masked, indent=2, ensure_ascii=False)
+        if head in ("{", "["):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                return _mask_header_lines(value)
+            masked = mask_secret_headers(parsed)
+            return value if masked is parsed else json.dumps(masked, indent=2, ensure_ascii=False)
+        return _mask_header_lines(value)
     if isinstance(value, list):
         out_list = value
         for i, item in enumerate(value):

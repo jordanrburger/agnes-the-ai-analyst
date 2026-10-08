@@ -4203,11 +4203,22 @@ function formatToolCall(tc) {
 }
 
 const _TRANSCRIPT_TOOL_TEXT_MAX_CHARS = 8000;
+const _TRANSCRIPT_TEXT_PART_MAX_CHARS = 32000;
+const _TRANSCRIPT_MAX_PARTS = 200;
 
 function _transcriptCodeFence(body) {
   const runs = body.match(/`+/g) || [];
   const longest = runs.reduce((n, run) => Math.max(n, run.length), 0);
   return "`".repeat(Math.max(3, longest + 1));
+}
+
+function _transcriptFenced(lang, body) {
+  const fence = _transcriptCodeFence(body);
+  return [`${fence}${lang}`, body, fence];
+}
+
+function _transcriptEscapeHtml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function _transcriptBoundedText(value) {
@@ -4218,27 +4229,43 @@ function _transcriptBoundedText(value) {
 }
 
 function _transcriptToolPart(part) {
-  if (!part || typeof part.tool !== "string") return [];
+  const tool = typeof part.tool === "string" ? part.tool : "tool";
   const args = _transcriptBoundedText(part.args ?? {});
-  const out = [`<details><summary>tool: ${_toolLabel(part.tool, part.args)} (${part.tool})</summary>`, "", "```json", args.text, "```", ""];
+  const label = _toolLabel(tool, part.args);
+  const out = [`**tool: ${_transcriptEscapeHtml(label)} (${_transcriptEscapeHtml(tool)})**`, "", ..._transcriptFenced("json", args.text), ""];
   if (args.note) out.push(args.note, "");
   if (Object.prototype.hasOwnProperty.call(part, "result")) {
     const result = _transcriptBoundedText(part.result);
-    const fence = _transcriptCodeFence(result.text);
-    out.push(part.is_error ? "Error:" : "Result:", "", fence, result.text, fence, "");
+    out.push(part.is_error ? "Error:" : "Result:", "", ..._transcriptFenced("", result.text), "");
     if (result.note) out.push(result.note, "");
   }
-  out.push("</details>", "");
   return out;
 }
 
-function _transcriptPartsLines(parts) {
+function _transcriptInterruptionNotice(m, parts) {
+  const interrupted = (m.tool_calls || []).some((tc) => tc && tc.interrupted);
+  if (!interrupted) return "";
+  const written = parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join("");
+  let text = (m.content || "").trim();
+  if (text.startsWith(written.trim())) text = text.slice(written.trim().length).trim();
+  return !text || written.includes(text) ? "" : text;
+}
+
+function _transcriptPartsLines(m) {
+  const stored = m.parts.filter((p) => p && typeof p === "object");
+  const notice = _transcriptInterruptionNotice(m, stored);
+  const parts = notice ? [...stored, { type: "text", text: notice }] : stored;
   const out = [];
-  for (const part of parts) {
-    if (!part || typeof part !== "object") continue;
-    if (part.type === "tool") out.push(..._transcriptToolPart(part));
-    else out.push(stripNextActionsFence((part.text || "").trim()), "");
+  for (const part of parts.slice(0, _TRANSCRIPT_MAX_PARTS)) {
+    if (part.type === "tool") {
+      out.push(..._transcriptToolPart(part));
+      continue;
+    }
+    const text = typeof part.text === "string" ? part.text : "";
+    out.push(stripNextActionsFence(text.slice(0, _TRANSCRIPT_TEXT_PART_MAX_CHARS).trim()), "");
+    if (text.length > _TRANSCRIPT_TEXT_PART_MAX_CHARS) out.push(`… truncated (${text.length} chars)`, "");
   }
+  if (parts.length > _TRANSCRIPT_MAX_PARTS) out.push(`… ${parts.length - _TRANSCRIPT_MAX_PARTS} more parts not shown`, "");
   return out;
 }
 
@@ -4257,7 +4284,7 @@ async function fetchTranscriptMarkdown(chatId, title) {
   for (const m of msgs) {
     const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
     if (Array.isArray(m.parts) && m.parts.length) {
-      out.push(`## ${who} · ${m.created_at}`, "", ..._transcriptPartsLines(m.parts));
+      out.push(`## ${who} · ${m.created_at}`, "", ..._transcriptPartsLines(m));
       continue;
     }
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
@@ -9987,6 +10014,21 @@ const _TOOL_JSON_PREVIEW_CHARS = 4000;
 const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
+const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+
+function _maskHeaderLine(line) {
+  const ending = line.endsWith("\r") ? "\r" : "";
+  const body = ending ? line.slice(0, -1) : line;
+  const match = _HEADER_LINE_RE.exec(body);
+  if (!match || !match[4].trim() || !_SENSITIVE_HEADER_RE.test(match[2])) return line;
+  return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
+}
+
+function _maskHeaderLines(text) {
+  const lines = text.split("\n");
+  const masked = lines.map(_maskHeaderLine);
+  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+}
 
 function _maskHeaderMap(headers) {
   let out = headers;
@@ -10001,12 +10043,12 @@ function _maskHeaderMap(headers) {
 function _maskSecretHeaders(value) {
   if (typeof value === "string") {
     const head = value.trimStart()[0];
-    if (head !== "{" && head !== "[") return value;
+    if (head !== "{" && head !== "[") return _maskHeaderLines(value);
     let parsed;
     try {
       parsed = JSON.parse(value);
     } catch (_e) {
-      return value;
+      return _maskHeaderLines(value);
     }
     const masked = _maskSecretHeaders(parsed);
     return masked === parsed ? value : JSON.stringify(masked, null, 2);

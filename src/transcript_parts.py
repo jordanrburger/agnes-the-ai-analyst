@@ -21,9 +21,23 @@ def serialized_size(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False, default=str))
 
 
+def _interrupted(tool_calls: Any) -> bool:
+    return isinstance(tool_calls, list) and any(isinstance(c, dict) and c.get("interrupted") for c in tool_calls)
+
+
+def interruption_notice(content: str | None, parts: list[dict[str, Any]]) -> str:
+    text = (content or "").strip()
+    written = "".join(p.get("text") or "" for p in parts if p.get("type") == "text" and isinstance(p.get("text"), str))
+    if text.startswith(written.strip()):
+        text = text[len(written.strip()) :].strip()
+    return "" if not text or text in written else text
+
+
 def synthesize_parts(*, content: str | None, parts: Any, tool_calls: Any) -> list[dict[str, Any]]:
     if isinstance(parts, list) and parts:
-        return [p for p in parts if isinstance(p, dict)]
+        stored = [p for p in parts if isinstance(p, dict)]
+        notice = interruption_notice(content, stored) if _interrupted(tool_calls) else ""
+        return [*stored, {"type": "text", "text": notice}] if notice else stored
     out: list[dict[str, Any]] = []
     if content:
         out.append({"type": "text", "text": content})
@@ -70,6 +84,9 @@ def _bound_text(part: dict[str, Any]) -> dict[str, Any]:
         out["text"] = text[:TEXT_PART_MAX_CHARS]
         out["truncated"] = True
         out["original_chars"] = len(text)
+    elif part.get("truncated"):
+        out["truncated"] = True
+        out["original_chars"] = part.get("original_chars")
     return out
 
 
@@ -89,12 +106,18 @@ def _bound_tool(part: dict[str, Any]) -> dict[str, Any]:
     if args_chars is not None:
         out["args_truncated"] = True
         out["args_original_chars"] = args_chars
+    elif part.get("args_truncated"):
+        out["args_truncated"] = True
+        out["args_original_chars"] = part.get("args_original_chars")
     if "result" in part:
         result, result_chars = _bounded_value(part.get("result"), TOOL_RESULT_MAX_CHARS)
         out["result"] = result
         if result_chars is not None:
             out["result_truncated"] = True
             out["original_chars"] = result_chars
+        elif part.get("result_truncated"):
+            out["result_truncated"] = True
+            out["original_chars"] = part.get("original_chars")
     return out
 
 

@@ -37,6 +37,7 @@ resolution so it can never be shadowed; called out in both the group's
 
 from __future__ import annotations
 
+import html
 import json
 import queue
 import re
@@ -2722,30 +2723,34 @@ def _code_fence(body: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+def _transcript_fenced(lang: str, body: str) -> list[str]:
+    fence = _code_fence(body)
+    return [f"{fence}{lang}", body, fence]
+
+
 def _transcript_tool_part(part: dict) -> list[str]:
     tool = str(part.get("tool") or "tool")
     args = part.get("args")
     args_text = args if isinstance(args, str) else json.dumps(args, indent=2, ensure_ascii=False)
     label = _tool_label(tool, args if isinstance(args, dict) else {})
-    out = [f"<details><summary>tool: {label} ({tool})</summary>", ""]
-    out += ["```json", args_text, "```", ""]
+    out = [f"**tool: {html.escape(label, quote=False)} ({html.escape(tool, quote=False)})**", ""]
+    out += [*_transcript_fenced("json", args_text), ""]
     if part.get("args_truncated"):
         out += [f"… truncated ({part.get('args_original_chars')} chars)", ""]
     if "result" in part:
         result = part.get("result")
         result_text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False)
-        fence = _code_fence(result_text)
-        out += ["Error:" if part.get("is_error") else "Result:", "", fence, result_text, fence, ""]
+        out += ["Error:" if part.get("is_error") else "Result:", "", *_transcript_fenced("", result_text), ""]
         if part.get("result_truncated"):
             out += [f"… truncated ({part.get('original_chars')} chars)", ""]
-    out += ["</details>", ""]
     return out
 
 
-def _transcript_parts_lines(parts: list) -> list[str]:
-    from src.transcript_parts import bound_parts
+def _transcript_parts_lines(msg: dict) -> list[str]:
+    from src.transcript_parts import bound_parts, synthesize_parts
 
-    bounded, omitted = bound_parts([p for p in parts if isinstance(p, dict)])
+    parts = synthesize_parts(content=msg.get("content"), parts=msg.get("parts"), tool_calls=msg.get("tool_calls"))
+    bounded, omitted = bound_parts(parts)
     out: list[str] = []
     for part in bounded:
         if part.get("type") == "tool":
@@ -2810,7 +2815,7 @@ def render_transcript(
         out.append("")
         parts = msg.get("parts")
         if isinstance(parts, list) and parts:
-            out += _transcript_parts_lines(parts)
+            out += _transcript_parts_lines(msg)
             continue
         out.append(content)
         out.append("")

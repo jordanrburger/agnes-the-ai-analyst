@@ -150,3 +150,34 @@ class TestMessage:
         assert tp.serialized_size(fitted) <= 450
         assert fitted["parts_omitted"] == 10 - len(fitted["parts"])
         assert fitted["parts"]
+
+
+class TestIdempotentAndInterrupted:
+    def test_already_bounded_parts_keep_their_truncation_markers(self):
+        tool = _tool(
+            args="a" * 10,
+            args_truncated=True,
+            args_original_chars=9000,
+            result="r" * tp.TOOL_RESULT_MAX_CHARS,
+            result_truncated=True,
+            original_chars=9500,
+        )
+        text = {"type": "text", "text": "t", "truncated": True, "original_chars": 40000}
+        (bounded_tool, bounded_text), _ = tp.bound_parts([tool, text])
+        assert (bounded_tool["args_truncated"], bounded_tool["args_original_chars"]) == (True, 9000)
+        assert (bounded_tool["result_truncated"], bounded_tool["original_chars"]) == (True, 9500)
+        assert (bounded_text["truncated"], bounded_text["original_chars"]) == (True, 40000)
+
+    def test_an_interrupted_answer_keeps_its_notice_after_its_parts(self):
+        parts = [{"type": "text", "text": "Working on it."}, _tool()]
+        out = tp.synthesize_parts(
+            content="Working on it.\n\nThis answer was interrupted: the question timed out.",
+            parts=parts,
+            tool_calls=[{"interrupted": True, "reason": "timeout"}],
+        )
+        assert out[:2] == parts
+        assert out[2] == {"type": "text", "text": "This answer was interrupted: the question timed out."}
+
+    def test_a_normal_answer_does_not_repeat_its_content(self):
+        parts = [{"type": "text", "text": "Done."}]
+        assert tp.synthesize_parts(content="Done.", parts=parts, tool_calls=None) == parts

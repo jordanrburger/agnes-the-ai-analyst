@@ -39,6 +39,37 @@ MESSAGES = [
 ]
 
 
+HOSTILE = [
+    {
+        "role": "assistant",
+        "content": "",
+        "created_at": "t",
+        "parts": [
+            {
+                "type": "tool",
+                "tool": "<img src=x onerror=alert(1)>",
+                "args": {"command": "cat <<EOF\n```\nEOF"},
+                "state": "output-available",
+                "is_error": False,
+                "result": "</details><script>alert(1)</script>",
+            }
+        ],
+    }
+]
+INTERRUPTED = [
+    {
+        "role": "assistant",
+        "content": "Working on it.\n\nThe question timed out.",
+        "created_at": "t",
+        "tool_calls": [{"interrupted": True, "reason": "timeout"}, {"tool": "Bash", "args": {"command": "ls"}}],
+        "parts": [
+            {"type": "text", "text": "Working on it."},
+            {"type": "tool", "tool": "Bash", "args": {"command": "ls"}, "state": "input-available"},
+        ],
+    }
+]
+
+
 def _order(md: str, *needles: str) -> list[int]:
     return [md.index(n) for n in needles]
 
@@ -78,13 +109,39 @@ class TestCliExport:
             f"## Agnes · t\n\nDone.\n\n<details><summary>tool: {label} (Bash)</summary>\n\n```json\n{{}}\n```\n\n</details>\n"
         )
 
+    def test_html_in_a_tool_name_or_result_is_never_raw_markup(self):
+        md = chat_mod.render_transcript(HOSTILE)
+        assert "<details>" not in md
+        assert "**tool: &lt;img src=x onerror=alert(1)&gt;" in md
+        assert "```\n</details><script>alert(1)</script>\n```" in md
+
+    def test_argument_text_with_backticks_gets_a_longer_fence(self):
+        md = chat_mod.render_transcript(HOSTILE)
+        assert "````json\n" in md
+
+    def test_an_interrupted_answer_keeps_its_notice(self):
+        md = chat_mod.render_transcript(INTERRUPTED)
+        assert _order(md, "Working on it.", "(Bash)", "The question timed out.") == sorted(
+            _order(md, "Working on it.", "(Bash)", "The question timed out.")
+        )
+
+    def test_already_bounded_parts_keep_their_truncation_notes(self):
+        part = {**PARTS[3], "result": "r" * 8000, "result_truncated": True, "original_chars": 9000}
+        md = chat_mod.render_transcript([{"role": "assistant", "content": "", "created_at": "t", "parts": [part]}])
+        assert "… truncated (9000 chars)" in md
+
+    def test_parts_past_the_cap_are_counted(self):
+        many = [{"type": "text", "text": f"p{i}"} for i in range(203)]
+        md = chat_mod.render_transcript([{"role": "assistant", "content": "", "created_at": "t", "parts": many}])
+        assert "… 3 more parts not shown" in md
+        assert "p202" not in md
+
 
 def _js_slice(js: str, start: str, end: str) -> str:
     return js[js.index(start) : js.index(end)]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-def test_web_copy_transcript_exports_tool_results_masked_and_in_order():
+def _web_markdown(messages: list) -> str:
     js = CHAT_JS.read_text(encoding="utf-8")
     source = "\n".join(
         [
@@ -98,16 +155,47 @@ function _toolLabel(tool) {{ return tool; }}
 function _brandName() {{ return "Agnes"; }}
 function stripNextActionsFence(s) {{ return s; }}
 function formatToolCall(tc) {{ return tc && tc.tool ? {{ label: tc.tool, tool: tc.tool, argsJson: "{{}}" }} : null; }}
-global.fetch = async () => ({{ ok: true, json: async () => {json.dumps(MESSAGES)} }});
+global.fetch = async () => ({{ ok: true, json: async () => {json.dumps(messages)} }});
 {source}
 fetchTranscriptMarkdown("c1", "T").then((md) => process.stdout.write(JSON.stringify({{ md }})));
 """
     out = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30, check=False)
     assert out.returncode == 0, out.stderr
-    md = json.loads(out.stdout)["md"]
+    return json.loads(out.stdout)["md"]
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+
+@needs_node
+def test_web_copy_transcript_exports_tool_results_masked_and_in_order():
+    md = _web_markdown(MESSAGES)
     positions = _order(md, "Let me check.", "(wallet_purchase)", '"rows": 3', "It returned 3 rows.", "(Bash)")
     assert positions == sorted(positions)
     assert "pay-secret" not in md
     assert "sid=1" not in md
     assert "Error:" in md
     assert "````\nNo such file ```x```\n````" in md
+
+
+@needs_node
+def test_web_export_escapes_html_and_fences_arguments():
+    md = _web_markdown(HOSTILE)
+    assert "<details>" not in md
+    assert "**tool: &lt;img src=x onerror=alert(1)&gt;" in md
+    assert "```\n</details><script>alert(1)</script>\n```" in md
+    assert "````json\n" in md
+
+
+@needs_node
+def test_web_export_keeps_the_interruption_notice_and_applies_the_cli_limits():
+    md = _web_markdown(INTERRUPTED)
+    assert "The question timed out." in md
+    many = [{"type": "text", "text": f"p{i}"} for i in range(203)] + [{"type": "text", "text": "z" * 33000}]
+    md = _web_markdown([{"role": "assistant", "content": "", "created_at": "t", "parts": many}])
+    assert "… 4 more parts not shown" in md
+    long_text = _web_markdown(
+        [{"role": "assistant", "content": "", "created_at": "t", "parts": [{"type": "text", "text": "z" * 33000}]}]
+    )
+    assert "z" * 32001 not in long_text
+    assert "… truncated (33000 chars)" in long_text
