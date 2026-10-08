@@ -1804,6 +1804,11 @@ _EXEMPT: dict[str, str] = {
         "/agents page next to the call button; CLI and MCP surfaces are a "
         "voice-calls follow-up"
     ),
+    "/api/v1/agents/{slug}/voice/ticket": (
+        "one-shot 60 s ticket that admits a browser call and opens its audio "
+        "WebSocket (WS /api/v1/agents/{slug}/voice); a call is live microphone "
+        "and speaker audio, which neither the CLI nor an MCP client can carry"
+    ),
     "/api/v1/voice/calls/current": (
         "the caller's own active voice call - read only by the browser page to "
         "restore call presence after a reload; a call is browser/phone audio, "

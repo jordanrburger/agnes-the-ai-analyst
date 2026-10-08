@@ -718,6 +718,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A voice call reached its terminal state (ended or failed) and its minutes were counted.",
     ),
+    "voice.call.ticket": AuditEvent(
+        "voice.call.ticket",
+        "mutation",
+        "A browser call to an agent was admitted and a one-shot ticket for its audio WebSocket was issued.",
+    ),
     "voice.call.current_read": AuditEvent(
         "voice.call.current_read",
         "read",

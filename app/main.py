@@ -681,6 +681,7 @@ from app.api.admin_service_accounts import router as admin_service_accounts_rout
 from app.api.agents_admin import router as agents_admin_router
 from app.api.agent_instructions import router as agent_instructions_router
 from app.api.agent_voice import router as agent_voice_router
+from app.api.voice_browser import router as voice_browser_router, ws_router as voice_browser_ws_router
 from app.api.admin_agents import router as admin_agents_router
 from app.api.agent_runtime import router as agent_runtime_router  # noqa: E402
 from app.api.agent_sessions import router as agent_sessions_router  # noqa: E402
@@ -2483,6 +2484,14 @@ async def lifespan(app):
                 await _chat_mgr.shutdown(budget_s=drain_budget_s())
             except Exception:
                 logger.exception("chat session drain failed during shutdown (non-fatal)")
+        try:
+            from app.api.health_probes import drain_budget_s
+            from src.voice.config import voice_config
+            from src.voice.session import voice_registry
+
+            await voice_registry().drain(min(float(voice_config().drain_timeout_s), drain_budget_s()))
+        except Exception:
+            logger.exception("voice call drain failed during shutdown (non-fatal)")
         if _worker_task is not None:
             _worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -3377,6 +3386,8 @@ def create_app() -> FastAPI:
     app.include_router(agents_admin_router)
     app.include_router(agent_instructions_router)
     app.include_router(agent_voice_router)
+    app.include_router(voice_browser_router)
+    app.include_router(voice_browser_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
     app.include_router(agent_sessions_router)
