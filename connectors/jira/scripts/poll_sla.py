@@ -58,7 +58,7 @@ from connectors.jira.scripts.backfill_sla import (
     configured_field_ids,
     load_config,
 )
-from connectors.jira.service import refresh_fields
+from connectors.jira.transform import resolved_refresh_columns
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -123,13 +123,6 @@ def _has_ongoing_cycle(value: object) -> bool:
 
 
 def find_open_issues(parquet_dir: Path) -> tuple[list[str], int]:
-    """Skipping an unreadable partition is right for making progress — the other
-    months' tickets still get polled — but it silently removes every open
-    ticket of that month from the working set, so their raw JSON stops being
-    refreshed and their SLA data goes stale at the source. The count exists so
-    `run()` can fold that into `failed` instead of the poll getting faster and
-    greener as the hole grows.
-    """
     issues_dir = parquet_dir / "issues"
     if not issues_dir.exists():
         logger.error(f"Issues Parquet directory not found: {issues_dir}")
@@ -144,14 +137,18 @@ def find_open_issues(parquet_dir: Path) -> tuple[list[str], int]:
 
     logger.info(f"Reading {len(parquet_files)} Parquet files from {issues_dir}")
 
-    sla_columns = [column for _, column in refresh_fields()]
-    wanted = ["issue_key", "status_category", "updated_at", *sla_columns]
+    sla_columns = [column for _, column in resolved_refresh_columns()]
+    required = ["issue_key", "status_category"]
+    optional = ["updated_at", *sla_columns]
     dfs = []
     unreadable = 0
     for pf in parquet_files:
         try:
             present = set(pq.read_schema(pf).names)
-            df = pd.read_parquet(pf, columns=[c for c in wanted if c in present])
+            missing = [c for c in required if c not in present]
+            if missing:
+                raise ValueError(f"missing required columns {missing}")
+            df = pd.read_parquet(pf, columns=required + [c for c in optional if c in present])
             dfs.append(df)
         except Exception as e:
             unreadable += 1

@@ -414,3 +414,47 @@ def test_done_ticket_gets_its_completed_cycle_and_is_not_reported_healed(mock_fe
     assert result == "updated"
     stored = json.loads((issues_dir / "SUP-2.json").read_text())
     assert stored["fields"]["customfield_10161"] == json.loads(_COMPLETED)
+
+
+def test_find_open_issues_reads_an_sla_whose_alias_collides_with_a_builtin_column(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import pandas as pd
+
+    from connectors.jira.scripts.poll_sla import find_open_issues
+
+    monkeypatch.setenv("JIRA_REFRESH_FIELDS", "customfield_99001:resolution")
+    now = pd.Timestamp.now(tz="UTC")
+    _write_issues(
+        tmp_path / "issues" / "month=2026-09" / "data.parquet",
+        [
+            {
+                "issue_key": "SUP-1",
+                "status_category": "Done",
+                "updated_at": now,
+                "resolution": "Fixed",
+                "cf_resolution": _ONGOING,
+            },
+        ],
+    )
+
+    keys, unreadable = find_open_issues(tmp_path)
+
+    assert (keys, unreadable) == (["SUP-1"], 0)
+
+
+def test_find_open_issues_counts_a_partition_without_status_category_as_unreadable(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from connectors.jira.scripts.poll_sla import find_open_issues
+
+    now = pd.Timestamp.now(tz="UTC")
+    _write_issues(tmp_path / "issues" / "month=2024-01" / "data.parquet", [{"issue_key": "SUP-9", "updated_at": now}])
+    _write_issues(
+        tmp_path / "issues" / "month=2026-09" / "data.parquet",
+        [{"issue_key": "SUP-1", "status_category": "To Do", "updated_at": now, "customfield_10161": None}],
+    )
+
+    keys, unreadable = find_open_issues(tmp_path)
+
+    assert (keys, unreadable) == (["SUP-1"], 1)
