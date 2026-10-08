@@ -806,8 +806,8 @@ def test_only_an_e2b_backend_engine_boot_builds_the_sandbox_template():
     )
     assert TEMPLATE_BEGIN not in _render_engine(kai_agent_enabled=False)
     rendered = _render_engine()
-    restore = rendered.index('export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"')
-    assert restore < rendered.index(TEMPLATE_BEGIN) < rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
+    pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
+    assert pull < rendered.index(TEMPLATE_BEGIN) < rendered.index("up -d kai-agent", pull)
 
 
 def _run_template_block(tmp_path: Path, key: str, docker_exit: int = 0):

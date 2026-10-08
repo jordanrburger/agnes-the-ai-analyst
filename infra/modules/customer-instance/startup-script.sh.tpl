@@ -2469,6 +2469,8 @@ fi
 # repair.
 if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
+    KAI_AGENT_PULLED=1
+    docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg || KAI_AGENT_PULLED=0
 %{ if kai_sandbox_backend == "e2b" ~}
     # --- kai-agent-e2b-template begin
     case "$KAI_E2B_API_KEY" in
@@ -2482,8 +2484,7 @@ if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     esac
     # --- kai-agent-e2b-template end
 %{ endif ~}
-    if ! docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg \
-        || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
+    if [ "$KAI_AGENT_PULLED" = "0" ] || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
         echo "WARN: kai-agent engine sidecar failed to pull or start; base stack is up — fix the engine image/migration and re-run docker compose up -d (or wait for the auto-upgrade tick)" >&2
     fi
 fi
