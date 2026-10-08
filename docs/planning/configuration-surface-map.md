@@ -400,10 +400,12 @@ project-wide. Critical fetches abort the boot before `.env` is written
 optional ones fall back to empty (Google OAuth, Datadog key). Multiline values
 are refused — sourced by `set -a; . .env`, their lines would run as commands;
 a PEM or JSON value goes through the separate `runtime_secret_env_multiline`
-input instead, base64-encoded and decoded app-side — and single-line values are escaped for `\ " $` and backtick. Three secrets
+input instead, base64-encoded and decoded app-side — and single-line values are escaped for `\ " $` and backtick. Two secrets
 deliberately never enter `.env` because every container reads it: the Datadog
-key (substituted by bash expansion, not `sed`, to keep it off argv), the
-Vertex service-account JSON, and the E2B key.
+key (substituted by bash expansion, not `sed`, to keep it off argv) and the
+Vertex service-account JSON. The kai engine's E2B key is no longer a Secret
+Manager secret: it lives in the Agnes secrets vault, and the boot writes it
+only into the engine's env.
 
 **Self-minted on the VM.** Re-mintable ones (`SCHEDULER_API_TOKEN`,
 `APPS_RUNNER_TOKEN`, `KAI_SANDBOX_GATEWAY_KEY`) are read back from `.env` and
@@ -468,7 +470,7 @@ decision records. A guard fails CI if an instance file so much as names either
 secret.
 
 **Secret Manager entries the fleet writes per instance — four of eight are not
-credentials:**
+credentials, and one of those is retired:**
 
 | Entry | Value | Credential? |
 |---|---|---|
@@ -479,7 +481,7 @@ credentials:**
 | `<instance>-smtp-host` | the public relay hostname | **no** |
 | `<instance>-smtp-user` | the literal `apikey` | **no** |
 | `<instance>-smtp-from` | the sender address | **no** |
-| `<instance>-kai-e2b-key` | the literal `placeholder-not-in-use` | **no** |
+| `<instance>-kai-e2b-key` | retired — the module no longer reads it; the E2B key lives in the Agnes vault | **no** |
 
 The fleet repo says so in its own words: the application reads mail settings
 from its environment alone, the module's only way into that environment is a

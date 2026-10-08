@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PARENT = "0229_agent_run_end_facts"
-_THIS = "0230_wallet_scan_failure_detail"
+_PARENT = "0230_ingest_runs_corpus_gin"
+_THIS = "0231_wallet_scan_failure_detail"
 
 
 def _cfg(db_url: str):
