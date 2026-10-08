@@ -771,6 +771,8 @@ class TestToolRegistration:
             "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
+            "artifact_set_cover",
+            "artifact_clear_cover",
             "artifact_suggest_summary",
             "artifact_versions",
             "artifact_diff",

@@ -304,7 +304,19 @@ class FakeArtifactsRepo:
             "finalized_at": None,
         }
 
-    def finalize_version(self, conn, artifact_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
+    def finalize_version(
+        self,
+        conn,
+        artifact_id,
+        number,
+        *,
+        state,
+        html_bytes,
+        source_bytes,
+        html_sha256,
+        cover_key=None,
+        cover_sha256=None,
+    ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(
             state=state, html_bytes=html_bytes, source_bytes=source_bytes, html_sha256=html_sha256, finalized_at=_now()

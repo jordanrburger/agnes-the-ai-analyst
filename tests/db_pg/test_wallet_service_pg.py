@@ -1470,6 +1470,61 @@ def test_purchase_after_a_refused_refetch_stays_refused(repo, world, account, fr
     assert merchant.paid == []
 
 
+def _teammate_spender():
+    from src.wallet.service import Spender
+
+    return Spender(agent_id="a1", session_id=None, funding_user_id="u2")
+
+
+def _teammate_mandate(repo, world):
+    repo.upsert_allowance("u2", 10 * USD, 100 * USD, False, "admin")
+    return repo.create_mandate(
+        wallet_id=world["wallet"]["id"],
+        funding_user_id="u2",
+        agent_id="a1",
+        session_id=None,
+        task="research for the team",
+        amount_atomic=5 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+
+
+def test_teammate_with_own_mandate_buys_on_a_shared_agent_against_their_own_budget(repo, world, account):
+    teammate_mandate = _teammate_mandate(repo, world)
+    service = _service(repo, FakeMerchant(), account)
+
+    outcome = asyncio.run(service.purchase(_teammate_spender(), _request()))
+
+    assert outcome.paid is True
+    row = _row(repo, outcome.purchase_id)
+    assert row["funding_user_id"] == "u2"
+    assert row["mandate_id"] == teammate_mandate["id"]
+    assert row["mandate_id"] != world["mandate"]["id"]
+    with repo._engine.connect() as conn:
+        owner_rows = conn.execute(
+            sa.text("SELECT count(*) FROM wallet_purchases WHERE funding_user_id = 'u1' OR mandate_id = :m"),
+            {"m": world["mandate"]["id"]},
+        ).scalar_one()
+        teammate_total = conn.execute(
+            sa.text("SELECT COALESCE(sum(amount_atomic), 0) FROM wallet_purchases WHERE funding_user_id = 'u2'")
+        ).scalar_one()
+    assert owner_rows == 0
+    assert teammate_total == 250_000
+
+
+def test_teammate_without_a_mandate_is_refused_with_the_generic_detail(repo, world, account):
+    service = _service(repo, FakeMerchant(), account)
+
+    with pytest.raises(WalletRefused) as exc:
+        asyncio.run(service.purchase(_teammate_spender(), _request()))
+
+    assert exc.value.code == Refusal.no_active_mandate
+    assert exc.value.detail == "No budget for your runs. Create your own in Spending."
+    assert _count(repo, "wallet_purchases") == 0
+
+
 class AfterSign:
     def __init__(self, inner, action):
         self._inner = inner
