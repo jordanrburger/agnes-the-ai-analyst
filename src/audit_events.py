@@ -658,6 +658,17 @@ CATALOG: dict[str, AuditEvent] = {
     "support.secret.read": AuditEvent(
         "support.secret.read", "read", "The support-mirror secrets' presence/source status was read."
     ),
+    "voice.secret.set": AuditEvent(
+        "voice.secret.set",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was set/rotated in the vault.",
+    ),
+    "voice.secret.clear": AuditEvent(
+        "voice.secret.clear",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
+    ),
+    "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
     ),

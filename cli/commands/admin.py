@@ -38,6 +38,7 @@ from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -81,6 +82,11 @@ admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
     help="Support mirror shared secrets (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_voice_secret_app,
+    name="voice-secret",
+    help="Voice-call secrets: Gemini API key and Twilio credentials (write-only, vault-backed)",
 )
 admin_app.add_typer(
     admin_service_account_app,

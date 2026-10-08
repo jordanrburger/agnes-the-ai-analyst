@@ -1794,6 +1794,21 @@ _EXEMPT: dict[str, str] = {
         "tool that stores the credential an external tracker authenticates "
         "with is a privilege-escalation seam, not a convenience"
     ),
+    "/api/admin/voice-secrets": (
+        "voice-call secrets presence (never a value) - CLI-reachable via "
+        "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md: it reports which credentials this instance calls "
+        "Gemini and Twilio with are stored"
+    ),
+    "/api/admin/voice-secrets/{name}": (
+        "voice-call secret set/rotate/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin voice-secret set|clear`, deliberately "
+        "never MCP-exposed per the 'admin credential-provisioning writes' "
+        "standing exemption in CONTRIBUTING.md: an agent-invokable tool that "
+        "stores the credential an external provider authenticates with is a "
+        "privilege-escalation seam, not a convenience"
+    ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
         "test`, deliberately never MCP-exposed per the 'admin "
