@@ -434,22 +434,26 @@ def test_clearing_nothing_writes_no_audit_row(state_backend, seeded_app_both):
 
 def test_reconcile_keeps_covers_and_current_cards(state_backend, seeded_app_both, fake_store):
     _skip_unless_pg(state_backend)
-    from src.artifacts.gc import card_key_retained
+    from src.artifacts.gc import current_card_keys, reconcile
     from src.repositories import artifacts_repo
 
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"html": _html_with_og(_image_url())}, headers=tok).json()
     c.put(f"/api/artifacts/{pub['id']}/cover", json={"image": _image_url()}, headers=tok)
+    unrendered = _make(c, tok)
 
     referenced = artifacts_repo().all_referenced_keys()
     cover_keys = [k for k in fake_store.objects if "/cover" in k]
     assert len(cover_keys) == 2
     assert all(k in referenced for k in cover_keys)
 
-    card = f"artifacts/{pub['id']}/card/{'a' * 64}.png"
-    assert card_key_retained(card, {pub["id"]: 0})
-    assert not card_key_retained(card, {})
-    assert not card_key_retained(f"artifacts/{pub['id']}/card/short.png", {pub["id"]: 0})
+    current = current_card_keys(artifacts_repo())
+    assert any(k.startswith(f"artifacts/{unrendered['id']}/card/") for k in current)
+    assert not any(k in fake_store.objects for k in current)
+
+    summary = reconcile(repo=artifacts_repo(), store=fake_store, grace_seconds=0)
+    assert not [k for k in summary["missing"] if "/card/" in k]
+    assert all(k in fake_store.objects for k in cover_keys)
 
 
 def test_cover_rendition_480_is_a_downscale_in_the_same_format(state_backend, seeded_app_both, fake_store):

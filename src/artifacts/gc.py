@@ -333,9 +333,8 @@ def _reconcile_locked(
     # objects as "a run still in flight".
     if hasattr(repo, "prune_stale_snapshots"):
         repo.prune_stale_snapshots()
-    referenced = (
-        repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo) | current_card_keys(repo)
-    )
+    retained_cards = current_card_keys(repo)
+    referenced = repo.all_referenced_keys() | _design_system_referenced_keys(design_systems_repo)
     pending = {row["object_key"] for row in repo.pending_blob_deletions(limit=_RECONCILE_OUTBOX_PAGE)}
 
     unknown_deleted = 0
@@ -344,7 +343,7 @@ def _reconcile_locked(
     for prefix in _SWEPT_PREFIXES:
         for key in store.list_keys(prefix):
             seen.add(key)
-            if key in referenced or key in pending:
+            if key in referenced or key in retained_cards or key in pending:
                 continue
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue
