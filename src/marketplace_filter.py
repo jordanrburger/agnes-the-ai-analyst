@@ -327,6 +327,10 @@ def store_prefixed_name(entity_id: str) -> str:
     return f"store-{entity_id}"
 
 
+def served_store_installs(conn: duckdb.DuckDBPyConnection | None, user_id: str) -> List[dict]:
+    return user_store_installs_repo().list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
+
+
 def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
     """Return the plugin's authoritative `name` from its `.claude-plugin/plugin.json`.
 
@@ -767,7 +771,7 @@ def resolve_user_marketplace(
         installs_repo.install_required_for_user(user_id, sorted(required_entity_ids))
     # A granted hidden entity is served to the group it was granted to; the
     # repo does not read grants, so the set is resolved here.
-    installs = installs_repo.list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
+    installs = served_store_installs(conn, user_id)
     if store_install_filter is not None:
         installs = [row for row in installs if store_install_filter(row)]
     store_plugin_entries: List[dict] = []

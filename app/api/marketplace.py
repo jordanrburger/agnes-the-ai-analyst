@@ -62,6 +62,7 @@ from src.marketplace_filter import (
     required_plugin_keys,
     resolve_allowed_plugins,
     resolve_manifest_name,
+    served_store_installs,
     store_prefixed_name,
 )
 from src.marketplace_listing import _parse_frontmatter
@@ -1932,7 +1933,7 @@ def curated_detail_payload(
         marketplace_name=meta["name"],
         plugin_name=plugin_name,
         manifest_name=(raw.get("name") if isinstance(raw, dict) else None) or plugin_name,
-        prefixed_name=curated_prefixed_name(marketplace_id, plugin_name),
+        prefixed_name=curated_prefixed_name(marketplace_id, plugin_name) if (marketplace_id, plugin_name) in subs else None,
         description=plugin_row.get("description"),
         version=plugin_row.get("version"),
         category=plugin_row.get("category"),
@@ -2073,6 +2074,9 @@ async def flea_detail(
         user["id"],
         entity_id,
     )
+    served_as_plugin = entity["type"] == "plugin" and any(
+        row["id"] == entity_id for row in served_store_installs(conn, user["id"])
+    )
 
     from app.api.store import entity_cover_url
 
@@ -2138,7 +2142,7 @@ async def flea_detail(
         entity_id=entity_id,
         plugin_name=_flea_display_name,
         manifest_name=invocation,
-        prefixed_name=store_prefixed_name(entity_id) if entity["type"] == "plugin" else None,
+        prefixed_name=store_prefixed_name(entity_id) if served_as_plugin else None,
         # v49 phase-2: surface the user-friendly title + short description
         # via the existing curated-side fields. JS heroTitle chain already
         # prefers `display_name`, and the hero-tagline element already

@@ -102,3 +102,14 @@ def test_flea_skill_detail_has_no_standalone_cowork_plugin(web_client: TestClien
     d = web_client.get(f"/api/marketplace/flea/{entity_id}/detail", cookies=cookies).json()
 
     assert d["prefixed_name"] is None
+
+
+def test_flea_plugin_detail_offers_no_cowork_name_before_it_is_served(web_client: TestClient):
+    _, cookies = _create_user(web_client, "owner@x.com")
+    entity_id = _upload_plugin(web_client, cookies, "unserved-plugin")
+    _set_visibility(entity_id, "approved")
+
+    d = web_client.get(f"/api/marketplace/flea/{entity_id}/detail", cookies=cookies).json()
+
+    assert d["prefixed_name"] is None
+    assert web_client.get(f"/marketplace/cowork/{f'store-{entity_id}'}.zip", cookies=cookies).status_code == 404

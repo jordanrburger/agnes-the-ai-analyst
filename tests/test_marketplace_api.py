@@ -304,11 +304,20 @@ class TestCuratedDetail:
         data = r.json()
         assert data["plugin_name"] == "alpha"
         assert data["installed"] is False
-        assert data["prefixed_name"] == "mkt-x-alpha"
+        assert data["prefixed_name"] is None
         # New fields populated for the redesigned plugin detail page.
         assert "files" in data and isinstance(data["files"], list)
         assert "docs" in data and isinstance(data["docs"], list)
         assert data["install_count"] == 0
+
+    def test_detail_names_the_cowork_plugin_once_it_is_in_the_stack(self, web_client):
+        user_id, cookies = _create_user(web_client, "alice@x.com")
+        _seed_curated_grant(user_id=user_id, marketplace="mkt-x", plugin="alpha")
+        assert web_client.post("/api/marketplace/curated/mkt-x/alpha/install", cookies=cookies).status_code == 200
+
+        data = web_client.get("/api/marketplace/curated/mkt-x/alpha", cookies=cookies).json()
+
+        assert data["prefixed_name"] == "mkt-x-alpha"
 
     def test_detail_rich_content_from_marketplace_metadata(
         self, web_client, tmp_path,
