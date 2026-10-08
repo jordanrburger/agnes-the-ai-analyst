@@ -197,7 +197,7 @@ def test_bind_artifact_roundtrip(bindings_repo):
 - Modify: `app/switches.py`, `app/api/admin.py` (`_KNOWN_FIELDS["voice"]`, `_STATIC_EDITABLE_SECTIONS`, `_SECTION_BASELINE_EFFECT["voice"]="live"`), `app/web/templates/admin_server_config.html` (voice secrets card, same shape as `support-secrets-section`), `config/instance.yaml.example`, `cli/main.py`, `src/audit_events.py` (`voice.secret.set|clear|read`), `src/audit_posture.py`, `app/main.py`, `tests/test_cli_api_parity.py`, `tests/test_documentation_api_triple_surface.py`, `tests/db_pg/test_endpoints_smoke.py`
 - Test: `tests/voice/test_twilio_signature.py`, `tests/voice/test_voice_config.py`
 
-**Pinned keys and defaults (`voice` section):** `enabled` false; `provider` `"gemini"`; `model` `"gemini-2.5-flash-native-audio-preview-09-2025"` (verify the current Live model id at build time and record it in the PR); `api_version` `"v1beta"`; `max_concurrent_calls` 20; `agent_max_concurrent_calls` 10; `max_call_minutes` 20; `agent_monthly_minutes` 600; `user_daily_minutes` 60; `default_voice` `"Kore"`; `enrolment_from_number` `""`; `connect_timeout_s` 5; `drain_timeout_s` 120.
+**Pinned keys and defaults (`voice` section):** `enabled` false; `provider` `"gemini"`; `model` `"gemini-3.1-flash-live-preview"` (the model the sister project runs in production for Czech; it is served on `v1alpha`); `api_version` `"v1alpha"`; `max_concurrent_calls` 20; `agent_max_concurrent_calls` 10; `max_call_minutes` 20; `agent_monthly_minutes` 600; `user_daily_minutes` 60; `default_voice` `"Kore"`; `enrolment_from_number` `""`; `connect_timeout_s` 5; `drain_timeout_s` 120.
 
 **Interfaces:**
 - Produces:
