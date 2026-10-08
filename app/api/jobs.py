@@ -42,6 +42,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.job_correlation import stamp_request_id
 from src.repositories import audit_repo, jobs_repo
+from src.repositories.agent_job_protocol_pg import DURABLE_AGENT_JOB_KIND
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,14 @@ async def enqueue_job(
     """
     from app.worker.registry import JOB_KINDS
 
+    if payload.kind == DURABLE_AGENT_JOB_KIND:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"{DURABLE_AGENT_JOB_KIND!r} jobs are created only with their run and binding; "
+                "start an agent run through POST /api/v1/agents/{slug}/responses instead"
+            ),
+        )
     if payload.kind not in JOB_KINDS:
         registered = sorted(JOB_KINDS) or ["(none registered)"]
         raise HTTPException(

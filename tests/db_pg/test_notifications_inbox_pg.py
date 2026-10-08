@@ -336,3 +336,35 @@ def test_a_handled_item_sorts_by_when_it_was_handled(repo, pg_engine):
     [first] = repo.list_for_user("u1", limit=1)
     [second] = repo.list_for_user("u1", limit=1, before=(first["resolved_at"], first["id"]))
     assert second["event_key"] == "new"
+
+
+def _item(repo, user_id, item_id, queue="memory_items"):
+    return repo.add(
+        user_id=user_id,
+        kind="admin_queue",
+        title="T",
+        event_key=f"admin_queue:{queue}:{item_id}",
+        target_type=queue,
+        target_id=item_id,
+    )
+
+
+def test_open_target_pairs_lists_unresolved_per_item_rows_of_one_queue(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u1", "b")
+    _item(repo, "u1", "c", queue="issue_reports")
+    repo.add(user_id="u1", kind="admin_queue", title="R", event_key="admin_queue:memory_items")
+    repo.resolve_target("admin_queue", "memory_items", "b")
+    assert sorted(repo.open_target_pairs("admin_queue", "memory_items")) == [("u1", "a"), ("u2", "a")]
+
+
+def test_resolve_target_except_users_handles_rows_of_everyone_else(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u2", "b", queue="issue_reports")
+    assert repo.resolve_target_except_users("admin_queue", "memory_items", ["u1"], "You are no longer an admin") == 1
+    assert repo.open_target_pairs("admin_queue", "memory_items") == [("u1", "a")]
+    assert repo.open_target_pairs("admin_queue", "issue_reports") == [("u2", "b")]
+    [row] = [r for r in repo.list_for_user("u2") if r["target_type"] == "memory_items"]
+    assert row["resolution"] == "You are no longer an admin"

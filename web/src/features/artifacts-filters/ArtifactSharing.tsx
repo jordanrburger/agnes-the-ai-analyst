@@ -35,13 +35,7 @@ export const LEVEL_LABELS: Record<ShareLevel, string> = {
   manage: 'Editor',
 }
 
-export function levelItems(commentsOpen: boolean, final = false): SelectItem[] {
-  if (final)
-    return [
-      { value: 'read', label: 'Reader', hint: 'Opens it' },
-      { value: 'contribute', label: 'Commenter', hint: 'Also comments once it is a draft' },
-      { value: 'manage', label: 'Editor', hint: 'Also changes it and its settings' },
-    ]
+export function levelItems(commentsOpen: boolean): SelectItem[] {
   return [
     { value: 'read', label: 'Reader', hint: commentsOpen ? 'Opens and comments' : 'Opens it' },
     {
@@ -71,11 +65,9 @@ const REACH_DONE: Record<Reach, string> = {
   public: 'Anyone with the link can open it now',
 }
 
-export function rolesNote(reach: Reach, commentsOpen: boolean, final = false): string | null {
+export function rolesNote(reach: Reach, commentsOpen: boolean): string | null {
   if (reach === 'shared') return null
   const who = reach === 'public' ? 'Anyone with the link' : 'Everyone signed in'
-  if (final)
-    return `${who} can already open it. Add someone here to make them an editor, or a commenter for when it is a draft again.`
   return commentsOpen
     ? `${who} can already open it and comment. Add someone here only to make them an editor.`
     : `${who} can already open it. Add someone here to let them comment or edit.`
@@ -620,9 +612,8 @@ export function ArtifactSharing({
   const busy = save.isPending || link.isPending || trashed
   const reach = reachOf(row)
   const commentsOpen = row.comments_open !== false
-  const final = row.status === 'final'
-  const roles = levelItems(commentsOpen, final)
-  const note = rolesNote(reach, commentsOpen, final)
+  const roles = levelItems(commentsOpen)
+  const note = rolesNote(reach, commentsOpen)
   const change = (c: ShareChange, done: string, undo?: ShareChange) =>
     save.mutate({ artifactId: row.id, change: c, done, undo })
 

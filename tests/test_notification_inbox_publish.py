@@ -272,3 +272,19 @@ def test_a_resolve_failure_never_reaches_the_caller(monkeypatch):
 
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Broken())
     notif.resolve_notifications("access_request:r1:created")
+
+
+def test_reopen_updates_in_place_and_brings_back_only_handled_work(monkeypatch):
+    calls: list[dict] = []
+
+    class _Rolling:
+        def upsert_rolling(self, **kw):
+            calls.append(kw)
+            return True
+
+        def add(self, **kw):
+            raise AssertionError("reopen must not insert a second row")
+
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Rolling())
+    notif.record_in_inbox("u1", _ENVELOPE, reopen=True)
+    assert len(calls) == 1 and calls[0]["user_id"] == "u1" and calls[0]["rearm"] is False

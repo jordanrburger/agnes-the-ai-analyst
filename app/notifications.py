@@ -38,6 +38,7 @@ _CHANNEL_PREFIX = "notify:"
 INBOX_TITLE_MAX = 200
 INBOX_BODY_MAX = 500
 INBOX_KEY_MAX = 200
+BELL_COUNT_CAP = 99
 
 _REASONS: dict[str, str] = {
     "artifact_access_request": "You own this artifact",
@@ -168,7 +169,7 @@ def record_in_inbox(user: str, payload: dict, *, reopen: bool = False) -> None:
         except RequiresPostgresBackend:
             return
         if reopen:
-            repo.upsert_rolling(user_id=user, rearm=True, **envelope)
+            repo.upsert_rolling(user_id=user, rearm=False, **envelope)
         else:
             repo.add(user_id=user, **envelope)
     except Exception:
@@ -196,12 +197,16 @@ def bell_counts(user_id: str) -> dict[str, int]:
         return dict(_EMPTY_BELL)
 
 
+def capped_count(count: int) -> str:
+    return str(count) if count < BELL_COUNT_CAP + 1 else f"{BELL_COUNT_CAP}+"
+
+
 def bell_label(counts: dict[str, int]) -> str:
     parts = []
     if counts.get("needs_you"):
-        parts.append(f"{counts['needs_you']} need you")
+        parts.append(f"{capped_count(counts['needs_you'])} need you")
         if counts.get("needs_you_new"):
-            parts.append(f"{counts['needs_you_new']} new")
+            parts.append(f"{capped_count(counts['needs_you_new'])} new")
     if counts.get("updates_unread"):
         noun = "update" if counts["updates_unread"] == 1 else "updates"
         parts.append(f"{counts['updates_unread']} unread {noun}")
@@ -270,8 +275,9 @@ def publish_notification(user: str, payload: dict, *, inbox: bool = True, reopen
     user's notification inbox. Storing is best-effort and independent of
     the live publish: neither failing stops the other, and neither raises
     into the producer. With ``reopen`` an item already stored under the same
-    ``event_key`` is brought back as new and not yet handled, for work that
-    can come back after it was done.
+    ``event_key`` that was handled comes back as new and not yet handled, for
+    work that can come back after it was done; one that is still open is
+    updated in place and keeps its read state.
     """
     if inbox:
         record_in_inbox(user, payload, reopen=reopen)

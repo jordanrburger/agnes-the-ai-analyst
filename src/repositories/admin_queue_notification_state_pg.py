@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
@@ -27,3 +29,23 @@ class AdminQueueNotificationStatePgRepository:
                 ),
                 {"k": queue_key, "c": int(count)},
             )
+
+    def cutoffs(self) -> dict[str, datetime]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text("SELECT queue_key, per_item_since FROM admin_queue_notification_state")
+            ).all()
+        return {str(key): since for key, since in rows if since is not None}
+
+    def ensure_cutoff(self, queue_key: str) -> datetime:
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.text(
+                    "INSERT INTO admin_queue_notification_state (queue_key, last_count, updated_at, per_item_since) "
+                    "VALUES (:k, 0, now(), now()) "
+                    "ON CONFLICT (queue_key) DO UPDATE SET "
+                    "per_item_since = COALESCE(admin_queue_notification_state.per_item_since, now()) "
+                    "RETURNING per_item_since"
+                ),
+                {"k": queue_key},
+            ).scalar_one()

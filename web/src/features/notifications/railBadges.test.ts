@@ -47,7 +47,7 @@ describe('rail badges', () => {
   it('the notifications setter never touches the agents badge', () => {
     rail()
     syncRailBadge(counts(12, 1, 0))
-    expect(badge('nav-notifications')?.textContent).toBe('9+')
+    expect(badge('nav-notifications')?.textContent).toBe('12')
     expect(badge('nav-agents')?.textContent).toBe('3')
     syncRailBadge(counts(0, 0, 0))
     expect(badge('nav-notifications')).toBeNull()
@@ -62,6 +62,16 @@ describe('rail badges', () => {
     syncRailBadge(counts(6, 0, 0))
     expect(badge('nav-notifications')?.className).toBe('rail-i-attn is-quiet')
     expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 6 need you')
+  })
+
+  it('the number stops at 99+ and the label says the same', () => {
+    rail()
+    syncRailBadge(counts(99, 99, 0))
+    expect(badge('nav-notifications')?.textContent).toBe('99')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 99 need you, 99 new')
+    syncRailBadge(counts(100, 140, 0))
+    expect(badge('nav-notifications')?.textContent).toBe('99+')
+    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 99+ need you, 99+ new')
   })
 
   it('unread updates show a dot, not a number', () => {

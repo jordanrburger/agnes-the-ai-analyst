@@ -1,4 +1,4 @@
-import { useState, type ClipboardEvent, type ReactNode } from 'react'
+import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
 import {
   Badge,
   Button,
@@ -6,7 +6,6 @@ import {
   FileUpload,
   Label,
   Link,
-  Markdown,
   Textarea,
   TooltipProvider,
 } from '@keboola/design'
@@ -14,11 +13,17 @@ import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { IssueMarkdown } from './IssueMarkdown'
 import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
 import {
   CHIP,
   CHIP_ERROR,
   CHIP_NAME,
+  COMMENT,
+  COMMENT_AUTHOR,
+  COMMENT_BODY,
+  COMMENT_META,
+  COMMENT_SUPPORT,
   FILE_REMOVED,
   FILE_REMOVED_NOTE,
   REPORTER,
@@ -30,10 +35,22 @@ import { isInlineImage, uploadUrl } from './uploads'
 
 export const COMMENT_MAX_LENGTH = 8000
 
-const AUTHOR_KIND_LABELS: Record<string, string> = {
-  reporter: 'Reporter',
-  admin: 'Admin',
-  support: 'Support',
+interface CommentFacet {
+  label: string
+  align: 'tw:self-start' | 'tw:self-end'
+  style: CSSProperties
+}
+
+const COMMENT_FACETS = new Map<string, CommentFacet>([
+  ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
+  ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
+])
+
+const UNKNOWN_FACET: CommentFacet = { label: 'Other', align: 'tw:self-end', style: COMMENT }
+
+function commentFacet(kind: string): CommentFacet {
+  return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
 }
 
 export function issueDetailTitle(detail: IssueDetail | undefined): string {
@@ -177,14 +194,20 @@ function CommentItem({
     comment.removed_attachments ?? [],
   )
 
+  const facet = commentFacet(comment.author_kind)
+
   return (
-    <li className="tw:flex tw:flex-col tw:gap-1">
-      <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
-        <strong>{authorName(comment)}</strong>
-        <Badge variant="tag">{AUTHOR_KIND_LABELS[comment.author_kind] ?? 'Other'}</Badge>
-        <span className="tw:text-neutral-500">{fmtTime(comment.created_at)}</span>
+    <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
+      <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
+        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
+        <Badge variant="tag">{facet.label}</Badge>
+        <span>{fmtTime(comment.created_at)}</span>
       </div>
-      {comment.body ? <Markdown components={components}>{comment.body}</Markdown> : null}
+      {comment.body ? (
+        <div style={COMMENT_BODY}>
+          <IssueMarkdown components={components}>{comment.body}</IssueMarkdown>
+        </div>
+      ) : null}
       {uploads.length > 0 && (
         <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
           {uploads.map((upload) => (
@@ -329,7 +352,7 @@ export function IssueDetailSheetBody({
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
 
-  if (error) return <StateView state="failed" message={'Failed to load: ' + error} />
+  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
@@ -372,7 +395,7 @@ export function IssueDetailSheetBody({
         )}
 
         {detail.body ? (
-          <Markdown>{detail.body}</Markdown>
+          <IssueMarkdown>{detail.body}</IssueMarkdown>
         ) : (
           <p className="tw:text-neutral-500">No description.</p>
         )}
@@ -387,7 +410,7 @@ export function IssueDetailSheetBody({
         {errors.length > 0 && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Recent errors</h3>
-            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs">
+            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:break-anywhere">
               {errors.map((line, index) => (
                 <li key={index}>{line}</li>
               ))}
@@ -415,7 +438,7 @@ export function IssueDetailSheetBody({
           {detail.comments.length === 0 ? (
             <p className="tw:text-neutral-500">No comments yet.</p>
           ) : (
-            <ul className="tw:flex tw:flex-col tw:gap-4">
+            <ul className="tw:flex tw:flex-col tw:gap-3">
               {detail.comments.map((comment) => (
                 <CommentItem key={comment.id} comment={comment} onAskDelete={setDeleting} />
               ))}

@@ -61,6 +61,9 @@ Some clients or locked-down setups can't finish a browser sign-in. For those,
 open [Connect your editor](/mcp-connect). It gives you a personal token and
 ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
+- Until you generate a token, the snippets show `<your-token>` where it goes.
+- After you generate one, it is masked in the snippet. The eye button shows it;
+  the copy button copies the snippet with the real token either way.
 - The token is shown **once**, inside the config snippets. Copy the snippet
   for your editor before you leave the page.
 - It lasts one year.
@@ -128,11 +131,6 @@ Google account, connect yours once. See
 
 ## Troubleshooting
 
-- **Sign-in refused: redirect not allowed.** Ask an admin to add the client's
-  callback to `mcp.oauth_redirect_uri_allowlist` in
-  [Server config](/admin/server-config). This setting replaces the built-in
-  list, so the admin should keep every callback the instance still needs.
-  Loopback callbacks are always allowed.
 - **The first question fails right after you sign in.** Wait a few seconds
   and ask again. The connection sometimes needs a moment to settle.
 - **Claude Code doesn't show the server.** Fully quit and restart Claude

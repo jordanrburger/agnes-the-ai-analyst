@@ -5,6 +5,10 @@ import { useAppToast } from '../../../components/Toaster'
 import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../../patterns'
 import { studioSuggestionsApi } from '../../../features/studio-suggestions/api'
 import {
+  locateHandledStatus,
+  suggestionRowClassName,
+} from '../../../features/studio-suggestions/target'
+import {
   SUGGESTION_COLUMNS,
   suggestionCard,
   suggestionRowActions,
@@ -41,13 +45,21 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
+function validateSearch(raw: Record<string, unknown>): { suggestion?: string } {
+  return typeof raw.suggestion === 'string' && raw.suggestion !== ''
+    ? { suggestion: raw.suggestion }
+    : {}
+}
+
 export const Route = createFileRoute('/admin/studio/suggestions')({
+  validateSearch,
   component: StudioSuggestionsRoute,
 })
 
 function StudioSuggestionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioSuggestionsApi(api), [api])
+  const { suggestion: targetId = '' } = Route.useSearch()
   const queryClient = useQueryClient()
   // The Jinja twin reports through the global `window.appToast`, not a page
   // `.toast-stack` of its own — so this page does too.
@@ -64,6 +76,27 @@ function StudioSuggestionsRoute() {
     queryKey: [...QUERY_BASE, status],
     queryFn: () => client.list(status),
   })
+
+  const missingFromPending =
+    Boolean(targetId) &&
+    status === 'pending' &&
+    Boolean(suggestions.data) &&
+    !suggestions.data?.some((s) => s.id === targetId)
+  const located = useQuery({
+    queryKey: [...QUERY_BASE, 'locate', targetId],
+    queryFn: () => locateHandledStatus(client.list, targetId),
+    enabled: missingFromPending,
+  })
+  useEffect(() => {
+    if (located.data) setStatus(located.data)
+  }, [located.data])
+
+  useEffect(() => {
+    if (!targetId || !suggestions.data?.some((s) => s.id === targetId)) return
+    document
+      .querySelector('.index-row--target, .index-card--target')
+      ?.scrollIntoView?.({ block: 'center' })
+  }, [targetId, suggestions.data])
 
   useEffect(() => {
     if (suggestions.error) toast('Failed to load: ' + suggestions.error.message, 'error')
@@ -143,6 +176,7 @@ function StudioSuggestionsRoute() {
       body={{
         columns: SUGGESTION_COLUMNS,
         rowKey: (s) => s.id,
+        rowClassName: (s) => suggestionRowClassName(s, targetId),
         rowActions: (s) =>
           suggestionRowActions(
             s,

@@ -239,6 +239,36 @@ def test_buy_refusal_json_exits_2():
     assert json.loads(result.stdout)["error"] == "no_active_mandate"
 
 
+def test_buy_help_names_the_purchase_released_exception_to_same_key_retries():
+    result = runner.invoke(app, ["wallet", "buy", "--help"])
+    text = " ".join(re.sub(r"\x1b\[[0-9;]*m", "", result.output).split())
+    assert "SAME --idempotency-key" in text
+    assert "The one exception is the refusal `purchase_released`" in text
+    assert "released before payment, so rerun with a new key" in text
+    assert "Never switch keys after an ambiguous failure (exit 1 or 3)" in text
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code"),
+    [
+        (
+            402,
+            {
+                "error": "purchase_released",
+                "detail": "this purchase was released before payment (chain_unavailable); retry with a new idempotency key",
+            },
+            2,
+        ),
+        (503, {"error": "chain_unavailable"}, 1),
+        (503, {"error": "signing_unavailable"}, 1),
+    ],
+)
+def test_buy_chain_failure_and_release_keep_their_exit_codes(status, body, code):
+    with patch("cli.commands.wallet.api_post", return_value=_resp(status, body)):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == code
+
+
 def test_buy_other_error_exits_1():
     with patch("cli.commands.wallet.api_post", return_value=_resp(403, {"detail": {"code": "wallet_requires_agent"}})):
         result = runner.invoke(app, _buy())
@@ -370,6 +400,50 @@ def test_buy_quote_json_prints_terms():
         result = runner.invoke(app, _buy("--quote", "--json"))
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["quoted"] is True
+
+
+def _buy_without_max(*extra):
+    return [
+        "wallet",
+        "buy",
+        "https://merchant.example/data",
+        "--purpose",
+        "price a dataset",
+        "--expect",
+        "json rows",
+        *extra,
+    ]
+
+
+def test_buy_quote_without_max_usd_sends_an_empty_maximum():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(200, QUOTE)) as post:
+        result = runner.invoke(app, _buy_without_max("--quote"))
+    assert result.exit_code == 0, result.output
+    sent = post.call_args.kwargs["json"]
+    assert sent["quote_only"] is True and sent["max_amount_usd"] == ""
+
+
+def test_buy_without_max_usd_is_refused_before_any_request():
+    with patch("cli.commands.wallet.api_post") as post:
+        result = runner.invoke(app, _buy_without_max())
+    assert result.exit_code == 2
+    assert "--max-usd" in result.stderr
+    post.assert_not_called()
+
+
+def test_buy_quote_over_a_cap_exits_2_with_the_purchase_code():
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, {"error": "over_purchase_cap"})):
+        result = runner.invoke(app, _buy("--quote"))
+    assert result.exit_code == 2
+    assert "refused: over_purchase_cap" in result.stderr
+
+
+def test_buy_intent_rejected_prints_the_reason_and_task():
+    detail = 'nothing ties this purchase to the task. Judged against the mandate task: "Hackathon".'
+    with patch("cli.commands.wallet.api_post", return_value=_resp(402, {"error": "intent_rejected", "detail": detail})):
+        result = runner.invoke(app, _buy())
+    assert result.exit_code == 2
+    assert f"refused: intent_rejected — {detail}" in result.stderr
 
 
 def test_buy_without_quote_sends_quote_only_false():

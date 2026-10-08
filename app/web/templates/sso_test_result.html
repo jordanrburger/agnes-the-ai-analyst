@@ -8,11 +8,17 @@
 {% if result_error %}
 <div class="flash flash-error" role="alert">
     {% if result_error == 'sso_no_email' %}
-    The token carried no usable email — the account has neither an <code>email</code> claim nor a mail-shaped UPN.
+    The token carried no usable email — the account has neither an <code>email</code> claim{% if preset == 'entra' %} nor a mail-shaped UPN{% endif %}.
+    {% elif result_error == 'sso_email_unverified' %}
+    The token marks the account's email as <strong>unverified</strong> (<code>email_verified</code> is false) — this sign-in would be refused.
     {% elif result_error == 'sso_no_subject' %}
-    The token carried no <code>oid</code> claim — the directory object ID this integration exists to capture.
+    The token carried no <code>{{ subject_claim }}</code> claim — the stable user identifier this integration exists to capture.
     {% elif result_error == 'sso_wrong_tenant' %}
     The token's <code>tid</code> does not match the configured tenant.
+    {% elif result_error == 'sso_wrong_issuer' %}
+    The token's <code>iss</code> does not match the configured issuer URL.
+    {% elif result_error == 'sso_wrong_audience' %}
+    The token's <code>aud</code> does not name this instance's client ID.
     {% elif result_error == 'domain_not_allowed' %}
     The resolved email's domain is <strong>not permitted</strong> by the configured allowlist — this sign-in would be refused.
     {% else %}
@@ -24,14 +30,14 @@
     {% if binding_refusal == 'deactivated' %}
     The claims are valid, but the Agnes account this login resolves to is <strong>deactivated</strong> — a real sign-in would be refused.
     {% elif binding_refusal == 'sso_identity_conflict' %}
-    The claims are valid, but this mailbox's Agnes account is already bound to a <strong>different</strong> external identity in the same tenant — a real sign-in would be refused (<code>sso_identity_conflict</code>); unlink the stale identity or deactivate the account.
+    The claims are valid, but this mailbox's Agnes account is already bound to a <strong>different</strong> external identity at the same provider — a real sign-in would be refused (<code>sso_identity_conflict</code>); unlink the stale identity or deactivate the account.
     {% else %}
     A real sign-in would be refused: <code>{{ binding_refusal }}</code>.
     {% endif %}
 </div>
 {% else %}
 <div class="flash flash-success" role="status">
-    The end-to-end exchange with tenant <code>{{ resolved_tid }}</code> succeeded and every check passed —
+    The end-to-end exchange with {{ preset_label }} <code>{{ resolved_tid }}</code> succeeded and every check passed —
     a real "{{ display_name }}" sign-in by this account would be accepted.
 </div>
 {% endif %}
@@ -39,15 +45,19 @@
 <table class="data-table">
     <tbody>
         <tr>
+            <th scope="row">Preset</th>
+            <td>{{ preset_label }} (<code>{{ preset }}</code>)</td>
+        </tr>
+        <tr>
             <th scope="row">Resolved email</th>
             <td>{{ resolved_email or "—" }}</td>
         </tr>
         <tr>
-            <th scope="row">Directory object ID (<code>oid</code>)</th>
+            <th scope="row">{% if preset == 'entra' %}Directory object ID{% else %}User ID{% endif %} (<code>{{ subject_claim }}</code>)</th>
             <td><code>{{ resolved_oid or "—" }}</code></td>
         </tr>
         <tr>
-            <th scope="row">Tenant ID (<code>tid</code>)</th>
+            <th scope="row">{% if preset == 'entra' %}Tenant ID{% else %}Issuer{% endif %} (<code>{{ realm_claim }}</code>)</th>
             <td><code>{{ resolved_tid or "—" }}</code></td>
         </tr>
         <tr>
@@ -70,7 +80,7 @@
                 {% elif binding_outcome == 'attach' %}
                 link existing account {{ binding_account_email }} (first SSO sign-in attaches by email)
                 {% elif binding_outcome == 'replace' %}
-                sign in as {{ binding_account_email }}, replacing its stale binding from a previously configured tenant
+                sign in as {{ binding_account_email }}, replacing its stale binding from a previously configured identity provider
                 {% elif binding_outcome == 'create' %}
                 create a NEW account for {{ resolved_email }}
                 {% elif binding_outcome == 'refused' %}

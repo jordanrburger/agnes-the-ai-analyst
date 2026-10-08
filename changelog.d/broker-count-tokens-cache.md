@@ -1,2 +1,0 @@
-### Fixed
-- Chat sandboxes that count tokens in bursts at session start no longer make the instance forward every identical request to the model provider: successful `count_tokens` answers are kept in memory for ten minutes (up to 512 distinct requests), keyed on the exact request and the provider settings that affect the count. Errors are never kept, and the caller checks run on every request before the lookup. A client that hangs up while sending its request is no longer logged as an unhandled error.

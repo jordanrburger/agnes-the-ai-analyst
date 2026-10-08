@@ -37,7 +37,7 @@ import { groupRows, useInboxDisplay } from './display'
 import { InboxPane } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
-import { kindStyle } from './kinds'
+import { kindLabel } from './kinds'
 import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
@@ -53,7 +53,7 @@ const REFRESH_MS = 60_000
 const TYPE_FACET: Facet<NotificationItem> = {
   key: 'type',
   label: 'Type',
-  values: (item) => [kindStyle(item.kind).label],
+  values: (item) => [kindLabel(item)],
 }
 
 const UNAVAILABLE =
@@ -277,9 +277,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const tabRows = tab === 'updates' ? updateRows : needsRows
   const shown = useMemo(() => {
     const wanted = typeKey ? typeKey.split(',') : []
-    return wanted.length
-      ? tabRows.filter((item) => wanted.includes(kindStyle(item.kind).label))
-      : tabRows
+    return wanted.length ? tabRows.filter((item) => wanted.includes(kindLabel(item))) : tabRows
   }, [tabRows, typeKey])
 
   const [display, setDisplay] = useInboxDisplay()
@@ -333,7 +331,6 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   const listError = query.error
   const cellState: CellState = {
     isNew,
-    hideLabel: (item) => tab === 'needs_you' && item.kind === 'admin_queue',
   }
 
   const listBody = query.isPending ? (

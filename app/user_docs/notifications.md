@@ -9,13 +9,19 @@ requires: notifications
 Your [Inbox](/inbox) holds your notifications in two tabs:
 
 - **Needs you** is work waiting on you: someone asked for access to an artifact you own, a scheduled agent failed or is asking you something, an artifact you own is about to expire, live data on your artifact is held for review, and, if you are an admin, the admin queues. An item stays here until the work is done, even after you have read it.
-- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. They are grouped by day and week, and a handled item sits at the time it was handled.
+- **Updates** is everything that asks nothing of you: mentions, shares, support replies to problems you reported, store verdicts, Agent Wallet notices and work that has already been handled. A handled item sits at the time it was handled.
 
-Each tab shows its count: how many things need you, and how many updates you have not read. To narrow a tab to one kind of notification, such as access requests or mentions, use **Filter** and pick a type. The filter stays in the page address, so a reload or a shared link keeps it.
+Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
+
+Above the list:
+
+- **Filter** (the funnel icon) narrows a tab to one kind of notification, such as access requests, mentions or store submissions. The filter stays in the page address, so a reload or a shared link keeps it.
+- **Display** (the sliders icon) changes the order (newest or oldest first), groups the list by day or by type, and can show unread items first. Your choice is remembered in this browser, and a dot on the icon reminds you it differs from the default.
+- **···** next to the title holds **Mark all updates as read**, which marks every update you have so far as read. It never touches Needs you.
 
 ## What the Inbox entry tells you
 
-The **Inbox** entry with the bell, beside your account, shows how many things need you.
+The **Inbox** entry with the bell, beside your account, shows how many things need you, up to "99+".
 
 - A **highlighted** number means something in Needs you is new since you last opened the Inbox.
 - A **grey** number means the same work is still waiting, but you have seen all of it.
@@ -27,21 +33,21 @@ The number stays current while the page is open. On a phone or tablet, a dot on 
 
 - **What happened**, for example "Jana requests access to “Q3 plan”". A dot and bold text mean it is new.
 - **What kind of thing it is**, for example "Access request", "Scheduled agent", "Expiry" or "Mention", with an icon, and why you got it, for example "You own this artifact". A handled item shows how it ended instead.
-- **When** it happened, and whether it is **New** or **Handled**.
+- **When** it happened, in short form: "5m", "3h", "2d", then the date. Hover it for the exact time.
+- A **check mark** on the right means the work is handled.
 
 A notification describes the event only. It never repeats the text of a comment, a request message or an agent's answer, so open the item to read those.
 
 ## Acting on a notification
 
-Select a row and it opens on the right, beside the list, so you can act without leaving the Inbox. Opening an item marks it as read.
+The Inbox always shows the list on the left and the selected item on the right. Select a row and it opens there, so you can act without leaving the Inbox; with nothing selected, the right side says how many things need you. Opening an item marks it as read.
 
 - When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
 - Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act.
 - **Open full page**, above a page shown in the panel, opens that page on its own. The close button (or Esc) closes the panel.
 - After you act on a page in the panel, the list catches up within a moment. An admin queue's count is checked every few minutes.
 - On a phone or a narrow window the list fills the screen. Opening an item shows it full screen, and **Back** returns to the list.
-- **Mark updates as read**, on the Updates tab, marks every update you have so far as read. It never touches Needs you.
-- **Load more** shows older updates.
+- **Load more** shows older items.
 
 ### Keyboard
 
@@ -67,9 +73,15 @@ An access request that closes on its own, because the artifact was moved to the 
 
 ## If you are an admin
 
-Work that waits for an admin is grouped under **Admin queues** at the top of Needs you: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same counts as the decisions on [Admin](/admin), and every admin gets the same items. Each queue counts once on the bell, however many items it holds.
+Work that waits for an admin is in Needs you too: submissions and verification requests for the store, agent shares to approve, Corporate Memory items to review, Studio suggestions and open issue reports. These are the same items as the decisions on [Admin](/admin), and every admin gets the same ones.
 
-You get one notification per queue, such as "3 submissions need review before publishing", never one per item. It keeps its count up to date, comes back as new when more work arrives, and is marked **Handled** for every admin once the queue is empty ("Queue cleared"), whoever cleared it, or when that feature or its notification is turned off ("Turned off"). A smaller count does not make it new again. Counts are checked every few minutes, so a new item can take that long to show up, and a queue only appears when its feature is on.
+Each waiting item is its own notification, such as "Sales Helper 1.2.0 was blocked by review" or "#42 Export fails". It is labelled with what it is ("Store submission", "Verification request", "Agent share", "Corporate Memory", "Studio suggestion" or "Issue report"), and opening it takes you to that one item. Every item counts once on the bell. Items are checked every few minutes, so a new one can take that long to show up, and a queue only appears when its feature is on.
+
+When any admin handles an item, it is marked **Handled** for every admin and stops counting, with how it ended: "Approved by …", "Overridden by …", "Rejected by …", "Verified by …", "Resolved by …" or "Deleted". If the item comes back, because an issue is reopened or a blocked submission is blocked again, it returns to Needs you as new.
+
+Items that were already waiting when a queue switched to this behaviour do not get a notification each. They are summarised in one notification per queue, such as "120 Corporate Memory items were already waiting", which opens the queue, gets smaller as the backlog is worked through and is marked **Handled** ("Queue cleared") when none are left. A queue is also marked **Handled** when its feature is turned off ("Turned off").
+
+The bell and the Needs you tab show "99+" when more than 99 things need you. To see the admin work on its own, group the list by type under **Display**, or filter by one queue's type.
 
 To stop the Corporate Memory notification, turn off `notify_on_new_items` in the `corporate_memory` section of [server configuration](/admin/server-config).
 

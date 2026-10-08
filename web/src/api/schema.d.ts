@@ -296,10 +296,10 @@ export interface paths {
          * List Active
          * @description List active chat sessions (or render the dashboard shell).
          *
-         *     Content-negotiated: browsers (``Accept: text/html``) get the
-         *     ``admin_chat.html`` shell which then re-fetches this endpoint with
+         *     Content-negotiated: browsers (``Accept: text/html``) get the React
+         *     page shell, which then re-fetches this endpoint with
          *     ``Accept: application/json`` to populate the table.  Programmatic
-         *     callers and the dashboard JS get the JSON payload directly.
+         *     callers get the JSON payload directly.
          *
          *     Single-endpoint design (per Task B.3 + architect finding #8) — the
          *     dashboard URL must match the JSON URL so admins typing /admin/chat
@@ -654,33 +654,6 @@ export interface paths {
          *     unrelated ones — for as long as it ran.
          */
         get: operations["admin_data_sources_page_admin_data_sources_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/datasource-credentials": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Datasource Credentials Page
-         * @description Instance-level secrets (Google Workspace, BigQuery) via the server
-         *     vault. Keboola project connect/browse/rotate lives on
-         *     /admin/data-sources — this page carries a callout linking there.
-         *
-         *     Passes ``vault_key_configured`` so the template can render a blocking
-         *     banner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read
-         *     here — the JS loads presence/source status from
-         *     ``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.
-         */
-        get: operations["admin_datasource_credentials_page_admin_datasource_credentials_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7476,6 +7449,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Extraction
+         * @description The per-conversation "what actually produced this" reconstruction
+         *     (design TEAG-37).
+         *
+         *     The raw LLM response is never stored — only the parsed/coerced fields in
+         *     ``session_facets`` — so this is a RECONSTRUCTION, in one of three
+         *     states, never a replay of what the model actually saw:
+         *
+         *     * ``faithful`` — the transcript can still be located AND the stored row's
+         *       ``prompt_version`` matches the prompt running today: the clipped
+         *       transcript this driver would build today is shown alongside the
+         *       stored facets.
+         *     * ``stale`` — the transcript is still there but the prompt has moved on;
+         *       showing today's prompt against yesterday's facets would misrepresent
+         *       what produced them, so only the stored facets come back.
+         *     * ``gone`` — the transcript cannot be located at all (file rotated away,
+         *       chat window unreachable); only the stored facets come back.
+         *
+         *     Same three states and the same field names for both corpora — nothing
+         *     here distinguishes "analyst file missing" from "chat window
+         *     unreachable" by wording.
+         */
+        get: operations["extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reextract
+         * @description Re-run extraction for one conversation now, synchronously.
+         *
+         *     The counterpart to a ``stale`` reconstruction: one LLM call, blocking
+         *     this request, then the ``session_facets`` row is overwritten with the
+         *     fresh generation (new ``prompt_version``, refreshed facets) via the same
+         *     ``upsert`` every driver already writes through.
+         */
+        post: operations["reextract_api_admin_session_analysis_facets__source___thread_id__reextract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/prompt-disclosure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Prompt Disclosure
+         * @description What actually produced these numbers: the live system prompt and the
+         *     four closed vocabularies the model chooses from (design TEAG-37).
+         *
+         *     Purely static — it renders the current in-process constants
+         *     (``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs
+         *     a stored row. There is nothing to store: an instance runs exactly one
+         *     prompt generation at a time, and this route always answers with it.
+         *
+         *     Resolves ``knowledge_signals`` the same way both scheduled drivers do
+         *     (``get_memory_config() is not None``, see ``_estimate_token_shape``
+         *     above) — corporate memory being on selects the signals generation
+         *     (``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that
+         *     always answered with the base generation would show the wrong live
+         *     prompt on every instance with memory enabled.
+         */
+        get: operations["prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session-analysis/run": {
         parameters: {
             query?: never;
@@ -10694,13 +10764,19 @@ export interface paths {
         /**
          * Get Sso Config
          * @description Config status for the admin panel. Never returns the secret.
+         *
+         *     ``idp_registration`` lists, per preset, what the identity provider's
+         *     admin must register for this instance: redirect URI, app type, scopes and
+         *     the claims the sign-in reads.
          */
         get: operations["get_sso_config_api_admin_sso_config_get"];
         /**
          * Put Sso Config
-         * @description Upsert the singleton config. Validates the tenant via the imported
-         *     single-tenant validator; ``enabled=true`` additionally requires a stored,
-         *     decryptable secret (and the always-required non-empty domain list).
+         * @description Upsert the singleton config. ``entra`` validates ``tenant_id`` via the
+         *     imported single-tenant validator; ``okta`` and ``generic`` validate
+         *     ``issuer`` as an absolute https URL with no query or fragment.
+         *     ``enabled=true`` additionally requires a stored, decryptable secret (and
+         *     the always-required non-empty domain list).
          */
         put: operations["put_sso_config_api_admin_sso_config_put"];
         post?: never;
@@ -10768,10 +10844,13 @@ export interface paths {
         put?: never;
         /**
          * Test Sso Config
-         * @description Server-side reachability probe: tenant validation, secret presence +
-         *     decryptability, then the tenant's OIDC discovery document. No SSRF
-         *     surface: fixed host, tenant validated and quoted into a single path
-         *     segment (the ``microsoft.py`` discovery-URL pattern).
+         * @description Server-side reachability probe: locator validation, secret presence +
+         *     decryptability, then the provider's OIDC discovery document. For an
+         *     issuer-located preset the document's ``issuer`` must equal the configured
+         *     one, which is what the ID token's ``iss`` is later checked against. The
+         *     Entra URL is a fixed host with the tenant quoted into a single path
+         *     segment (the ``microsoft.py`` discovery-URL pattern); an issuer URL has
+         *     been validated as absolute https with no query or fragment.
          */
         post: operations["test_sso_config_api_admin_sso_test_config_post"];
         delete?: never;
@@ -17095,6 +17174,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Linked Upload
+         * @description Download a reporter's file through the signed link its comment carried to support.
+         *
+         *     **No login, on purpose.** A file over the support transport's attachment
+         *     cap (3.5 MB) cannot cross as an attachment, so the copy of the comment
+         *     sent to the support tracker carries a link to it instead, and the person
+         *     who follows that link works in the tracker with no account on this
+         *     instance. A file mirrored into the tracker stays there indefinitely; a
+         *     link that expires 30 days after the comment was sent is less exposure
+         *     over time. The trade is that whoever holds a copied URL can download the
+         *     file until it expires. These guards bound that:
+         *
+         *     * the path carries an HMAC-SHA256 signature over this report, this upload
+         *       and the expiry, under a key derived only for these links from the
+         *       server's signing secret, compared in constant time and checked BEFORE
+         *       anything is read from the database;
+         *     * a bad signature, an expired link, a deleted upload and a missing file
+         *       all answer the same 404, so the route is no oracle for which ids exist;
+         *     * the file is always a download: ``Content-Disposition: attachment``,
+         *       ``application/octet-stream``, ``nosniff`` and a sandboxing CSP, so an
+         *       uploaded HTML or SVG never renders in this instance's origin;
+         *       ``Cache-Control: private, no-store``;
+         *     * no session is read or written, and every download is audit-logged with
+         *       the upload id (never the bytes).
+         */
+        get: operations["download_linked_upload_api_issue_file_links__issue_id___upload_id___expires___signature__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/issues": {
         parameters: {
             query?: never;
@@ -18135,6 +18256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/marketplace/format-guide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Format Guide
+         * @description The Curated Marketplace authoring guide as Markdown, its first heading split off as the title.
+         */
+        get: operations["format_guide_api_marketplace_format_guide_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/marketplace/items": {
         parameters: {
             query?: never;
@@ -18348,6 +18489,28 @@ export interface paths {
          *     on the asyncio thread.
          */
         post: operations["trigger_sync_api_marketplaces__marketplace_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp-connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Connect Config
+         * @description Editor setup for headless MCP clients: this instance's SSE endpoint and a
+         *     ready-to-paste config per editor, each holding ``token_placeholder`` where
+         *     the token from ``POST /api/mcp-connect/token`` goes. Never carries a token.
+         */
+        get: operations["get_mcp_connect_config_api_mcp_connect_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -20768,7 +20931,7 @@ export interface paths {
         };
         /**
          * Get Semantic Object
-         * @description One semantic-layer object, the same computation the Jinja route renders, as JSON.
+         * @description One semantic-layer object as JSON — the read model of the `/semantic-layer/{slug}/{object_id}` page.
          */
         get: operations["get_semantic_object_api_semantic_models__slug__objects__object_id__get"];
         put?: never;
@@ -20821,6 +20984,27 @@ export interface paths {
          *     sync on tables they cannot read.
          */
         put: operations["update_dataset_setting_api_settings_dataset_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup-advanced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Setup Advanced Guide
+         * @description The advanced setup guide as Markdown, with this instance's brand and
+         *     local workspace folder name filled in.
+         */
+        get: operations["get_setup_advanced_guide_api_setup_advanced_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -21897,6 +22081,26 @@ export interface paths {
          *     race on ``versions/v<N+1>/plugin/``.
          */
         post: operations["restore_version_api_store_entities__entity_id__versions__version_no__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/store/guardrails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guardrail Thresholds
+         * @description The content guardrail's length and word-count floors a submission must clear.
+         */
+        get: operations["guardrail_thresholds_api_store_guardrails_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -24910,7 +25114,9 @@ export interface paths {
          *
          *     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
          *     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
-         *     unpaid as usual.
+         *     unpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same
+         *     per-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the
+         *     merchant's published maximum, `over_instance_ceiling` above the instance ceiling.
          */
         post: operations["create_purchase_api_v1_wallet_purchases_post"];
         delete?: never;
@@ -26313,31 +26519,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/catalog/p/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Package Detail
-         * @description Per-package drill-down — header + table list (Task 8.3 of v49 plan).
-         *
-         *     RBAC: admin god-mode or grant on this package. The page mirrors the
-         *     surface of ``GET /api/data-packages/{slug}`` (which carries the
-         *     telemetry emit + audit-log path) — the JS side also issues GET on
-         *     that endpoint so behavior is identical regardless of entry point.
-         */
-        get: operations["catalog_package_detail_catalog_p__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/catalog/r/{slug}": {
         parameters: {
             query?: never;
@@ -26397,34 +26578,6 @@ export interface paths {
          *     an anonymous 308 into it would only move the login bounce one hop later.
          */
         get: operations["catalog_semantics_catalog_semantics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/catalog/t/{table_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Table Detail
-         * @description Per-table drill-down — sample questions, columns, things to know,
-         *     pairs-well-with. Closes the "/catalog detail bounces into /admin"
-         *     UX gap: this is the user-facing surface for table docs, and admins
-         *     edit those docs inline on the same page instead of round-tripping
-         *     through /admin/tables.
-         *
-         *     RBAC: admin god-mode or grant on ANY data package containing this
-         *     table. Falls back to 403 otherwise — analysts only see tables that
-         *     belong to packages they're granted on.
-         */
-        get: operations["catalog_table_detail_catalog_t__table_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -26766,32 +26919,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/documentation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Index
-         * @description The user guide shipped with this instance (``app/user_docs/``).
-         *
-         *     Any authenticated user. Lists the pages whose feature is on here,
-         *     grouped by section; ``?q=`` searches them with the same ranking as
-         *     ``GET /api/documentation`` and ``agnes docs list TERM``. See
-         *     ``app/documentation.py`` for the page format and the per-instance rules.
-         *     Registered after ``/documentation/api`` so that page keeps its path.
-         */
-        get: operations["documentation_index_documentation_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/documentation/api": {
         parameters: {
             query?: never;
@@ -26812,27 +26939,6 @@ export interface paths {
          *     CI when a public /api/* route is missing from the document.
          */
         get: operations["documentation_api_documentation_api_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/documentation/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Page
-         * @description One page of the user guide, rendered. 404 for an unknown slug or a
-         *     page whose feature is switched off on this instance.
-         */
-        get: operations["documentation_page_documentation__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -27614,40 +27720,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/marketplace/guide/curated": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Marketplace Guide Curated */
-        get: operations["marketplace_guide_curated_marketplace_guide_curated_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/marketplace/guide/flea": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Marketplace Guide Flea */
-        get: operations["marketplace_guide_flea_marketplace_guide_flea_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/marketplace/info": {
         parameters: {
             query?: never;
@@ -27657,29 +27729,6 @@ export interface paths {
         };
         /** Marketplace Info */
         get: operations["marketplace_info_marketplace_info_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/mcp-connect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Mcp Connect Page
-         * @description Headless MCP editor connect page — generates a PAT + config snippets
-         *     for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-         *
-         *     Any authenticated user (not admin-only) can reach this page.
-         */
-        get: operations["mcp_connect_page_mcp_connect_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28191,47 +28240,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/semantic-layer/{slug}/{object_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Semantic Layer Object
-         * @description Level 3 — one object, rendering everything the flat projection drops:
-         *     a dataset's ``fields[]`` as a Name/Type/Role/Description table, the
-         *     ``ai_context`` block in five groups (keywords, synonyms, anti_keywords,
-         *     hints, warnings), a metric's SQL fragment(s) with their dialect, a
-         *     relationship with both sides linked.
-         *
-         *     ``object_id`` is ``"<type>:<name>"`` — a ``:path`` parameter, not a single
-         *     segment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like
-         *     "ARR/MRR") is captured whole instead of 404ing; ``partition(":")`` splits
-         *     on the FIRST colon, so a colon in the name survives too. ``type`` one of
-         *     dataset/metric/relationship/constraint/ glossary, ``name`` the object's
-         *     ``name`` (``term`` for glossary),
-         *     case-insensitively matched.
-         *
-         *     ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
-         *     accepts, via the same ``_readable_model_for_link`` resolver. That page's
-         *     own object links now carry it forward whenever the row they resolved
-         *     was not simply "the newest for this slug" — without it, a model reached
-         *     by pinning an OLDER same-slug row (two sources sharing a slug, one
-         *     narrowed via `source_ref`) would have every one of its object links
-         *     silently resolve back to the NEWEST row instead, opening a different
-         *     source's document or 404ing.
-         */
-        get: operations["semantic_layer_object_semantic_layer__slug___object_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/setup": {
         parameters: {
             query?: never;
@@ -28255,33 +28263,6 @@ export interface paths {
          *     setup_instructions.resolve_lines() is used.
          */
         get: operations["setup_page_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/setup-advanced": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Setup Advanced Page
-         * @description Advanced setup reference — VS Code layout, recommended plugins,
-         *     multi-model second opinions, custom skills, cost guidance.
-         *
-         *     Pulls the deeper Chief-of-Stuff guide content out of /home so /home
-         *     stays scannable for first-hour onboarding. Linked from /home's
-         *     "Want to look around first?" explore card and from any deep-link
-         *     anchors emitted by other pages (e.g. /home's auto-mode block points
-         *     at #yolo).
-         */
-        get: operations["setup_advanced_page_setup_advanced_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -32548,6 +32529,25 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** ContributedSkillResponse */
+        ContributedSkillResponse: {
+            /** Description */
+            description: string;
+            /** Detail Url */
+            detail_url: string;
+            /** Granted Group */
+            granted_group?: string | null;
+            /** Marketplace Slug */
+            marketplace_slug: string;
+            /** Plugin Count */
+            plugin_count: number;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Skill Name */
+            skill_name: string;
+            /** Skill Url */
+            skill_url: string;
+        };
         /** CoverageTagCreate */
         CoverageTagCreate: {
             /** Resource Id */
@@ -35561,6 +35561,17 @@ export interface components {
              */
             origin: string;
         };
+        /** GuardrailThresholds */
+        GuardrailThresholds: {
+            /** Min Body Chars */
+            min_body_chars: number;
+            /** Min Command Description Chars */
+            min_command_description_chars: number;
+            /** Min Description Chars */
+            min_description_chars: number;
+            /** Min Distinct Words */
+            min_distinct_words: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -36150,6 +36161,8 @@ export interface components {
              * Format: date-time
              */
             last_activity_at: string;
+            /** Max Upload Bytes */
+            max_upload_bytes: number;
             /**
              * Next Attempt At
              * Format: date-time
@@ -37272,6 +37285,13 @@ export interface components {
             /** Read */
             read: boolean;
         };
+        /** MarketplaceFormatGuide */
+        MarketplaceFormatGuide: {
+            /** Markdown */
+            markdown: string;
+            /** Title */
+            title: string;
+        };
         /** MarketplaceItem */
         MarketplaceItem: {
             /** Added */
@@ -37454,6 +37474,33 @@ export interface components {
             lister: boolean;
             /** Tool Id */
             tool_id?: string | null;
+        };
+        /** McpConnectConfig */
+        McpConnectConfig: {
+            /** Editors */
+            editors: components["schemas"]["McpConnectEditor"][];
+            /** Endpoint Url */
+            endpoint_url: string;
+            /** Token Placeholder */
+            token_placeholder: string;
+        };
+        /** McpConnectEditor */
+        McpConnectEditor: {
+            /** Hint */
+            hint: string;
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Language
+             * @enum {string}
+             */
+            language: "bash" | "json";
+            /** Snippet */
+            snippet: string;
         };
         /**
          * McpDraft
@@ -38902,6 +38949,15 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** PageInfo */
+        PageInfo: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
         /**
          * PassthroughToolDTO
          * @description Slimmed-down tool_registry row for the stdio client's tool list.
@@ -39591,7 +39647,11 @@ export interface components {
             };
             /** Idempotency Key */
             idempotency_key: string;
-            /** Max Amount Usd */
+            /**
+             * Max Amount Usd
+             * @description Most this call may pay, in USD. Required and positive to buy; a quote_only call may omit it or send 0.
+             * @default
+             */
             max_amount_usd: string;
             /**
              * Method
@@ -40191,6 +40251,13 @@ export interface components {
             surface: string;
             /** Token */
             token: string;
+        };
+        /** ResetPasswordResponse */
+        ResetPasswordResponse: {
+            /** Email Sent */
+            email_sent: boolean;
+            /** Reset Url */
+            reset_url: string;
         };
         /** ResolveBody */
         ResolveBody: {
@@ -41348,6 +41415,13 @@ export interface components {
             /** Tx Hash */
             tx_hash: string;
         };
+        /** SetupAdvancedGuide */
+        SetupAdvancedGuide: {
+            /** Markdown */
+            markdown: string;
+            /** Workspace Dir */
+            workspace_dir: string;
+        };
         /** SetupCodeResponse */
         SetupCodeResponse: {
             /** Code */
@@ -41735,21 +41809,36 @@ export interface components {
             /** Name */
             name?: string | null;
         };
-        /** SsoConfigBody */
+        /**
+         * SsoConfigBody
+         * @description ``preset`` picks the identity provider: ``entra`` (locate it by
+         *     ``tenant_id``), ``okta`` or ``generic`` (locate it by ``issuer``, an
+         *     absolute https URL). Only the locator the preset uses is read.
+         */
         SsoConfigBody: {
             /** Allowed Email Domains */
             allowed_email_domains: string[];
             /** Client Id */
             client_id: string;
-            /** Display Name */
+            /**
+             * Display Name
+             * @description Provider name, shown on the login page as “Sign in with <name>” — the name only, e.g. Okta
+             */
             display_name: string;
             /**
              * Enabled
              * @default false
              */
             enabled: boolean;
+            /** Issuer */
+            issuer?: string | null;
+            /**
+             * Preset
+             * @default entra
+             */
+            preset: string;
             /** Tenant Id */
-            tenant_id: string;
+            tenant_id?: string | null;
         };
         /** SsoSecretBody */
         SsoSecretBody: {
@@ -43423,6 +43512,41 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** UserActivityResponse */
+        UserActivityResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserActivityRow"][];
+        };
+        /** UserActivityRow */
+        UserActivityRow: {
+            /** Action */
+            action: string;
+            /** Client Ip */
+            client_ip?: string | null;
+            /** Client Kind */
+            client_kind?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Id */
+            id: string;
+            /** Params */
+            params?: unknown;
+            /** Params Before */
+            params_before?: unknown;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
         /** UserMembershipResponse */
         UserMembershipResponse: {
             /** Added At */
@@ -43493,6 +43617,45 @@ export interface components {
             name: string | null;
             /** Role */
             role: string;
+        };
+        /** UserSessionRow */
+        UserSessionRow: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Processed */
+            processed: boolean;
+            /** Session File */
+            session_file: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number | null;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** UserSessionsResponse */
+        UserSessionsResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserSessionRow"][];
         };
         /** ValidateGwsBody */
         ValidateGwsBody: {
@@ -45067,37 +45230,6 @@ export interface operations {
         };
     };
     admin_data_sources_page_admin_data_sources_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_datasource_credentials_page_admin_datasource_credentials_get: {
         parameters: {
             query?: never;
             header?: {
@@ -48458,9 +48590,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ContributedSkillResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -59597,6 +59727,153 @@ export interface operations {
             };
         };
     };
+    extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reextract_api_admin_session_analysis_facets__source___thread_id__reextract_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source: string;
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     run_now_api_admin_session_analysis_run_post: {
         parameters: {
             query?: {
@@ -65689,7 +65966,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserActivityResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -66024,7 +66301,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserSessionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -76243,6 +76520,40 @@ export interface operations {
             };
         };
     };
+    download_linked_upload_api_issue_file_links__issue_id___upload_id___expires___signature__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: string;
+                upload_id: string;
+                expires: string;
+                signature: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_issue_api_issues_post: {
         parameters: {
             query?: never;
@@ -78011,6 +78322,51 @@ export interface operations {
             };
         };
     };
+    format_guide_api_marketplace_format_guide_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MarketplaceFormatGuide"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_items_api_marketplace_items_get: {
         parameters: {
             query?: {
@@ -78470,6 +78826,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MarketplaceSyncResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_mcp_connect_config_api_mcp_connect_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectConfig"];
                 };
             };
             /** @description Not authenticated */
@@ -83455,6 +83856,51 @@ export interface operations {
             };
         };
     };
+    get_setup_advanced_guide_api_setup_advanced_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupAdvancedGuide"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_share_targets_api_sharing_groups_get: {
         parameters: {
             query?: never;
@@ -85633,6 +86079,51 @@ export interface operations {
             };
         };
     };
+    guardrail_thresholds_api_store_guardrails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailThresholds"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     import_bundle_api_store_import_bundle_post: {
         parameters: {
             query?: never;
@@ -87429,7 +87920,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResetPasswordResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -95004,39 +95495,6 @@ export interface operations {
             };
         };
     };
-    catalog_package_detail_catalog_p__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     catalog_recipe_detail_catalog_r__slug__get: {
         parameters: {
             query?: never;
@@ -95077,39 +95535,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    catalog_table_detail_catalog_t__table_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                table_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
@@ -95577,39 +96002,6 @@ export interface operations {
             };
         };
     };
-    documentation_index_documentation_get: {
-        parameters: {
-            query?: {
-                q?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     documentation_api_documentation_api_get: {
         parameters: {
             query?: never;
@@ -95617,39 +96009,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    documentation_page_documentation__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
@@ -96585,68 +96944,6 @@ export interface operations {
             };
         };
     };
-    marketplace_guide_curated_marketplace_guide_curated_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    marketplace_guide_flea_marketplace_guide_flea_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     marketplace_info_marketplace_info_get: {
         parameters: {
             query?: never;
@@ -96665,37 +96962,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    mcp_connect_page_mcp_connect_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -97265,74 +97531,7 @@ export interface operations {
             };
         };
     };
-    semantic_layer_object_semantic_layer__slug___object_id__get: {
-        parameters: {
-            query?: {
-                model_id?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                object_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     setup_page_setup_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    setup_advanced_page_setup_advanced_get: {
         parameters: {
             query?: never;
             header?: {

@@ -137,7 +137,7 @@ export function InboxPane({
   const [current, setCurrent] = useState(nativeHref)
   useEffect(() => setCurrent(nativeHref), [nativeHref])
   const fullHref = current ?? item?.url ?? null
-  const kind = item ? kindStyle(item.kind) : null
+  const kind = item ? kindStyle(item.kind, item.target_type) : null
   return (
     <section
       id={PANE_ID}

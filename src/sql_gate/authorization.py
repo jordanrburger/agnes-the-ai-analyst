@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+from src.sql_gate.catalog_view import CatalogView, ResolvedRelation, resolve
+from src.sql_gate.functions import function_allowed
+from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
+from src.sql_safe import SQL_INTROSPECTION_RE
+
+_EXTRACT_CATALOG_MESSAGE = (
+    "query references an un-granted source catalog directly; use the granted table name (unqualified) instead"
+)
+INTERNAL_EXTRACT_TABLES = ("_meta", "_remote_attach", "_remote_links")
+INTERNAL_EXTRACT_TABLE_MESSAGE = (
+    "query references an internal extract metadata table (_meta/_remote_attach/_remote_links)"
+)
+CATALOG_UNAVAILABLE_HINT = "Agnes could not verify which data sources this query may reference; retry the query."
+_FILE_MESSAGE = "Files and paths cannot be read in a query. Register the data as a table and query it by name."
+_FUNCTION_MESSAGE = (
+    "The function {name!r} is not allowed in a query. Functions that read files, list directories, inspect "
+    "the engine, change settings or run SQL given as a string are refused; query registered views by name."
+)
+
+
+@dataclass(frozen=True)
+class GatePrincipal:
+    is_admin: bool
+    readable_views: frozenset[str]
+    internal_readable: Callable[[str], bool]
+    source_path_refusal: Callable[[str, str, str], Refusal | None]
+
+
+def catalog_unavailable_refusal() -> Refusal:
+    return Refusal("catalog_gate_unavailable", 503, CATALOG_UNAVAILABLE_HINT)
+
+
+def _metadata_refusal() -> Refusal:
+    from app.api.query import _CATALOG_METADATA_MESSAGE
+
+    return Refusal("sql_catalog_metadata", 400, _CATALOG_METADATA_MESSAGE)
+
+
+def _not_in_stack(name: str) -> Refusal:
+    from src.query_error_hints import source_system_path_hint
+    from src.rbac import table_not_in_stack_message
+
+    message = table_not_in_stack_message(name)
+    hint = source_system_path_hint(name)
+    return Refusal("sql_reference_not_allowed", 403, f"{message} {hint}" if hint else message, subject=name)
+
+
+def _unknown_relation(written: str, principal: GatePrincipal) -> Refusal:
+    from src.query_error_hints import unregistered_table_name_hint
+
+    if not principal.is_admin:
+        return _not_in_stack(written)
+    return Refusal(
+        "sql_reference_not_found",
+        400,
+        f"{written!r} does not exist on this instance. {unregistered_table_name_hint(written)}",
+        subject=written,
+    )
+
+
+def _relation_refusal(relation: ResolvedRelation, principal: GatePrincipal) -> Refusal | None:
+    from connectors.internal.access import is_internal_table
+
+    place = relation.place
+    if not principal.is_admin and relation.name in INTERNAL_EXTRACT_TABLES:
+        return Refusal("sql_reference_not_allowed", 403, INTERNAL_EXTRACT_TABLE_MESSAGE, subject=relation.ref.written)
+    if place == "system":
+        return _metadata_refusal()
+    if place == "file":
+        return Refusal("sql_file_reference", 400, _FILE_MESSAGE, subject=relation.ref.written)
+    if place == "unknown":
+        return _unknown_relation(relation.ref.written, principal)
+    if place == "remote":
+        return principal.source_path_refusal(relation.catalog, relation.schema, relation.name)
+    if principal.is_admin:
+        return None
+    if place == "extract":
+        return Refusal("sql_reference_not_allowed", 403, _EXTRACT_CATALOG_MESSAGE, subject=relation.ref.written)
+    if relation.schema == "main" and is_internal_table(relation.name):
+        return None if principal.internal_readable(relation.name) else _not_in_stack(relation.name)
+    if relation.schema == "main" and relation.name in principal.readable_views:
+        return None
+    return _not_in_stack(relation.ref.written)
+
+
+def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal: GatePrincipal) -> Refusal | None:
+    if parsed.catalog_listing:
+        return _metadata_refusal()
+    for relation in resolved:
+        refusal = _relation_refusal(relation, principal)
+        if refusal is not None:
+            return refusal
+    for function in parsed.functions:
+        if not function_allowed(function.name, function.kind):
+            if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
+                return _metadata_refusal()
+            return Refusal(
+                "sql_function_not_allowed", 400, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
+            )
+    return None
+
+
+def check_sql(sql: str, *, view: CatalogView, principal: GatePrincipal) -> ParsedSql | Refusal:
+    from src.sql_gate.parse import _UNINSPECTABLE_MESSAGE
+    from src.sql_length import max_inspected_sql_bytes
+
+    try:
+        parsed = parse_sql(sql, max_bytes=max_inspected_sql_bytes())
+    except Exception:
+        return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
+    if isinstance(parsed, Refusal):
+        return parsed
+    try:
+        resolved = [resolve(ref, view) for ref in parsed.relations]
+        refusal = authorize(parsed, resolved, principal)
+    except Exception:
+        return catalog_unavailable_refusal()
+    return refusal if refusal is not None else parsed
