@@ -505,3 +505,19 @@ def test_history_lines_carry_their_area_and_setting(seeded_app):
     assert entry["changes"][0]["key"] == "chat.enabled"
     assert entry["changes"][0]["area"] == "chat"
     assert entry["changes"][0]["text"] == entry["items"][0]
+
+
+def test_only_known_connection_cards_can_be_recorded(seeded_app):
+    body = {"connection": "card-not-on-the-page", "ok": True, "text": "Working."}
+    r = seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    assert r.status_code == 422
+
+
+def test_recorded_results_never_keep_anything_key_like(seeded_app):
+    body = {
+        "connection": "card-chat-section",
+        "ok": False,
+        "text": "Rejected sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123 for this account.",
+    }
+    r = seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    assert r.json()["text"] == "Rejected [hidden] for this account."

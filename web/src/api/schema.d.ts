@@ -32780,7 +32780,11 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** ConnectionTestRecord */
+        /**
+         * ConnectionTestRecord
+         * @description One test the page ran. Only known connection cards are accepted, so the log can't fill
+         *     up with ids no page shows.
+         */
         ConnectionTestRecord: {
             /**
              * Connection

@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.server_config_layout import AREAS, FIELDS
 
@@ -399,7 +399,7 @@ def _ai_key_saved() -> bool:
 
 
 def _model_name(model_id: str) -> str:
-    """"claude-haiku-4-5-20251001" -> "Claude Haiku 4.5", the way the AI page names it."""
+    """ "claude-haiku-4-5-20251001" -> "Claude Haiku 4.5", the way the AI page names it."""
     m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$", model_id, re.IGNORECASE)
     if not m:
         return model_id
@@ -504,7 +504,9 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 text=f"{label}: the last test failed.",
                 action="Check it",
                 area=area,
-                target="ai.api_key" if connection == "setting-ai-api-key" else f"card:{connection.removeprefix('card-')}",
+                target="ai.api_key"
+                if connection == "setting-ai-api-key"
+                else f"card:{connection.removeprefix('card-')}",
             )
         )
 
@@ -816,18 +818,34 @@ _CONNECTION_TEST_SCAN = 2000
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 
 
+# Anything shaped like a key or token: long unbroken runs of letters, digits and -_./+=
+# (e.g. "sk-ant-…", "xoxb-…", a pasted JWT). Plain sentences never have runs this long.
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-./+=]{23,}")
+
+
 def _scrub(text: str) -> str:
-    """Results are shown to every admin and kept in the audit log: no email addresses."""
-    return _EMAIL.sub("[email]", text)
+    """Results are shown to every admin and kept in the audit log: no emails, nothing key-like."""
+    return _TOKEN.sub("[hidden]", _EMAIL.sub("[email]", text))
 
 
 _CONNECTION_ID = r"^[a-z0-9][a-z0-9_.:-]{0,63}$"
 
 
 class ConnectionTestRecord(BaseModel):
+    """One test the page ran. Only known connection cards are accepted, so the log can't fill
+    up with ids no page shows."""
+
     connection: str = Field(pattern=_CONNECTION_ID, description="The connection card's id, e.g. card-chat-section")
     ok: bool
     text: str = Field(default="", max_length=300, description="The plain result shown to the admin")
+
+    @field_validator("connection")
+    @classmethod
+    def _known_connection(cls, value: str) -> str:
+        if value not in _CONNECTION_PLACES:
+            raise ValueError("not a connection card on the server config page")
+        return value
+
     fingerprint: str = Field(
         default="",
         pattern=r"^[a-z0-9]{0,32}$",

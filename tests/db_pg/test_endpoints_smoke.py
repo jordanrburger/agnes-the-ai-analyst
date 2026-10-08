@@ -1799,6 +1799,19 @@ class TestServerConfigRedesignSmoke:
         results = client.get("/api/admin/server-config/connection-tests", headers=h).json()["results"]
         assert results["card-source-keboola"]["ok"] is True
 
+    def test_a_real_save_shows_in_history_on_both_backends(self, seeded_app_both):
+        client, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        saved = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"name": "Smoke Co"}}, "confirm_danger": True},
+            headers=h,
+        )
+        assert saved.status_code == 200, saved.text
+        entries = client.get("/api/admin/server-config/history", headers=h).json()["entries"]
+        lines = [c for e in entries for c in e["changes"]]
+        assert any(c["key"] == "instance.name" and "Smoke Co" in c["text"] for c in lines)
+        assert client.get("/api/admin/server-config/overview", headers=h).status_code == 200
+
     def test_removing_a_chat_key_set_nowhere_on_the_page_is_refused(self, seeded_app_both):
         r = seeded_app_both["client"].delete(
             "/admin/chat/secrets/anthropic_api_key", headers=_admin_headers(seeded_app_both)

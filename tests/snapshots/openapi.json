@@ -12843,6 +12843,7 @@
         "type": "object"
       },
       "ConnectionTestRecord": {
+        "description": "One test the page ran. Only known connection cards are accepted, so the log can't fill\nup with ids no page shows.",
         "properties": {
           "connection": {
             "description": "The connection card's id, e.g. card-chat-section",
