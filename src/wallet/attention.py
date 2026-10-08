@@ -16,7 +16,12 @@ LiveSeverity = Literal["urgent", "warning"]
 NoticeSeverity = Literal["urgent", "warning", "info"]
 ReconciliationStatus = Literal["current", "delayed", "halted"]
 ScanFailure = Literal[
-    "provider_refused_range", "provider_capacity_insufficient", "provider_unavailable", "not_configured", "other"
+    "provider_refused_range",
+    "provider_capacity_insufficient",
+    "provider_unavailable",
+    "provider_rate_limited",
+    "not_configured",
+    "other",
 ]
 
 NoticeWorkflow = Literal["condition", "investigation", "activity"]
@@ -157,6 +162,7 @@ class ScanView:
     checked_through: datetime | None
     failure: str | None
     started_at: datetime
+    failure_detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +178,9 @@ _FAILURE_CAUSES = {
         "The blockchain data provider accepts queries too small for Agnes to catch up with the chain."
     ),
     "provider_unavailable": "The blockchain data provider is not answering Agnes's requests.",
+    "provider_rate_limited": (
+        "The blockchain data provider is limiting Agnes's requests. Agnes will retry automatically."
+    ),
     "not_configured": "No blockchain data provider is configured for this network.",
     "other": "The reconciliation job failed with an internal error.",
 }
@@ -227,6 +236,8 @@ def _stalled(
     behind_since = scan.checked_through or scan.started_at
     urgent = now - behind_since > settings.urgent_after or overdue_before_stall > 0
     has_signed = int(awaiting.get("count") or 0) > 0
+    restore = () if scan.failure == "provider_rate_limited" else ("An Agnes administrator must restore checking.",)
+    answer = (f"Provider answer: {scan.failure_detail}",) if scan.failure and scan.failure_detail else ()
     return _condition(
         "reconciliation_stale",
         "urgent" if urgent else "warning",
@@ -236,7 +247,8 @@ def _stalled(
             (
                 _unconfirmed(awaiting, now),
                 f"Cause: {_cause(scan, settings, now)}",
-                "An Agnes administrator must restore checking.",
+                *answer,
+                *restore,
             )
         ),
         action_label="Review signed purchases" if has_signed else "Open reconciliation",

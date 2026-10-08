@@ -154,6 +154,7 @@ def test_a_never_checked_wallet_counts_its_delay_from_creation():
     ("failure", "phrase"),
     [
         ("provider_unavailable", "is not answering"),
+        ("provider_rate_limited", "is limiting Agnes's requests"),
         ("provider_capacity_insufficient", "too small for Agnes to catch up"),
         ("not_configured", "No blockchain data provider is configured"),
         ("other", "internal error"),
@@ -162,6 +163,29 @@ def test_a_never_checked_wallet_counts_its_delay_from_creation():
 def test_delay_names_its_cause(failure, phrase):
     found = _conditions(checked_through=NOW - timedelta(hours=1), failure=failure)
     assert phrase in found[0].detail
+
+
+def test_a_rate_limited_delay_says_agnes_retries_and_asks_for_no_administrator():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_rate_limited")
+    assert "Agnes will retry automatically" in found[0].detail
+    assert "administrator must restore checking" not in found[0].detail
+
+
+def test_the_provider_answer_is_shown_under_the_cause():
+    found = _conditions(
+        checked_through=NOW - timedelta(hours=1),
+        failure="provider_rate_limited",
+        failure_detail="eth_getLogs: HTTP 429; RPC -32011; request limit reached",
+    )
+    assert "Provider answer: eth_getLogs: HTTP 429; RPC -32011; request limit reached" in found[0].detail
+    assert found[0].detail.index("Cause:") < found[0].detail.index("Provider answer:")
+    bare = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_rate_limited")
+    assert "Provider answer" not in bare[0].detail
+
+
+def test_other_delays_still_ask_an_administrator_to_restore_checking():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_unavailable")
+    assert "An Agnes administrator must restore checking." in found[0].detail
 
 
 def test_unknown_balance_gives_no_low_balance_condition():

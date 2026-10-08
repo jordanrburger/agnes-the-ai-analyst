@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from src.wallet.chain import Block, ChainEvent, ChainUnavailable
+from src.wallet.chain import Block, ChainEvent, ChainRateLimited, ChainUnavailable
 from src.wallet.networks import BASE_SEPOLIA
 
 TOKEN_NAME = "USDC"
@@ -24,6 +25,11 @@ class FakeChain:
     owners: dict[tuple[str, int, str], str] = field(default_factory=dict)
     finalized: int = 0
     calls: list[str] = field(default_factory=list)
+    rate_limited: bool = False
+    receipt_failure_at: int | None = None
+    receipt_error: ChainUnavailable | None = None
+    receipt_calls: list[tuple[int, float]] = field(default_factory=list)
+    on_receipt: Callable[[int], None] | None = None
 
     def _enter(self, name: str) -> None:
         self.calls.append(name)
@@ -71,6 +77,10 @@ class FakeChain:
         self, asset: str, address: str, from_block: int, to_block: int, *, max_blocks: int | None = None
     ) -> list[ChainEvent]:
         self._enter("events")
+        if self.rate_limited:
+            raise ChainRateLimited(
+                method="eth_getLogs", http_status=429, rpc_code=-32011, detail="request limit reached"
+            )
         wanted = address.lower()
         found = [
             e
@@ -87,6 +97,29 @@ class FakeChain:
             ),
             key=lambda e: (e.block_number, e.log_index),
         )
+
+    def receipt_events(
+        self, asset: str, address: str, number: int, *, expected_parent: str | None = None, timeout: float = 15.0
+    ) -> tuple[Block, list[ChainEvent]]:
+        self._enter("receipt_events")
+        self.receipt_calls.append((number, timeout))
+        if self.on_receipt is not None:
+            self.on_receipt(number)
+        if self.receipt_failure_at is not None and number >= self.receipt_failure_at:
+            raise self.receipt_error or ChainUnavailable(method="eth_getBlockReceipts", http_status=503)
+        if number not in self.blocks:
+            raise ChainUnavailable("block not found")
+        block = self.blocks[number]
+        if expected_parent is not None and block.parent_hash != expected_parent:
+            raise ChainUnavailable(f"block {number}: parent hash does not link to the previous block")
+        wanted = address.lower()
+        timestamp = datetime.fromtimestamp(block.timestamp, UTC)
+        events = [
+            replace(e, block_time=timestamp)
+            for e in self.chain_events
+            if e.block_number == number and self.owners.get((e.tx_hash, e.log_index, e.kind), wanted) == wanted
+        ]
+        return block, sorted(events, key=lambda e: e.log_index)
 
     def receipt_ok(self, tx_hash: str) -> bool:
         self._enter("receipt_ok")
