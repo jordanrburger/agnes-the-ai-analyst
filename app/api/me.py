@@ -25,6 +25,7 @@ origin: docs/brainstorms/home-page-requirements.md §2 + §6.
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -36,6 +37,8 @@ from pydantic import BaseModel, Field
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
@@ -126,7 +129,35 @@ async def get_me(
             "total_steps": len(JOURNEY_STEP_KEYS),
         },
         "external_identity": _external_identity_for(auth.account_id),
+        "conversations": _conversation_slots(request, auth.email),
     }
+
+
+def _conversation_slots(request: Request, user_email: str) -> dict | None:
+    """``{running, limit}`` for the per-person conversation cap — the same
+    count ``ChatManager.create_session`` refuses on, read the way the Slack
+    ``/agnes-status`` command reads it; ``None`` when this process cannot
+    count (chat off, or no chat state at all)."""
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    state = request.app.state
+    manager = getattr(state, "chat_manager", None)
+    try:
+        if manager is not None:
+            return {
+                "running": manager.active_count_for_user(user_email),
+                "limit": concurrency_cap(manager.config),
+            }
+        repo = getattr(state, "chat_repo", None)
+        if repo is None:
+            return None
+        from app.chat.manager import count_foreign_lease_sessions
+
+        config = getattr(state, "chat_config", None) or ChatConfig()
+        return {"running": count_foreign_lease_sessions(repo, user_email), "limit": concurrency_cap(config)}
+    except Exception:
+        logger.warning("conversation slot count failed for %s", user_email, exc_info=True)
+        return None
 
 
 def _web_url(request: Request) -> str:

@@ -2618,6 +2618,10 @@ class ChatManager:
         (e.g. /agnes-status) report exactly what create_session enforces."""
         return self._active_count_for_user(user_email)
 
+    @property
+    def config(self) -> ChatConfig:
+        return self._config
+
     def list_live(self) -> list[LiveSession]:
         return list(self._live.values())
 

@@ -310,6 +310,16 @@ once.
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
 
+**Limits a script runs into.** Every run opens a conversation, and conversations
+are limited per person, across every surface — see
+[If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).
+A start the limit refuses answers `429` with `code: concurrency_cap`, `open`, `cap`
+and the ids of the conversations holding the slots (`agnes agent ask` and `agnes
+chat` print the same); `agnes status` and `GET /api/me` show the count before you
+start. A message sent too soon after the previous one ends the turn with a
+`RUN_ERROR` whose code is `rate_limited` and whose `retry_after_seconds` says how
+long to wait. Neither refusal is a lost message — the conversation is unchanged.
+
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated
 deck — used to leave it reachable only from the web chat UI. From Desktop or
