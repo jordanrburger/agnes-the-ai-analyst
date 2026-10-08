@@ -146,13 +146,22 @@ checkout's `config/`.
   long as it runs. Keep sessions short and stop the tunnel first when you are
   done.
 - **Chat settings come from the writable overlay, not from `CONFIG_DIR`.**
-  `chat.*` is loaded from `${STATE_DIR:-$DATA_DIR/state}/instance.yaml` — the
-  overlay `/admin/server-config` writes — and never from the static
+  The chat settings that `load_chat_config` resolves — the provider, the
+  engine URL, `enabled` and the memory limits among them — are read from
+  `${STATE_DIR:-$DATA_DIR/state}/instance.yaml`, the overlay
+  `/admin/server-config` writes, and never from the static
   `config/instance.yaml` that `CONFIG_DIR` points at. A `chat:` block edited in
   the static file, or in the main checkout's `config/` when `CONFIG_DIR` points
-  there from a worktree, changes nothing. Use the process environment shown
-  above (`AGNES_CHAT_*`, which wins over both files), or write the overlay in
-  this worktree's own state directory.
+  there from a worktree, changes none of them. The exception is
+  `chat.concurrency_per_user`, which is read at session creation from the
+  merged static and overlay configuration. Use the process environment shown
+  above (`AGNES_CHAT_*`, which wins over both files), or write the overlay.
+- **A worktree shares the main checkout's overlay unless you separate it.**
+  `scripts/dev/worktree-link-shared.sh` links `data/` back to the main
+  checkout, so with the default `STATE_DIR` both use the same
+  `data/state/instance.yaml`, and a chat setting written in one changes the
+  other. Give the worktree its own `STATE_DIR` (or `DATA_DIR`) before writing
+  its overlay.
 - **The two providers name the HTTP foundation tools differently.** Here they
   are `mcp__host__<tool>` (`whoami`, …); under `provider: docker` the same
   surface is the `agnes-foundation` server, `mcp__agnes-foundation__<tool>`,
