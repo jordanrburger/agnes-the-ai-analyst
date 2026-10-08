@@ -1,7 +1,14 @@
-import { Badge, ButtonInline } from '@keboola/design'
-import { Check, KeyRound, PenLine } from '@keboola/design/icons'
+import { ButtonInline } from '@keboola/design'
+import { Check, Globe, KeyRound, PenLine, TriangleAlert } from '@keboola/design/icons'
 import { useMemo, useState } from 'react'
-import { FilterTabs, IndexBody, type Column } from '../../patterns'
+import {
+  IndexSection,
+  KindTile,
+  StateView,
+  type Column,
+  type Facet,
+  type FacetSelection,
+} from '../../patterns'
 import { ownerLabel } from '../admin-agents/PendingBlock'
 import {
   ageText,
@@ -9,126 +16,159 @@ import {
   askerName,
   audienceName,
   isStale,
-  matchesFilter,
+  matchesRequest,
   peopleCount,
-  requestChips,
-  riskIcon,
+  requestNews,
+  requestRisks,
+  riskFacetValues,
+  RISK_FACET_VALUES,
   summaryText,
   waitingMs,
-  type RequestFilter,
   type ShareRequest,
 } from './requests'
 
 export const STALE_CLASS = 'tw:font-semibold tw:text-warning'
 
-const FILTERS: readonly { value: RequestFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'risk', label: 'Needs a closer look' },
-  { value: 'everyone', label: 'Everyone' },
-  { value: 'stale', label: 'Over 2 days' },
-]
+const WAITING_OVER = 'Over 2 days'
 
-function Chips({ item }: { item: ShareRequest }) {
-  const chips = requestChips(item.row, item.request)
+function requestFacets(now: number): Facet<ShareRequest>[] {
+  return [
+    {
+      key: 'risk',
+      label: 'Needs a closer look',
+      multi: true,
+      order: Object.values(RISK_FACET_VALUES),
+      values: ({ row, request }) => riskFacetValues(row, request),
+    },
+    {
+      key: 'who',
+      label: 'Who',
+      order: ['Everyone'],
+      values: ({ request }) => [audienceName(request) ?? ''],
+    },
+    {
+      key: 'waiting',
+      label: 'Waiting',
+      values: ({ request }) => (isStale(waitingMs(request, now)) ? [WAITING_OVER] : []),
+    },
+    { key: 'owner', label: 'Owner', values: ({ row }) => [ownerLabel(row)] },
+  ]
+}
+
+function RiskCell({ item }: { item: ShareRequest }) {
+  const risks = requestRisks(item.row, item.request)
+  const draft = item.row.status !== 'ready'
+  if (risks.length === 0 && !draft) return <span className="rq-none rq-muted">–</span>
   return (
-    <div className="tw:flex tw:flex-wrap tw:gap-1">
-      {chips.risk.map((c) => {
-        const icon = riskIcon(c)
-        return (
-          <span key={c} className="rv-tag">
-            {icon === 'change' ? (
-              <PenLine aria-hidden />
-            ) : icon === 'acts' ? (
-              <KeyRound aria-hidden />
-            ) : null}
-            {c}
-          </span>
-        )
-      })}
-      {chips.caution.map((c) => (
-        <Badge key={c} variant="pill" color="amber-inverse">
-          {c}
-        </Badge>
+    <div className="rq-risks">
+      {risks.map((r) => (
+        <span key={r.label} className="rq-risk" data-tone="risk">
+          {r.icon === 'change' ? (
+            <PenLine aria-hidden />
+          ) : r.icon === 'acts' ? (
+            <KeyRound aria-hidden />
+          ) : (
+            <TriangleAlert aria-hidden />
+          )}
+          {r.label}
+        </span>
       ))}
-      {chips.fresh && (
-        <Badge
-          variant="pill"
-          color={chips.fresh.none ? 'green-inverse' : 'blue-inverse'}
-          prefix={chips.fresh.none ? <Check /> : undefined}
-        >
-          {chips.fresh.label}
-        </Badge>
+      {draft && (
+        <span className="rq-risk" data-tone="caution">
+          Draft
+        </span>
       )}
-      {chips.neutral.map((c) => (
-        <Badge key={c} variant="pill" color="gray-inverse">
-          {c}
-        </Badge>
-      ))}
     </div>
   )
 }
 
-function AgentName({ item, onOpen }: { item: ShareRequest; onOpen: (item: ShareRequest) => void }) {
+function NewsCell({ item }: { item: ShareRequest }) {
+  const news = requestNews(item.row, item.request)
+  if (!news.label) return <span className="rq-none rq-muted">–</span>
+  if (news.tone === 'new')
+    return (
+      <span className="rq-news" data-tone="new">
+        <span className="rq-dot" aria-hidden />
+        {news.label}
+      </span>
+    )
+  if (news.tone === 'none')
+    return (
+      <span className="rq-news" data-tone="none">
+        <Check aria-hidden />
+        {news.label}
+      </span>
+    )
+  return <span className="rq-muted">{news.label}</span>
+}
+
+function AgentCell({ item, onOpen }: { item: ShareRequest; onOpen: (item: ShareRequest) => void }) {
   const { row, request } = item
+  const sub = [
+    ownerLabel(row),
+    row.status === 'ready' ? 'Ready' : 'Draft',
+    askedByOwner(row, request) ? '' : `Asked by ${askerName(row, request)}`,
+  ].filter(Boolean)
   return (
-    <ButtonInline
-      type="button"
-      variant="custom"
-      color="custom"
-      className="rq-name tw:text-foreground tw:no-underline tw:max-w-full tw:cursor-pointer tw:text-left tw:font-semibold"
-      title={row.name}
-      aria-label={`Review “${row.name}” for ${audienceName(request)}`}
-      onClick={() => onOpen(item)}
-    >
-      {row.name}
-    </ButtonInline>
+    <div className="rq-agent">
+      <KindTile kind="agent" size={24} />
+      <div className="tw:min-w-0">
+        <ButtonInline
+          type="button"
+          variant="custom"
+          color="custom"
+          className="rq-name tw:text-foreground tw:no-underline tw:max-w-full tw:cursor-pointer tw:text-left tw:font-medium"
+          title={row.name}
+          aria-label={`Review “${row.name}” for ${audienceName(request)}`}
+          onClick={() => onOpen(item)}
+        >
+          {row.name}
+        </ButtonInline>
+        <div className="rq-muted rq-sub">{sub.join(' · ')}</div>
+      </div>
+    </div>
   )
 }
 
 function columns(now: number, onOpen: (item: ShareRequest) => void): Column<ShareRequest>[] {
   return [
     {
+      id: 'agent',
+      header: 'Agent',
+      col: { width: '34%' },
+      cell: (item) => <AgentCell item={item} onOpen={onOpen} />,
+    },
+    {
       id: 'who',
-      header: 'Who would get it',
-
-      col: { width: '22%' },
+      header: 'Share with',
+      col: { width: '19%' },
+      className: 'rq-who',
       cell: ({ request }) => {
         const people = peopleCount(request)
         return (
-          <>
-            <div className="tw:font-semibold">{audienceName(request)}</div>
-            {people && (
-              <div className="tw:truncate tw:text-sm tw:text-muted-foreground">{people}</div>
-            )}
-          </>
-        )
-      },
-    },
-    {
-      id: 'agent',
-      header: 'Agent',
-
-      col: { width: '30%' },
-      cell: (item) => {
-        const { row, request } = item
-        const sub = [
-          ownerLabel(row),
-          row.status === 'ready' ? 'Ready' : 'Draft',
-          askedByOwner(row, request) ? '' : `Asked by ${askerName(row, request)}`,
-        ].filter(Boolean)
-        return (
-          <div className="tw:min-w-0 tw:max-w-full">
-            <AgentName item={item} onOpen={onOpen} />
-            <div className="tw:truncate tw:text-sm tw:text-muted-foreground">{sub.join(' · ')}</div>
+          <div className="rq-aud">
+            {request.is_everyone && <Globe aria-hidden />}
+            <div className="tw:min-w-0">
+              <div className="tw:font-medium">{audienceName(request)}</div>
+              {people && <div className="rq-muted rq-sub">{people}</div>}
+            </div>
           </div>
         )
       },
     },
     {
-      id: 'chips',
-      header: 'Opens up',
-
-      cell: (item) => <Chips item={item} />,
+      id: 'news',
+      header: "What's new",
+      col: { width: '16%' },
+      className: 'rq-newscol',
+      cell: (item) => <NewsCell item={item} />,
+    },
+    {
+      id: 'risk',
+      header: 'Risk',
+      col: { width: '19%' },
+      className: 'rq-riskcol',
+      cell: (item) => <RiskCell item={item} />,
     },
     {
       id: 'age',
@@ -144,8 +184,9 @@ function columns(now: number, onOpen: (item: ShareRequest) => void): Column<Shar
   ]
 }
 
-/** The waiting requests as one row each: summary line, filters, and the rows
-    (oldest first). A row opens the review; nothing is decided from the list. */
+/** The waiting requests as one row each (oldest first), under the same
+    search and facet toolbar the All agents tab has. A row opens the review;
+    nothing is decided from the list. */
 export function RequestList({
   items,
   openId,
@@ -155,47 +196,34 @@ export function RequestList({
   openId: string | null
   onOpen: (item: ShareRequest) => void
 }) {
-  const [filter, setFilter] = useState<RequestFilter>('all')
+  const [term, setTerm] = useState('')
+  const [selection, setSelection] = useState<FacetSelection>({})
   const now = Date.now()
-  const counts = useMemo(
-    () =>
-      Object.fromEntries(
-        FILTERS.map((f) => [f.value, items.filter((i) => matchesFilter(i, f.value, now)).length]),
-      ) as Record<RequestFilter, number>,
-    [items, now],
-  )
-  const visible = items.filter((i) => matchesFilter(i, filter, now))
-  const tabs = FILTERS.map((f) => ({
-    ...f,
-    count: f.value === 'all' ? undefined : counts[f.value],
-  }))
+  const facets = useMemo(() => requestFacets(now), [now])
   return (
-    <>
-      <div className="tw:mb-3 tw:flex tw:flex-col tw:gap-3">
-        <p className="tw:m-0 tw:text-muted-foreground" data-testid="request-summary">
-          {summaryText(items, now)}
-        </p>
-        <FilterTabs
-          label="Filter requests"
-          tabs={tabs}
-          value={filter}
-          onChange={(v) => setFilter(v as RequestFilter)}
-        />
-      </div>
-      <IndexBody
-        columns={columns(now, onOpen)}
-        rows={visible}
-        rowKey={(i) => i.request.request_id}
-        state={visible.length === 0 ? 'nothing_found' : 'ready'}
-        messages={{
-          loading: '',
-          empty: '',
-          nothingFound: 'Nothing here. Clear the filter to see all requests.',
-        }}
-        tableExtraClassName="data-table--stack"
-        selectedKey={openId}
-        onRowActivate={onOpen}
-      />
-    </>
+    <IndexSection
+      title="Waiting for a decision"
+      meta={<span data-testid="request-summary">{summaryText(items, now)}</span>}
+      query={{ data: items, isPending: false, isError: false, error: null }}
+      toolbarLabel="Search and filter requests"
+      search={{
+        label: 'Search requests',
+        placeholder: 'Search agent, owner, group…',
+        value: term,
+        onChange: setTerm,
+        matches: matchesRequest,
+      }}
+      facets={{ label: 'Filter requests', list: facets, selection, onChange: setSelection }}
+      count={{ noun: 'request' }}
+      nothingFound={<StateView state="nothing_found" message="No requests match these filters." />}
+      body={{
+        columns: columns(now, onOpen),
+        rowKey: (i) => i.request.request_id,
+        messages: { loading: '', empty: '' },
+        tableExtraClassName: 'data-table--stack rq-table',
+        selectedKey: openId,
+        onRowActivate: onOpen,
+      }}
+    />
   )
 }

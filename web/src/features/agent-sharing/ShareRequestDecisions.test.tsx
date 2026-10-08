@@ -302,14 +302,14 @@ const rows = async () => {
 }
 
 describe('ShareRequestDecisions list', () => {
-  it('shows one row per request, oldest first, with who, agent, chips and waiting time', async () => {
+  it('shows one row per request, oldest first, agent first, with who and waiting time', async () => {
     mount()
     const list = await rows()
-    expect(list.map((r) => r.querySelector('td')?.firstElementChild?.textContent)).toEqual([
-      'Finance',
-      'Everyone',
-      'Sales',
-      'Ops',
+    expect(list.map((r) => r.querySelector('td')?.querySelector('button')?.textContent)).toEqual([
+      'Monthly close checker',
+      'Partner deal-desk',
+      'Monthly close checker',
+      LONG_NAME,
     ])
     const [finance, everyone, sales, ops] = list as [
       HTMLElement,
@@ -317,14 +317,20 @@ describe('ShareRequestDecisions list', () => {
       HTMLElement,
       HTMLElement,
     ]
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Agent',
+      'Share with',
+      "What's new",
+      'Risk',
+      'Waiting',
+    ])
+    expect(within(finance).getByText('Finance')).toBeInTheDocument()
     expect(within(finance).getByText('12 people')).toBeInTheDocument()
-    expect(within(finance).getByText('Monthly close checker')).toBeInTheDocument()
     expect(within(finance).getByText('Dana Novak · Ready')).toBeInTheDocument()
     expect(within(finance).getByText('3 days')).toBeInTheDocument()
-    expect(within(finance).getByText('1 package')).toBeInTheDocument()
-    expect(within(finance).getByText('1 collection')).toBeInTheDocument()
-    expect(within(finance).getByText('2 skills')).toBeInTheDocument()
-    expect(within(finance).getByText('1 connection')).toBeInTheDocument()
+    expect(
+      within(finance).getByText('1 package, 1 collection, 2 skills, 1 connection'),
+    ).toBeInTheDocument()
     expect(within(everyone).getByText('214 people')).toBeInTheDocument()
     expect(within(everyone).getByText('1 day')).toBeInTheDocument()
     expect(within(sales).getByText('5 h')).toBeInTheDocument()
@@ -334,7 +340,7 @@ describe('ShareRequestDecisions list', () => {
     expect(screen.queryByRole('button', { name: /^Decline/ })).toBeNull()
   })
 
-  it('shows the right chips for each state', async () => {
+  it('shows the right risk and news text for each state', async () => {
     mount()
     const [finance, everyone, , ops] = (await rows()) as [
       HTMLElement,
@@ -342,12 +348,13 @@ describe('ShareRequestDecisions list', () => {
       HTMLElement,
       HTMLElement,
     ]
-    expect(within(finance).queryByText('Draft')).toBeNull()
+    expect(within(finance).queryByText('Draft', { selector: '.rq-risk' })).toBeNull()
     expect(within(finance).queryByText('Nothing attached')).toBeNull()
-    expect(within(everyone).getByText('Everyone', { selector: '.rv-tag' })).toBeInTheDocument()
-    expect(within(everyone).getByText('All of Ada’s data')).toBeInTheDocument()
-    expect(within(everyone).getByText('All of Ada’s connections')).toBeInTheDocument()
-    expect(within(ops).getByText('Draft')).toBeInTheDocument()
+    expect(within(finance).getByText('–')).toBeInTheDocument()
+    // Everyone is the Share with column's job, not a risk.
+    expect(within(everyone).queryByText('Everyone', { selector: '.rq-risk' })).toBeNull()
+    expect(within(everyone).getByText('All data, all connections')).toBeInTheDocument()
+    expect(within(ops).getByText('Draft', { selector: '.rq-risk' })).toBeInTheDocument()
     expect(within(ops).getByText('Owner deactivated')).toBeInTheDocument()
     expect(within(ops).getByText('Nothing attached')).toBeInTheDocument()
   })
@@ -378,42 +385,53 @@ describe('ShareRequestDecisions list', () => {
     )
   })
 
-  it('filters: closer look, everyone, waiting over 2 days, with counts', async () => {
+  it('filters with the search box and the facets, like All agents', async () => {
     mount()
     await rows()
-    const filters = screen.getByRole('radiogroup', { name: 'Filter requests' })
-    expect(
-      within(filters).getByRole('radio', { name: 'Needs a closer look 2' }),
-    ).toBeInTheDocument()
-    expect(within(filters).getByRole('radio', { name: 'Everyone 1' })).toBeInTheDocument()
-    expect(within(filters).getByRole('radio', { name: 'Over 2 days 1' })).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Search and filter requests' })).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Filter requests' })).toBeNull()
 
-    await userEvent.click(within(filters).getByRole('radio', { name: /Needs a closer look/ }))
-    expect(await rows()).toHaveLength(2)
-    expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
-    expect(screen.getByText(LONG_NAME)).toBeInTheDocument()
-
-    await userEvent.click(within(filters).getByRole('radio', { name: /Over 2 days/ }))
-    expect(bodyRows()).toHaveLength(1)
-    expect(screen.getByText('Monthly close checker')).toBeInTheDocument()
-
-    await userEvent.click(within(filters).getByRole('radio', { name: /^Everyone/ }))
+    await userEvent.type(screen.getByLabelText('Search requests'), 'ada')
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
-
-    await userEvent.click(within(filters).getByRole('radio', { name: 'All' }))
+    await userEvent.clear(screen.getByLabelText('Search requests'))
     expect(bodyRows()).toHaveLength(4)
+
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Needs a closer look/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Draft' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(bodyRows()).toHaveLength(1)
+    expect(screen.getByText(LONG_NAME)).toBeInTheDocument()
+  })
+
+  it('filters by who and by waiting over 2 days', async () => {
+    mount()
+    await rows()
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Who/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Everyone' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(bodyRows()).toHaveLength(1)
+    expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
+  })
+
+  it('filters by waiting over 2 days', async () => {
+    mount()
+    await rows()
+    await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Waiting/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Over 2 days' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(bodyRows()).toHaveLength(1)
+    expect(screen.getByText('Dana Novak · Ready')).toBeInTheDocument()
   })
 
   it('has a calm empty filtered state', async () => {
-    inventory.rows = inventory.rows.slice(0, 1)
-    inventory.rows[0]!.pending_shares = [request('r2', 'Sales', ago(5 * H))]
     mount()
     await rows()
-    await userEvent.click(screen.getByRole('radio', { name: /Everyone/ }))
-    expect(
-      await screen.findByText('Nothing here. Clear the filter to see all requests.'),
-    ).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Search requests'), 'zzzz')
+    expect(await screen.findByText('No requests match these filters.')).toBeInTheDocument()
   })
 
   it('narrows to one agent with agentId and one asker with requestedBy', async () => {
@@ -967,12 +985,12 @@ describe('ShareRequestDecisions audience', () => {
   })
 })
 
-describe('ShareRequestDecisions list chips', () => {
+describe('ShareRequestDecisions list signals', () => {
   it('flags risk and what is new, like the review', async () => {
     inventory.rows[0]!.pending_shares = [
       request('r1', 'Finance', ago(75 * H), {
-        new_count: 18,
-        total_count: 39,
+        new_count: 4,
+        total_count: 6,
         can_change_data: true,
         acts_as_owner: true,
       }),
@@ -982,13 +1000,7 @@ describe('ShareRequestDecisions list chips', () => {
     const [finance, , sales] = (await rows()) as HTMLElement[]
     expect(within(finance!).getByText('Changes data')).toBeInTheDocument()
     expect(within(finance!).getByText('As Dana')).toBeInTheDocument()
-    expect(within(finance!).getByText('18 new')).toBeInTheDocument()
-    expect(within(finance!).getByText('39 items')).toBeInTheDocument()
+    expect(within(finance!).getByText('4 new of 6')).toBeInTheDocument()
     expect(within(sales!).getByText('Nothing new')).toBeInTheDocument()
-    expect(within(sales!).getByText('7 items')).toBeInTheDocument()
-    const filters = screen.getByRole('radiogroup', { name: 'Filter requests' })
-    expect(within(filters).getByRole('radio', { name: /Needs a closer look/ })).toHaveTextContent(
-      '3',
-    )
   })
 })

@@ -214,14 +214,14 @@ function Mark({ item }: { item: SharePreviewItem }) {
   if (item.type === 'connection') {
     // A logo only when the catalog has one; otherwise a neutral tile, not a guessed monogram.
     if (item.catalog_slug && item.has_icon)
-      return <McpIcon slug={item.catalog_slug} name={item.name} size={32} hasIcon />
+      return <McpIcon slug={item.catalog_slug} name={item.name} size={24} hasIcon />
     return (
-      <KindTile kind="group" size={32}>
+      <KindTile kind="group" size={24}>
         <Plug aria-hidden />
       </KindTile>
     )
   }
-  return <KindTile kind={KIND_FOR_TYPE[item.type]} size={32} />
+  return <KindTile kind={KIND_FOR_TYPE[item.type]} size={24} />
 }
 
 /** “New” / “Has it” for the requested group; nothing when the group says nothing. */
@@ -308,12 +308,7 @@ function ManifestRow({
           {link && <ArrowUpRight className="rv-it__go" aria-hidden />}
         </div>
         {(meta.lead || tags.length > 0) && (
-          <div
-            id={`${id}-m`}
-            className="rv-it__meta"
-            data-clamp={described ? '' : undefined}
-            title={described ? meta.lead : undefined}
-          >
+          <div id={`${id}-m`} className="rv-it__meta" title={described ? meta.lead : undefined}>
             {tags}
             {meta.lead && <span className="rv-it__lead">{lead}</span>}
           </div>

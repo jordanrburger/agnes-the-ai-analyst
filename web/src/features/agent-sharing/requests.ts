@@ -74,17 +74,6 @@ export function askedByOwner(row: AdminAgentRow, request: AdminAgentPendingShare
 export const ownerIsGone = (row: AdminAgentRow): boolean =>
   row.owner_state === 'deactivated' || row.owner_state === 'missing'
 
-export interface RequestChips {
-  /** What is attached. */
-  neutral: string[]
-  /** What opens up wide, or leaves the agent without an owner: needs a closer look. */
-  risk: string[]
-  /** Something is unfinished. */
-  caution: string[]
-  /** How much of it is new for the group: “18 new”, or nothing new. `null` when unknown. */
-  fresh: { label: string; none: boolean } | null
-}
-
 /** “1 package”, “2 skills”: what was attached, by type. */
 function typedCounts(reach: AdminAgentRow['reach']): string[] {
   const counted = (n: number | undefined, one: string, many: string) =>
@@ -98,65 +87,92 @@ function typedCounts(reach: AdminAgentRow['reach']): string[] {
   ]
 }
 
-export function requestChips(row: AdminAgentRow, request: AdminAgentPendingShare): RequestChips {
-  const { reach } = row
-  const owner = firstName(row.owner_name)
-  const total = request.total_count
-  let neutral = typedCounts(reach)
-  // The summary counts what the group would really get; the per-type counts
-  // are what is left when it could not be worked out.
-  if (total !== null && total !== undefined && total > 0)
-    neutral = [`${total} ${total === 1 ? 'item' : 'items'}`]
-  if (neutral.length === 0) {
-    // An inventory without the typed counts: the mixed totals are all there is.
-    if (reach.knowledge > 0) neutral.push(`${reach.knowledge} knowledge`)
-    if (reach.plugins > 0)
-      neutral.push(`${reach.plugins} ${reach.plugins === 1 ? 'skill' : 'skills'}`)
-  }
-  neutral = [...neutral]
-  const risk: string[] = []
-  if (request.is_everyone) risk.push('Everyone')
-  if (reach.tables_mode === 'all') risk.push(`All of ${owner}’s data`)
-  if (reach.connections_mode === 'all') risk.push(`All of ${owner}’s connections`)
-  if (request.can_change_data) risk.push(CHANGES_DATA)
-  if (request.acts_as_owner) risk.push(`As ${owner}`)
-  if (ownerIsGone(row)) risk.push('Owner deactivated')
-  if (neutral.length === 0 && !risk.some((r) => r.startsWith('All of'))) {
-    neutral.push('Nothing attached')
-  }
-  const caution: string[] = []
-  if (row.status !== 'ready') caution.push('Draft')
-  const newCount = request.new_count
-  const fresh =
-    newCount === null || newCount === undefined
-      ? null
-      : newCount > 0
-        ? { label: `${newCount} new`, none: false }
-        : { label: 'Nothing new', none: true }
-  return { neutral, risk, caution, fresh }
-}
-
 export const CHANGES_DATA = 'Changes data'
 
-/** Which mark a risk chip carries, so the list reads like the review's tags. */
-export function riskIcon(label: string): 'change' | 'acts' | null {
-  if (label === CHANGES_DATA) return 'change'
-  return label.startsWith('As ') ? 'acts' : null
+export interface RequestRisk {
+  label: string
+  /** The mark it carries, so the list reads like the review's tags. */
+  icon: 'change' | 'acts' | 'warn'
 }
 
-export type RequestFilter = 'all' | 'risk' | 'everyone' | 'stale'
+/** What the group would get that needs a closer look, in short labels. The
+    audience is its own column, so “Everyone” is not repeated here. */
+export function requestRisks(row: AdminAgentRow, request: AdminAgentPendingShare): RequestRisk[] {
+  const { reach } = row
+  const risks: RequestRisk[] = []
+  const data = reach.tables_mode === 'all'
+  const connections = reach.connections_mode === 'all'
+  if (data && connections) risks.push({ label: 'All data, all connections', icon: 'warn' })
+  else if (data) risks.push({ label: 'All data', icon: 'warn' })
+  else if (connections) risks.push({ label: 'All connections', icon: 'warn' })
+  if (request.can_change_data) risks.push({ label: CHANGES_DATA, icon: 'change' })
+  if (request.acts_as_owner) risks.push({ label: `As ${firstName(row.owner_name)}`, icon: 'acts' })
+  if (ownerIsGone(row)) risks.push({ label: 'Owner deactivated', icon: 'warn' })
+  return risks
+}
 
-export function matchesFilter(item: ShareRequest, filter: RequestFilter, now: number): boolean {
-  switch (filter) {
-    case 'all':
-      return true
-    case 'risk':
-      return requestChips(item.row, item.request).risk.length > 0
-    case 'everyone':
-      return item.request.is_everyone
-    case 'stale':
-      return isStale(waitingMs(item.request, now))
+export interface RequestNews {
+  label: string
+  tone: 'new' | 'none' | 'empty' | 'unknown'
+}
+
+/** “4 new of 6”, “Nothing new”, “Nothing attached”; for an inventory without
+    the summary, what is attached by type. */
+export function requestNews(row: AdminAgentRow, request: AdminAgentPendingShare): RequestNews {
+  const total = request.total_count
+  const fresh = request.new_count
+  if (fresh !== null && fresh !== undefined) {
+    if (fresh > 0)
+      return {
+        label:
+          total !== null && total !== undefined && total >= fresh
+            ? `${fresh} new of ${total}`
+            : `${fresh} new`,
+        tone: 'new',
+      }
+    if (total === 0) return { label: 'Nothing attached', tone: 'empty' }
+    return { label: 'Nothing new', tone: 'none' }
   }
+  const typed = typedCounts(row.reach)
+  if (typed.length > 0) return { label: typed.join(', '), tone: 'unknown' }
+  const open = row.reach.tables_mode === 'all' || row.reach.connections_mode === 'all'
+  return open ? { label: '', tone: 'unknown' } : { label: 'Nothing attached', tone: 'empty' }
+}
+
+/** Facet values for “Needs a closer look”. */
+export const RISK_FACET_VALUES = {
+  acts: 'Acts as the owner',
+  change: CHANGES_DATA,
+  everyone: 'Everyone',
+  all: 'All data or connections',
+  gone: 'Owner deactivated',
+  draft: 'Draft',
+} as const
+
+export function riskFacetValues(row: AdminAgentRow, request: AdminAgentPendingShare): string[] {
+  const out: string[] = []
+  if (request.acts_as_owner) out.push(RISK_FACET_VALUES.acts)
+  if (request.can_change_data) out.push(RISK_FACET_VALUES.change)
+  if (request.is_everyone) out.push(RISK_FACET_VALUES.everyone)
+  if (row.reach.tables_mode === 'all' || row.reach.connections_mode === 'all')
+    out.push(RISK_FACET_VALUES.all)
+  if (ownerIsGone(row)) out.push(RISK_FACET_VALUES.gone)
+  if (row.status !== 'ready') out.push(RISK_FACET_VALUES.draft)
+  return out
+}
+
+export function matchesRequest(item: ShareRequest, term: string): boolean {
+  const { row, request } = item
+  const haystack = [
+    row.name,
+    row.owner_name ?? '',
+    row.owner_email ?? '',
+    request.group ?? '',
+    audienceName(request) ?? '',
+  ]
+    .join(' ')
+    .toLowerCase()
+  return haystack.includes(term.trim().toLowerCase())
 }
 
 /** “7 waiting · oldest 3 days · 1 for everyone”. */

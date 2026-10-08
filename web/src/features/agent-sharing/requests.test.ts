@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
-import { ageText, isStale, requestChips } from './requests'
+import { ageText, isStale, requestNews, requestRisks, riskFacetValues } from './requests'
 import { withRequestCount } from './api'
 
 const H = 3_600_000
@@ -34,7 +34,7 @@ describe('withRequestCount', () => {
   })
 })
 
-describe('requestChips', () => {
+describe('request list signals', () => {
   const row = {
     owner_name: 'Hugo Lindqvist',
     owner_state: 'active',
@@ -51,25 +51,45 @@ describe('requestChips', () => {
   } as unknown as AdminAgentRow
   const req = (extra: Partial<AdminAgentPendingShare> = {}) =>
     ({ group: 'Finance', is_everyone: false, ...extra }) as AdminAgentPendingShare
+  const open = {
+    ...row,
+    reach: { ...row.reach, tables_mode: 'all', connections_mode: 'all' },
+  } as unknown as AdminAgentRow
 
-  it('flags what changes data and what acts as the owner, like the review', () => {
-    const chips = requestChips(row, req({ can_change_data: true, acts_as_owner: true }))
-    expect(chips.risk).toEqual(['Changes data', 'As Hugo'])
+  it('flags what changes data and what acts as the owner, in short labels', () => {
+    const risks = requestRisks(row, req({ can_change_data: true, acts_as_owner: true }))
+    expect(risks.map((r) => r.label)).toEqual(['Changes data', 'As Hugo'])
   })
 
-  it('says how many are new, or that nothing is, with the total', () => {
-    const some = requestChips(row, req({ new_count: 18, total_count: 39 }))
-    expect(some.fresh).toEqual({ label: '18 new', none: false })
-    expect(some.neutral).toEqual(['39 items'])
-    expect(requestChips(row, req({ new_count: 0, total_count: 7 })).fresh).toEqual({
-      label: 'Nothing new',
-      none: true,
+  it('shortens the open-access risks and leaves Everyone to its own column', () => {
+    const labels = requestRisks(open, req({ is_everyone: true })).map((r) => r.label)
+    expect(labels).toEqual(['All data, all connections'])
+    const dataOnly = { ...row, reach: { ...row.reach, tables_mode: 'all' } } as AdminAgentRow
+    expect(requestRisks(dataOnly, req()).map((r) => r.label)).toEqual(['All data'])
+  })
+
+  it('says how many are new out of the total, or that nothing is', () => {
+    expect(requestNews(row, req({ new_count: 4, total_count: 6 }))).toEqual({
+      label: '4 new of 6',
+      tone: 'new',
     })
+    expect(requestNews(row, req({ new_count: 0, total_count: 7 }))).toEqual({
+      label: 'Nothing new',
+      tone: 'none',
+    })
+    expect(requestNews(row, req({ new_count: 0, total_count: 0 })).label).toBe('Nothing attached')
   })
 
   it('falls back to the typed counts without a summary', () => {
-    const chips = requestChips(row, req())
-    expect(chips.fresh).toBeNull()
-    expect(chips.neutral).toEqual(['1 package', '2 skills'])
+    expect(requestNews(row, req()).label).toBe('1 package, 2 skills')
+  })
+
+  it('lists the risk facet values, Everyone and Draft included', () => {
+    const draft = { ...row, status: 'draft' } as AdminAgentRow
+    expect(riskFacetValues(draft, req({ is_everyone: true, can_change_data: true }))).toEqual([
+      'Changes data',
+      'Everyone',
+      'Draft',
+    ])
   })
 })
