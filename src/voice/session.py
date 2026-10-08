@@ -16,6 +16,7 @@ from src.voice.lifecycle import (
     finalize_call,
     mark_connected,
     renew_lease,
+    take_stop_request,
 )
 from src.voice.prompt import (
     apology_text,
@@ -400,6 +401,14 @@ class VoiceSession:
         while True:
             await asyncio.sleep(LEASE_RENEW_SECONDS)
             if self._lease_token is None:
+                return
+            try:
+                requested = await asyncio.to_thread(take_stop_request, self.call_id)
+            except Exception:
+                logger.warning("voice call %s: stop request check failed", self.call_id, exc_info=True)
+                requested = None
+            if requested is not None:
+                self.stop("ended", "hangup")
                 return
             try:
                 renewed = await asyncio.to_thread(

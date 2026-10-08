@@ -34,6 +34,8 @@ TERMINAL_STATES = ("ended", "failed")
 LEASE_TTL_SECONDS = 30
 LEASE_RENEW_SECONDS = 10
 POST_END_GRACE_SECONDS = 60
+STOP_REQUEST_PREFIX = "voice-stop:"
+STOP_REQUEST_TTL_SECONDS = 120
 POST_JOB_KIND = "voice-call-post"
 POST_JOB_MAX_ATTEMPTS = 5
 TRANSCRIPT_OPEN = "<voice_transcript>"
@@ -214,6 +216,18 @@ def mark_connected(call_id: str) -> bool:
         return False
     _publish_for(repo.get(call_id))
     return True
+
+
+def request_stop(call_id: str, reason: str) -> None:
+    from app.coordination.factory import coordination
+
+    coordination().kv_set(f"{STOP_REQUEST_PREFIX}{call_id}", reason, ttl_s=STOP_REQUEST_TTL_SECONDS)
+
+
+def take_stop_request(call_id: str) -> str | None:
+    from app.coordination.factory import coordination
+
+    return coordination().kv_delete(f"{STOP_REQUEST_PREFIX}{call_id}")
 
 
 def acquire_lease(call_id: str) -> int | None:

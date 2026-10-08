@@ -351,3 +351,19 @@ def test_status_with_forged_signature_changes_nothing(env, signed, registered_nu
     r = env.post(STATUS, data=params, headers={"X-Twilio-Signature": "bad"})
     assert r.status_code == 403
     assert _row()["state"] == "ringing"
+
+
+def test_status_for_call_held_elsewhere_stops_the_remote_session(signed, registered_number, monkeypatch):
+    from src.voice.session import VoiceSession, voice_registry
+
+    signed(INCOMING, form())
+    session = VoiceSession(_row(), object(), FakeVoiceProvider([_hold]), process_id="other-gateway:1")
+    session._lease_token = session._acquire_lease()
+    assert session._lease_token is not None
+    assert session not in voice_registry().active()
+    r = signed(STATUS, form(CallStatus="completed", CallDuration="61"))
+    assert r.status_code == 204
+    assert _row()["state"] in ("ringing", "connected")
+    monkeypatch.setattr("src.voice.session.LEASE_RENEW_SECONDS", 0)
+    asyncio.run(asyncio.wait_for(session._keep_lease(), timeout=5))
+    assert session.outcome == ("ended", "hangup")

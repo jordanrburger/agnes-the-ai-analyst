@@ -31,6 +31,7 @@ from src.voice.lifecycle import (
     finalize_call,
     lease_owner,
     new_call_id,
+    request_stop,
     stream_start_refusal,
 )
 from src.voice.prompt import apology_text
@@ -363,7 +364,12 @@ async def twilio_status(request: Request) -> Response:
     params, _ = signed
     live = await asyncio.to_thread(_apply_status, params)
     if live is not None:
-        _stop_local_session(*live)
+        call_id, state, reason = live
+        try:
+            await asyncio.to_thread(request_stop, call_id, reason)
+        except CoordinationUnavailable:
+            logger.warning("voice call %s: stop request not stored", call_id, exc_info=True)
+        _stop_local_session(call_id, state, reason)
     return Response(status_code=204)
 
 
