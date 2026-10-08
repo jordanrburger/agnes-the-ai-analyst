@@ -1471,8 +1471,9 @@ tr.is-expired,
   gap: 8px 12px;
   margin-bottom: 12px;
 }
-.settings__filters > [role='combobox'],
-.settings__filters > div {
+.settings__filters > * {
+  flex: 0 1 220px;
+  width: auto;
   min-width: 160px;
 }
 .settings__history {
@@ -1491,6 +1492,18 @@ tr.is-expired,
   margin: 2px 0 0;
   padding-left: 18px;
   font-size: 13.5px;
+}
+/* A single change needs no bullet; the change lines are the links, underlined on hover. */
+.settings__history ul:has(> li:only-child) {
+  list-style: none;
+  padding-left: 0;
+}
+.settings__history ul a {
+  text-decoration: none;
+}
+.settings__history ul a:hover,
+.settings__history ul a:focus-visible {
+  text-decoration: underline;
 }
 
 /* Search */
@@ -1568,10 +1581,18 @@ tr.is-expired,
 }
 /* An open group reads as one block, so its settings can't be mistaken for the next group's. */
 .settings__group[open] {
-  margin: 0 -16px;
+  margin: 8px -16px;
   padding: 0 16px 8px;
   background: var(--ds-surface-sunken);
+  border-top-color: transparent;
   border-radius: var(--ds-radius-btn);
+}
+.settings__group[open]:first-child {
+  margin-top: 0;
+}
+/* The open block's own background separates it, so a divider right after it is only noise. */
+.settings__group[open] + .settings__group {
+  border-top-color: transparent;
 }
 .settings__group-note {
   margin: 0 0 8px;
@@ -1664,6 +1685,22 @@ tr.is-expired,
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+/* Choice cards answer hover as a whole card, not only through the radio dot. */
+.settings__row-control
+  label:has(> span > [role='radio'][data-state='unchecked']:not(:disabled)):hover {
+  border-color: var(--ds-primary);
+  background: var(--ds-surface-sunken);
+}
+.settings__row-control label:has(> span > [role='radio']) [role='radio'][data-state='unchecked'] {
+  background: transparent;
+  /* Visible against the card in both themes, so an empty choice still reads as a choice. */
+  border-color: var(--ds-text-muted);
+}
+/* The library's selected tint has no dark value in every theme, so dark mode would show a pale card
+   under light text. The page's own tint follows the theme in both modes. */
+.settings__row-control label:has(> span > [role='radio'][data-state='checked']) {
+  background: var(--ds-primary-light);
 }
 .settings__row-actions {
   display: flex;
@@ -1893,7 +1930,8 @@ tr.is-expired,
   }
   .settings__row {
     grid-template-columns: 1fr;
-    grid-template-areas: 'head' 'control' 'body';
+    /* The question is explained before it is answered. */
+    grid-template-areas: 'head' 'body' 'control';
     gap: 6px;
   }
   .settings__attention li {
@@ -1907,6 +1945,9 @@ tr.is-expired,
   }
   .settings__savebar {
     padding: 0;
+  }
+  .settings__savebar-where {
+    display: none;
   }
   .settings__savebar-inner {
     width: 100%;
@@ -1960,6 +2001,9 @@ tr.is-expired,
 }
 .connection__note p {
   margin: 0;
+}
+.connection__note p + p {
+  margin-top: 6px;
 }
 .connection__facts {
   display: grid;
@@ -2114,5 +2158,34 @@ p.connection__result {
 @media (prefers-reduced-motion: reduce) {
   .collapsible-list__chevron {
     transition: none;
+  }
+}
+
+/* Settings the server ignores under the current choices fold under one line naming the condition. */
+.settings__fold {
+  border-top: 1px solid var(--ds-border-light);
+}
+.settings__fold-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+}
+.settings__fold-line + .settings__row-wrap {
+  border-top: 0;
+}
+.settings__row-control textarea.settings__code {
+  font-family: var(--ds-font-mono);
+  font-size: 12.5px;
+}
+@media (max-width: 860px) {
+  /* 16px keeps iOS from zooming into the field. */
+  .settings__row-control textarea.settings__code {
+    font-size: 16px;
   }
 }

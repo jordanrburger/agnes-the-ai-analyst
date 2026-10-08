@@ -7,8 +7,11 @@
   choices, Basic or Advanced, kind, the value in force, where it came from
   (default, changed here, config file or an environment variable), whether it
   is locked, what a save does (live, restart or deploy) and whether it needs
-  a confirmation. Secret values are never returned, only whether one is
-  stored.
+  a confirmation, and (`only_when`) the other setting and values it depends
+  on, so the page can fold settings the server ignores under the current
+  choices. Secret values are never returned, only whether one is stored; a
+  `*_env` leaf that holds an environment variable name is shown, anything else
+  there stays masked.
   `GET /api/admin/server-config/overview` returns what needs attention
   (sign-in open to any Google account, no AI key, email can't be sent, chat
   on without a key), a one-line status for each area, setup progress, whether

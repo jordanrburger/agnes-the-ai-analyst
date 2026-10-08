@@ -301,10 +301,12 @@ export function ConnectionCard({
         >
           {open
             ? 'Hide'
-            : shown.tone === 'ok'
-              ? 'Manage'
-              : shown.tone === 'warn' || shown.tone === 'bad'
-                ? 'Fix'
+            : shown.tone === 'warn' || shown.tone === 'bad'
+              ? 'Fix'
+              : shown.tone === 'ok' ||
+                  keys.some((k) => k.stored) ||
+                  (fields ?? []).some((f) => f.value.trim())
+                ? 'Manage'
                 : 'Set up'}
         </Button>
       </div>

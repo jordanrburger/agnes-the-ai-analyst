@@ -31742,6 +31742,34 @@
         "title": "OnboardingStatusResponse",
         "type": "object"
       },
+      "OnlyWhen": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "values"
+        ],
+        "title": "OnlyWhen",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
@@ -39688,6 +39716,16 @@
             "default": false,
             "title": "Needs Confirmation",
             "type": "boolean"
+          },
+          "only_when": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnlyWhen"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "option_labels": {
             "anyOf": [

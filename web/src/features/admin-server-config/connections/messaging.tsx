@@ -8,6 +8,7 @@ import type { ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
+import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
 import type { SettingsResponse } from '../api'
 import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
 
@@ -66,6 +67,13 @@ function friendly(err: unknown): Error {
 
 const needsPostgres = (err: unknown) =>
   err instanceof ApiError && /postgres/i.test(`${err.message} ${JSON.stringify(err.detail ?? '')}`)
+
+const JIRA_FIELD: Record<string, string> = {
+  domain: 'Jira address',
+  email: 'Jira account email',
+  cloud_id: 'Jira cloud ID',
+  project: 'Jira project',
+}
 
 const SOURCE_WORDS: Record<string, string> = {
   config: 'The instance settings file',
@@ -137,7 +145,6 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
     notes.push(
       'A key still set the older way, in the server environment, is replaced by one saved here.',
     )
-  notes.push('Agnes has no way to test this from here, so a saved key is never shown as working.')
   return (
     <TrackedConnectionCard
       id={`card-${service.cardId}`}
@@ -145,14 +152,26 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
       title={service.title}
       about={service.about}
       status={serviceStatus(secrets, service.secrets, minLength)}
+      statusNote="can't be tested from here"
       note={notes.map((n, i) => (
         <p key={i}>{n}</p>
       ))}
       facts={
         settings?.length
           ? settings.map((s) => ({
-              label: `Jira ${s.name.replace(/_/g, ' ')}`,
-              value: SOURCE_WORDS[s.source] ?? s.source,
+              label: JIRA_FIELD[s.name] ?? `Jira ${s.name.replace(/_/g, ' ')}`,
+              // Edited with the other Jira settings further down the page.
+              value: (
+                <>
+                  {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
+                  <AppLink
+                    href={`/admin/server-config-next/integrations#${settingAnchor(`jira.${s.name}`)}`}
+                    aria-label={`Change ${JIRA_FIELD[s.name] ?? s.name.replace(/_/g, ' ')}`}
+                  >
+                    Change
+                  </AppLink>
+                </>
+              ),
             }))
           : undefined
       }

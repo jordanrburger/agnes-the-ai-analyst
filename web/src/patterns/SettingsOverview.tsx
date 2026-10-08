@@ -16,6 +16,7 @@ import {
   RestartBanner,
   SearchBox,
   SearchResults,
+  SettingsFrame,
   useOpenTopResult,
   Tag,
   type AreaNavProps,
@@ -319,7 +320,8 @@ function OverviewBody<T>({
 }
 
 export function SettingsOverview<T>({ query, loading, failed, ...rest }: SettingsOverviewProps<T>) {
-  if (query.isPending) return <>{loading}</>
-  if (query.isError || query.data === undefined) return <>{failed ?? loading}</>
+  if (query.isPending) return <SettingsFrame>{loading}</SettingsFrame>
+  if (query.isError || query.data === undefined)
+    return <SettingsFrame>{failed ?? loading}</SettingsFrame>
   return <OverviewBody data={query.data} {...rest} />
 }

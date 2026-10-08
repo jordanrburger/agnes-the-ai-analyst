@@ -13,6 +13,7 @@ import {
 } from '../../../features/admin-server-config/copy'
 import {
   areaNotices,
+  CARD_SETTINGS,
   warningFor,
   historyEntries,
   navFor,
@@ -57,14 +58,17 @@ function ServerConfigAreaRoute() {
       nav={(data) => navFor(data, overview.data, area)}
       settings={() =>
         items
-          // The AI key is set up in its connection card, with a test, not as a bare field.
-          .filter((i) => i.area === area && i.key !== 'ai.api_key')
+          // The AI key and the settings edited in a connection card live only in that card.
+          .filter((i) => i.area === area && i.key !== 'ai.api_key' && !CARD_SETTINGS[i.key])
           .map((i) => ({
             ...i,
             warning: i.warning ?? warningFor(overview.data, i.key),
             options:
               i.key === 'ai.model' && models.data
-                ? models.data.models.map((m) => modelOption(m.id))
+                ? withCurrent(
+                    models.data.models.map((m) => modelOption(m.id)),
+                    i.value,
+                  )
                 : i.options,
             implicitValue:
               i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
@@ -107,4 +111,11 @@ function ServerConfigAreaRoute() {
       }
     />
   )
+}
+
+/** The model in use stays nameable (in the review, for example) even when the list omits it. */
+function withCurrent(options: ReturnType<typeof modelOption>[], value: unknown) {
+  return typeof value === 'string' && value && !options.some((o) => o.value === value)
+    ? [...options, modelOption(value)]
+    : options
 }

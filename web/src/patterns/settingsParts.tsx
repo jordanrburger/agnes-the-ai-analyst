@@ -103,6 +103,9 @@ export interface SettingItem {
   effect: SettingEffect
   needsConfirmation?: boolean
   inactive?: boolean
+  /** The server reads this only while another setting in the same area has one of these
+      values; until then the page folds it away under a line that says `text`. */
+  onlyWhen?: { key: string; values: SettingValue[]; text: string }
   secretSet?: boolean | null
   /** Extra line under the help, e.g. where a name appears. */
   note?: string
@@ -116,6 +119,8 @@ export interface SettingItem {
   /** What is actually in effect while the setting is empty, e.g. the sign-in methods the
       server has set up. Choice controls show it as selected. */
   implicitValue?: SettingValue
+  /** What a typed value looks like, shown in an empty field, e.g. a JSON shape. */
+  example?: string
   /** A plain warning about the value in force, e.g. "Anyone with a Google account can sign in." */
   warning?: string
 }
@@ -194,6 +199,9 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
   }
   if (item.control === 'money' && typeof value === 'number') return `$${value}`
   if (item.control === 'upload') return value ? 'your file' : 'the built-in one'
+  // A choice is said by its name, e.g. "Claude Haiku 4.5" rather than its id.
+  const named = typeof value === 'string' ? item.options?.find((o) => o.value === value) : undefined
+  if (named) return named.label
   return formatValue(item, value)
 }
 
@@ -302,6 +310,9 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
           }}
         />
       )}
+      {!error && readable(Number(text), item.unit) && (
+        <p className="settings__hint">= {readable(Number(text), item.unit)}</p>
+      )}
       {error && (
         <p className="settings__error" role="alert">
           {error}
@@ -309,6 +320,29 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
       )}
     </div>
   )
+}
+
+const SPANS: [number, string][] = [
+  [86400, 'day'],
+  [3600, 'hour'],
+  [60, 'minute'],
+]
+
+/** A long number said the way people read it: 86400 seconds is "24 hours", 2000000 is
+    "2,000,000". Nothing when the number already reads fine. */
+export function readable(n: number, unit?: string | null): string | null {
+  if (!Number.isFinite(n) || n <= 0) return null
+  const perUnit = unit === 'seconds' ? 1 : unit === 'minutes' ? 60 : unit === 'hours' ? 3600 : 0
+  if (perUnit) {
+    const total = n * perUnit
+    for (const [size, name] of SPANS) {
+      if (size <= perUnit || total < size * 2) continue
+      const v = Math.round((total / size) * 10) / 10
+      return `${v.toLocaleString('en-US')} ${name}${v === 1 ? '' : 's'}`
+    }
+    return null
+  }
+  return n >= 10000 ? n.toLocaleString('en-US') : null
 }
 
 function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) {
@@ -334,8 +368,10 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
         id={id}
         value={text}
         disabled={disabled}
-        minRows={item.kind === 'list' ? 2 : 3}
-        placeholder={item.kind === 'list' ? 'One item per line' : '{ }'}
+        className={item.kind === 'list' ? undefined : 'settings__code'}
+        // Grows with what it holds, so nested JSON isn't read through a slot.
+        minRows={Math.min(14, Math.max(item.kind === 'list' ? 2 : 3, text.split('\n').length))}
+        placeholder={item.example ?? (item.kind === 'list' ? 'One item per line' : '{ }')}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         onValueChange={(next: string) => {
@@ -642,6 +678,8 @@ export interface RowProps {
   pending?: boolean
   lastChange?: string
   compact?: boolean
+  /** The lock reason is already said once for the group, so the row only carries the tag. */
+  lockSaid?: boolean
   onEdit: (next: DraftEntry) => void
   onUndo: () => void
 }
@@ -654,6 +692,7 @@ export function SettingRow({
   pending,
   lastChange,
   compact,
+  lockSaid,
   onEdit,
   onUndo,
 }: RowProps) {
@@ -681,6 +720,11 @@ export function SettingRow({
     : isEmptyValue(item.defaultValue)
       ? 'Not set'
       : `In use: ${shownValue(item, item.defaultValue)} (default)`
+  // Shown as text, not a control: unused settings and locked switches or choices.
+  const stated =
+    !!item.inactive ||
+    (!!item.lockedReason &&
+      (item.kind === 'toggle' || item.control === 'toggle' || item.kind === 'select'))
   const showInUseLine =
     !!inUse && ['chips', 'checks', 'upload', 'radio', 'model'].includes(item.control ?? '')
   return (
@@ -692,9 +736,15 @@ export function SettingRow({
       data-inactive={item.inactive || undefined}
     >
       <div className="settings__row-head">
-        <label className="settings__label" htmlFor={id} title={item.key}>
-          {item.label}
-        </label>
+        {stated ? (
+          <span className="settings__label" id={`${id}-label`} title={item.key}>
+            {item.label}
+          </span>
+        ) : (
+          <label className="settings__label" htmlFor={id} title={item.key}>
+            {item.label}
+          </label>
+        )}
         {unsaved && <Tag tone="warn">Unsaved</Tag>}
         {pending && !unsaved && <Tag tone="warn">Saved · waiting for a restart</Tag>}
         {!pending && editable && item.effect !== 'live' && (
@@ -709,7 +759,18 @@ export function SettingRow({
       </div>
       <div className="settings__row-control">
         {item.inactive ? (
-          <p className="settings__readonly">Kept for reference. Nothing uses it today.</p>
+          <p className="settings__readonly" aria-labelledby={`${id}-label`}>
+            Kept for reference. Nothing uses it today.
+          </p>
+        ) : stated ? (
+          // A greyed-out switch reads as broken; a locked choice is just stated.
+          <p className="settings__readonly" aria-labelledby={`${id}-label`}>
+            {item.kind === 'select'
+              ? shownValue(item, value ?? item.defaultValue)
+              : (value ?? item.defaultValue) === true
+                ? 'On'
+                : 'Off'}
+          </p>
         ) : (
           <Control
             item={item}
@@ -771,7 +832,7 @@ export function SettingRow({
       </div>
       <div className="settings__row-body" id={helpId}>
         {item.help && <p className="settings__help">{item.help}</p>}
-        {item.lockedReason && <p className="settings__hint">{item.lockedReason}</p>}
+        {item.lockedReason && !lockSaid && <p className="settings__hint">{item.lockedReason}</p>}
         {lastChange && <p className="settings__meta">{lastChange}</p>}
         {(item.note || item.technical) && (
           <details className="settings__details">
@@ -1045,6 +1106,7 @@ export function AppLink({
   className?: string
   children: ReactNode
   'aria-current'?: 'page' | undefined
+  'aria-label'?: string
 }) {
   const router = useRouter()
   const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -1344,5 +1406,17 @@ export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** The page's two columns, kept while settings load or fail so nothing jumps when they arrive. */
+export function SettingsFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="settings">
+      <div className="settings__layout">
+        <div className="settings__nav" aria-hidden="true" />
+        <div className="settings__main">{children}</div>
+      </div>
+    </div>
   )
 }

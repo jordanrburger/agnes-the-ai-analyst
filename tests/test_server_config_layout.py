@@ -3,7 +3,7 @@ from __future__ import annotations
 import yaml
 
 from app.api import admin
-from app.api.server_config_layout import AREAS, CARDS, FIELDS
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
 from app.api.server_config_settings import ServerConfigUpdateResponse
 from app.instance_config import reset_cache
 from app.secrets import _state_dir
@@ -69,6 +69,27 @@ def test_essentials_are_ordered_uniquely_and_carry_a_control():
             assert meta.get("control"), key
 
 
+def test_only_when_rules_name_a_real_switch_in_the_same_area():
+    for key in FIELDS:
+        rule = only_when(key)
+        if rule is None:
+            continue
+        controller = FIELDS[rule["key"]]
+        assert rule["key"] != key
+        assert rule["values"], key
+        # The fold line names the controlling setting, so it must be on the same page.
+        assert controller["area"] == FIELDS[key]["area"], key
+        assert only_when(rule["key"]) is None, f"{rule['key']} is itself folded"
+
+
+def test_only_when_reaches_the_settings_response(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["ai.vertex.project_id"]["only_when"] == {"key": "ai.provider", "values": ["vertex"]}
+    assert rows["voice.model"]["only_when"] == {"key": "voice.enabled", "values": [True]}
+    assert rows["voice.enabled"]["only_when"] is None
+    assert rows["ai.provider"]["only_when"] is None
+
+
 def test_cards_point_at_real_areas():
     area_ids = {area["id"] for area in AREAS}
     for card in CARDS:
@@ -115,6 +136,27 @@ def test_settings_never_leak_secret_values(seeded_app):
         assert rows[key]["kind"] == "secret"
         assert rows[key]["value"] is None
         assert rows[key]["secret_set"] is True
+
+
+def test_env_variable_names_are_shown_not_masked(seeded_app):
+    _write_overlay({"data_source": {"snowflake": {"token_env": "SNOWFLAKE_PASSWORD_PROD"}}})
+    rows = _settings(seeded_app)
+    assert rows["data_source.snowflake.token_env"]["value"] == "SNOWFLAKE_PASSWORD_PROD"
+    # Nothing sets it, so the code default (a name) is shown.
+    assert rows["data_source.snowflake.private_key_env"]["value"] == "SNOWFLAKE_PRIVATE_KEY"
+
+
+def test_env_leaf_never_shows_a_credential(seeded_app, monkeypatch):
+    # A pasted credential in the overlay is not a name, so it stays masked.
+    _write_overlay({"data_source": {"snowflake": {"token_env": "sk-live-abc123def456"}}})
+    assert _settings(seeded_app)["data_source.snowflake.token_env"]["value"] != "sk-live-abc123def456"
+    # A ${VAR} reference is shown as typed, never as the value it resolves to.
+    monkeypatch.setenv("SNOWFLAKE_SECRET_FOR_TEST", "AKIAIOSFODNN7EXAMPLE")
+    _write_overlay({"data_source": {"snowflake": {"token_env": "${SNOWFLAKE_SECRET_FOR_TEST}"}}})
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert "AKIAIOSFODNN7EXAMPLE" not in response.text
+    rows = {row["key"]: row for row in response.json()["settings"]}
+    assert rows["data_source.snowflake.token_env"]["value"] == "${SNOWFLAKE_SECRET_FOR_TEST}"
 
 
 def test_secret_not_stored_reports_secret_set_false(seeded_app):

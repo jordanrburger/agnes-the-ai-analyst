@@ -578,6 +578,10 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "How a draft artifact is marked: a small Draft badge that expands "
         "on click, or a full bar that is always open.",
+        "option_labels": {
+            "badge": ["Small badge", "A Draft badge that expands on click"],
+            "full": ["Full bar", "Always open across the top"],
+        },
     },
     "artifacts.expiry_reminders.default_days": {
         "label": "Remind owners before expiry",
@@ -618,6 +622,11 @@ FIELDS: dict[str, _Field] = {
         "group": "Artifact usage telemetry",
         "tier": "advanced",
         "help": "Which artifacts to report on: all of them, only those with live data, or only static ones.",
+        "option_labels": {
+            "all": ["All artifacts", ""],
+            "live": ["Only with live data", ""],
+            "static": ["Only static ones", ""],
+        },
     },
     "artifacts.usage_telemetry.include_identity": {
         "label": "Include reader identity",
@@ -1179,6 +1188,10 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How extraction calls are sent: immediately, or in batches at half "
         "the price with hours of delay and no per-minute limit.",
+        "option_labels": {
+            "sync": ["Right away", ""],
+            "batch": ["In batches", "Half the price, hours of delay"],
+        },
     },
     "extraction.facts.retry_mode": {
         "label": "Corrective retry",
@@ -1187,6 +1200,11 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "When to retry once after a quote fails verification: only when it "
         "still fails after repair (default), never (cheapest), or always.",
+        "option_labels": {
+            "on_gate_fail": ["Only if still failing after repair", ""],
+            "off": ["Never", "Cheapest"],
+            "always": ["Always", ""],
+        },
     },
     "extraction.facts.cache_user_turn": {
         "label": "Cache document for retry",
@@ -1203,6 +1221,11 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Which AI provider handles fact extraction: follow the instance's "
         "main AI provider (default), or pin Anthropic or Google Vertex.",
+        "option_labels": {
+            "inherit": ["Same as the main AI provider", ""],
+            "anthropic": ["Anthropic", ""],
+            "vertex": ["Google Cloud (Vertex AI)", ""],
+        },
     },
     "extraction.facts.vertex_region": {
         "label": "Vertex AI region",
@@ -1530,7 +1553,7 @@ FIELDS: dict[str, _Field] = {
         "not bill there. Defaults to the data project.",
     },
     "data_source.bigquery.max_bytes_per_materialize": {
-        "label": "Materialize scan cap",
+        "label": "Largest scan for a saved query",
         "area": "data",
         "group": "BigQuery",
         "tier": "advanced",
@@ -2212,7 +2235,7 @@ FIELDS: dict[str, _Field] = {
         "downloads; the least recently used ones are cleared first.",
     },
     "connectors.globals": {
-        "label": "Values for every analyst's .env",
+        "label": "Settings sent to every analyst's computer",
         "area": "data",
         "group": "Connector params",
         "tier": "advanced",
@@ -2625,3 +2648,53 @@ FIELDS: dict[str, _Field] = {
         "seller's price list before refusing. 0 turns this off.",
     },
 }
+
+
+class _OnlyWhen(TypedDict):
+    key: str
+    values: list[str | bool]
+
+
+# Settings the server reads only under another setting's value: the page folds them away,
+# under one line naming the condition, until that value is chosen. Each rule lists exact
+# keys or dotted prefixes ("voice." covers every voice setting); the controlling key is
+# never folded under itself. Only add a rule when every reader ignores the value
+# otherwise, including admin test buttons and setup steps that need the value before
+# the switch is turned on (usage telemetry's test send, Okta's setup), and other
+# features that borrow it (fact extraction's provider and model, the wallet's
+# reconciliation), so a folded setting can never be one that matters.
+_ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
+    # connectors/llm/factory.py: base_url and structured_output only for openai_compat,
+    # the vertex block only for vertex.
+    (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
+    (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
+    # Voice enrolment and calls go through require_voice_ready, which needs voice.enabled.
+    (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    # get_session_analysis_config() is None while the switch is off.
+    (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
+    # connectors/snowflake/settings.py reads the key file only for key_pair; token_env
+    # applies to both methods, so it is never folded.
+    (
+        ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
+        {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
+    ),
+    # services/corporate_memory/confidence.py: one decay curve, one parameter.
+    (
+        ("corporate_memory.confidence.decay.half_life_months",),
+        {"key": "corporate_memory.confidence.decay.mode", "values": ["exponential"]},
+    ),
+    (
+        ("corporate_memory.confidence.decay.decay_rate_monthly",),
+        {"key": "corporate_memory.confidence.decay.mode", "values": ["linear"]},
+    ),
+]
+
+
+def only_when(key: str) -> _OnlyWhen | None:
+    """The condition under which the server reads ``key``, or None when it always does."""
+    for patterns, rule in _ONLY_WHEN_RULES:
+        if key == rule["key"]:
+            continue
+        if any(key == p or (p.endswith(".") and key.startswith(p)) for p in patterns):
+            return rule
+    return None

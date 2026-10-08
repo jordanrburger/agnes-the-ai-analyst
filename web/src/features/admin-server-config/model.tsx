@@ -13,7 +13,7 @@ import {
   type SettingValue,
 } from '../../patterns/settingsParts'
 import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
-import { ALIAS_OPTIONS, CARD_COPY, DOMAIN, OPTION_LABELS, SHOWS_IN } from './copy'
+import { ALIAS_OPTIONS, CARD_COPY, DOMAIN, EXAMPLES, OPTION_LABELS, SHOWS_IN } from './copy'
 
 export const BASE = '/admin/server-config-next'
 export const HISTORY_HREF = `${BASE}/history`
@@ -55,6 +55,8 @@ function optionLabel(value: string): string {
 }
 
 function kindOf(s: ApiSetting): SettingKind {
+  // A text setting with a fixed set of values is picked from a list, not typed.
+  if (s.kind === 'text' && s.option_labels && !s.control) return 'select'
   return (KINDS as readonly string[]).includes(s.kind) ? (s.kind as SettingKind) : 'text'
 }
 
@@ -70,7 +72,13 @@ function optionsOf(s: ApiSetting) {
     (v) => !hidden.includes(v) || v === s.value,
   )
   if (!values.length) return undefined
+  // A stored value the list doesn't know (a typo, an old spelling) stays visible and named.
+  const unknown =
+    typeof s.value === 'string' && s.value && !values.includes(s.value) ? s.value : null
+  if (unknown) values.push(unknown)
   return values.map((value) => {
+    if (value === unknown)
+      return { value, label: `${value} (not recognised)`, description: undefined }
     const [label, description] = labels[value] ?? []
     return { value, label: label || optionLabel(value), description: description || undefined }
   })
@@ -89,7 +97,7 @@ function lockReason(s: ApiSetting): string | null {
 }
 
 export function toItems(data: SettingsResponse): SettingItem[] {
-  return data.settings.map((s) => {
+  const items = data.settings.map((s) => {
     const item: SettingItem = {
       key: s.key,
       area: s.area,
@@ -112,6 +120,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       inactive: s.inactive,
       secretSet: s.secret_set ?? null,
       note: SHOWS_IN[s.key],
+      example: EXAMPLES[s.key],
       overridden: s.overridden,
       resetValue: (s.reset_value ?? null) as SettingValue,
       resetFrom: s.reset_source,
@@ -120,6 +129,26 @@ export function toItems(data: SettingsResponse): SettingItem[] {
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
     return item
   })
+  const byKey = new Map(items.map((i) => [i.key, i]))
+  for (const s of data.settings) {
+    const rule = s.only_when
+    const switchItem = rule ? byKey.get(rule.key) : undefined
+    const item = byKey.get(s.key)
+    if (!rule || !switchItem || !item) continue
+    const values = rule.values as SettingValue[]
+    const named = values.map(
+      (v) => switchItem.options?.find((o) => o.value === v)?.label ?? String(v),
+    )
+    item.onlyWhen = {
+      key: rule.key,
+      values,
+      text:
+        values.length === 1 && values[0] === true
+          ? `“${switchItem.label}” is on`
+          : `${switchItem.label} is ${named.join(' or ')}`,
+    }
+  }
+  return items
 }
 
 /** Where each setting goes in the save request. */
@@ -128,9 +157,19 @@ export function locator(data: SettingsResponse) {
   return (key: string) => at.get(key)
 }
 
+/** Settings edited inside a connection card: the card is their only place on the page, and
+    links to them land on the card. */
+export const CARD_SETTINGS: Record<string, string> = {
+  'data_source.keboola.stack_url': 'card:source-keboola',
+  'data_source.bigquery.project': 'card:source-bigquery',
+  'artifacts.code_review.model': 'card:cfg-s-artifacts',
+}
+
 export function areaHref(area: string, target?: string): string {
   if (!target) return `${BASE}/${area}`
-  const anchor = target.startsWith('card:') ? `card-${target.slice(5)}` : settingAnchor(target)
+  // History lines, restart notes and search all link a setting the same way.
+  const to = CARD_SETTINGS[target] ?? target
+  const anchor = to.startsWith('card:') ? `card-${to.slice(5)}` : settingAnchor(to)
   return `${BASE}/${area}#${anchor}`
 }
 

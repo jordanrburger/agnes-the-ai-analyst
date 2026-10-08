@@ -127,16 +127,27 @@ export function TrackedConnectionCard({
   const recorded = ready ? results[props.id] : undefined
   const calm = props.status.tone === 'off' || props.status.tone === 'ok'
   const last = recorded && calm && recorded.fingerprint === settings ? recorded : undefined
+  // A failure from before the settings changed still stands until a new test says otherwise;
+  // the overview lists it too, so the card must not look untested.
+  const staleFailure = !last && recorded && calm && !recorded.ok ? recorded : undefined
+  const checked = (r: { at: string; by?: string | null }) =>
+    `checked ${timeAgo(r.at)}${r.by ? ` by ${r.by}` : ''}`
   return (
     <ConnectionCard
       {...props}
       status={
         last
           ? { tone: last.ok ? 'ok' : 'bad', text: last.ok ? 'Working' : 'Test failed' }
-          : props.status
+          : staleFailure
+            ? { tone: 'warn', text: 'Last test failed, settings changed since' }
+            : props.status
       }
       statusNote={
-        last ? `checked ${timeAgo(last.at)}${last.by ? ` by ${last.by}` : ''}` : props.statusNote
+        last
+          ? checked(last)
+          : staleFailure
+            ? `${checked(staleFailure)}. Test again to check.`
+            : props.statusNote
       }
       onTested={(result) => {
         record(props.id, result, settings)

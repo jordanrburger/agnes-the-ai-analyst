@@ -161,6 +161,68 @@ describe('SettingsArea', () => {
     expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
   })
 
+  it('folds a setting the current choices make irrelevant, and unfolds it when they change', async () => {
+    const items = WORKSPACE_ITEMS.map((i) =>
+      i.key === 'look.retention'
+        ? { ...i, onlyWhen: { key: 'look.nav', values: ['top'], text: 'Menu style is Top bar' } }
+        : i,
+    )
+    renderArea(props('look', { query: { isPending: false, isError: false, data: { items } } }))
+    await userEvent.click(await screen.findByText('Pages'))
+    expect(
+      screen.getByText(/1 setting only applies when Menu style is Top bar/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Keep activity for' })).toBeNull()
+    // Shown on request, without changing anything.
+    await userEvent.click(screen.getByRole('button', { name: 'Show them' }))
+    expect(screen.getByRole('radiogroup', { name: 'Keep activity for' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Hide them' }))
+    // Choosing the value it depends on brings it back in the draft.
+    await userEvent.click(screen.getByRole('radio', { name: 'Top bar' }))
+    expect(screen.getByRole('radiogroup', { name: 'Keep activity for' })).toBeInTheDocument()
+    expect(screen.queryByText(/only applies when/)).toBeNull()
+  })
+
+  it('says a shared lock once per group and states a locked switch instead of greying it', async () => {
+    const reason = 'Set in the server configuration.'
+    const locked = (key: string, label: string, value: boolean) => ({
+      ...WORKSPACE_ITEMS.find((i) => i.key === 'access.legacy_mode')!,
+      key,
+      label,
+      area: 'look',
+      group: 'Pages',
+      inactive: false,
+      value,
+      lockedReason: reason,
+    })
+    const items = [
+      ...WORKSPACE_ITEMS,
+      locked('look.a', 'Feature A', true),
+      locked('look.b', 'Feature B', false),
+    ]
+    renderArea(props('look', { query: { isPending: false, isError: false, data: { items } } }))
+    await userEvent.click(await screen.findByText('Pages'))
+    // Said once, in the group's note, not under each row.
+    const note = screen.getByText(/Settings marked “Set by the server”/).closest('p')
+    expect(note).toHaveTextContent(reason)
+    expect(screen.getAllByText(new RegExp(reason))).toHaveLength(1)
+    expect(screen.queryByRole('switch', { name: 'Feature A' })).toBeNull()
+    expect(screen.getByText('On')).toBeInTheDocument()
+  })
+
+  it('shows a folded setting that a link points at', async () => {
+    const items = WORKSPACE_ITEMS.map((i) =>
+      i.key === 'look.retention'
+        ? { ...i, onlyWhen: { key: 'look.nav', values: ['top'], text: 'Menu style is Top bar' } }
+        : i,
+    )
+    renderArea(
+      props('look', { query: { isPending: false, isError: false, data: { items } } }),
+      '/#setting-look-retention',
+    )
+    expect(await screen.findByRole('radiogroup', { name: 'Keep activity for' })).toBeInTheDocument()
+  })
+
   it('opens the group holding a linked setting', async () => {
     renderArea(props('look'), '/#setting-look-retention')
     expect(await screen.findByLabelText('Keep activity for')).toBeInTheDocument()

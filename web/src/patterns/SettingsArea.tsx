@@ -16,6 +16,7 @@ import { SectionCard } from './SectionCard'
 import {
   currentValue,
   isEmptyValue,
+  sameValue,
   secretEdited,
   withEdit,
   type Draft,
@@ -31,6 +32,7 @@ import {
   SearchResults,
   useOpenTopResult,
   SettingRow,
+  SettingsFrame,
   settingAnchor,
   SettingsConfirmationRequired,
   slug,
@@ -73,6 +75,36 @@ export interface SettingsAreaProps<T> {
 
 type BodyProps<T> = Omit<SettingsAreaProps<T>, 'query' | 'loading' | 'failed'> & { data: T }
 
+const foldId = (i: SettingItem) => `${i.group}|${i.inactive ? 'unused' : (i.onlyWhen?.text ?? '')}`
+
+/** The line a fold shows: why these settings are out of the way. */
+function foldLine(items: SettingItem[]): string {
+  const n = plural(items.length, 'setting')
+  const one = items.length === 1
+  if (items[0]?.inactive) return `${n} ${one ? "isn't" : "aren't"} used by anything today.`
+  return `${n} only ${one ? 'applies' : 'apply'} when ${items[0]?.onlyWhen?.text ?? ''}.`
+}
+
+/** Folded settings by reason, in the order they first appear; unused ones last. */
+function folds(items: SettingItem[]): [string, SettingItem[]][] {
+  const out = new Map<string, [string, SettingItem[]]>()
+  for (const i of [...items.filter((x) => !x.inactive), ...items.filter((x) => x.inactive)]) {
+    const id = foldId(i)
+    const entry = out.get(id) ?? [id, []]
+    entry[1].push(i)
+    out.set(id, entry)
+  }
+  return [...out.values()]
+}
+
+/** A lock reason two or more settings of a group share, said once for the group. */
+function sharedLock(rows: SettingItem[]): string | undefined {
+  const counts = new Map<string, number>()
+  for (const r of rows)
+    if (r.lockedReason) counts.set(r.lockedReason, (counts.get(r.lockedReason) ?? 0) + 1)
+  return [...counts].find(([, n]) => n > 1)?.[0]
+}
+
 function SettingsAreaBody<T>({
   data,
   header,
@@ -102,6 +134,8 @@ function SettingsAreaBody<T>({
   const [query, setQuery] = useState('')
   const openTop = useOpenTopResult(data, query, search)
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  // Folded settings someone chose to see, by fold (group + condition).
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
   const [reviewing, setReviewing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -131,6 +165,7 @@ function SettingsAreaBody<T>({
     setDraft({})
     setQuery('')
     setOpen({})
+    setUnfolded({})
     setSaved(null)
     setHistoryEntries(null)
   }, [navKey])
@@ -140,6 +175,8 @@ function SettingsAreaBody<T>({
     const item = itemsRef.current.find((i) => settingAnchor(i.key) === anchor)
     if (item && (item.essential === null || item.essential === undefined))
       setOpen((o) => ({ ...o, [item.group]: true }))
+    // A link to a folded setting shows it, whatever the condition.
+    if (item?.onlyWhen || item?.inactive) setUnfolded((u) => ({ ...u, [foldId(item)]: true }))
     setQuery('')
     setFlash(anchor)
     // Connection cards load their own data, so the target can appear a moment later:
@@ -189,6 +226,9 @@ function SettingsAreaBody<T>({
     if (isSecret(item) && !entry.reset && !secretEdited(entry)) return []
     return [{ item, before: item.value, after: entry.value, reset: !!entry.reset }]
   })
+  // Listed in the order the page shows them, not the order they were edited.
+  const pageOrder = [...essentials, ...groups.flatMap((g) => advanced.filter((i) => i.group === g))]
+  changes.sort((a, b) => pageOrder.indexOf(a.item) - pageOrder.indexOf(b.item))
   const dirty = changes.length > 0
   const restartCount = changes.filter((c) => c.item.effect !== 'live').length
 
@@ -226,7 +266,7 @@ function SettingsAreaBody<T>({
 
   const restartState = restart?.(data)
   const pendingKeys = new Set(restartState?.pending.map((p) => p.key) ?? [])
-  const rowFor = (item: SettingItem, compact = false) => {
+  const rowFor = (item: SettingItem, compact = false, lockSaid?: string) => {
     const value = currentValue(draft, item.key, item.value)
     const anchor = settingAnchor(item.key)
     return (
@@ -236,6 +276,7 @@ function SettingsAreaBody<T>({
           entry={draft[item.key]}
           value={value}
           compact={compact}
+          lockSaid={!!lockSaid && item.lockedReason === lockSaid}
           pending={pendingKeys.has(item.key) && !draft[item.key]}
           inUse={isEmptyValue(value) && !isSecret(item) ? inUse?.(item, view) : undefined}
           onEdit={(next) => edit(item, next)}
@@ -252,6 +293,14 @@ function SettingsAreaBody<T>({
     history().then(setHistoryEntries, (err: unknown) =>
       setHistoryError(err instanceof Error ? err.message : 'Could not load the history.'),
     )
+  }
+
+  // Folded: the server ignores the setting under the values this draft would save.
+  const folded = (i: SettingItem) => {
+    if (i.inactive) return true
+    if (!i.onlyWhen) return false
+    const ruling = view(i.onlyWhen.key) ?? byKey.get(i.onlyWhen.key)?.defaultValue ?? null
+    return !i.onlyWhen.values.some((v) => sameValue(v, ruling)) && !draft[i.key]
   }
 
   const h = header(data)
@@ -309,6 +358,7 @@ function SettingsAreaBody<T>({
                     const rows = advanced.filter((i) => i.group === group)
                     const isOpen = !!open[group] || unsavedIn(group)
                     const note = groupNote?.(group)
+                    const lock = sharedLock(rows.filter((i) => !folded(i)))
                     return (
                       <details
                         key={group}
@@ -328,7 +378,32 @@ function SettingsAreaBody<T>({
                           </span>
                         </summary>
                         {note && <p className="settings__group-note">{note}</p>}
-                        {isOpen && rows.map((i) => rowFor(i, true))}
+                        {isOpen && lock && (
+                          <p className="settings__group-note">
+                            <strong>Settings marked “Set by the server”:</strong> {lock}
+                          </p>
+                        )}
+                        {isOpen && rows.filter((i) => !folded(i)).map((i) => rowFor(i, true, lock))}
+                        {isOpen &&
+                          folds(rows.filter(folded)).map(([id, held]) => {
+                            const shown = !!unfolded[id]
+                            return (
+                              <div key={id} className="settings__fold">
+                                <p className="settings__fold-line">
+                                  <span>{foldLine(held)}</span>
+                                  <Button
+                                    variant="outline"
+                                    size="small"
+                                    aria-expanded={shown}
+                                    onClick={() => setUnfolded((u) => ({ ...u, [id]: !shown }))}
+                                  >
+                                    {shown ? 'Hide them' : 'Show them'}
+                                  </Button>
+                                </p>
+                                {shown && held.map((i) => rowFor(i, true))}
+                              </div>
+                            )
+                          })}
                       </details>
                     )
                   })}
@@ -350,7 +425,8 @@ function SettingsAreaBody<T>({
             <div className="settings__savebar" role="region" aria-label="Unsaved changes">
               <div className="settings__savebar-inner">
                 <span>
-                  {plural(changes.length, 'unsaved change')} in {h.title}
+                  {plural(changes.length, 'unsaved change')}
+                  <span className="settings__savebar-where"> in {h.title}</span>
                   {restartCount > 0 &&
                     ` · ${restartCount} need${restartCount === 1 ? 's' : ''} a restart`}
                 </span>
@@ -435,7 +511,8 @@ function SettingsAreaBody<T>({
 }
 
 export function SettingsArea<T>({ query, loading, failed, ...rest }: SettingsAreaProps<T>) {
-  if (query.isPending) return <>{loading}</>
-  if (query.isError || query.data === undefined) return <>{failed ?? loading}</>
+  if (query.isPending) return <SettingsFrame>{loading}</SettingsFrame>
+  if (query.isError || query.data === undefined)
+    return <SettingsFrame>{failed ?? loading}</SettingsFrame>
   return <SettingsAreaBody data={query.data} {...rest} />
 }

@@ -39603,6 +39603,13 @@ export interface components {
             /** Onboarded */
             onboarded: boolean;
         };
+        /** OnlyWhen */
+        OnlyWhen: {
+            /** Key */
+            key: string;
+            /** Values */
+            values: (string | boolean)[];
+        };
         /** OntologyDraftCreate */
         OntologyDraftCreate: {
             /**
@@ -42550,6 +42557,7 @@ export interface components {
              * @default false
              */
             needs_confirmation: boolean;
+            only_when?: components["schemas"]["OnlyWhen"] | null;
             /** Option Labels */
             option_labels?: {
                 [key: string]: string[];

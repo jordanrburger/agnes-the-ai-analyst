@@ -257,6 +257,12 @@ export const SHOWS_IN: Record<string, string> = {
 export function consequence(change: SettingsChange): string | undefined {
   const v = change.after
   switch (change.item.key) {
+    case 'ai.provider':
+      return v === 'vertex'
+        ? 'AI calls go through your Google Cloud project instead of an AI key. They need the Vertex project under Advanced settings; without it, summaries, analysis and checks stop working.'
+        : v === 'openai_compat'
+          ? 'AI calls go to your own gateway. They need its address under Advanced settings; without it, summaries, analysis and checks stop working.'
+          : undefined
     case 'auth.allowed_domain':
       return empty(v)
         ? 'With Google sign-in on, anyone with a Google account can sign in and get an account.'
@@ -325,4 +331,13 @@ export function groupNote(group: string, view: SettingsView): string | undefined
     default:
       return undefined
   }
+}
+
+/** Example values for settings typed as JSON, shown while they are empty. */
+export const EXAMPLES: Record<string, string> = {
+  'ai.vertex.model_regions': '{\n  "claude-haiku-4-5": "us-east5"\n}',
+  'corporate_memory.confidence.modifiers':
+    '{\n  "user_verification.correction": { "additional_verifiers": 0.05 }\n}',
+  'corporate_memory.domain_owners': '{\n  "finance": ["cfo@example.com"]\n}',
+  'connectors.globals': '{\n  "AGNES_INSTANCE_BRAND": "Acme"\n}',
 }

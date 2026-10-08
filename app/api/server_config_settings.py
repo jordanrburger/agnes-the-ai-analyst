@@ -6,7 +6,7 @@ from typing import Any, Literal, cast
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel
 
-from app.api.server_config_layout import AREAS, CARDS, FIELDS
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
 
 SettingKind = Literal["text", "integer", "number", "toggle", "select", "list", "map", "json", "secret", "readonly"]
 SettingSource = Literal["default", "changed", "config_file", "env"]
@@ -54,6 +54,11 @@ class SettingsCard(BaseModel):
     href: str
 
 
+class OnlyWhen(BaseModel):
+    key: str
+    values: list[str | bool]
+
+
 class SettingEntry(BaseModel):
     key: str
     section: str
@@ -80,6 +85,8 @@ class SettingEntry(BaseModel):
     needs_confirmation: bool = False
     secret_set: bool | None = None
     inactive: bool = False
+    # Read by the server only while another setting has one of these values.
+    only_when: OnlyWhen | None = None
     # Whether this page's own override holds the leaf, and what applies once that
     # override is removed: the static config file's value if it sets one, else the
     # default. "Reset" only ever removes the override, so the page must say which.
@@ -165,6 +172,21 @@ def _safe_value(kind: SettingKind, value: Any, leaf: str) -> Any:
     if kind == "secret" or value is _MISSING:
         return None
     return _redact(value, leaf)
+
+
+def _env_name(leaf: str, unresolved: Any) -> str | None:
+    """What a ``*_env`` leaf shows instead of "***": the variable NAME it holds
+    (``SNOWFLAKE_TOKEN``) or the ``${VAR}`` reference as typed. Only ever given
+    an unresolved value (the raw overlay or a code default), never the loaded
+    config, where ``${VAR}`` has already become the credential itself; anything
+    not shaped like a name stays masked."""
+    from app.api import admin
+
+    if not admin._is_env_name_key(leaf):
+        return None
+    if admin._is_valid_env_name_value(unresolved) or admin._looks_like_env_ref(unresolved):
+        return str(unresolved)
+    return None
 
 
 def _summary(tree: Any, path: list[str]) -> str:
@@ -278,6 +300,13 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             if raw_value is _MISSING:
                 raw_value = default
             value = _safe_value(kind, raw_value, parts[-1])
+            # Shown from the unresolved source: the page's own overlay, else the
+            # code default when nothing else sets it. A static-file value was
+            # resolved on load, so it stays masked.
+            in_overlay = _dig(overlay, parts)
+            unresolved = in_overlay if in_overlay is not _MISSING else default if in_merged is _MISSING else _MISSING
+            if (name := _env_name(parts[-1], unresolved)) is not None:
+                value = name
 
         if kind == "secret":
             secret_set = admin._is_meaningfully_set(None if in_merged is _MISSING else in_merged)
@@ -329,8 +358,12 @@ def build_settings_response() -> ServerConfigSettingsResponse:
                 needs_confirmation=needs_confirmation,
                 secret_set=secret_set,
                 inactive=bool(meta.get("inactive", False)),
+                only_when=OnlyWhen(**rule) if (rule := only_when(key)) else None,
                 overridden=overridden,
-                reset_value=None if kind == "secret" or reset_raw is None else _safe_value(kind, reset_raw, parts[-1]),
+                reset_value=None
+                if kind == "secret" or reset_raw is None
+                else (reset_source == "default" and _env_name(parts[-1], reset_raw))
+                or _safe_value(kind, reset_raw, parts[-1]),
                 reset_source=reset_source,
             )
         )
