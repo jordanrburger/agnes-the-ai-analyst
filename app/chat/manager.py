@@ -1264,6 +1264,7 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 #: `ChatManager.cancel`'s outcomes. `turn_changed` is the one a caller has to
 #: reason about: the session moved on to a different turn, so nothing was
 #: cancelled and nothing should be retried.
+CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
@@ -2137,9 +2138,9 @@ class ChatManager:
             return None
         except Exception:
             logger.warning(
-                "session %s: the cancelled-run check before a respawn failed; respawning", chat_id, exc_info=True
+                "session %s: the cancelled-run check before a respawn failed; not respawning", chat_id, exc_info=True
             )
-            return None
+            return CANCEL_LOOKUP_FAILED
 
     async def _refuse_cancelled_respawn(
         self, chat_id: str, *, sandbox_id: str | None, live: LiveSession | None = None
@@ -2147,7 +2148,7 @@ class ChatManager:
         run_id = await self._cancelled_run_for_session(chat_id)
         if run_id is None:
             return None
-        terminated = await self._terminate_sandbox_verified(sandbox_id)
+        terminated = None if run_id == CANCEL_LOOKUP_FAILED else await self._terminate_sandbox_verified(sandbox_id)
         if terminated is True:
             await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
             await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)

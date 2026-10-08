@@ -80,6 +80,9 @@ class FakeRunsRepo:
         self.closed.append({"id": run_id, "status": status, **kw})
         return True
 
+    def cancelled_run_for_session(self, session_id):
+        return None
+
     def acknowledge(self, run_id, user_id):
         self.acknowledged.append((run_id, user_id))
         return True
