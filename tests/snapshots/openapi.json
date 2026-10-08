@@ -1189,6 +1189,17 @@
             ],
             "title": "Member Count"
           },
+          "memory_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Count"
+          },
           "new_count": {
             "anyOf": [
               {
@@ -1220,6 +1231,31 @@
             "title": "Requested By Owner",
             "type": "boolean"
           },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "review",
+                  "low",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "severity_reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Severity Reasons",
+            "type": "array"
+          },
           "total_count": {
             "anyOf": [
               {
@@ -1230,6 +1266,17 @@
               }
             ],
             "title": "Total Count"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
           }
         },
         "required": [
@@ -32926,6 +32973,95 @@
         "title": "PreviewIntrospectRequest",
         "type": "object"
       },
+      "PreviewLogin": {
+        "description": "Whose sign-in the agent's connections use.",
+        "properties": {
+          "each_person": {
+            "default": false,
+            "title": "Each Person",
+            "type": "boolean"
+          },
+          "known": {
+            "default": true,
+            "title": "Known",
+            "type": "boolean"
+          },
+          "owner_connections": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Owner Connections",
+            "type": "array"
+          },
+          "shared_connections": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Connections",
+            "type": "array"
+          }
+        },
+        "title": "PreviewLogin",
+        "type": "object"
+      },
+      "PreviewNewAccess": {
+        "properties": {
+          "has_count": {
+            "default": 0,
+            "title": "Has Count",
+            "type": "integer"
+          },
+          "memory_count": {
+            "default": 0,
+            "title": "Memory Count",
+            "type": "integer"
+          },
+          "new_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Count"
+          },
+          "open_areas": {
+            "default": [],
+            "items": {
+              "enum": [
+                "data",
+                "skills",
+                "connections",
+                "memory"
+              ],
+              "type": "string"
+            },
+            "title": "Open Areas",
+            "type": "array"
+          },
+          "open_ended": {
+            "default": false,
+            "title": "Open Ended",
+            "type": "boolean"
+          },
+          "total_count": {
+            "default": 0,
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "unchecked_count": {
+            "default": 0,
+            "title": "Unchecked Count",
+            "type": "integer"
+          }
+        },
+        "title": "PreviewNewAccess",
+        "type": "object"
+      },
       "PreviewRequest": {
         "properties": {
           "content": {
@@ -33029,6 +33165,70 @@
           }
         },
         "title": "PreviewSkill",
+        "type": "object"
+      },
+      "PreviewSummary": {
+        "description": "The \"if you approve\" lines, as data: the panel, the list and the confirm\ndialog all render these, so their numbers cannot drift apart.",
+        "properties": {
+          "can_change": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Change"
+          },
+          "new_access": {
+            "$ref": "#/components/schemas/PreviewNewAccess"
+          },
+          "who": {
+            "$ref": "#/components/schemas/PreviewWho"
+          },
+          "whose_login": {
+            "$ref": "#/components/schemas/PreviewLogin"
+          }
+        },
+        "required": [
+          "who",
+          "whose_login",
+          "new_access"
+        ],
+        "title": "PreviewSummary",
+        "type": "object"
+      },
+      "PreviewWho": {
+        "properties": {
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "people": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People"
+          }
+        },
+        "required": [
+          "group_name",
+          "is_everyone"
+        ],
+        "title": "PreviewWho",
         "type": "object"
       },
       "ProjectionMapRequest": {
@@ -38533,6 +38733,26 @@
             "title": "Owner Only Connections",
             "type": "array"
           },
+          "severity": {
+            "enum": [
+              "high",
+              "review",
+              "low",
+              "blocked"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "severity_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Severity Reasons",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/PreviewSummary"
+          },
           "truncated": {
             "additionalProperties": {
               "type": "integer"
@@ -38554,6 +38774,10 @@
             },
             "title": "Unresolved Areas",
             "type": "array"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
           }
         },
         "required": [
@@ -38563,7 +38787,11 @@
           "is_everyone",
           "items",
           "everything_areas",
-          "flags"
+          "flags",
+          "severity",
+          "severity_reasons",
+          "why",
+          "summary"
         ],
         "title": "SharePreview",
         "type": "object"
@@ -38659,6 +38887,17 @@
             "title": "Name",
             "type": "string"
           },
+          "shared_login": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Login"
+          },
           "table_count": {
             "anyOf": [
               {
@@ -38695,6 +38934,17 @@
             ],
             "title": "Type",
             "type": "string"
+          },
+          "uses_own_login_today": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uses Own Login Today"
           }
         },
         "required": [

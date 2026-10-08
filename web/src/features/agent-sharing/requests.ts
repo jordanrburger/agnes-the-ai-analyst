@@ -1,4 +1,4 @@
-import { firstName, ownerLabel } from '../admin-agents/PendingBlock'
+import { ownerLabel } from '../admin-agents/PendingBlock'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
 
 /** One waiting share request, with the agent it is about. */
@@ -50,13 +50,6 @@ export function peopleCount(request: AdminAgentPendingShare): string {
   return `${n} ${n === 1 ? 'person' : 'people'}`
 }
 
-/** “12 people in Finance” / “214 people, everyone on the instance”. */
-export function peopleIn(request: AdminAgentPendingShare): string {
-  const count = peopleCount(request)
-  if (request.is_everyone) return count ? `${count}, everyone on the instance` : 'Everyone'
-  return count ? `${count} in ${request.group}` : request.group
-}
-
 /** Who asked, by name where we have one. */
 export function askerName(row: AdminAgentRow, request: AdminAgentPendingShare): string {
   return request.requested_by_owner
@@ -73,93 +66,6 @@ export function askedByOwner(row: AdminAgentRow, request: AdminAgentPendingShare
 /** The owner's account is deactivated or gone: nobody can answer for the agent. */
 export const ownerIsGone = (row: AdminAgentRow): boolean =>
   row.owner_state === 'deactivated' || row.owner_state === 'missing'
-
-/** “1 package”, “2 skills”: what was attached, by type. */
-function typedCounts(reach: AdminAgentRow['reach']): string[] {
-  const counted = (n: number | undefined, one: string, many: string) =>
-    n ? [`${n} ${n === 1 ? one : many}`] : []
-  return [
-    ...counted(reach.packages, 'package', 'packages'),
-    ...counted(reach.collections, 'collection', 'collections'),
-    ...counted(reach.memory_domains, 'memory domain', 'memory domains'),
-    ...counted(reach.skills, 'skill', 'skills'),
-    ...counted(reach.connections, 'connection', 'connections'),
-  ]
-}
-
-export const CHANGES_DATA = 'Changes data'
-
-export interface RequestRisk {
-  label: string
-  /** The mark it carries, so the list reads like the review's tags. */
-  icon: 'change' | 'acts' | 'warn'
-}
-
-/** What the group would get that needs a closer look, in short labels. The
-    audience is its own column, so “Everyone” is not repeated here. */
-export function requestRisks(row: AdminAgentRow, request: AdminAgentPendingShare): RequestRisk[] {
-  const { reach } = row
-  const risks: RequestRisk[] = []
-  const data = reach.tables_mode === 'all'
-  const connections = reach.connections_mode === 'all'
-  if (data && connections) risks.push({ label: 'All data, all connections', icon: 'warn' })
-  else if (data) risks.push({ label: 'All data', icon: 'warn' })
-  else if (connections) risks.push({ label: 'All connections', icon: 'warn' })
-  if (request.can_change_data) risks.push({ label: CHANGES_DATA, icon: 'change' })
-  if (request.acts_as_owner) risks.push({ label: `As ${firstName(row.owner_name)}`, icon: 'acts' })
-  if (ownerIsGone(row)) risks.push({ label: 'Owner deactivated', icon: 'warn' })
-  return risks
-}
-
-export interface RequestNews {
-  label: string
-  tone: 'new' | 'none' | 'empty' | 'unknown'
-}
-
-/** “4 new of 6”, “Nothing new”, “Nothing attached”; for an inventory without
-    the summary, what is attached by type. */
-export function requestNews(row: AdminAgentRow, request: AdminAgentPendingShare): RequestNews {
-  const total = request.total_count
-  const fresh = request.new_count
-  if (fresh !== null && fresh !== undefined) {
-    if (fresh > 0)
-      return {
-        label:
-          total !== null && total !== undefined && total >= fresh
-            ? `${fresh} new of ${total}`
-            : `${fresh} new`,
-        tone: 'new',
-      }
-    if (total === 0) return { label: 'Nothing attached', tone: 'empty' }
-    return { label: 'Nothing new', tone: 'none' }
-  }
-  const typed = typedCounts(row.reach)
-  if (typed.length > 0) return { label: typed.join(', '), tone: 'unknown' }
-  const open = row.reach.tables_mode === 'all' || row.reach.connections_mode === 'all'
-  return open ? { label: '', tone: 'unknown' } : { label: 'Nothing attached', tone: 'empty' }
-}
-
-/** Facet values for the “Risk” facet. */
-export const RISK_FACET_VALUES = {
-  acts: 'Uses the owner’s login',
-  change: CHANGES_DATA,
-  everyone: 'Shared with everyone',
-  all: 'Open to all the owner’s data or connections',
-  gone: 'Owner deactivated',
-  draft: 'Draft agent',
-} as const
-
-export function riskFacetValues(row: AdminAgentRow, request: AdminAgentPendingShare): string[] {
-  const out: string[] = []
-  if (request.acts_as_owner) out.push(RISK_FACET_VALUES.acts)
-  if (request.can_change_data) out.push(RISK_FACET_VALUES.change)
-  if (request.is_everyone) out.push(RISK_FACET_VALUES.everyone)
-  if (row.reach.tables_mode === 'all' || row.reach.connections_mode === 'all')
-    out.push(RISK_FACET_VALUES.all)
-  if (ownerIsGone(row)) out.push(RISK_FACET_VALUES.gone)
-  if (row.status !== 'ready') out.push(RISK_FACET_VALUES.draft)
-  return out
-}
 
 export function matchesRequest(item: ShareRequest, term: string): boolean {
   const { row, request } = item
@@ -189,7 +95,106 @@ export function summaryText(items: readonly ShareRequest[], now: number): string
     .join(' · ')
 }
 
-/** Per-area line for the review: what one area of the agent reaches. */
-export function areaLine(mode: 'all' | 'selected', row: AdminAgentRow): string {
-  return mode === 'all' ? `Everything ${firstName(row.owner_name)} has` : 'Only what’s attached'
+// ---------------------------------------------------------------------------
+// Grouping and sorting the list.
+// ---------------------------------------------------------------------------
+
+export type GroupBy = 'severity' | 'date' | 'agent' | 'owner' | 'group' | 'none'
+export type SortBy = 'oldest' | 'newest' | 'people'
+
+export const GROUP_BY_LABEL: Record<GroupBy, string> = {
+  severity: 'Severity',
+  date: 'Date requested',
+  agent: 'Agent',
+  owner: 'Owner',
+  group: 'Shared with',
+  none: 'None',
+}
+
+export const SORT_LABEL: Record<SortBy, string> = {
+  oldest: 'Oldest first',
+  newest: 'Newest first',
+  people: 'Most people',
+}
+
+export const SEVERITY_ORDER = ['high', 'review', 'low', 'blocked'] as const
+
+/** Waiting requests in the order asked: oldest first (the default), newest first, or the
+    ones reaching the most people first (oldest first among equals). */
+export function sortRequests(items: readonly ShareRequest[], by: SortBy): ShareRequest[] {
+  const at = (i: ShareRequest) => i.request.created_at ?? ''
+  const oldest = (a: ShareRequest, b: ShareRequest) => at(a).localeCompare(at(b))
+  const sorted = [...items]
+  if (by === 'newest') return sorted.sort((a, b) => oldest(b, a))
+  if (by === 'people')
+    return sorted.sort(
+      (a, b) => (b.request.member_count ?? -1) - (a.request.member_count ?? -1) || oldest(a, b),
+    )
+  return sorted.sort(oldest)
+}
+
+export interface RequestGroup {
+  key: string
+  /** `severity` groups render as a pill; every other group is a plain label. */
+  severity: (typeof SEVERITY_ORDER)[number] | null
+  label: string
+  rows: ShareRequest[]
+}
+
+const DATE_BUCKETS = ['Today', 'This week', 'Older'] as const
+
+function dateBucket(request: AdminAgentPendingShare, now: number): (typeof DATE_BUCKETS)[number] {
+  const ms = waitingMs(request, now)
+  const startOfDay = new Date(now)
+  startOfDay.setHours(0, 0, 0, 0)
+  if (request.created_at && ms <= now - startOfDay.getTime()) return 'Today'
+  return ms < 7 * DAY ? 'This week' : 'Older'
+}
+
+/** The rows split into groups, each keeping the incoming order (so sort first). `none`
+    gives no groups. */
+export function groupRequests(
+  items: readonly ShareRequest[],
+  by: GroupBy,
+  now: number,
+): RequestGroup[] | undefined {
+  if (by === 'none') return undefined
+  const buckets = new Map<string, RequestGroup>()
+  const put = (
+    key: string,
+    label: string,
+    severity: RequestGroup['severity'],
+    row: ShareRequest,
+  ) => {
+    const group = buckets.get(key)
+    if (group) group.rows.push(row)
+    else buckets.set(key, { key, severity, label, rows: [row] })
+  }
+  for (const item of items) {
+    const { row, request } = item
+    if (by === 'severity') {
+      const sev = request.severity ?? null
+      put(`severity:${sev ?? 'none'}`, sev ?? 'Not rated', sev, item)
+    } else if (by === 'date') {
+      const bucket = dateBucket(request, now)
+      put(`date:${bucket}`, bucket, null, item)
+    } else if (by === 'agent') put(`agent:${row.id}`, row.name, null, item)
+    else if (by === 'owner')
+      put(`owner:${row.owner_id ?? ownerLabel(row)}`, ownerLabel(row), null, item)
+    else
+      put(`group:${request.group_id ?? audienceName(request)}`, audienceName(request), null, item)
+  }
+  const groups = [...buckets.values()]
+  const rank = (g: RequestGroup) =>
+    by === 'severity'
+      ? g.severity === null
+        ? SEVERITY_ORDER.length
+        : SEVERITY_ORDER.indexOf(g.severity)
+      : by === 'date'
+        ? DATE_BUCKETS.indexOf(g.label as (typeof DATE_BUCKETS)[number])
+        : 0
+  return groups.sort(
+    (a, b) =>
+      rank(a) - rank(b) || a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
+  )
 }

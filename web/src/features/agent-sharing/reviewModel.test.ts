@@ -2,20 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { SharePreview, SharePreviewItem } from '../admin-agents/types'
 import {
   agoText,
-  areaBlocks,
-  areaSummary,
-  attentionRows,
-  hiddenLabel,
-  initialFold,
+  alreadyTheirs,
+  confirmWord,
+  itemMeta,
   listNames,
+  lowSentence,
   memberView,
-  metaParts,
-  newSummary,
-  rowBand,
-  tailLabel,
-  toggleFold,
-  visibleRows,
-  type AreaBlock,
+  summaryLines,
+  tier2,
+  uncheckedItems,
 } from './reviewModel'
 import type { ShareRequest } from './requests'
 
@@ -34,11 +29,23 @@ const item = (extra: Partial<SharePreviewItem> = {}): SharePreviewItem => ({
   ...extra,
 })
 
-const preview = (
-  items: SharePreviewItem[],
-  flags: string[] = [],
-  extra: Partial<SharePreview> = {},
-): SharePreview => ({
+const summary = (extra: Partial<SharePreview['summary']> = {}): SharePreview['summary'] => ({
+  who: { people: 3, group_name: 'Sales Ops', is_everyone: false },
+  whose_login: { owner_connections: [], each_person: true, shared_connections: [], known: true },
+  can_change: [],
+  new_access: {
+    new_count: 5,
+    has_count: 0,
+    total_count: 5,
+    memory_count: 1,
+    unchecked_count: 0,
+    open_ended: false,
+    open_areas: [],
+  },
+  ...extra,
+})
+
+const preview = (items: SharePreviewItem[], extra: Partial<SharePreview> = {}): SharePreview => ({
   agent_id: 'a1',
   group_id: 'g1',
   group_name: 'Sales Ops',
@@ -50,24 +57,40 @@ const preview = (
   unresolved_areas: [],
   other_access: [],
   owner_only_connections: [],
-  flags,
+  flags: [],
+  severity: 'review',
+  severity_reasons: [],
+  why: '',
+  summary: summary(),
   ...extra,
 })
 
-const request = (everyone = false, row: Record<string, unknown> = {}): ShareRequest =>
+const req = (everyone = false, row: Record<string, unknown> = {}): ShareRequest =>
   ({
-    row: { owner_name: 'Dana Novak', owner_state: 'active', status: 'ready', ...row },
-    request: { group: 'Sales Ops', is_everyone: everyone },
+    row: {
+      owner_name: 'Dana Novak',
+      owner_state: 'active',
+      status: 'ready',
+      reach: {
+        tables_mode: 'selected',
+        plugins_mode: 'selected',
+        connections_mode: 'selected',
+        memory_mode: 'selected',
+      },
+      ...row,
+    },
+    request: {
+      group: everyone ? 'Everyone' : 'Sales Ops',
+      is_everyone: everyone,
+      member_count: 3,
+    },
   }) as unknown as ShareRequest
 
-const many = (n: number, extra: Partial<SharePreviewItem> = {}) =>
-  Array.from({ length: n }, (_, i) => item({ id: `i${i}`, name: `Item ${i + 1}`, ...extra }))
-
-const blockOf = (items: SharePreviewItem[], extra: Partial<SharePreview> = {}): AreaBlock =>
-  areaBlocks(preview(items, [], extra))[0]!
+const texts = (lines: ReturnType<typeof summaryLines>) =>
+  lines.map((l) => `${l.key}: ${l.segs.map((s) => s.text).join('')}`)
 
 describe('listNames', () => {
-  it('joins with commas and “and”', () => {
+  it('reads as a list', () => {
     expect(listNames([])).toBe('')
     expect(listNames(['A'])).toBe('A')
     expect(listNames(['A', 'B'])).toBe('A and B')
@@ -75,296 +98,238 @@ describe('listNames', () => {
   })
 })
 
-describe('attentionRows', () => {
-  it('puts the subject first and names who acts as the owner', () => {
-    const rows = attentionRows(
-      request(),
-      preview(
-        [
-          item({ type: 'connection', area: 'connections', name: 'HubSpot', acts_as_owner: true }),
-          item({ type: 'connection', area: 'connections', name: 'Keboola', acts_as_owner: true }),
-          item({ type: 'connection', area: 'connections', name: 'Slack', acts_as_owner: false }),
-        ],
-        ['acts_as_owner'],
-      ),
-    )
-    expect(rows).toEqual([
-      expect.objectContaining({
-        tone: 'risk',
-        subject: 'HubSpot and Keboola',
-        predicate: 'act as Dana',
-        detail: 'Sales Ops gets Dana’s rights there',
+describe('summaryLines', () => {
+  it('says who, whose login, what can change and what is new, in that order', () => {
+    const p = preview([], {
+      summary: summary({
+        whose_login: {
+          owner_connections: ['Keboola'],
+          each_person: false,
+          shared_connections: [],
+          known: true,
+        },
       }),
-    ])
-  })
-
-  it('names the connections that can change data, in one short line', () => {
-    const rows = attentionRows(
-      request(),
-      preview(
-        [item({ type: 'connection', area: 'connections', name: 'HubSpot', can_change_data: true })],
-        ['can_change_data'],
-      ),
-    )
-    expect(rows).toEqual([
-      expect.objectContaining({ subject: 'HubSpot', predicate: 'can change data' }),
-    ])
-    expect(rows[0]!.detail).toBeUndefined()
-  })
-
-  it('no longer lists “opens N new things” (the summary line says it)', () => {
-    const rows = attentionRows(request(), preview(many(3), ['new_for_group']))
-    expect(rows).toEqual([])
-  })
-
-  it('says an open area grows, by the owner’s name', () => {
-    const rows = attentionRows(
-      request(true),
-      preview([], ['everyone', 'all_data', 'all_connections'], { everything_areas: ['data'] }),
-    )
-    expect(rows.map((r) => `${r.subject} ${r.predicate}`)).toEqual([
-      'Everyone on the instance gets it',
-      'All of Dana’s data and connections · open-ended',
-    ])
-    expect(rows[1]!.detail).toBe(
-      'The list below is today’s. It grows whenever Dana gets more access.',
-    )
-  })
-
-  it('says a draft in one line', () => {
-    const [row] = attentionRows(request(), preview(many(1), ['draft']))
-    expect(row).toMatchObject({ tone: 'caution', subject: 'Draft' })
-    expect(row!.predicate).toBe('· the owner hasn’t finished it')
-  })
-
-  it('blocks first when the owner is deactivated, and says it once', () => {
-    const rows = attentionRows(
-      request(false, { owner_state: 'deactivated' }),
-      preview(many(1), ['owner_deactivated', 'draft']),
-    )
-    expect(rows.map((r) => r.id)).toEqual(['owner_gone', 'draft'])
-    expect(rows[0]).toMatchObject({
-      tone: 'block',
-      icon: 'userx',
-      subject: 'Dana Novak is deactivated',
+      severity_reasons: ['acts_as_owner', 'new_access'],
     })
+    const lines = summaryLines(req(), p)
+    expect(texts(lines)).toEqual([
+      'who: 3 people in Sales Ops, and anyone added later',
+      'login: Keboola runs as Dana. Sales Ops can do there what Dana can.',
+      'change: Nothing. Everything is read-only.',
+      'new: 5 things they can’t reach today, plus 1 memory',
+    ])
+    expect(lines.map((l) => l.tone)).toEqual([null, 'warn', null, null])
   })
 
-  it('warns when nothing is attached', () => {
-    const rows = attentionRows(request(), preview([]))
-    expect(rows).toEqual([
-      expect.objectContaining({
-        id: 'nothing',
-        tone: 'caution',
-        subject: 'Nothing attached yet',
-        detail:
-          'Sales Ops would get a chat with no data, skills or connections. Worth asking Dana to finish it.',
+  it('colours risky lines danger for a tool that writes as the owner, and names the tool', () => {
+    const p = preview([], {
+      severity_reasons: ['writes_as_owner', 'acts_as_owner'],
+      summary: summary({
+        whose_login: {
+          owner_connections: ['HubSpot'],
+          each_person: false,
+          shared_connections: [],
+          known: true,
+        },
+        can_change: ['HubSpot · update deal stage'],
       }),
-    ])
-  })
-
-  it('falls back to what the inventory knows without a preview', () => {
-    const r = request(true)
-    r.row = { ...r.row, reach: { tables_mode: 'all', connections_mode: 'selected' } } as never
-    const rows = attentionRows(r, undefined)
-    expect(rows.map((x) => x.id)).toEqual(['everyone', 'open'])
-    expect(rows.every((x) => x.tone === 'risk')).toBe(true)
-  })
-})
-
-describe('newSummary', () => {
-  const counts = (c: Record<string, [number, number, number]>) =>
-    Object.fromEntries(
-      Object.entries(c).map(([k, [n, h, u]]) => [
-        k,
-        { total: n + h + u, new: n, has: h, unknown: u },
-      ]),
-    )
-
-  it('counts the full total, not the rows shown, and leaves unknowns out of the ratio', () => {
-    const p = preview(many(2), [], {
-      area_counts: counts({ data: [18, 21, 0], memory: [0, 0, 4] }),
     })
-    expect(newSummary(p)).toEqual({ fresh: 18, checked: 39, unchecked: 'Memory can’t be checked.' })
+    const lines = summaryLines(req(), p)
+    const by = Object.fromEntries(lines.map((l) => [l.key, l]))
+    expect(by.change!.tone).toBe('risk')
+    expect(by.login!.tone).toBe('risk')
+    expect(by.change!.segs[0]).toEqual({ text: 'HubSpot · update deal stage', bold: true })
   })
 
-  it('names unknowns in words when they are not only memory', () => {
-    const p = preview([], [], { area_counts: counts({ data: [1, 1, 2], memory: [0, 0, 1] }) })
-    expect(newSummary(p)?.unchecked).toBe('3 items can’t be checked.')
-  })
-
-  it('is absent for Everyone and when nothing could be checked', () => {
-    expect(newSummary(preview([], [], { is_everyone: true }))).toBeNull()
-    expect(newSummary(preview([], [], { area_counts: counts({ memory: [0, 0, 2] }) }))).toBeNull()
-  })
-
-  it('works from the rows when the server sent no counts', () => {
-    expect(newSummary(preview([item(), item({ id: '2', group_has: true })]))).toEqual({
-      fresh: 1,
-      checked: 2,
-      unchecked: null,
+  it('says each person’s own login, and names shared service logins', () => {
+    const p = preview([], {
+      summary: summary({
+        whose_login: {
+          owner_connections: [],
+          each_person: true,
+          shared_connections: ['Slack', 'BigQuery'],
+          known: true,
+        },
+      }),
     })
-  })
-})
-
-describe('areaBlocks and folding', () => {
-  it('keeps the fixed order and areas that are open or unresolved', () => {
-    const p = preview([item({ type: 'skill', area: 'skills', id: 's' }), item()])
-    p.everything_areas = ['connections']
-    p.unresolved_areas = ['memory']
-    expect(areaBlocks(p).map((b) => [b.area, b.rows.length, b.open])).toEqual([
-      ['data', 1, false],
-      ['skills', 1, false],
-      ['connections', 0, true],
-      ['memory', 0, false],
-    ])
-  })
-
-  it('sorts risky, then new, then can’t tell, then has it, alphabetically', () => {
-    const rows = [
-      item({ id: 'a', name: 'Zed has', group_has: true }),
-      item({ id: 'b', name: 'Beta new' }),
-      item({ id: 'c', name: 'Unknown', group_has: null }),
-      item({ id: 'd', name: 'Risky', can_change_data: true, group_has: true }),
-      item({ id: 'e', name: 'Alpha new' }),
-      item({ id: 'f', name: 'Item 10' }),
-      item({ id: 'g', name: 'Item 9' }),
-    ]
-    expect(blockOf(rows).rows.map((r) => r.name)).toEqual([
-      'Risky',
-      'Alpha new',
-      'Beta new',
-      'Item 9',
-      'Item 10',
-      'Unknown',
-      'Zed has',
-    ])
-    expect(rowBand(rows[3]!)).toBe(0)
-  })
-
-  it('opens an area of five or fewer, in full', () => {
-    const block = blockOf([
-      ...many(1),
-      ...many(4, { group_has: true }).map((r, i) => ({ ...r, id: `h${i}` })),
-    ])
-    expect(initialFold(block)).toBe('all')
-    expect(visibleRows(block, 'all').hidden).toEqual([])
-  })
-
-  it('shows a big area’s risky and new rows and folds the rest', () => {
-    const block = blockOf([
-      ...many(3),
-      ...many(8, { group_has: true }).map((r, i) => ({ ...r, id: `h${i}`, name: `Held ${i}` })),
-    ])
-    expect(initialFold(block)).toBe('partial')
-    const { shown, hidden } = visibleRows(block, 'partial')
-    expect(shown).toHaveLength(3)
-    expect(hidden).toHaveLength(8)
-    expect(hiddenLabel(hidden, false)).toBe('Show 8 they already have')
-  })
-
-  it('caps the new rows shown but never the risky ones', () => {
-    const risky = many(3, { can_change_data: true }).map((r, i) => ({ ...r, id: `r${i}` }))
-    const fresh = many(10).map((r, i) => ({ ...r, id: `n${i}`, name: `New ${i}` }))
-    const { shown, hidden } = visibleRows(blockOf([...risky, ...fresh]), 'partial')
-    expect(shown.filter((r) => r.can_change_data)).toHaveLength(3)
-    expect(shown).toHaveLength(8)
-    expect(hiddenLabel(hidden, false)).toBe('Show 5 more new')
-  })
-
-  it('folds an area with nothing new or risky, and opens it whole on click', () => {
-    const block = blockOf(many(8, { group_has: true }))
-    expect(initialFold(block)).toBe('closed')
-    expect(toggleFold(block, 'closed')).toBe('all')
-    expect(toggleFold(block, 'all')).toBe('closed')
-    expect(initialFold(blockOf(many(2, { group_has: true })))).toBe('closed')
-    expect(initialFold(blockOf(many(2, { group_has: null })), true)).toBe('all')
-  })
-
-  it('labels hidden rows by what they are', () => {
-    expect(
-      hiddenLabel(
-        [...many(2), ...many(3, { group_has: true }), ...many(1, { group_has: null })],
-        false,
-      ),
-    ).toBe('Show 2 more new · 1 can’t be checked · 3 they already have')
-    expect(hiddenLabel(many(4, { group_has: null }), true)).toBe('Show 4 more')
-  })
-})
-
-describe('tailLabel', () => {
-  const stats = (b: AreaBlock, s: AreaBlock['stats']): AreaBlock => ({ ...b, stats: s })
-  const base = blockOf(many(50))
-
-  it('counts the rows left out at the cap, from the full totals', () => {
-    expect(tailLabel(stats(base, { total: 62, new: 62, has: 0, unknown: 0 }), false)).toBe(
-      '12 more, all new',
+    expect(texts(summaryLines(req(), p))[1]).toBe(
+      'login: Each person’s own login. Slack and BigQuery use shared service logins.',
     )
-    expect(tailLabel(stats(base, { total: 62, new: 59, has: 3, unknown: 0 }), false)).toBe(
-      '12 more · 9 new · 3 they have',
+  })
+
+  it('replaces New access with Scope for an open-ended request, and Everyone gets its own Who', () => {
+    const p = preview([], {
+      is_everyone: true,
+      severity_reasons: ['everyone', 'open_data'],
+      summary: summary({
+        who: { people: 49, group_name: 'Everyone', is_everyone: true },
+        new_access: {
+          new_count: null,
+          has_count: 0,
+          total_count: 4,
+          memory_count: 0,
+          unchecked_count: 4,
+          open_ended: true,
+          open_areas: ['data', 'connections'],
+        },
+      }),
+    })
+    const lines = summaryLines(req(true, { owner_name: 'Maximilian van den Berg' }), p)
+    expect(lines.map((l) => l.key)).toEqual(['who', 'scope', 'login', 'change'])
+    expect(texts(lines)[0]).toBe('who: Everyone: 49 people, and every person who joins later')
+    expect(texts(lines)[1]).toBe(
+      'scope: All of Maximilian’s data and connections. Grows with Maximilian’s access.',
     )
-    expect(tailLabel(stats(base, { total: 62, new: 0, has: 0, unknown: 62 }), true)).toBe('12 more')
-    expect(tailLabel(base, false)).toBeNull()
+    expect(lines[0]!.tone).toBe('risk')
+    expect(lines[1]!.tone).toBe('risk')
+  })
+
+  it('says Nothing new, and what could not be checked', () => {
+    const none = summary({
+      new_access: { ...summary().new_access, new_count: 0, has_count: 4, total_count: 4 },
+    })
+    expect(texts(summaryLines(req(), preview([], { summary: none })))[3]).toBe(
+      'new: Nothing new. Sales Ops already has everything it uses; 1 memory can’t be checked',
+    )
+    const unknown = summary({ new_access: { ...summary().new_access, new_count: null } })
+    expect(texts(summaryLines(req(), preview([], { summary: unknown })))[3]).toBe(
+      'new: Couldn’t be checked.',
+    )
+  })
+
+  it('without the preview, falls back to what the list row knows', () => {
+    const lines = summaryLines(req(), undefined)
+    expect(texts(lines)).toEqual(['who: 3 people in Sales Ops, and anyone added later'])
+    const open = summaryLines(
+      req(false, {
+        reach: { tables_mode: 'all', connections_mode: 'all' },
+        owner_name: 'Hugo Lindqvist',
+      }),
+      undefined,
+    )
+    expect(texts(open)[1]).toBe(
+      'scope: All of Hugo’s data and connections. Grows with Hugo’s access.',
+    )
+  })
+
+  it('uses names, never a pronoun', () => {
+    const lines = summaryLines(
+      req(false, { owner_name: undefined }),
+      preview([], {
+        severity_reasons: ['open_data'],
+        summary: summary({
+          new_access: { ...summary().new_access, open_ended: true, open_areas: ['data'] },
+        }),
+      }),
+    )
+    const all = texts(lines).join(' ').toLowerCase()
+    expect(all).not.toMatch(/\b(he|his|she|her)\b/)
+    expect(all).toContain('the owner’s')
   })
 })
 
-describe('areaSummary', () => {
-  it('uses the full counts, and lists risk tags', () => {
-    const rows = [
+describe('lowSentence', () => {
+  it('says what they already have, under whose logins, and what cannot be checked', () => {
+    const s = summary({
+      who: { people: 4, group_name: 'Deal Desk', is_everyone: false },
+      new_access: { ...summary().new_access, new_count: 0, has_count: 6, total_count: 6 },
+    })
+    expect(lowSentence(s)).toBe(
+      '4 people. They already have all 6 things it uses, under their own logins. Read-only. 1 memory can’t be checked.',
+    )
+  })
+
+  it('does not claim own logins when a shared login is involved, nor read-only when it writes', () => {
+    const s = summary({
+      whose_login: {
+        owner_connections: [],
+        each_person: true,
+        shared_connections: ['Slack'],
+        known: true,
+      },
+      can_change: ['X · y'],
+      new_access: { ...summary().new_access, new_count: 0, total_count: 2, memory_count: 0 },
+    })
+    expect(lowSentence(s)).toBe('3 people. They already have all 2 things it uses.')
+  })
+})
+
+describe('the new list', () => {
+  const tracker = item({ type: 'connection', id: 'c1', name: 'Tracker', acts_as_owner: true })
+  const zeta = item({ id: 'z', name: 'Zeta' })
+  const alpha = item({ id: 'a', name: 'Alpha' })
+  const memory = item({ type: 'memory_domain', id: 'm', name: 'Notes', group_has: null })
+  const held = item({ id: 'h', name: 'Held', group_has: true })
+
+  it('lists only what is new, risky first then alphabetical, memory left out', () => {
+    const p = preview([zeta, memory, held, tracker, alpha])
+    const t = tier2(p, 'Sales Ops')
+    expect(t.heading).toBe('New for Sales Ops')
+    expect(t.items.map((i) => i.name)).toEqual(['Tracker', 'Alpha', 'Zeta'])
+    expect(t.count).toBe(5)
+  })
+
+  it('lists everything it reaches for an open-ended request', () => {
+    const p = preview([zeta, held, alpha], {
+      is_everyone: true,
+      summary: summary({
+        new_access: { ...summary().new_access, new_count: null, total_count: 60, open_ended: true },
+      }),
+    })
+    const t = tier2(p, 'Everyone')
+    expect(t.heading).toBe('What it reaches today')
+    expect(t.items.map((i) => i.name)).toEqual(['Alpha', 'Held', 'Zeta'])
+    expect(t.count).toBe(60)
+    expect(t.unlisted).toBe(57)
+  })
+
+  it('splits the rest into already theirs and can’t be checked', () => {
+    const p = preview([zeta, memory, held, tracker])
+    expect(alreadyTheirs(p).map((i) => i.name)).toEqual(['Held'])
+    expect(uncheckedItems(p).map((i) => i.name)).toEqual(['Notes'])
+    const everyone = preview([zeta, memory], { is_everyone: true })
+    expect(uncheckedItems(everyone).map((i) => i.name)).toEqual(['Notes'])
+  })
+})
+
+describe('itemMeta', () => {
+  it('puts risk words first, then whose login and the tools', () => {
+    const m = itemMeta(
       item({
         type: 'connection',
-        area: 'connections',
-        id: 'c1',
-        can_change_data: true,
         acts_as_owner: true,
+        detail: '2 read tools',
+        uses_own_login_today: true,
       }),
-      item({ type: 'connection', area: 'connections', id: 'c2', acts_as_owner: true }),
-    ]
-    const block = {
-      ...blockOf(rows),
-      stats: { total: 5, new: 2, has: 3, unknown: 0 },
-    }
-    expect(areaSummary(block, 'Hugo', false)).toEqual({
-      fresh: '2 new',
-      rest: '3 have it',
-      risks: [
-        { kind: 'change', label: '1 changes data' },
-        { kind: 'acts', label: '2 as Hugo' },
-      ],
-    })
+      'Dana',
+    )
+    expect(m.risks).toEqual(['As Dana'])
+    expect(m.text).toBe('2 read tools · they use it today as themselves')
+    expect(
+      itemMeta(item({ type: 'connection', detail: '1 read tool', shared_login: true }), 'Dana')
+        .text,
+    ).toBe('1 read tool · shared login')
+    expect(itemMeta(item({ can_change_data: true, type: 'connection' }), 'Dana').risks).toEqual([
+      'Changes data',
+    ])
   })
 
-  it('says when everything is already held, or cannot be checked', () => {
-    const held = blockOf(many(6, { group_has: true }))
-    expect(areaSummary(held, 'Hugo', false).rest).toBe('all 6 they already have')
-    const memory = blockOf(many(4, { type: 'memory_domain', area: 'memory', group_has: null }))
-    expect(areaSummary(memory, 'Hugo', false).rest).toBe('can’t be checked')
-    expect(areaSummary(held, 'Hugo', true)).toEqual({ fresh: null, rest: null, risks: [] })
+  it('names up to three tables and then says how many more', () => {
+    const tables = ['c', 'a', 'b', 'd', 'e']
+    expect(itemMeta(item({ tables, table_count: 5 }), 'Dana').text).toBe(
+      '5 tables: a, b, c and 2 more',
+    )
+    expect(itemMeta(item({ tables: ['x', 'y', 'z'], table_count: 3 }), 'Dana').text).toBe(
+      '3 tables: x, y, z',
+    )
+    expect(itemMeta(item({ tables: ['x'], table_count: 1 }), 'Dana').text).toBe('1 table: x')
   })
 })
 
-describe('metaParts', () => {
-  it('says only how many tables a package holds, and sorts the names naturally', () => {
-    expect(
-      metaParts(
-        item({ detail: '10 tables', tables: ['t10', 't2', 'Alpha', 't1'], table_count: 10 }),
-      ),
-    ).toEqual({ lead: '10 tables', tables: ['Alpha', 't1', 't2', 't10'], moreTables: 6 })
-  })
-
-  it('names a collection by its kind, since the type label is gone', () => {
-    expect(metaParts(item({ type: 'collection', area: 'data', detail: 'Close steps' })).lead).toBe(
-      'Collection · Close steps',
-    )
-    expect(metaParts(item({ type: 'collection', detail: null })).lead).toBe('Collection')
-  })
-
-  it('leaves any other detail as it is', () => {
-    expect(metaParts(item({ type: 'skill', detail: 'Exports a CSV' }))).toEqual({
-      lead: 'Exports a CSV',
-      tables: [],
-      moreTables: 0,
-    })
+describe('confirmWord', () => {
+  it('is everyone for Everyone, otherwise the group name', () => {
+    expect(confirmWord({ group: 'Everyone', is_everyone: true })).toBe('everyone')
+    expect(confirmWord({ group: 'Pricing Council', is_everyone: false })).toBe('Pricing Council')
   })
 })
 

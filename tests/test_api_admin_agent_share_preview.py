@@ -50,21 +50,37 @@ def world(seeded_app):
     tag = uuid.uuid4().hex[:6]
     source_id = f"src_{tag}"
     mcp_sources_repo().upsert(
-        id=source_id, name="Tracker", transport="http", url=f"https://{tag}.example.com/mcp",
-        auth_method="bearer", scope="per_user",
+        id=source_id,
+        name="Tracker",
+        transport="http",
+        url=f"https://{tag}.example.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
     )
     for suffix, mutating in (("read", False), ("write", True)):
         tool_id = f"{source_id}.{suffix}"
         tool_registry_repo().upsert(
-            tool_id=tool_id, source_id=source_id, original_name=suffix, exposed_name=f"{suffix}_{tag}",
-            mode=PASSTHROUGH, description="", mutating=mutating,
+            tool_id=tool_id,
+            source_id=source_id,
+            original_name=suffix,
+            exposed_name=f"{suffix}_{tag}",
+            mode=PASSTHROUGH,
+            description="",
+            mutating=mutating,
         )
         tool_registry_repo().add_grant(tool_id, owners, allow_mutating=mutating)
 
     agent_id = str(uuid.uuid4())
     agents_repo().create(
-        id=agent_id, owner_user_id="dana", name="Analyst", slug="analyst", status="ready",
-        tables_mode="selected", plugins_mode="selected", connections_mode="selected", memory_mode="selected",
+        id=agent_id,
+        owner_user_id="dana",
+        name="Analyst",
+        slug="analyst",
+        status="ready",
+        tables_mode="selected",
+        plugins_mode="selected",
+        connections_mode="selected",
+        memory_mode="selected",
     )
     agents_repo().set_scope(agent_id, [("data_package", pkg), ("connection", source_id)])
     return {**seeded_app, "agent_id": agent_id, "pkg": pkg, "sales": sales, "owners": owners, "source_id": source_id}
@@ -98,7 +114,7 @@ def test_attached_items_are_typed_and_described(world):
     assert pkg["group_has"] is False
     conn = by_type["connection"]
     assert conn["name"] == "Tracker"
-    assert conn["detail"] == "2 tools · each person signs in"
+    assert conn["detail"] == "1 read tool, 1 write tool"
     assert conn["can_change_data"] is True
     assert conn["href"] == f"/connections/{world['source_id']}"
     assert {"new_for_group", "can_change_data"} <= set(body["flags"])
@@ -115,8 +131,12 @@ def test_connection_carries_its_catalog_logo(world):
     assert conn["has_icon"] is False
     # Registered at a catalog endpoint with a shipped logo.
     mcp_sources_repo().upsert(
-        id=world["source_id"], name="Slack", transport="http", url="https://mcp.slack.com/mcp/",
-        auth_method="bearer", scope="per_user",
+        id=world["source_id"],
+        name="Slack",
+        transport="http",
+        url="https://mcp.slack.com/mcp/",
+        auth_method="bearer",
+        scope="per_user",
     )
     conn = _connection_item(world)
     assert conn["catalog_slug"] == "slack"
@@ -130,11 +150,19 @@ def test_connection_carries_its_catalog_logo(world):
 def test_connection_in_the_catalog_without_a_logo_says_so(world, monkeypatch):
     from src import mcp_catalog
 
-    entry = {**mcp_catalog.load_catalog()[0], "slug": "no-such-logo-xyz", "endpoint": "https://logo-less.example.com/mcp"}
+    entry = {
+        **mcp_catalog.load_catalog()[0],
+        "slug": "no-such-logo-xyz",
+        "endpoint": "https://logo-less.example.com/mcp",
+    }
     monkeypatch.setattr(mcp_catalog, "load_catalog", lambda: [entry])
     mcp_sources_repo().upsert(
-        id=world["source_id"], name="Tracker", transport="http", url="https://logo-less.example.com/mcp",
-        auth_method="bearer", scope="per_user",
+        id=world["source_id"],
+        name="Tracker",
+        transport="http",
+        url="https://logo-less.example.com/mcp",
+        auth_method="bearer",
+        scope="per_user",
     )
     conn = _connection_item(world)
     assert conn["catalog_slug"] == "no-such-logo-xyz"
@@ -155,7 +183,7 @@ def test_connection_identity_follows_sign_in_mode(world, monkeypatch):
     body = _get(world, world["sales"]).json()
     conn = next(i for i in body["items"] if i["type"] == "connection")
     assert conn["acts_as_owner"] is True
-    assert conn["detail"] == "2 tools"  # the row's own tag says whose login it is
+    assert conn["detail"] == "1 read tool, 1 write tool"  # the row's own marks say whose login it is
     assert "acts_as_owner" in body["flags"]
 
     monkeypatch.setattr(policy, "agent_sign_in_modes", lambda _a: {})
@@ -273,7 +301,9 @@ def test_flags_see_rows_beyond_the_display_cap(world, monkeypatch):
 
     monkeypatch.setattr(svc, "EVERYTHING_CAP", 1)
     extra = [
-        data_packages_repo().create(name=f"P{n}", slug=f"p{n}", description=None, icon=None, color=None, created_by="dana")
+        data_packages_repo().create(
+            name=f"P{n}", slug=f"p{n}", description=None, icon=None, color=None, created_by="dana"
+        )
         for n in range(3)
     ]
     for pkg in extra:
@@ -333,3 +363,194 @@ def test_summary_for_the_requests_list_reads_off_the_preview(world):
     assert summary["can_change_data"] is True
     everyone = summarize_share_preview(_get(world, "everyone").json())
     assert everyone["new_count"] is None  # Everyone says nothing about what a group holds
+
+
+# ---------------------------------------------------------------------------
+# Identity-aware "new", the shared counts, severity and the summary lines.
+# ---------------------------------------------------------------------------
+
+
+def _hold_everything(world):
+    """The group already holds the package and both of the connection's tools."""
+    resource_grants_repo().create(world["sales"], "data_package", world["pkg"], assigned_by="dana")
+    for suffix in ("read", "write"):
+        tool_registry_repo().add_grant(f"{world['source_id']}.{suffix}", world["sales"])
+
+
+def _owner_login(monkeypatch, world):
+    import app.api.mcp_policy as policy
+
+    monkeypatch.setattr(policy, "agent_sign_in_modes", lambda _a: {world["source_id"]: "owner"})
+
+
+def test_a_connection_run_as_the_owner_is_new_even_when_the_group_holds_it(world, monkeypatch):
+    _hold_everything(world)
+    conn = lambda: next(i for i in _get(world, world["sales"]).json()["items"] if i["type"] == "connection")  # noqa: E731
+    assert conn()["group_has"] is True
+    assert conn()["uses_own_login_today"] is False
+
+    _owner_login(monkeypatch, world)
+    body = _get(world, world["sales"]).json()
+    item = next(i for i in body["items"] if i["type"] == "connection")
+    assert item["acts_as_owner"] is True
+    assert item["group_has"] is False
+    assert item["uses_own_login_today"] is True
+    assert body["summary"]["new_access"]["new_count"] == 1
+    assert body["summary"]["new_access"]["has_count"] == 1
+    assert body["area_counts"]["connections"]["new"] == 1
+    assert "new_for_group" in body["flags"]
+
+
+def test_counts_leave_memory_out_and_count_it_on_its_own(world):
+    from src.repositories import memory_domains_repo
+
+    domain = memory_domains_repo().create(
+        name="Finance memory", slug="fin-mem", description="x", icon=None, color=None, created_by="dana"
+    )
+    domain_id = domain["id"] if isinstance(domain, dict) else domain
+    resource_grants_repo().create(world["owners"], "memory_domain", domain_id, assigned_by="dana")
+    agents_repo().set_scope(
+        world["agent_id"],
+        [("data_package", world["pkg"]), ("connection", world["source_id"]), ("memory_domain", domain_id)],
+    )
+    na = _get(world, world["sales"]).json()["summary"]["new_access"]
+    assert (na["total_count"], na["new_count"], na["memory_count"]) == (2, 2, 1)
+    summary = __import__("app.services.agent_share_preview", fromlist=["x"]).summarize_share_preview(
+        _get(world, world["sales"]).json()
+    )
+    assert (summary["total_count"], summary["new_count"], summary["memory_count"]) == (2, 2, 1)
+
+
+def test_summary_lines_come_from_the_server(world, monkeypatch):
+    body = _get(world, world["sales"]).json()
+    s = body["summary"]
+    assert s["who"] == {"people": 0, "group_name": "Sales", "is_everyone": False}
+    assert s["whose_login"]["owner_connections"] == []
+    assert s["whose_login"]["each_person"] is True
+    assert s["can_change"] == [f"Tracker · write"]
+    _owner_login(monkeypatch, world)
+    s = _get(world, world["sales"]).json()["summary"]
+    assert s["whose_login"]["owner_connections"] == ["Tracker"]
+    assert s["whose_login"]["each_person"] is False
+
+
+def test_shared_service_logins_are_named(world):
+    mcp_sources_repo().upsert(
+        id=world["source_id"],
+        name="Tracker",
+        transport="http",
+        url="https://x.example.com/mcp",
+        auth_method="bearer",
+        scope="shared",
+    )
+    s = _get(world, world["sales"]).json()["summary"]["whose_login"]
+    assert s["shared_connections"] == ["Tracker"]
+    assert s["each_person"] is False
+
+
+def test_write_tools_are_named_in_human_words():
+    from app.services.agent_share_preview import humanise_tool
+
+    assert humanise_tool("update_deal_stage", "HubSpot") == "update deal stage"
+    assert humanise_tool("hubspot_update_deal", "HubSpot") == "update deal"
+    assert humanise_tool("createIssue", "Tracker") == "create issue"
+    assert humanise_tool("hubspot", "HubSpot") == "hubspot"
+
+
+def _facts(**kw):
+    from app.services.agent_share_preview import ShareFacts
+
+    return ShareFacts(**{"owner_name": "Dana Novak", "new_count": 0, "total_count": 3, **kw})
+
+
+@pytest.mark.parametrize(
+    "facts, severity, reason",
+    [
+        ({"owner_state": "deactivated"}, "blocked", "owner_deactivated"),
+        ({"owner_state": "missing"}, "blocked", "owner_deactivated"),
+        ({"is_everyone": True, "new_count": None}, "high", "everyone"),
+        ({"all_data": True}, "high", "open_data"),
+        ({"all_connections": True}, "high", "open_connections"),
+        ({"acts_as_owner": True, "writes_as_owner": True}, "high", "writes_as_owner"),
+        ({"acts_as_owner": True}, "review", "acts_as_owner"),
+        ({"new_count": 2}, "review", "new_access"),
+        ({"draft": True}, "review", "draft"),
+        ({"can_change_data": True}, "review", "can_change_data"),
+        ({"unchecked": True}, "review", "unchecked"),
+        ({}, "low", None),
+    ],
+)
+def test_severity_matrix(facts, severity, reason):
+    from app.services.agent_share_preview import compute_severity
+
+    got, reasons, why = compute_severity(_facts(**facts))
+    assert got == severity
+    if reason:
+        assert reason in reasons
+    else:
+        assert reasons == []
+    assert why
+
+
+def test_blocked_beats_everything_and_high_beats_review():
+    from app.services.agent_share_preview import compute_severity
+
+    assert compute_severity(_facts(owner_state="deactivated", is_everyone=True))[0] == "blocked"
+    assert compute_severity(_facts(all_data=True, new_count=4, draft=True))[0] == "high"
+
+
+def test_why_lines_read_like_the_list():
+    from app.services.agent_share_preview import compute_severity
+
+    why = lambda **kw: compute_severity(_facts(**kw))[2]  # noqa: E731
+    assert why(acts_as_owner=True, owner_connection_names=["Keboola"], new_count=5) == "Keboola as Dana · 5 new"
+    assert (
+        why(acts_as_owner=True, owner_connection_names=["Keboola"], new_count=1, new_owner_connections=1)
+        == "Keboola as Dana · nothing else new"
+    )
+    assert (
+        why(acts_as_owner=True, writes_as_owner=True, write_as_owner_names=["HubSpot"], new_count=18)
+        == "Changes HubSpot as Dana · 18 new"
+    )
+    assert why(all_data=True, new_count=62) == "All of Dana’s data · 62 new"
+    assert (
+        why(is_everyone=True, new_count=None, all_data=True, all_connections=True)
+        == "Everyone · all of Dana’s data and connections"
+    )
+    assert why(draft=True, new_count=3) == "Draft · 3 new"
+    assert why() == "Nothing changes"
+    assert why(owner_state="deactivated") == "Owner deactivated. Decline it."
+    for line in (why(all_data=True), why(draft=True, new_count=1), why(acts_as_owner=True)):
+        assert " he " not in f" {line.lower()} " and " his " not in f" {line.lower()} "
+
+
+def test_the_preview_rates_the_request(world, monkeypatch):
+    body = _get(world, world["sales"]).json()
+    assert body["severity"] == "review"
+    assert "new_access" in body["severity_reasons"] and "can_change_data" in body["severity_reasons"]
+    assert body["why"] == "2 new"
+    assert _get(world, "everyone").json()["severity"] == "high"
+    _owner_login(monkeypatch, world)
+    high = _get(world, world["sales"]).json()
+    assert high["severity"] == "high"  # a write tool runs as the owner
+    assert high["why"].startswith("Changes Tracker as Dana")
+    users_repo().update("dana", active=False)
+    blocked = _get(world, world["sales"]).json()
+    assert (blocked["severity"], blocked["why"]) == ("blocked", "Owner deactivated. Decline it.")
+
+
+def test_a_group_that_holds_everything_read_only_is_low(world):
+    tool_registry_repo().upsert(
+        tool_id=f"{world['source_id']}.write",
+        source_id=world["source_id"],
+        original_name="write",
+        exposed_name="write_x",
+        mode=PASSTHROUGH,
+        description="",
+        mutating=False,
+    )
+    _hold_everything(world)
+    body = _get(world, world["sales"]).json()
+    assert body["severity"] == "low", body["severity_reasons"]
+    assert body["why"] == "Nothing changes"
+    assert body["summary"]["can_change"] == []

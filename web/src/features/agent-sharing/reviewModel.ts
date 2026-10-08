@@ -1,28 +1,19 @@
 import { firstName } from '../admin-agents/PendingBlock'
-import type { SharePreview, SharePreviewItem } from '../admin-agents/types'
-import { audienceName, ownerIsGone, type ShareRequest } from './requests'
+import type {
+  AdminAgentPendingShare,
+  AdminAgentRow,
+  SharePreview,
+  SharePreviewItem,
+} from '../admin-agents/types'
+import { audienceName, type ShareRequest } from './requests'
 
-export type Area = SharePreview['everything_areas'][number]
-export const AREAS: readonly Area[] = ['data', 'skills', 'connections', 'memory']
-export const AREA_LABEL: Record<Area, string> = {
-  data: 'Data',
-  skills: 'Skills',
-  connections: 'Connections',
-  memory: 'Memory',
-}
-
-export type AttentionTone = 'block' | 'risk' | 'caution' | 'info'
-export type AttentionIcon = 'key' | 'globe' | 'grow' | 'pencil' | 'userx' | 'draft' | 'empty'
-
-/** One thing to weigh before deciding: the subject in bold, a short predicate, and
-    an optional second line that says something the first does not. */
-export interface AttentionRow {
-  id: string
-  tone: AttentionTone
-  icon: AttentionIcon
-  subject: string
-  predicate?: string
-  detail?: string
+export type Severity = NonNullable<AdminAgentPendingShare['severity']>
+export const SEVERITIES: readonly Severity[] = ['high', 'review', 'low', 'blocked']
+export const SEVERITY_LABEL: Record<Severity, string> = {
+  high: 'High',
+  review: 'Review',
+  low: 'Low',
+  blocked: 'Blocked',
 }
 
 /** “A”, “A and B”, “A, B and C”. */
@@ -31,8 +22,8 @@ export function listNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-/** Up to three names, then “and N more”: a risk row stays one line. */
-function someNames(names: readonly string[]): string {
+/** Up to three names, then “and N more”: a line stays short. */
+export function someNames(names: readonly string[]): string {
   return names.length <= 3
     ? listNames(names)
     : listNames([...names.slice(0, 2), `${names.length - 2} more`])
@@ -43,343 +34,322 @@ export function possessive(owner: string): string {
   return owner === 'the owner' ? 'the owner’s' : `${owner}’s`
 }
 
-export interface AreaStats {
-  total: number
-  new: number
-  has: number
-  unknown: number
+export const plural = (n: number, one: string, many: string): string =>
+  `${n} ${n === 1 ? one : many}`
+
+// ---------------------------------------------------------------------------
+// The “If you approve” lines: one source for the panel and the confirm dialog.
+// ---------------------------------------------------------------------------
+
+export type Tone = 'risk' | 'warn' | null
+export type LineIcon = 'users' | 'globe' | 'grow' | 'key' | 'lock' | 'eye' | 'pen' | 'plus'
+
+/** A run of text; `bold` marks the part that carries the number or the name. */
+export interface Seg {
+  text: string
+  bold?: boolean
 }
 
-const EMPTY_STATS: AreaStats = { total: 0, new: 0, has: 0, unknown: 0 }
+export interface SummaryLine {
+  key: 'who' | 'scope' | 'login' | 'change' | 'new'
+  label: string
+  icon: LineIcon
+  /** Colours the icon and the key only: danger for high reasons, warning for review ones. */
+  tone: Tone
+  segs: Seg[]
+}
 
-/** How one area splits for the group, over everything it reaches (the server counts
-    before its display cap); worked out from the rows when an older server sent none. */
-export function areaStats(preview: SharePreview, area: Area): AreaStats {
-  const sent = preview.area_counts?.[area]
-  if (sent) return sent
-  const rows = preview.items.filter((i) => i.area === area)
+type Summary = SharePreview['summary']
+
+const bold = (text: string): Seg => ({ text, bold: true })
+const plain = (text: string): Seg => ({ text })
+
+function ownerOf(row: AdminAgentRow) {
+  const name = firstName(row.owner_name)
+  return { name, poss: possessive(name) }
+}
+
+function whoLine(item: ShareRequest, summary: Summary | undefined, reasons: string[]): SummaryLine {
+  const { request } = item
+  const group = audienceName(request)
+  const people = summary ? summary.who.people : request.member_count
+  const n = typeof people === 'number' ? people : null
+  let segs: Seg[]
+  if (request.is_everyone) {
+    segs = [
+      bold(n === null ? 'Everyone' : `Everyone: ${plural(n, 'person', 'people')}`),
+      plain(', and every person who joins later'),
+    ]
+  } else if (n === 0) {
+    segs = [bold('No one'), plain(` in ${group} yet, and anyone added later`)]
+  } else {
+    segs = [
+      bold(n === null ? 'People' : plural(n, 'person', 'people')),
+      plain(` in ${group}, and anyone added later`),
+    ]
+  }
   return {
-    total: rows.length,
-    new: rows.filter((i) => i.group_has === false).length,
-    has: rows.filter((i) => i.group_has === true).length,
-    unknown: rows.filter((i) => i.group_has === null || i.group_has === undefined).length,
+    key: 'who',
+    label: 'Who',
+    icon: request.is_everyone ? 'globe' : 'users',
+    tone: reasons.includes('everyone') ? 'risk' : null,
+    segs,
   }
 }
 
-export function previewTotals(preview: SharePreview): AreaStats {
-  return AREAS.map((a) => areaStats(preview, a)).reduce(
-    (sum, s) => ({
-      total: sum.total + s.total,
-      new: sum.new + s.new,
-      has: sum.has + s.has,
-      unknown: sum.unknown + s.unknown,
-    }),
-    EMPTY_STATS,
-  )
-}
-
-export interface NewSummary {
-  /** Items the group does not hold yet. */
-  fresh: number
-  /** Items that could be checked at all: new plus already held. */
-  checked: number
-  /** What could not be checked, in words; `null` when everything could. */
-  unchecked: string | null
-}
-
-/** How much of what the agent reaches is new for the group; `null` when the group
-    says nothing about it (Everyone, or nothing could be checked). Items that cannot
-    be checked stay out of the ratio and are named in words. */
-export function newSummary(preview: SharePreview): NewSummary | null {
-  if (preview.is_everyone) return null
-  const totals = previewTotals(preview)
-  const checked = totals.new + totals.has
-  if (checked === 0) return null
-  let unchecked: string | null = null
-  if (totals.unknown > 0) {
-    const memoryOnly = areaStats(preview, 'memory').unknown === totals.unknown
-    unchecked = memoryOnly
-      ? 'Memory can’t be checked.'
-      : `${totals.unknown} ${totals.unknown === 1 ? 'item' : 'items'} can’t be checked.`
-  }
-  return { fresh: totals.new, checked, unchecked }
-}
-
-/** Facts to weigh before an approval, from the preview once it is there; until then
-    (or if it fails) from what the inventory already knows. */
-function flagsFor(item: ShareRequest, preview: SharePreview | undefined): string[] {
-  if (preview) return preview.flags
-  const { reach } = item.row
-  return [
-    item.request.is_everyone && 'everyone',
-    reach.tables_mode === 'all' && 'all_data',
-    reach.connections_mode === 'all' && 'all_connections',
-    item.row.status !== 'ready' && 'draft',
-  ].filter((f): f is string => !!f)
-}
-
-/** The things to weigh before deciding, as rows: a blocking owner first, then risks,
-    then cautions. */
-export function attentionRows(
+function scopeLine(
   item: ShareRequest,
-  preview: SharePreview | undefined,
-): AttentionRow[] {
-  const owner = firstName(item.row.owner_name)
-  const ownerPoss = possessive(owner)
-  const target = audienceName(item.request)
-  const connections = (preview?.items ?? []).filter((i) => i.type === 'connection')
-  const namesWhere = (pick: (i: SharePreviewItem) => boolean | null | undefined) =>
-    connections.filter(pick).map((i) => i.name)
-  const flags = flagsFor(item, preview)
-  const has = (flag: string) => flags.includes(flag)
-  const rows: AttentionRow[] = []
+  areas: readonly string[],
+  fresh: number | null | undefined,
+  reasons: string[],
+): SummaryLine {
+  const { poss } = ownerOf(item.row)
+  const group = audienceName(item.request)
+  const segs = [bold(`All of ${poss} ${listNames(areas)}.`), plain(` Grows with ${poss} access.`)]
+  if (!item.request.is_everyone && fresh && fresh > 0)
+    segs.push(plain(` ${fresh} new for ${group}.`))
+  return {
+    key: 'scope',
+    label: 'Scope',
+    icon: 'grow',
+    tone: reasons.includes('open_data') || reasons.includes('open_connections') ? 'risk' : null,
+    segs,
+  }
+}
 
-  if (ownerIsGone(item.row))
-    rows.push({
-      id: 'owner_gone',
-      tone: 'block',
-      icon: 'userx',
-      subject:
-        item.row.owner_state === 'missing'
-          ? 'The owner’s account is gone'
-          : `${item.row.owner_name || item.row.owner_email || 'The owner'} is deactivated`,
-      detail:
-        'The agent can’t answer anyone until someone takes it over. Decline it, or leave it waiting.',
-    })
-
-  if (has('everyone'))
-    rows.push({
-      id: 'everyone',
-      tone: 'risk',
-      icon: 'globe',
-      subject: 'Everyone',
-      predicate: 'on the instance gets it',
-      detail: 'Including people who join later.',
-    })
-
-  const open = [has('all_data') && 'data', has('all_connections') && 'connections'].filter(
-    (a): a is string => !!a,
-  )
-  if (open.length > 0)
-    rows.push({
-      id: 'open',
-      tone: 'risk',
-      icon: 'grow',
-      subject: `All of ${ownerPoss} ${listNames(open)}`,
-      predicate: '· open-ended',
-      detail: `The list below is today’s. It grows whenever ${owner} gets more access.`,
-    })
-
-  if (has('acts_as_owner')) {
-    const names = namesWhere((i) => i.acts_as_owner)
-    rows.push({
-      id: 'acts_as_owner',
-      tone: 'risk',
+function loginLine(item: ShareRequest, summary: Summary, reasons: string[]): SummaryLine {
+  const { name } = ownerOf(item.row)
+  const group = audienceName(item.request)
+  const login = summary.whose_login
+  if (login.owner_connections.length > 0) {
+    const names = login.owner_connections
+    return {
+      key: 'login',
+      label: 'Whose login',
       icon: 'key',
-      subject: names.length > 0 ? someNames(names) : 'Connections',
-      predicate: `${names.length === 1 ? 'acts' : 'act'} as ${owner}`,
-      detail: `${target} gets ${possessive(owner)} rights there`,
-    })
+      tone: reasons.includes('writes_as_owner')
+        ? 'risk'
+        : reasons.includes('acts_as_owner')
+          ? 'warn'
+          : null,
+      segs: [
+        bold(`${someNames(names)} ${names.length === 1 ? 'runs' : 'run'} as ${name}.`),
+        plain(` ${group} can do there what ${name} can.`),
+      ],
+    }
   }
-
-  if (has('can_change_data')) {
-    const names = namesWhere((i) => i.can_change_data)
-    rows.push({
-      id: 'can_change_data',
-      tone: 'risk',
-      icon: 'pencil',
-      subject: names.length > 0 ? someNames(names) : 'Some connections',
-      predicate: 'can change data',
-    })
+  const parts: string[] = []
+  if (!login.known) parts.push('Couldn’t be checked.')
+  else {
+    if (login.each_person) parts.push('Each person’s own login.')
+    if (login.shared_connections.length > 0)
+      parts.push(
+        `${someNames(login.shared_connections)} ${login.shared_connections.length === 1 ? 'uses a shared service login' : 'use shared service logins'}.`,
+      )
+    if (parts.length === 0) parts.push('No connections.')
   }
-
-  if (has('draft'))
-    rows.push({
-      id: 'draft',
-      tone: 'caution',
-      icon: 'draft',
-      subject: 'Draft',
-      predicate: '· the owner hasn’t finished it',
-    })
-
-  if (
-    preview &&
-    preview.everything_areas.length === 0 &&
-    preview.unresolved_areas.length === 0 &&
-    previewTotals(preview).total === 0
-  )
-    rows.push({
-      id: 'nothing',
-      tone: 'caution',
-      icon: 'empty',
-      subject: 'Nothing attached yet',
-      detail: `${target} would get a chat with no data, skills or connections. Worth asking ${owner} to finish it.`,
-    })
-  return rows
+  return {
+    key: 'login',
+    label: 'Whose login',
+    icon: 'lock',
+    tone: null,
+    segs: [plain(parts.join(' '))],
+  }
 }
 
-export interface AreaBlock {
-  area: Area
-  /** Rows listed (capped for an open area), sorted by `rowBand`. */
-  rows: SharePreviewItem[]
-  /** Counts over everything the area reaches, not just the listed rows. */
-  stats: AreaStats
-  /** The area is open-ended: everything the owner can reach today. */
-  open: boolean
-  unresolved: boolean
+function changeLine(summary: Summary, reasons: string[]): SummaryLine {
+  const tools = summary.can_change
+  if (tools === null || tools === undefined)
+    return {
+      key: 'change',
+      label: 'Can change',
+      icon: 'eye',
+      tone: null,
+      segs: [plain('Couldn’t be checked.')],
+    }
+  if (tools.length === 0)
+    return {
+      key: 'change',
+      label: 'Can change',
+      icon: 'eye',
+      tone: null,
+      segs: [plain('Nothing. Everything is read-only.')],
+    }
+  return {
+    key: 'change',
+    label: 'Can change',
+    icon: 'pen',
+    tone: reasons.includes('writes_as_owner')
+      ? 'risk'
+      : reasons.includes('can_change_data')
+        ? 'warn'
+        : null,
+    segs: [bold(someNames(tools))],
+  }
 }
 
-/** Risky first, then new, then cannot-tell, then already held. */
-export function rowBand(item: SharePreviewItem): 0 | 1 | 2 | 3 {
-  if (item.acts_as_owner || item.can_change_data) return 0
-  if (item.group_has === false) return 1
-  if (item.group_has === true) return 3
-  return 2
+function newLine(item: ShareRequest, summary: Summary): SummaryLine {
+  const na = summary.new_access
+  const group = audienceName(item.request)
+  const memory = na.memory_count > 0 ? `, plus ${na.memory_count} memory` : ''
+  const base = { icon: 'plus', tone: null } as const
+  if (item.request.is_everyone)
+    return {
+      ...base,
+      key: 'new',
+      label: 'Reaches',
+      segs:
+        na.total_count === 0
+          ? [plain(`Nothing attached yet${memory}`)]
+          : [bold(plural(na.total_count, 'thing', 'things')), plain(` it uses today${memory}`)],
+    }
+  if (na.new_count === null || na.new_count === undefined)
+    return {
+      ...base,
+      key: 'new',
+      label: 'New access',
+      segs: [
+        plain(na.total_count === 0 ? `Nothing attached yet${memory}` : 'Couldn’t be checked.'),
+      ],
+    }
+  if (na.new_count === 0)
+    return {
+      ...base,
+      key: 'new',
+      label: 'New access',
+      segs: [
+        bold('Nothing new.'),
+        plain(
+          ` ${group} already has everything it uses${na.memory_count > 0 ? `; ${na.memory_count} memory can’t be checked` : ''}`,
+        ),
+      ],
+    }
+  return {
+    ...base,
+    key: 'new',
+    label: 'New access',
+    segs: [
+      bold(plural(na.new_count, 'thing', 'things')),
+      plain(` they can’t reach today${memory}`),
+    ],
+  }
 }
 
+/** The lines, in a fixed order: who, (scope when open-ended), whose login, can change, then
+    new access. Without the preview, only what the inventory row already says. */
+export function summaryLines(item: ShareRequest, preview: SharePreview | undefined): SummaryLine[] {
+  const reasons = preview?.severity_reasons ?? item.request.severity_reasons ?? []
+  const summary = preview?.summary
+  const lines: SummaryLine[] = [whoLine(item, summary, reasons)]
+  const { reach } = item.row
+  const openAreas: string[] = summary
+    ? summary.new_access.open_areas
+    : [
+        reach.tables_mode === 'all' ? 'data' : '',
+        reach.plugins_mode === 'all' ? 'skills' : '',
+        reach.connections_mode === 'all' ? 'connections' : '',
+        reach.memory_mode === 'all' ? 'memory' : '',
+      ].filter(Boolean)
+  const open = openAreas.length > 0
+  if (open) lines.push(scopeLine(item, openAreas, summary?.new_access.new_count, reasons))
+  if (!summary) return lines
+  lines.push(loginLine(item, summary, reasons), changeLine(summary, reasons))
+  if (!open) lines.push(newLine(item, summary))
+  return lines
+}
+
+/** The sentence under “Nothing changes for {Group}”. */
+export function lowSentence(summary: Summary): string {
+  const na = summary.new_access
+  const people = summary.who.people
+  const out: string[] = []
+  if (typeof people === 'number') out.push(`${plural(people, 'person', 'people')}.`)
+  if (na.total_count === 0) out.push('It has nothing attached yet.')
+  else {
+    const own =
+      summary.whose_login.each_person && summary.whose_login.shared_connections.length === 0
+    out.push(
+      `They already have all ${plural(na.total_count, 'thing', 'things')} it uses${own ? ', under their own logins' : ''}.`,
+    )
+  }
+  if (summary.can_change && summary.can_change.length === 0) out.push('Read-only.')
+  if (na.memory_count > 0) out.push(`${na.memory_count} memory can’t be checked.`)
+  return out.join(' ')
+}
+
+/** The word typed to confirm a high-severity approval. */
+export function confirmWord(
+  request: Pick<AdminAgentPendingShare, 'group' | 'is_everyone'>,
+): string {
+  return request.is_everyone ? 'everyone' : request.group
+}
+
+// ---------------------------------------------------------------------------
+// The list of new things.
+// ---------------------------------------------------------------------------
+
+const isRisky = (i: SharePreviewItem) => !!(i.acts_as_owner || i.can_change_data)
 const byName = (a: SharePreviewItem, b: SharePreviewItem) =>
   a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
 
-export function sortRows(rows: readonly SharePreviewItem[]): SharePreviewItem[] {
-  return [...rows].sort((a, b) => rowBand(a) - rowBand(b) || byName(a, b))
+/** Risky first, then alphabetical: one flat list, no area headers. */
+export function sortItems(rows: readonly SharePreviewItem[]): SharePreviewItem[] {
+  return [...rows].sort((a, b) => Number(isRisky(b)) - Number(isRisky(a)) || byName(a, b))
 }
 
-/** The preview's areas worth showing, in a fixed order. */
-export function areaBlocks(preview: SharePreview): AreaBlock[] {
-  const open = new Set<string>(preview.everything_areas)
-  const unresolved = new Set<string>(preview.unresolved_areas)
-  return AREAS.map((area) => ({
-    area,
-    rows: sortRows(preview.items.filter((i) => i.area === area)),
-    stats: areaStats(preview, area),
-    open: open.has(area),
-    unresolved: unresolved.has(area),
-  })).filter((b) => b.rows.length > 0 || b.open || b.unresolved)
+export const isOpenEnded = (preview: SharePreview): boolean =>
+  preview.is_everyone || preview.summary.new_access.open_ended
+
+export interface Tier2 {
+  /** “New for Sales Ops”, or “What it reaches today” when the request is open-ended. */
+  heading: string
+  count: number
+  items: SharePreviewItem[]
+  /** Rows the server did not send (an open area cut at its display cap). */
+  unlisted: number
 }
 
-/** Areas this small are always fully open. */
-export const SMALL_AREA = 5
-
-export type Fold = 'closed' | 'partial' | 'all'
-
-const isPriority = (i: SharePreviewItem) => rowBand(i) <= 1
-
-/** The rows an area shows before anyone asks for more: every risky row, and new ones
-    until five rows are on screen. */
-function priorityRows(block: AreaBlock): SharePreviewItem[] {
-  let room = SMALL_AREA
-  return block.rows.filter((i) => {
-    if (rowBand(i) === 0) return true
-    if (rowBand(i) === 1 && room > 0) {
-      room -= 1
-      return true
-    }
-    return false
-  })
-}
-
-/** How an area starts: small ones open, big ones show what matters, and one with
-    nothing risky or new is folded. */
-export function initialFold(block: AreaBlock, everyone = false): Fold {
-  const priority = block.rows.some(isPriority)
-  // Nothing new or risky for this group: fold it, whatever its size. Everyone has
-  // no per-group status, so there only size decides.
-  if (!priority && !everyone) return 'closed'
-  if (block.rows.length <= SMALL_AREA) return 'all'
-  return priority ? 'partial' : 'closed'
-}
-
-/** What a click on the header does. */
-export function toggleFold(block: AreaBlock, current: Fold): Fold {
-  if (current !== 'closed') return 'closed'
-  return block.rows.some(isPriority) && block.rows.length > SMALL_AREA ? 'partial' : 'all'
-}
-
-export function visibleRows(
-  block: AreaBlock,
-  fold: Fold,
-): { shown: SharePreviewItem[]; hidden: SharePreviewItem[] } {
-  if (fold === 'closed') return { shown: [], hidden: block.rows }
-  if (fold === 'all') return { shown: block.rows, hidden: [] }
-  const shown = priorityRows(block)
-  return { shown, hidden: block.rows.filter((i) => !shown.includes(i)) }
-}
-
-/** “Show 8 more new · 11 they already have”. */
-export function hiddenLabel(hidden: readonly SharePreviewItem[], everyone: boolean): string {
-  const fresh = hidden.filter((i) => i.group_has === false).length
-  const held = hidden.filter((i) => i.group_has === true).length
-  const other = hidden.length - fresh - held
-  if (everyone || (fresh === 0 && held === 0)) return `Show ${hidden.length} more`
-  const parts = [
-    fresh > 0 && `${fresh} more new`,
-    other > 0 && `${other} can’t be checked`,
-    held > 0 && `${held} they already have`,
-  ].filter((p): p is string => !!p)
-  return `Show ${parts.join(' · ')}`
-}
-
-/** The rows an open area left out at the display cap: “12 more, all new”. */
-export function tailLabel(block: AreaBlock, everyone: boolean): string | null {
-  const count = block.stats.total - block.rows.length
-  if (count <= 0) return null
-  if (everyone) return `${count} more`
-  const fresh = block.stats.new - block.rows.filter((i) => i.group_has === false).length
-  const held = block.stats.has - block.rows.filter((i) => i.group_has === true).length
-  const unknown = count - fresh - held
-  if (fresh === count) return `${count} more, all new`
-  if (held === count) return `${count} more, all they have`
-  if (unknown === count) return `${count} more, can’t be checked`
-  const parts = [
-    fresh > 0 && `${fresh} new`,
-    held > 0 && `${held} they have`,
-    unknown > 0 && `${unknown} can’t be checked`,
-  ].filter((p): p is string => !!p)
-  return `${count} more · ${parts.join(' · ')}`
-}
-
-export interface AreaSummary {
-  /** “11 new”, in the accent colour. */
-  fresh: string | null
-  /** “11 have it”, “all 6 they already have”, “can’t be checked”. */
-  rest: string | null
-  risks: { kind: 'change' | 'acts'; label: string }[]
-}
-
-/** What an area's header says about what is inside, folded or not. */
-export function areaSummary(block: AreaBlock, owner: string, everyone: boolean): AreaSummary {
-  const { total, new: fresh, has, unknown } = block.stats
-  const changes = block.rows.filter((i) => i.can_change_data).length
-  const acts = block.rows.filter((i) => i.acts_as_owner).length
-  const risks: AreaSummary['risks'] = [
-    ...(changes > 0 ? [{ kind: 'change' as const, label: `${changes} changes data` }] : []),
-    ...(acts > 0 ? [{ kind: 'acts' as const, label: `${acts} as ${owner}` }] : []),
-  ]
-  if (everyone || total === 0) return { fresh: null, rest: null, risks }
-  if (fresh === 0 && has === total)
+export function tier2(preview: SharePreview, group: string): Tier2 {
+  const na = preview.summary.new_access
+  const rows = preview.items.filter((i) => i.type !== 'memory_domain')
+  if (isOpenEnded(preview)) {
     return {
-      fresh: null,
-      rest: total === 1 ? 'they already have it' : `all ${total} they already have`,
-      risks,
+      heading: 'What it reaches today',
+      count: na.total_count,
+      items: sortItems(rows),
+      unlisted: Math.max(0, na.total_count - rows.length),
     }
-  if (fresh === 0 && unknown === total) return { fresh: null, rest: 'can’t be checked', risks }
-  const rest = [has > 0 && `${has} have it`, unknown > 0 && `${unknown} can’t be checked`].filter(
-    (p): p is string => !!p,
-  )
+  }
+  const fresh = rows.filter((i) => i.group_has === false)
   return {
-    fresh: fresh > 0 ? `${fresh} new` : null,
-    rest: rest.length > 0 ? rest.join(' · ') : null,
-    risks,
+    heading: `New for ${group}`,
+    count: na.new_count ?? fresh.length,
+    items: sortItems(fresh),
+    unlisted: 0,
   }
 }
 
-export interface MetaParts {
-  /** Plain text under the name (“3 tables”, “Collection · Close steps”). */
-  lead: string
-  /** A package's table names, sorted the way a person reads them. */
-  tables: string[]
-  /** Tables the server did not send names for. */
-  moreTables: number
+/** Already held by the group (never for Everyone). */
+export function alreadyTheirs(preview: SharePreview): SharePreviewItem[] {
+  return sortItems(preview.items.filter((i) => i.type !== 'memory_domain' && i.group_has === true))
+}
+
+/** What cannot be checked for the group: memory, and anything the grants read could not tell. */
+export function uncheckedItems(preview: SharePreview): SharePreviewItem[] {
+  return sortItems(
+    preview.items.filter(
+      (i) => i.type === 'memory_domain' || (!preview.is_everyone && i.group_has == null),
+    ),
+  )
+}
+
+export const TYPE_WORD: Record<SharePreviewItem['type'], string> = {
+  data_package: 'Data',
+  table: 'Data',
+  collection: 'Collection',
+  memory_domain: 'Memory',
+  skill: 'Skill',
+  connection: 'Connection',
 }
 
 export function naturalSort(names: readonly string[]): string[] {
@@ -388,18 +358,35 @@ export function naturalSort(names: readonly string[]): string[] {
   )
 }
 
-/** The row's meta line. A package says how many tables it holds; its names go in a
-    tooltip. */
-export function metaParts(item: SharePreviewItem): MetaParts {
-  const detail = item.detail ?? ''
-  const prefix = item.type === 'collection' ? 'Collection' : item.type === 'table' ? 'Table' : ''
-  const tables = naturalSort(item.tables ?? [])
-  return {
-    lead: [prefix, detail].filter(Boolean).join(' · '),
-    tables,
-    moreTables: Math.max(0, (item.table_count ?? tables.length) - tables.length),
-  }
+export interface ItemMeta {
+  /** Risk words, shown in the danger colour at the start of the line. */
+  risks: string[]
+  text: string
 }
+
+/** The row's meta line: a package names its first three tables, a connection says whose login
+    and how many tools. */
+export function itemMeta(item: SharePreviewItem, owner: string): ItemMeta {
+  const risks: string[] = []
+  if (item.acts_as_owner) risks.push(`As ${owner}`)
+  if (item.can_change_data) risks.push('Changes data')
+  const parts: string[] = []
+  if (item.type === 'data_package' && item.tables && item.tables.length > 0) {
+    const names = naturalSort(item.tables)
+    const n = item.table_count ?? names.length
+    const shown = names.slice(0, 3).join(', ')
+    parts.push(`${plural(n, 'table', 'tables')}: ${shown}${n > 3 ? ` and ${n - 3} more` : ''}`)
+  } else if (item.detail) parts.push(item.detail)
+  if (item.type === 'connection') {
+    if (item.uses_own_login_today) parts.push('they use it today as themselves')
+    else if (item.shared_login) parts.push('shared login')
+  }
+  return { risks, text: parts.join(' · ') }
+}
+
+// ---------------------------------------------------------------------------
+// People in a group.
+// ---------------------------------------------------------------------------
 
 /** The people in a group, in the order the review lists them: active members, then the
     owner, then deactivated accounts (greyed, and not counted). */
@@ -412,7 +399,7 @@ export interface Member {
 
 export interface MemberView {
   ordered: Member[]
-  /** Active members other than the owner: the number the audience strip shows. */
+  /** Active members other than the owner: the number the Who line shows. */
   counted: number
 }
 
@@ -428,6 +415,9 @@ export function memberView(members: readonly Member[], ownerId: string | null): 
 /** A group this size or smaller lists everyone; a bigger one gets search. */
 export const SMALL_GROUP = 10
 export const MEMBER_PEEK = 5
+
+/** The most rows the new list shows before “Show all”. */
+export const TIER2_SHOWN = 8
 
 /** “3 days ago”; “just now” inside the first hour. */
 export function agoText(ms: number, age: string): string {

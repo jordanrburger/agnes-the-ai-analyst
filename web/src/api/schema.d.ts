@@ -28870,6 +28870,8 @@ export interface components {
             is_everyone: boolean;
             /** Member Count */
             member_count?: number | null;
+            /** Memory Count */
+            memory_count?: number | null;
             /** New Count */
             new_count?: number | null;
             /** Request Id */
@@ -28881,8 +28883,17 @@ export interface components {
              * @default false
              */
             requested_by_owner: boolean;
+            /** Severity */
+            severity?: ("high" | "review" | "low" | "blocked") | null;
+            /**
+             * Severity Reasons
+             * @default []
+             */
+            severity_reasons: string[];
             /** Total Count */
             total_count?: number | null;
+            /** Why */
+            why?: string | null;
         };
         /** AdminAgentReach */
         AdminAgentReach: {
@@ -39601,6 +39612,67 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /**
+         * PreviewLogin
+         * @description Whose sign-in the agent's connections use.
+         */
+        PreviewLogin: {
+            /**
+             * Each Person
+             * @default false
+             */
+            each_person: boolean;
+            /**
+             * Known
+             * @default true
+             */
+            known: boolean;
+            /**
+             * Owner Connections
+             * @default []
+             */
+            owner_connections: string[];
+            /**
+             * Shared Connections
+             * @default []
+             */
+            shared_connections: string[];
+        };
+        /** PreviewNewAccess */
+        PreviewNewAccess: {
+            /**
+             * Has Count
+             * @default 0
+             */
+            has_count: number;
+            /**
+             * Memory Count
+             * @default 0
+             */
+            memory_count: number;
+            /** New Count */
+            new_count?: number | null;
+            /**
+             * Open Areas
+             * @default []
+             */
+            open_areas: ("data" | "skills" | "connections" | "memory")[];
+            /**
+             * Open Ended
+             * @default false
+             */
+            open_ended: boolean;
+            /**
+             * Total Count
+             * @default 0
+             */
+            total_count: number;
+            /**
+             * Unchecked Count
+             * @default 0
+             */
+            unchecked_count: number;
+        };
         /** PreviewRequest */
         PreviewRequest: {
             /** Content */
@@ -39649,6 +39721,27 @@ export interface components {
              * @default
              */
             name: string;
+        };
+        /**
+         * PreviewSummary
+         * @description The "if you approve" lines, as data: the panel, the list and the confirm
+         *     dialog all render these, so their numbers cannot drift apart.
+         */
+        PreviewSummary: {
+            /** Can Change */
+            can_change?: string[] | null;
+            new_access: components["schemas"]["PreviewNewAccess"];
+            who: components["schemas"]["PreviewWho"];
+            whose_login: components["schemas"]["PreviewLogin"];
+        };
+        /** PreviewWho */
+        PreviewWho: {
+            /** Group Name */
+            group_name: string;
+            /** Is Everyone */
+            is_everyone: boolean;
+            /** People */
+            people?: number | null;
         };
         /**
          * ProjectionMapRequest
@@ -41621,6 +41714,14 @@ export interface components {
              */
             owner_only_connections: string[];
             /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "review" | "low" | "blocked";
+            /** Severity Reasons */
+            severity_reasons: string[];
+            summary: components["schemas"]["PreviewSummary"];
+            /**
              * Truncated
              * @default {}
              */
@@ -41632,6 +41733,8 @@ export interface components {
              * @default []
              */
             unresolved_areas: ("data" | "skills" | "connections" | "memory")[];
+            /** Why */
+            why: string;
         };
         /** SharePreviewItem */
         SharePreviewItem: {
@@ -41661,6 +41764,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Shared Login */
+            shared_login?: boolean | null;
             /** Table Count */
             table_count?: number | null;
             /** Tables */
@@ -41670,6 +41775,8 @@ export interface components {
              * @enum {string}
              */
             type: "data_package" | "collection" | "table" | "memory_domain" | "skill" | "connection";
+            /** Uses Own Login Today */
+            uses_own_login_today?: boolean | null;
         };
         /** ShareRequestDecisionRequest */
         ShareRequestDecisionRequest: {

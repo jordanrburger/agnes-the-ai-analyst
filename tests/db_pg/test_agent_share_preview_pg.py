@@ -38,9 +38,7 @@ def test_share_preview_resolves_items_on_both_backends(tmp_path, monkeypatch, pg
     env = _make_owner_and_group()
     _, pkg = _world(client, env)
 
-    r = client.get(
-        f"/api/admin/agents/agent-pv/share-preview?group_id={env['group_id']}", headers=_auth(admin_token)
-    )
+    r = client.get(f"/api/admin/agents/agent-pv/share-preview?group_id={env['group_id']}", headers=_auth(admin_token))
     assert r.status_code == 200, r.text
     body = r.json()
     assert [(i["type"], i["id"], i["group_has"]) for i in body["items"]] == [("data_package", pkg, True)]
@@ -55,3 +53,43 @@ def test_share_preview_resolves_items_on_both_backends(tmp_path, monkeypatch, pg
         f"/api/admin/agents/agent-pv/share-preview?group_id={env['group_id']}", headers=_auth(env["owner_token"])
     )
     assert forbidden.status_code == 403
+
+
+def test_list_row_and_panel_agree_on_counts_severity_and_people(tmp_path, monkeypatch, pg_engine):
+    """The inventory's pending row and the share preview come from one
+    definition, so the numbers the list, the panel and the dialog show match."""
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    _world(client, env)
+    # Make something new for the group: another package it does not hold.
+    from src.repositories import agents_repo, data_packages_repo, resource_grants_repo, table_registry_repo
+
+    table_registry_repo().register(id="t_b", name="beta")
+    extra = data_packages_repo().create(
+        name="Ops", slug="ops", description=None, icon=None, color=None, created_by="owner1"
+    )
+    data_packages_repo().add_table(extra, "t_b", added_by="owner1")
+    pkgs = [p for p in data_packages_repo().list(limit=100) if p["slug"] in ("finance", "ops")]
+    scope = [("data_package", p["id"]) for p in pkgs]
+    agents_repo().set_scope("agent-pv", scope)
+    put = client.put(
+        "/api/sharing/agent/agent-pv", json={"group_ids": [env["group_id"]]}, headers=_auth(env["owner_token"])
+    )
+    assert put.status_code == 202, put.text
+
+    inventory = client.get("/api/admin/agents", headers=_auth(admin_token)).json()
+    row = next(r for r in inventory["rows"] if r["id"] == "agent-pv")
+    pending = row["pending_shares"][0]
+    preview = client.get(
+        f"/api/admin/agents/agent-pv/share-preview?group_id={env['group_id']}", headers=_auth(admin_token)
+    ).json()
+    na = preview["summary"]["new_access"]
+    assert (pending["new_count"], pending["total_count"], pending["memory_count"]) == (
+        na["new_count"],
+        na["total_count"],
+        na["memory_count"],
+    )
+    assert pending["severity"] == preview["severity"]
+    assert pending["severity_reasons"] == preview["severity_reasons"]
+    assert pending["why"] == preview["why"]
+    assert pending["member_count"] == preview["summary"]["who"]["people"] == 1

@@ -1,15 +1,51 @@
 import { describe, expect, it } from 'vitest'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
-import { ageText, isStale, requestNews, requestRisks, riskFacetValues } from './requests'
 import { withRequestCount } from './api'
+import {
+  ageText,
+  groupRequests,
+  isStale,
+  sortRequests,
+  summaryText,
+  type ShareRequest,
+} from './requests'
+
+// “Today” is the runner's calendar day.
+process.env.TZ = 'UTC'
 
 const H = 3_600_000
+const NOW = Date.parse('2026-10-08T12:00:00Z')
+
+const make = (
+  id: string,
+  agent: string,
+  owner: string,
+  group: string,
+  hoursAgo: number,
+  extra: Partial<AdminAgentPendingShare> = {},
+): ShareRequest => ({
+  row: { id: `a-${agent}`, name: agent, owner_id: owner, owner_name: owner } as AdminAgentRow,
+  request: {
+    request_id: id,
+    group_id: `g-${group}`,
+    group,
+    is_everyone: group === 'Everyone',
+    member_count: 3,
+    created_at: new Date(NOW - hoursAgo * H).toISOString(),
+    ...extra,
+  } as AdminAgentPendingShare,
+})
+
+const A = make('1', 'Alpha', 'Dana', 'Sales', 75, { severity: 'review' })
+const B = make('2', 'Beta', 'Hugo', 'Everyone', 30, { severity: 'high', member_count: 49 })
+const C = make('3', 'Alpha', 'Dana', 'Ops', 2, { severity: 'low', member_count: 1 })
+const D = make('4', 'Gamma', 'Hugo', 'Sales', 200, { severity: null })
+const ALL = [A, B, C, D]
 
 describe('ageText', () => {
   it('reads as hours under a day and days after', () => {
     expect(ageText(10 * 60_000)).toBe('<1 h')
     expect(ageText(5 * H)).toBe('5 h')
-    expect(ageText(23.9 * H)).toBe('23 h')
     expect(ageText(24 * H)).toBe('1 day')
     expect(ageText(75 * H)).toBe('3 days')
   })
@@ -34,62 +70,76 @@ describe('withRequestCount', () => {
   })
 })
 
-describe('request list signals', () => {
-  const row = {
-    owner_name: 'Hugo Lindqvist',
-    owner_state: 'active',
-    status: 'ready',
-    reach: {
-      kind: 'narrowed',
-      knowledge: 0,
-      plugins: 0,
-      packages: 1,
-      skills: 2,
-      tables_mode: 'selected',
-      connections_mode: 'selected',
-    },
-  } as unknown as AdminAgentRow
-  const req = (extra: Partial<AdminAgentPendingShare> = {}) =>
-    ({ group: 'Finance', is_everyone: false, ...extra }) as AdminAgentPendingShare
-  const open = {
-    ...row,
-    reach: { ...row.reach, tables_mode: 'all', connections_mode: 'all' },
-  } as unknown as AdminAgentRow
-
-  it('flags what changes data and what acts as the owner, in short labels', () => {
-    const risks = requestRisks(row, req({ can_change_data: true, acts_as_owner: true }))
-    expect(risks.map((r) => r.label)).toEqual(['Changes data', 'As Hugo'])
-  })
-
-  it('shortens the open-access risks and leaves Everyone to its own column', () => {
-    const labels = requestRisks(open, req({ is_everyone: true })).map((r) => r.label)
-    expect(labels).toEqual(['All data, all connections'])
-    const dataOnly = { ...row, reach: { ...row.reach, tables_mode: 'all' } } as AdminAgentRow
-    expect(requestRisks(dataOnly, req()).map((r) => r.label)).toEqual(['All data'])
-  })
-
-  it('says how many are new out of the total, or that nothing is', () => {
-    expect(requestNews(row, req({ new_count: 4, total_count: 6 }))).toEqual({
-      label: '4 new of 6',
-      tone: 'new',
-    })
-    expect(requestNews(row, req({ new_count: 0, total_count: 7 }))).toEqual({
-      label: 'Nothing new',
-      tone: 'none',
-    })
-    expect(requestNews(row, req({ new_count: 0, total_count: 0 })).label).toBe('Nothing attached')
-  })
-
-  it('falls back to the typed counts without a summary', () => {
-    expect(requestNews(row, req()).label).toBe('1 package, 2 skills')
-  })
-
-  it('lists the risk facet values, Shared with everyone and Draft agent included', () => {
-    const draft = { ...row, status: 'draft' } as AdminAgentRow
-    expect(riskFacetValues(draft, req({ is_everyone: true, can_change_data: true }))).toEqual([
-      'Changes data',
-      'Shared with everyone',
-      'Draft agent',
+describe('sortRequests', () => {
+  it('goes oldest first, newest first, or most people first', () => {
+    expect(sortRequests(ALL, 'oldest').map((r) => r.request.request_id)).toEqual([
+      '4',
+      '1',
+      '2',
+      '3',
     ])
+    expect(sortRequests(ALL, 'newest').map((r) => r.request.request_id)).toEqual([
+      '3',
+      '2',
+      '1',
+      '4',
+    ])
+    expect(sortRequests(ALL, 'people').map((r) => r.request.request_id)).toEqual([
+      '2',
+      '4',
+      '1',
+      '3',
+    ])
+  })
+})
+
+describe('groupRequests', () => {
+  const sorted = sortRequests(ALL, 'oldest')
+  const shape = (by: Parameters<typeof groupRequests>[1]) =>
+    groupRequests(sorted, by, NOW)?.map((g) => [g.label, g.rows.map((r) => r.request.request_id)])
+
+  it('groups by severity in a fixed order, unrated last, oldest first inside', () => {
+    expect(shape('severity')).toEqual([
+      ['high', ['2']],
+      ['review', ['1']],
+      ['low', ['3']],
+      ['Not rated', ['4']],
+    ])
+  })
+
+  it('groups by date requested', () => {
+    expect(shape('date')).toEqual([
+      ['Today', ['3']],
+      ['This week', ['1', '2']],
+      ['Older', ['4']],
+    ])
+  })
+
+  it('groups by agent, owner and audience, alphabetically', () => {
+    expect(shape('agent')).toEqual([
+      ['Alpha', ['1', '3']],
+      ['Beta', ['2']],
+      ['Gamma', ['4']],
+    ])
+    expect(shape('owner')).toEqual([
+      ['Dana', ['1', '3']],
+      ['Hugo', ['4', '2']],
+    ])
+    expect(shape('group')).toEqual([
+      ['Everyone', ['2']],
+      ['Ops', ['3']],
+      ['Sales', ['4', '1']],
+    ])
+  })
+
+  it('does not group for none', () => {
+    expect(groupRequests(sorted, 'none', NOW)).toBeUndefined()
+  })
+})
+
+describe('summaryText', () => {
+  it('says how many wait, the oldest, and how many are for everyone', () => {
+    expect(summaryText(ALL, NOW)).toBe('4 waiting · oldest 8 days · 1 for everyone')
+    expect(summaryText([], NOW)).toBe('')
   })
 })

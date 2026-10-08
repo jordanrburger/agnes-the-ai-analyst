@@ -166,7 +166,10 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
 
 const waitingRows = async () => {
   await screen.findByTestId('request-summary')
-  return screen.getAllByRole('row', { hidden: true }).slice(1)
+  return screen
+    .getAllByRole('row', { hidden: true })
+    .slice(1)
+    .filter((r) => !r.classList.contains('fbar-grouprow'))
 }
 
 describe('Agents → Requests tab', () => {
@@ -205,7 +208,7 @@ describe('Agents → Requests tab', () => {
     expect(within(everyone).getByText('140 people')).toBeInTheDocument()
     expect(within(everyone).getByText('Pipeline notes')).toBeInTheDocument()
     expect(within(finance).getByText('12 people')).toBeInTheDocument()
-    expect(within(finance).getByText('Dana Novak · Draft')).toBeInTheDocument()
+    expect(within(finance).getByText('Dana Novak')).toBeInTheDocument()
     expect(screen.getByTestId('request-summary')).toHaveTextContent(
       '3 waiting · oldest 5 days · 1 for everyone',
     )
@@ -242,7 +245,10 @@ describe('Agents → Requests tab', () => {
       },
       '/admin/agents/requests#request-r2',
     )
-    expect(await screen.findByText('Let everyone use Pipeline notes?')).toBeInTheDocument()
+    expect(await screen.findByText(/wants to share it with/)).toHaveTextContent(
+      'Dana Novak wants to share it with Everyone',
+    )
+    expect(screen.getAllByText('Pipeline notes').length).toBeGreaterThan(0)
   })
 
   it('approves a named group from the review and tells the admin', async () => {
@@ -262,7 +268,9 @@ describe('Agents → Requests tab', () => {
     const [, , finance] = (await waitingRows()) as HTMLElement[]
     await userEvent.click(within(finance!).getByText('12 people'))
     await userEvent.click(await screen.findByRole('button', { name: 'Approve…' }))
-    const confirm = await screen.findByRole('dialog', { name: 'Approve for Finance?' })
+    const confirm = await screen.findByRole('dialog', {
+      name: 'Approve “Pipeline notes” for Finance?',
+    })
     await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
     expect(
       await screen.findByText('Finance can now use “Pipeline notes”. Dana gets a notification.'),

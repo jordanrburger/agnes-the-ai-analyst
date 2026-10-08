@@ -116,10 +116,17 @@ class SharePreviewItem(BaseModel):
     acts_as_owner: bool | None = None
     #: ``True`` when the item can change data, ``None`` when that is not knowable.
     can_change_data: bool | None = None
-    #: Does the requested group already hold a grant on it (for a connection:
-    #: a tool grant and visibility of the source)? ``None`` when it cannot be
-    #: checked, or when the request is for Everyone.
+    #: Does the requested group already hold this access, AS THE AGENT WOULD USE
+    #: IT? For a connection: a tool grant and visibility of the source, and the
+    #: agent must not run it with the owner's login (that lends the group the
+    #: owner's rights, which is new access even where the group has a grant).
+    #: ``None`` when it cannot be checked, or when the request is for Everyone.
     group_has: bool | None = None
+    #: Connections only: the source uses a shared service login, not anyone's own.
+    shared_login: bool | None = None
+    #: Connections only: the group holds the source today, and would use it as
+    #: themselves, but the agent runs it as the owner. ``group_has`` is then False.
+    uses_own_login_today: bool | None = None
     #: Connections only: the MCP catalog entry the source's URL matches, so the
     #: SPA can show its logo. ``None`` for a source that is not in the catalog.
     catalog_slug: str | None = None
@@ -138,6 +145,59 @@ class AreaCounts(BaseModel):
     #: Cannot be checked (memory grants are not listed per group), or the
     #: request is for Everyone.
     unknown: int
+
+
+Severity = Literal["high", "review", "low", "blocked"]
+
+
+class PreviewWho(BaseModel):
+    #: Active members, the owner excluded; every person on the instance for Everyone.
+    #: ``None`` when it could not be counted.
+    people: int | None = None
+    group_name: str
+    is_everyone: bool
+
+
+class PreviewLogin(BaseModel):
+    """Whose sign-in the agent's connections use."""
+
+    #: Connections that run with the OWNER's login.
+    owner_connections: list[str] = []
+    #: At least one connection uses each person's own login.
+    each_person: bool = False
+    #: Connections that use a shared service login.
+    shared_connections: list[str] = []
+    #: ``False`` when the sign-in modes could not be read.
+    known: bool = True
+
+
+class PreviewNewAccess(BaseModel):
+    #: Items (memory excluded) the group cannot reach today, identity-aware.
+    #: ``None`` when nothing could be checked, or the request is for Everyone.
+    new_count: int | None = None
+    #: Items (memory excluded) the group already holds.
+    has_count: int = 0
+    #: Every item the agent reaches, memory excluded.
+    total_count: int = 0
+    #: Memory domains, counted on their own and never part of the totals above.
+    memory_count: int = 0
+    #: Items (memory excluded) that could not be checked.
+    unchecked_count: int = 0
+    #: Some area is open to everything the owner reaches today.
+    open_ended: bool = False
+    open_areas: list[Area] = []
+
+
+class PreviewSummary(BaseModel):
+    """The "if you approve" lines, as data: the panel, the list and the confirm
+    dialog all render these, so their numbers cannot drift apart."""
+
+    who: PreviewWho
+    whose_login: PreviewLogin
+    #: Write-capable tools in plain words ("HubSpot · update deal stage");
+    #: ``None`` when that could not be read.
+    can_change: list[str] | None = None
+    new_access: PreviewNewAccess
 
 
 class SharePreview(BaseModel):
@@ -160,9 +220,144 @@ class SharePreview(BaseModel):
     #: Connections left out because only the owner can sign in to them.
     owner_only_connections: list[str] = []
     #: ``everyone``, ``all_data``, ``all_connections``, ``acts_as_owner``,
-    #: ``can_change_data``, ``new_for_group``, ``draft``, ``owner_deactivated``.
-    #: Computed over everything the agent reaches, before the display cap.
+    #: ``writes_as_owner``, ``can_change_data``, ``new_for_group``, ``draft``,
+    #: ``owner_deactivated``. Computed over everything the agent reaches,
+    #: before the display cap.
     flags: list[str]
+    #: How closely the request deserves a look; see ``compute_severity``.
+    severity: Severity
+    #: Why, as stable codes (``everyone``, ``open_data``, ``open_connections``,
+    #: ``writes_as_owner``, ``acts_as_owner``, ``can_change_data``,
+    #: ``new_access``, ``draft``, ``unchecked``, ``owner_deactivated``).
+    severity_reasons: list[str]
+    #: One plain line for the requests list ("Keboola as Dana · 5 new").
+    why: str
+    summary: PreviewSummary
+
+
+class ShareFacts(BaseModel):
+    """What decides a request's severity. ``None`` means "could not be told"."""
+
+    owner_state: str = "active"
+    owner_name: str | None = None
+    is_everyone: bool = False
+    all_data: bool = False
+    all_connections: bool = False
+    acts_as_owner: bool = False
+    writes_as_owner: bool = False
+    can_change_data: bool = False
+    #: Connections that run as the owner, by name (for the ``why`` line).
+    owner_connection_names: list[str] = []
+    #: Names of connections that write AND run as the owner.
+    write_as_owner_names: list[str] = []
+    #: Of ``new_count``, how many are connections that run as the owner.
+    new_owner_connections: int = 0
+    new_count: int | None = None
+    total_count: int = 0
+    draft: bool = False
+    #: Something the rules lean on could not be read.
+    unchecked: bool = False
+
+
+def first_name(name: Any) -> str:
+    """The owner's first name, or ``the owner``."""
+    first = str(name or "").strip().split(" ")[0]
+    return first or "the owner"
+
+
+def _possessive(name: str) -> str:
+    return "the owner\u2019s" if name == "the owner" else f"{name}\u2019s"
+
+
+def _join(names: list[str]) -> str:
+    if len(names) <= 1:
+        return "".join(names)
+    if len(names) <= 3:
+        return f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"{', '.join(names[:2])} and {len(names) - 2} more"
+
+
+def compute_severity(facts: ShareFacts) -> tuple[Severity, list[str], str]:
+    """``(severity, reasons, why)`` for one request: the ONE place the rules live.
+
+    * blocked: the owner is deactivated or missing.
+    * high: shared with Everyone; an area open to all of the owner's data or
+      connections; or a tool that can change data runs as the owner.
+    * review: anything runs as the owner, the group gets something new (or that
+      could not be checked), the agent can change data, or it is a draft.
+    * low: otherwise.
+    """
+    owner = first_name(facts.owner_name)
+    poss = _possessive(owner)
+    if facts.owner_state in ("deactivated", "missing"):
+        why = (
+            "Owner deactivated. Decline it."
+            if facts.owner_state == "deactivated"
+            else "Owner account removed. Decline it."
+        )
+        return "blocked", ["owner_deactivated"], why
+
+    high: list[str] = []
+    if facts.is_everyone:
+        high.append("everyone")
+    if facts.all_data:
+        high.append("open_data")
+    if facts.all_connections:
+        high.append("open_connections")
+    if facts.writes_as_owner:
+        high.append("writes_as_owner")
+    review: list[str] = []
+    if facts.acts_as_owner:
+        review.append("acts_as_owner")
+    if facts.can_change_data:
+        review.append("can_change_data")
+    if (facts.new_count or 0) > 0:
+        review.append("new_access")
+    if facts.draft:
+        review.append("draft")
+    if facts.unchecked:
+        review.append("unchecked")
+    reasons = high + review
+    severity: Severity = "high" if high else "review" if review else "low"
+
+    if severity == "low":
+        return severity, reasons, "Nothing changes" if facts.total_count else "Nothing attached"
+
+    lead: list[str] = []
+    if facts.is_everyone:
+        lead.append("Everyone")
+    if facts.writes_as_owner:
+        lead.append(f"Changes {_join(facts.write_as_owner_names) or 'data'} as {owner}")
+    elif facts.acts_as_owner:
+        lead.append(f"{_join(facts.owner_connection_names) or 'Connections'} as {owner}")
+    open_areas = [a for a, on in (("data", facts.all_data), ("connections", facts.all_connections)) if on]
+    if open_areas:
+        lead.append(f"all of {poss} {' and '.join(open_areas)}")
+    if facts.draft:
+        lead.append("Draft")
+    tail = ""
+    new = facts.new_count or 0
+    if new > 0:
+        tail = "nothing else new" if facts.acts_as_owner and new == facts.new_owner_connections else f"{new} new"
+    elif facts.new_count == 0 and (facts.draft or facts.acts_as_owner) and not facts.is_everyone:
+        tail = "nothing else new" if facts.acts_as_owner else "nothing new"
+    parts = [p for p in (" \u00b7 ".join(lead), tail) if p]
+    if not parts:
+        parts = ["Couldn\u2019t check what\u2019s new"] if facts.unchecked else ["Needs a look"]
+    why = " \u00b7 ".join(parts)
+    return severity, reasons, why[:1].upper() + why[1:]
+
+
+def humanise_tool(name: str, source_name: str) -> str:
+    """``update_deal_stage`` -> ``update deal stage``; a leading source name is dropped."""
+    import re
+
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(name))
+    words = [w for w in re.split(r"[\s_\-./]+", spaced) if w]
+    lead = [w.lower() for w in re.split(r"[\s_\-./]+", source_name) if w]
+    if lead and [w.lower() for w in words[: len(lead)]] == lead and len(words) > len(lead):
+        words = words[len(lead) :]
+    return " ".join(words).lower() or str(name)
 
 
 class _Lookups:
@@ -386,6 +581,7 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
     # Connections: the tools the owner may use through this agent, per source.
     tools_by_source: dict[str, list[dict[str, Any]]] = {}
     mutating_sources: set[str] = set()
+    mutating_tools: dict[str, list[str]] = {}
     tools_known = True
     try:
         caller = CallerAuthority(user_id=owner_id or None, is_admin=False, agent_id=agent_id, restricted=True)
@@ -394,6 +590,9 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
             tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
             if tool.get("mutating") and _may_call(tool, is_admin=False, group_ids=owner_groups):
                 mutating_sources.add(str(tool["source_id"]))
+                mutating_tools.setdefault(str(tool["source_id"]), []).append(
+                    str(tool.get("original_name") or tool.get("exposed_name") or "")
+                )
     except Exception:
         tools_known = False
         logger.warning("share preview: connection tools read failed", exc_info=True)
@@ -436,15 +635,24 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
                 group_sources = None
                 logger.warning("share preview: group tool grants read failed", exc_info=True)
 
+    def _group_holds_source(source_id: str) -> bool | None:
+        """Tool grants plus visibility of the source, whoever's login it would run with."""
+        if group_sources is None or source_visibility is None:
+            return None
+        who = source_visibility.get(source_id)
+        visible = who is None or group_id in who or EVERYONE_TARGET_ID in who  # no grant row: ungated
+        return source_id in group_sources and visible
+
     def _group_has(item_type: str, item_id: str) -> bool | None:
         if is_everyone:
             return None
         if item_type == "connection":
-            if group_sources is None or source_visibility is None:
+            held = _group_holds_source(item_id)
+            # Run with the owner's login, the group would get the owner's rights
+            # there: new access, even where it holds the source as themselves.
+            if held is None:
                 return None
-            who = source_visibility.get(item_id)
-            visible = who is None or group_id in who or EVERYONE_TARGET_ID in who  # no grant row: ungated
-            return item_id in group_sources and visible
+            return False if held and _acts_as_owner(item_id) else held
         if item_type == "skill" and item_id in store_ids:
             return None
         held = audiences.get(item_type)
@@ -461,6 +669,7 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
 
     # Flags look at everything reached, before the display cap.
     all_acts = any(_acts_as_owner(c) for c in resolved["connection"])
+    writes_as_owner = tools_known and any(_acts_as_owner(c) and c in mutating_sources for c in resolved["connection"])
     can_change = tools_known and any(c in mutating_sources for c in resolved["connection"])
     new_for_group = any(
         _group_has(t, i) is False for t, ids in resolved.items() for i in ids if t not in ("memory_domain", "table")
@@ -491,6 +700,7 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         name, detail, href = _describe(item_type, item_id, lk)
         acts: bool | None = None
         change: bool | None = None
+        own_today: bool | None = None
         catalog_slug: str | None = None
         table_names: list[str] | None = None
         table_count: int | None = None
@@ -501,13 +711,21 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         if item_type == "connection":
             match = mcp_catalog.match_catalog_entry((lk.sources.get(item_id) or {}).get("url"))
             catalog_slug = match["slug"] if match else None
-            count = len(tools_by_source.get(item_id, []))
+            tools = tools_by_source.get(item_id, [])
+            reads = sum(1 for t in tools if not t.get("mutating"))
+            writes = len(tools) - reads
             acts = _acts_as_owner(item_id)
-            parts = [_plural(count, "tool", "tools") if count else "No tools you can use through it"]
-            # An item that acts as the owner carries its own tag; no need to say it twice.
-            if acts is False and _personal(item_id):
-                parts.append("each person signs in")
-            detail = " · ".join(parts)
+            own_today = (acts and _group_holds_source(item_id) is True) if acts is not None else None
+            parts = [
+                p
+                for p in (
+                    _plural(reads, "read tool", "read tools") if reads else "",
+                    _plural(writes, "write tool", "write tools") if writes else "",
+                )
+                if p
+            ]
+            # Whose login it runs with is said by the row's own marks, not repeated here.
+            detail = ", ".join(parts) if parts else "No tools you can use through it"
             change = item_id in mutating_sources if tools_known else None
         items.append(
             {
@@ -522,6 +740,10 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
                 "acts_as_owner": acts,
                 "can_change_data": change,
                 "group_has": _group_has(item_type, item_id),
+                "uses_own_login_today": own_today,
+                "shared_login": (not _personal(item_id))
+                if item_type == "connection" and item_id in lk.sources
+                else None,
                 "catalog_slug": catalog_slug,
                 "has_icon": bool(catalog_slug) and (_CATALOG_ICON_DIR / f"{catalog_slug}.svg").is_file(),
             }
@@ -543,6 +765,8 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         flags.append("all_connections")
     if all_acts:
         flags.append("acts_as_owner")
+    if writes_as_owner:
+        flags.append("writes_as_owner")
     if can_change:
         flags.append("can_change_data")
     if new_for_group:
@@ -551,6 +775,73 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         flags.append("draft")
     if state in ("deactivated", "missing"):
         flags.append("owner_deactivated")
+
+    # One definition of the counts, shared by the list, the panel and the dialog:
+    # items are counted without memory, memory on its own.
+    counted = [c for a, c in area_counts.items() if a != "memory"]
+    new_total = sum(c["new"] for c in counted)
+    has_total = sum(c["has"] for c in counted)
+    new_count = new_total if (new_total + has_total) > 0 else None
+    total_count = sum(c["total"] for c in counted)
+    memory_count = area_counts.get("memory", {}).get("total", 0)
+    new_owner_connections = sum(
+        1 for c in resolved["connection"] if _acts_as_owner(c) and _group_has("connection", c) is False
+    )
+
+    def _name(source_id: str) -> str:
+        return str((lk.sources.get(source_id) or {}).get("name") or source_id)
+
+    owner_connections = [_name(c) for c in resolved["connection"] if _acts_as_owner(c)]
+    write_as_owner = [_name(c) for c in resolved["connection"] if _acts_as_owner(c) and c in mutating_sources]
+    can_change_list: list[str] | None = None
+    if tools_known:
+        can_change_list = sorted(
+            f"{_name(c)} \u00b7 {humanise_tool(t, _name(c))}"
+            for c in resolved["connection"]
+            for t in mutating_tools.get(c, [])
+        )
+    shared = [_name(c) for c in resolved["connection"] if not _personal(c) and c in lk.sources]
+    each_person = any(_personal(c) and _acts_as_owner(c) is False for c in resolved["connection"])
+    unchecked = not tools_known or sign_in is None or (new_count is None and total_count > 0 and not is_everyone)
+    facts = ShareFacts(
+        owner_state=state,
+        owner_name=(owner or {}).get("name") or (owner or {}).get("email"),
+        is_everyone=is_everyone,
+        all_data="all_data" in flags,
+        all_connections="all_connections" in flags,
+        acts_as_owner=bool(all_acts),
+        writes_as_owner=bool(writes_as_owner),
+        can_change_data=bool(can_change),
+        owner_connection_names=owner_connections,
+        write_as_owner_names=write_as_owner,
+        new_owner_connections=new_owner_connections,
+        new_count=new_count,
+        total_count=total_count,
+        draft="draft" in flags,
+        unchecked=unchecked,
+    )
+    severity, severity_reasons, why = compute_severity(facts)
+
+    people = people_count(group_id, owner_id, is_everyone)
+    summary = {
+        "who": {"people": people, "group_name": group_name, "is_everyone": is_everyone},
+        "whose_login": {
+            "owner_connections": owner_connections,
+            "each_person": each_person,
+            "shared_connections": shared,
+            "known": sign_in is not None,
+        },
+        "can_change": can_change_list,
+        "new_access": {
+            "new_count": new_count,
+            "has_count": has_total,
+            "total_count": total_count,
+            "memory_count": memory_count,
+            "unchecked_count": sum(c["unknown"] for c in counted),
+            "open_ended": bool(everything_areas),
+            "open_areas": everything_areas,
+        },
+    }
 
     return {
         "agent_id": agent_id,
@@ -565,21 +856,44 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         "other_access": other_access,
         "owner_only_connections": owner_only,
         "flags": flags,
+        "severity": severity,
+        "severity_reasons": severity_reasons,
+        "why": why,
+        "summary": summary,
     }
+
+
+def people_count(group_id: str, owner_id: str, is_everyone: bool) -> int | None:
+    """People an approval would reach: the group's ACTIVE members without the
+    owner, or every person on the instance for Everyone. ``None`` when it could
+    not be counted (the inventory's batched count follows the same rule)."""
+    try:
+        from src.repositories import user_group_members_repo, users_repo
+
+        if is_everyone:
+            return users_repo().count_people()
+        active = user_group_members_repo().list_active_member_ids_by_group([group_id]).get(group_id, [])
+        return len([u for u in active if u != owner_id])
+    except Exception:
+        logger.warning("share preview: people count failed", exc_info=True)
+        return None
 
 
 def summarize_share_preview(preview: dict[str, Any]) -> dict[str, Any]:
     """The few facts the requests list shows per request, read off a built preview:
-    ``new_count`` (``None`` when the group says nothing about what it holds),
-    ``total_count`` (every item reached, uncapped), ``acts_as_owner`` and
+    the severity and its plain ``why``, ``new_count`` (``None`` when the group
+    says nothing about what it holds), ``total_count`` and ``memory_count``
+    (memory is never inside the other two), ``acts_as_owner`` and
     ``can_change_data``."""
-    counts = list(preview.get("area_counts", {}).values())
-    new = sum(c["new"] for c in counts)
-    checkable = new + sum(c["has"] for c in counts)
+    new_access = preview.get("summary", {}).get("new_access", {})
     flags = preview.get("flags", [])
     return {
-        "new_count": new if checkable > 0 else None,
-        "total_count": sum(c["total"] for c in counts),
+        "new_count": new_access.get("new_count"),
+        "total_count": new_access.get("total_count", 0),
+        "memory_count": new_access.get("memory_count", 0),
         "acts_as_owner": "acts_as_owner" in flags,
         "can_change_data": "can_change_data" in flags,
+        "severity": preview.get("severity"),
+        "severity_reasons": preview.get("severity_reasons", []),
+        "why": preview.get("why"),
     }

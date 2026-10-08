@@ -1,9 +1,11 @@
-import { Label, Textarea } from '@keboola/design'
+import { Label, Textarea, TextInput } from '@keboola/design'
 import { useMutation, type QueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import type { ToastKind } from '../../components/Toaster'
 import { ConfirmAction } from '../../patterns'
+import { ApprovalLines } from '../agent-sharing/ApprovalLines'
+import { confirmWord, summaryLines } from '../agent-sharing/reviewModel'
 import { firstName, groupLabel, ownerLabel, type PendingActions } from './PendingBlock'
 import type { adminAgentsApi } from './api'
 import type { AdminAgentPendingShare, AdminAgentRow, ShareDecision, SharePreview } from './types'
@@ -33,68 +35,24 @@ interface Vars {
   note: string
 }
 
-const AREAS = [
-  ['tables_mode', 'data'],
-  ['plugins_mode', 'skills'],
-  ['connections_mode', 'connections'],
-  ['memory_mode', 'memory'],
-] as const
-
-function joinWords(words: string[]): string {
-  return words.length < 2
-    ? words.join('')
-    : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
-}
-
-function listNames(names: string[]): string {
-  const shown = names.slice(0, 3).join(', ')
-  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown
-}
-
-/** What approving means, in lines: who gets the agent, then one line per
-    thing worth knowing. Uses the preview when it loaded, the inventory row
-    otherwise. */
+/** What approving means: the title, and the same “If you approve” lines the review panel shows
+    (from the same server data, so the numbers match). A high-severity approval also asks for a
+    typed word first. */
 export function approveCopy(
   row: AdminAgentRow,
   request: AdminAgentPendingShare,
   preview?: SharePreview,
 ) {
-  const owner = row.owner_name ? firstName(row.owner_name) : 'the owner'
-  const possessive = row.owner_name ? `${owner}’s` : 'the owner’s'
-  const group = request.is_everyone ? 'Everyone' : request.group
-  const n = request.member_count
-  const people = typeof n === 'number' ? `${n} ${n === 1 ? 'person' : 'people'}` : ''
-  const lines: string[] = []
-  if (request.is_everyone) {
-    lines.push(
-      `Every person on this instance${people ? ` (${people})` : ''} will get “${row.name}” with ${possessive} access.`,
-    )
-  } else {
-    lines.push(
-      `${people ? `${people} in ${group} will get` : `People in ${group} will get`} “${row.name}” with ${possessive} access.`,
-    )
-  }
-  const open = preview
-    ? preview.everything_areas.map((a) => a as string)
-    : AREAS.filter(([field]) => row.reach[field] === 'all').map(([, label]) => label as string)
-  if (open.length > 0) {
-    lines.push(`It uses everything ${owner} can reach in ${joinWords(open)}, now and later.`)
-  }
-  if (preview) {
-    const acts = preview.items.filter((i) => i.acts_as_owner).map((i) => i.name)
-    if (acts.length > 0)
-      lines.push(
-        `${listNames(acts)} ${acts.length === 1 ? 'runs' : 'run'} with ${possessive} own login.`,
-      )
-    const change = preview.items.filter((i) => i.can_change_data).map((i) => i.name)
-    if (change.length > 0) lines.push(`${listNames(change)} can change data.`)
-    const fresh = preview.items.filter((i) => i.group_has === false).map((i) => i.name)
-    if (fresh.length > 0) lines.push(`Opens ${listNames(fresh)}, which ${group} doesn’t have yet.`)
-  }
-  if (row.status !== 'ready') lines.push('It’s still a draft.')
+  const group = request.is_everyone ? 'everyone' : request.group
+  const severity = preview?.severity ?? request.severity ?? null
   return {
-    title: request.is_everyone ? 'Approve for everyone?' : `Approve for ${group}?`,
-    lines,
+    title: request.is_everyone
+      ? `Approve “${row.name}” for everyone?`
+      : `Approve “${row.name}” for ${group}?`,
+    lines: summaryLines({ row, request }, preview),
+    severity,
+    word: severity === 'high' ? confirmWord(request) : null,
+    confirmLabel: severity === 'high' && request.is_everyone ? 'Approve for everyone' : 'Approve',
   }
 }
 
@@ -104,12 +62,15 @@ export function approveCopy(
     stack above it). */
 export function useShareDecisions({ client, queryClient, queryKey, toast, onDecided }: Deps) {
   const reasonId = useId()
+  const confirmId = useId()
   const [step, setStep] = useState<Step | null>(null)
   const [reason, setReason] = useState('')
+  const [typed, setTyped] = useState('')
 
   const close = () => {
     setStep(null)
     setReason('')
+    setTyped('')
   }
 
   const mutation = useMutation({
@@ -172,7 +133,10 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
 
   const actions: PendingActions = {
     busy,
-    onApprove: (row, request, preview) => setStep({ kind: 'approve', row, request, preview }),
+    onApprove: (row, request, preview) => {
+      setTyped('')
+      setStep({ kind: 'approve', row, request, preview })
+    },
     onDecline: (row, request) => {
       setReason('')
       setStep({ kind: 'decline', row, request })
@@ -182,25 +146,30 @@ export function useShareDecisions({ client, queryClient, queryKey, toast, onDeci
   let dialogs: ReactNode = null
   if (step?.kind === 'approve') {
     const copy = approveCopy(step.row, step.request, step.preview)
+    const confirmed = copy.word === null || typed.trim().toLowerCase() === copy.word.toLowerCase()
     dialogs = (
       <ConfirmAction
         open
         title={copy.title}
-        body={
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            {copy.lines.map((line) => (
-              <p key={line} className="tw:m-0">
-                {line}
-              </p>
-            ))}
-          </div>
-        }
-        confirmLabel="Approve"
-        tone="primary"
+        confirmLabel={copy.confirmLabel}
+        tone={copy.severity === 'high' ? 'danger' : 'primary'}
+        confirmDisabled={!confirmed}
         busy={busy}
         onCancel={close}
         onConfirm={() => run(step.row, step.request, 'approve')}
-      />
+      >
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          <ApprovalLines lines={copy.lines} flat />
+          {copy.word !== null && (
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <Label htmlFor={confirmId}>
+                Type <b>{copy.word}</b> to confirm.
+              </Label>
+              <TextInput id={confirmId} value={typed} onValueChange={setTyped} autoComplete="off" />
+            </div>
+          )}
+        </div>
+      </ConfirmAction>
     )
   } else if (step?.kind === 'decline') {
     const target = step.request.is_everyone ? 'everyone' : groupLabel(step.request)

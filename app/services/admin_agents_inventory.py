@@ -80,15 +80,27 @@ class AdminAgentPendingShare(BaseModel):
     #: People the approval would reach: the group's members, or every person
     #: on the instance for Everyone. ``None`` when it could not be counted.
     member_count: int | None = None
-    #: Items the group does not hold yet; ``None`` when that cannot be told
-    #: (Everyone, or nothing could be checked, or the summary was skipped).
+    #: Items the group cannot reach today, memory excluded and identity-aware (a
+    #: connection that would run with the owner's login is new even where the
+    #: group holds the source); ``None`` when that cannot be told (Everyone, or
+    #: nothing could be checked, or the summary was skipped).
     new_count: int | None = None
-    #: Every item the agent would give the group; ``None`` when not summarised.
+    #: Every item the agent would give the group, memory excluded; ``None`` when
+    #: not summarised.
     total_count: int | None = None
+    #: Memory domains, counted on their own; ``None`` when not summarised.
+    memory_count: int | None = None
     #: A connection would act with the owner's login / can change data;
     #: ``None`` when not summarised.
     acts_as_owner: bool | None = None
     can_change_data: bool | None = None
+    #: ``high`` / ``review`` / ``low`` / ``blocked``, from the same rules as the
+    #: share preview. ``None`` only when the request could not be rated at all.
+    severity: Literal["high", "review", "low", "blocked"] | None = None
+    #: Why, as stable codes (see ``SharePreview.severity_reasons``).
+    severity_reasons: list[str] = []
+    #: One plain line for the list ("Keboola as Dana · 5 new").
+    why: str | None = None
     created_at: str | None = None
 
 
@@ -255,25 +267,51 @@ def _attach_member_counts(
 def _attach_share_summaries(
     pending_by_agent: Dict[str, List[Dict[str, Any]]],
     agents_by_id: Dict[str, Dict[str, Any]],
+    users_by_id: Dict[str, Dict[str, Any]] | None = None,
+    users_known: bool = True,
 ) -> None:
-    """Fill the list-chip facts (``new_count``, ``total_count``, ``acts_as_owner``,
-    ``can_change_data``) on the first ``SUMMARY_REQUEST_CAP`` pending shares by
-    reusing the share-preview projection. Pending requests are few and the list
-    is admin-only; a failed or skipped summary leaves the fields ``None`` and
-    never hides the request."""
+    """Fill the list facts (``new_count``, ``total_count``, ``memory_count``,
+    ``acts_as_owner``, ``can_change_data``, severity and ``why``) on the first
+    ``SUMMARY_REQUEST_CAP`` pending shares by reusing the share-preview
+    projection. Pending requests are few and the list is admin-only. A failed or
+    skipped summary leaves the counts ``None`` and rates the request from what
+    the inventory already knows (always at least ``review``: it was not checked);
+    it never hides the request."""
     from app.services.agent_share_preview import (
         SUMMARY_REQUEST_CAP,
+        ShareFacts,
+        _owner_state,
         build_share_preview,
+        compute_severity,
         summarize_share_preview,
     )
+
+    def fallback(agent: Dict[str, Any] | None, req: Dict[str, Any]) -> None:
+        if agent is None:
+            return
+        owner = (users_by_id or {}).get(str(agent.get("owner_user_id") or ""))
+        facts = ShareFacts(
+            owner_state=_owner_state(owner, users_known),
+            owner_name=(owner or {}).get("name") or (owner or {}).get("email"),
+            is_everyone=bool(req.get("is_everyone")),
+            all_data=agent.get("tables_mode") == "all",
+            all_connections=agent.get("connections_mode") == "all",
+            draft=(agent.get("status") or "draft") != "ready",
+            unchecked=True,
+        )
+        req["severity"], req["severity_reasons"], req["why"] = compute_severity(facts)
 
     done = 0
     for agent_id, reqs in pending_by_agent.items():
         agent = agents_by_id.get(agent_id)
         for req in reqs:
-            for key in ("new_count", "total_count", "acts_as_owner", "can_change_data"):
+            for key in ("new_count", "total_count", "memory_count", "acts_as_owner", "can_change_data"):
                 req.setdefault(key, None)
+            req.setdefault("severity", None)
+            req.setdefault("severity_reasons", [])
+            req.setdefault("why", None)
             if agent is None or done >= SUMMARY_REQUEST_CAP or not req.get("group_id"):
+                fallback(agent, req)
                 continue
             done += 1
             try:
@@ -283,6 +321,7 @@ def _attach_share_summaries(
                 req.update(summarize_share_preview(preview))
             except Exception:  # noqa: BLE001
                 logger.exception("admin agents: share summary failed for request %s", req.get("request_id"))
+                fallback(agent, req)
 
 
 def build_inventory() -> Dict[str, Any]:
@@ -383,7 +422,7 @@ def build_inventory() -> Dict[str, Any]:
                     }
                 )
             _attach_member_counts(pending_by_agent, owner_by_agent)
-            _attach_share_summaries(pending_by_agent, {str(r["id"]): r for r in raw_rows})
+            _attach_share_summaries(pending_by_agent, {str(r["id"]): r for r in raw_rows}, users_by_id, users_known)
         except Exception:  # noqa: BLE001
             pending_total = None
             logger.exception("admin agents: share-request read failed; pending approvals will not show")

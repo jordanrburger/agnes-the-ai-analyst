@@ -12,6 +12,10 @@ export interface SidePanelProps {
   /** A mark that leads the title and subtitle (a kind tile, an avatar). Gives the header its
       own bottom hairline; without it the stock sheet header is used. */
   lead?: ReactNode
+  /** Sits between the title block and Close (a status pill). Only with `lead`. */
+  leadEnd?: ReactNode
+  /** Drops the header's hairline, so a first block can sit right under it. Only with `lead`. */
+  flush?: boolean
   size?: 'default' | 'wide'
   /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
   lockEscape?: boolean
@@ -34,6 +38,8 @@ export function SidePanel({
   children,
   footer,
   lead,
+  leadEnd,
+  flush = false,
   size = 'default',
   lockEscape = false,
 }: SidePanelProps) {
@@ -58,7 +64,7 @@ export function SidePanel({
         }}
       >
         {lead ? (
-          <div className="side-panel__lead">
+          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
             {lead}
             <div className="side-panel__lead-text">
               <Sheet.Title className="side-panel__lead-title" title={title}>
@@ -66,6 +72,7 @@ export function SidePanel({
               </Sheet.Title>
               {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
             </div>
+            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
             <Sheet.Close asChild>
               <Button variant="invisible" size="icon-sm">
                 <X />

@@ -1,5 +1,4 @@
 import { ButtonInline } from '@keboola/design'
-import { Check, Globe, KeyRound, PenLine, TriangleAlert } from '@keboola/design/icons'
 import { useMemo, useState } from 'react'
 import {
   IndexSection,
@@ -8,24 +7,24 @@ import {
   type Column,
   type Facet,
   type FacetSelection,
+  type IndexGroup,
 } from '../../patterns'
 import { ownerLabel } from '../admin-agents/PendingBlock'
+import { RequestDisplay, useRequestDisplay } from './RequestDisplay'
 import {
   ageText,
-  askedByOwner,
-  askerName,
   audienceName,
+  groupRequests,
   isStale,
   matchesRequest,
   peopleCount,
-  requestNews,
-  requestRisks,
-  riskFacetValues,
-  RISK_FACET_VALUES,
+  sortRequests,
   summaryText,
   waitingMs,
   type ShareRequest,
 } from './requests'
+import { SEVERITIES, SEVERITY_LABEL } from './reviewModel'
+import { SeverityPill } from './SeverityPill'
 
 export const STALE_CLASS = 'tw:font-semibold tw:text-warning'
 
@@ -36,11 +35,11 @@ const A_GROUP = 'A group'
 function requestFacets(now: number): Facet<ShareRequest>[] {
   return [
     {
-      key: 'risk',
-      label: 'Risk',
-      multi: true,
-      order: Object.values(RISK_FACET_VALUES),
-      values: ({ row, request }) => riskFacetValues(row, request),
+      key: 'severity',
+      label: 'Severity',
+      options: SEVERITIES.map((s) => SEVERITY_LABEL[s]),
+      order: SEVERITIES.map((s) => SEVERITY_LABEL[s]),
+      values: ({ request }) => (request.severity ? [SEVERITY_LABEL[request.severity]] : []),
     },
     {
       key: 'who',
@@ -48,69 +47,17 @@ function requestFacets(now: number): Facet<ShareRequest>[] {
       order: [EVERYONE, A_GROUP],
       values: ({ request }) => [request.is_everyone ? EVERYONE : A_GROUP],
     },
+    { key: 'owner', label: 'Agent owner', values: ({ row }) => [ownerLabel(row)] },
     {
       key: 'waiting',
       label: 'Waiting time',
       values: ({ request }) => (isStale(waitingMs(request, now)) ? [WAITING_OVER] : []),
     },
-    { key: 'owner', label: 'Agent owner', values: ({ row }) => [ownerLabel(row)] },
   ]
-}
-
-function RiskCell({ item }: { item: ShareRequest }) {
-  const risks = requestRisks(item.row, item.request)
-  const draft = item.row.status !== 'ready'
-  if (risks.length === 0 && !draft) return <span className="rq-none rq-muted">–</span>
-  return (
-    <div className="rq-risks">
-      {risks.map((r) => (
-        <span key={r.label} className="rq-risk" data-tone="risk">
-          {r.icon === 'change' ? (
-            <PenLine aria-hidden />
-          ) : r.icon === 'acts' ? (
-            <KeyRound aria-hidden />
-          ) : (
-            <TriangleAlert aria-hidden />
-          )}
-          {r.label}
-        </span>
-      ))}
-      {draft && (
-        <span className="rq-risk" data-tone="caution">
-          Draft
-        </span>
-      )}
-    </div>
-  )
-}
-
-function NewsCell({ item }: { item: ShareRequest }) {
-  const news = requestNews(item.row, item.request)
-  if (!news.label) return <span className="rq-none rq-muted">–</span>
-  if (news.tone === 'new')
-    return (
-      <span className="rq-news" data-tone="new">
-        <span className="rq-dot" aria-hidden />
-        {news.label}
-      </span>
-    )
-  if (news.tone === 'none')
-    return (
-      <span className="rq-news" data-tone="none">
-        <Check aria-hidden />
-        {news.label}
-      </span>
-    )
-  return <span className="rq-muted">{news.label}</span>
 }
 
 function AgentCell({ item, onOpen }: { item: ShareRequest; onOpen: (item: ShareRequest) => void }) {
   const { row, request } = item
-  const sub = [
-    ownerLabel(row),
-    row.status === 'ready' ? 'Ready' : 'Draft',
-    askedByOwner(row, request) ? '' : `Asked by ${askerName(row, request)}`,
-  ].filter(Boolean)
   return (
     <div className="rq-agent">
       <KindTile kind="agent" size={24} />
@@ -126,7 +73,7 @@ function AgentCell({ item, onOpen }: { item: ShareRequest; onOpen: (item: ShareR
         >
           {row.name}
         </ButtonInline>
-        <div className="rq-muted rq-sub">{sub.join(' · ')}</div>
+        <div className="rq-muted rq-sub">{ownerLabel(row)}</div>
       </div>
     </div>
   )
@@ -137,40 +84,37 @@ function columns(now: number, onOpen: (item: ShareRequest) => void): Column<Shar
     {
       id: 'agent',
       header: 'Agent',
-      col: { width: '34%' },
+      col: { width: '31%' },
       cell: (item) => <AgentCell item={item} onOpen={onOpen} />,
     },
     {
       id: 'who',
-      header: 'Share with',
-      col: { width: '19%' },
-      className: 'rq-who',
+      header: 'Shared with',
+      col: { width: '21%' },
       cell: ({ request }) => {
         const people = peopleCount(request)
-        return (
-          <div className="rq-aud">
-            {request.is_everyone && <Globe aria-hidden />}
-            <div className="tw:min-w-0">
-              <div className="tw:font-medium">{audienceName(request)}</div>
-              {people && <div className="rq-muted rq-sub">{people}</div>}
-            </div>
+        return people ? (
+          <div className="tw:min-w-0">
+            <div className="rq-ppl">{people}</div>
+            <div className="rq-muted rq-sub">{audienceName(request)}</div>
           </div>
+        ) : (
+          <div className="rq-ppl">{audienceName(request)}</div>
         )
       },
     },
     {
-      id: 'news',
-      header: "What's new",
-      col: { width: '16%' },
-      className: 'rq-newscol',
-      cell: (item) => <NewsCell item={item} />,
-    },
-    {
-      id: 'risk',
-      header: 'Risk',
-      col: { width: '19%' },
-      className: 'rq-riskcol',
-      cell: (item) => <RiskCell item={item} />,
+      id: 'why',
+      header: 'Why',
+      col: { width: '36%' },
+      cell: ({ request }) =>
+        request.why ? (
+          <span className="rq-why" data-testid="request-why">
+            {request.why}
+          </span>
+        ) : (
+          <span className="rq-muted">–</span>
+        ),
     },
     {
       id: 'age',
@@ -180,15 +124,15 @@ function columns(now: number, onOpen: (item: ShareRequest) => void): Column<Shar
       col: { width: '96px' },
       cell: ({ request }) => {
         const ms = waitingMs(request, now)
-        return <span className={isStale(ms) ? STALE_CLASS : undefined}>{ageText(ms)}</span>
+        return <span className={isStale(ms) ? STALE_CLASS : 'rq-muted'}>{ageText(ms)}</span>
       },
     },
   ]
 }
 
-/** The waiting requests as one row each (oldest first), under the same
-    search and facet toolbar the All agents tab has. A row opens the review;
-    nothing is decided from the list. */
+/** The waiting requests as one row each, grouped (by severity unless asked otherwise) and
+    sorted (oldest first), under the same search and filter toolbar the All agents tab has, plus a
+    Display menu. A row opens the review; nothing is decided from the list. */
 export function RequestList({
   items,
   openId,
@@ -200,13 +144,22 @@ export function RequestList({
 }) {
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
+  const [display, setDisplay] = useRequestDisplay()
   const now = Date.now()
   const facets = useMemo(() => requestFacets(now), [now])
+  const sorted = useMemo(() => sortRequests(items, display.sort), [items, display.sort])
+  const toGroups = (rows: ShareRequest[]): IndexGroup<ShareRequest>[] | undefined =>
+    groupRequests(rows, display.group, now)?.map((g) => ({
+      key: g.key,
+      label: g.severity ? <SeverityPill severity={g.severity} /> : g.label,
+      countLabel: <span>{`${g.rows.length} ${g.rows.length === 1 ? 'request' : 'requests'}`}</span>,
+      rows: g.rows,
+    }))
   return (
     <IndexSection
       title="Waiting for a decision"
       meta={<span data-testid="request-summary">{summaryText(items, now)}</span>}
-      query={{ data: items, isPending: false, isError: false, error: null }}
+      query={{ data: sorted, isPending: false, isError: false, error: null }}
       toolbarLabel="Search and filter requests"
       search={{
         label: 'Search requests',
@@ -216,6 +169,7 @@ export function RequestList({
         matches: matchesRequest,
       }}
       facets={{ label: 'Filter requests', list: facets, selection, onChange: setSelection }}
+      toolbarExtra={<RequestDisplay prefs={display} onChange={setDisplay} />}
       count={{ noun: 'request' }}
       nothingFound={<StateView state="nothing_found" message="No requests match these filters." />}
       body={{
@@ -225,6 +179,7 @@ export function RequestList({
         tableExtraClassName: 'data-table--stack rq-table',
         selectedKey: openId,
         onRowActivate: onOpen,
+        groups: toGroups,
       }}
     />
   )

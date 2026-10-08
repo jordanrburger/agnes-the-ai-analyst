@@ -34,6 +34,7 @@ export {
   type ActionsColumn,
   type Column,
   type IndexBodyProps,
+  type IndexGroup,
   type IndexView,
 } from './IndexBody'
 export {

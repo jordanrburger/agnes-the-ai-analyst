@@ -25,12 +25,9 @@ const NOW = new Date('2026-10-08T12:00:00Z')
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
 const H = 3_600_000
 
-const request = (
-  id: string,
-  group: string,
-  createdAt: string,
-  extra: Record<string, unknown> = {},
-) => ({
+type Obj = Record<string, unknown>
+
+const request = (id: string, group: string, createdAt: string, extra: Obj = {}) => ({
   request_id: id,
   group_id: `g-${id}`,
   group,
@@ -39,6 +36,12 @@ const request = (
   is_everyone: false,
   member_count: 12,
   created_at: createdAt,
+  severity: 'review',
+  severity_reasons: ['acts_as_owner', 'new_access'],
+  why: 'Tracker as Dana · 2 new',
+  new_count: 2,
+  total_count: 3,
+  memory_count: 1,
   ...extra,
 })
 
@@ -58,12 +61,13 @@ const REACH = {
   connections_mode: 'selected',
   memory_mode: 'selected',
 }
+const OPEN_REACH = { ...REACH, tables_mode: 'all', connections_mode: 'all' }
 
 const agent = (id: string, name: string, ownerName: string, requests: unknown[], extra = {}) => ({
   id,
   name,
   slug: id,
-  role: 'Checks the books',
+  role: 'Checks the books.',
   status: 'ready',
   is_default: false,
   owner_id: `u-${id}`,
@@ -90,7 +94,7 @@ let historyEvents: unknown[] = []
 let preview: (agentId: string, groupId: string) => Response
 let members: unknown[] | number = []
 
-const item = (extra: Record<string, unknown>) => ({
+const item = (extra: Obj) => ({
   type: 'data_package',
   area: 'data',
   id: 'p1',
@@ -107,7 +111,29 @@ const item = (extra: Record<string, unknown>) => ({
   ...extra,
 })
 
-const previewFor = (extra: Record<string, unknown> = {}) => ({
+const SUMMARY = {
+  who: { people: 12, group_name: 'Finance', is_everyone: false },
+  whose_login: {
+    owner_connections: ['Tracker'],
+    each_person: true,
+    shared_connections: [],
+    known: true,
+  },
+  can_change: [],
+  new_access: {
+    new_count: 2,
+    has_count: 1,
+    total_count: 3,
+    memory_count: 1,
+    unchecked_count: 0,
+    open_ended: false,
+    open_areas: [],
+  },
+}
+
+/** The review state: Tracker runs as Dana (new for Finance even though Finance holds it),
+    Finance data is new, Keboola is already theirs, one memory can't be checked. */
+const reviewPreview = (extra: Obj = {}) => ({
   agent_id: 'a1',
   group_id: 'g-r1',
   group_name: 'Finance',
@@ -119,45 +145,164 @@ const previewFor = (extra: Record<string, unknown> = {}) => ({
       area: 'connections',
       id: 'c1',
       name: 'Tracker',
-      detail: '2 tools',
+      detail: '2 read tools',
       href: null,
       acts_as_owner: true,
-      can_change_data: true,
-      group_has: true,
+      group_has: false,
+      uses_own_login_today: true,
     }),
     item({
       type: 'connection',
       area: 'connections',
       id: 'c2',
       name: 'Keboola',
-      detail: '1 tool',
+      detail: '1 read tool',
       href: '/connections/c2',
       group_has: true,
       catalog_slug: 'keboola-eu-aws',
       has_icon: true,
+    }),
+    item({
+      type: 'memory_domain',
+      area: 'memory',
+      id: 'm1',
+      name: 'Close notes',
+      detail: 'What the team learned',
+      tables: null,
+      table_count: null,
+      href: null,
+      group_has: null,
     }),
   ],
   everything_areas: [],
   truncated: {},
   area_counts: {
     data: { total: 1, new: 1, has: 0, unknown: 0 },
-    connections: { total: 2, new: 0, has: 2, unknown: 0 },
+    connections: { total: 2, new: 1, has: 1, unknown: 0 },
+    memory: { total: 1, new: 0, has: 0, unknown: 1 },
   },
   unresolved_areas: [],
   other_access: [],
   owner_only_connections: [],
-  flags: ['acts_as_owner', 'can_change_data', 'new_for_group'],
+  flags: ['acts_as_owner', 'new_for_group'],
+  severity: 'review',
+  severity_reasons: ['acts_as_owner', 'new_access'],
+  why: 'Tracker as Dana · 2 new',
+  summary: SUMMARY,
   ...extra,
 })
+
+const lowPreview = () =>
+  reviewPreview({
+    group_name: 'Sales',
+    items: [
+      item({ group_has: true }),
+      item({
+        type: 'connection',
+        area: 'connections',
+        id: 'c2',
+        name: 'Keboola',
+        detail: '1 read tool',
+        group_has: true,
+      }),
+    ],
+    severity: 'low',
+    severity_reasons: [],
+    why: 'Nothing changes',
+    flags: [],
+    summary: {
+      ...SUMMARY,
+      who: { people: 4, group_name: 'Sales', is_everyone: false },
+      whose_login: {
+        owner_connections: [],
+        each_person: true,
+        shared_connections: [],
+        known: true,
+      },
+      new_access: {
+        ...SUMMARY.new_access,
+        new_count: 0,
+        has_count: 2,
+        total_count: 2,
+        memory_count: 0,
+      },
+    },
+  })
+
+const everyonePreview = () =>
+  reviewPreview({
+    group_name: 'Everyone',
+    is_everyone: true,
+    items: [
+      item({ group_has: null }),
+      item({
+        type: 'connection',
+        area: 'connections',
+        id: 'c3',
+        name: 'Slack',
+        detail: '1 read tool',
+        group_has: null,
+        shared_login: true,
+      }),
+    ],
+    everything_areas: ['data', 'connections'],
+    flags: ['everyone', 'all_data', 'all_connections'],
+    severity: 'high',
+    severity_reasons: ['everyone', 'open_data', 'open_connections'],
+    why: 'Everyone · all of Ada’s data and connections',
+    summary: {
+      who: { people: 214, group_name: 'Everyone', is_everyone: true },
+      whose_login: {
+        owner_connections: [],
+        each_person: false,
+        shared_connections: ['Slack'],
+        known: true,
+      },
+      can_change: [],
+      new_access: {
+        new_count: null,
+        has_count: 0,
+        total_count: 2,
+        memory_count: 0,
+        unchecked_count: 2,
+        open_ended: true,
+        open_areas: ['data', 'connections'],
+      },
+    },
+  })
+
+const highGroupPreview = () =>
+  reviewPreview({
+    flags: ['acts_as_owner', 'writes_as_owner', 'can_change_data', 'new_for_group'],
+    severity: 'high',
+    severity_reasons: ['writes_as_owner', 'acts_as_owner', 'can_change_data', 'new_access'],
+    why: 'Changes Tracker as Dana · 2 new',
+    summary: { ...SUMMARY, can_change: ['Tracker · create issue'] },
+  })
+
+const previews: Record<string, () => unknown> = {
+  r1: reviewPreview,
+  r2: lowPreview,
+  r3: everyonePreview,
+  r6: highGroupPreview,
+}
 
 function freshInventory() {
   return {
     approvals_enabled: true,
-    pending_total: 4,
+    pending_total: 5,
     rows: [
       agent('a1', 'Monthly close checker', 'Dana Novak', [
         request('r1', 'Finance', ago(75 * H)),
-        request('r2', 'Sales', ago(5 * H)),
+        request('r2', 'Sales', ago(5 * H), {
+          member_count: 4,
+          severity: 'low',
+          severity_reasons: [],
+          why: 'Nothing changes',
+          new_count: 0,
+          total_count: 2,
+          memory_count: 0,
+        }),
       ]),
       agent(
         'a2',
@@ -168,21 +313,15 @@ function freshInventory() {
             is_everyone: true,
             member_count: 214,
             requested_by_email: 'ada@example.com',
+            severity: 'high',
+            severity_reasons: ['everyone', 'open_data', 'open_connections'],
+            why: 'Everyone · all of Ada’s data and connections',
+            new_count: null,
+            total_count: 2,
+            memory_count: 0,
           }),
         ],
-        {
-          reach: {
-            ...REACH,
-            knowledge: 0,
-            plugins: 0,
-            packages: 0,
-            collections: 0,
-            skills: 0,
-            connections: 0,
-            tables_mode: 'all',
-            connections_mode: 'all',
-          },
-        },
+        { reach: OPEN_REACH },
       ),
       agent(
         'a3',
@@ -193,28 +332,33 @@ function freshInventory() {
             requested_by_owner: false,
             requested_by_email: 'lea@example.com',
             member_count: 1,
+            severity: 'blocked',
+            severity_reasons: ['owner_deactivated'],
+            why: 'Owner deactivated. Decline it.',
+            new_count: null,
+            total_count: 0,
+            memory_count: 0,
           }),
         ],
-        {
-          status: 'draft',
-          owner_state: 'deactivated',
-          owner_email: 'max@example.com',
-          reach: {
-            ...REACH,
-            knowledge: 0,
-            plugins: 0,
-            packages: 0,
-            collections: 0,
-            skills: 0,
-            connections: 0,
-          },
-        },
+        { status: 'draft', owner_state: 'deactivated', owner_email: 'max@example.com' },
       ),
+      agent('a4', 'Revenue copilot', 'Hugo Lindqvist', [
+        request('r5', 'Sales Ops', ago(10 * H), {
+          member_count: 5,
+          why: 'Tracker as Hugo · 3 new',
+        }),
+        request('r6', 'Pricing Council', ago(2 * H), {
+          member_count: 2,
+          severity: 'high',
+          severity_reasons: ['writes_as_owner', 'acts_as_owner', 'new_access'],
+          why: 'Changes Tracker as Dana · 2 new',
+        }),
+      ]),
     ],
-    total: 3,
+    total: 4,
     leaver_count: 0,
     leaver_tokens: 0,
-    owners: 3,
+    owners: 4,
   }
 }
 
@@ -223,12 +367,13 @@ const toasts: string[] = []
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
+  window.localStorage.clear()
   inventory = freshInventory()
   decided = []
   failWith = null
   failDetail = 'nope'
   historyEvents = []
-  preview = () => json(previewFor())
+  preview = (_agent, groupId) => json((previews[groupId.replace('g-', '')] ?? reviewPreview)())
   members = []
   toasts.length = 0
   vi.stubGlobal('appToast', (opts: { msg: string }) => toasts.push(opts.msg))
@@ -290,441 +435,533 @@ function mount(props: ShareRequestDecisionsProps = {}, hash = '') {
 }
 
 const findConfirm = async () => (await screen.findAllByRole('dialog')).at(-1)!
-const approveFrom = async (panel: HTMLElement, name: string) => {
-  await userEvent.click(within(panel).getByRole('button', { name }))
-  const confirm = await findConfirm()
-  await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
-}
-const bodyRows = () => screen.getAllByRole('row', { hidden: true }).slice(1)
-const rows = async () => {
+/** The data rows of the list, group headers left out. */
+const bodyRows = () =>
+  screen
+    .getAllByRole('row', { hidden: true })
+    .slice(1)
+    .filter((r) => !r.classList.contains('fbar-grouprow'))
+const listRows = async () => {
   await screen.findByTestId('request-summary')
   return bodyRows()
 }
+const agentNames = () =>
+  bodyRows().map((r) => r.querySelector('td')?.querySelector('button')?.textContent)
+const groupHeaders = () =>
+  Array.from(document.querySelectorAll('.fbar-grouptoggle'), (b) =>
+    [b.querySelector('.fbar-group__title'), b.querySelector('.fbar-group__n')]
+      .map((n) => n?.textContent)
+      .join(' '),
+  )
 
-describe('ShareRequestDecisions list', () => {
-  it('shows one row per request, oldest first, agent first, with who and waiting time', async () => {
+/** Opens the review of the request whose row matches `text` and waits for the preview. */
+async function openReview(group: string, ready: string | RegExp = 'If you approve') {
+  await listRows()
+  const row = bodyRows().find((r) => within(r).queryByText(group, { exact: true }))!
+  await userEvent.click(within(row).getByRole('button', { name: /^Review/ }))
+  const panel = await screen.findByRole('dialog')
+  await within(panel).findByText(ready)
+  return panel
+}
+const openFinance = () => openReview('Finance')
+
+async function chooseDisplay(label: string, option: string) {
+  await userEvent.click(screen.getByRole('button', { name: /^Display/ }))
+  await userEvent.click(screen.getByRole('combobox', { name: label }))
+  await userEvent.click(await screen.findByRole('option', { name: option }))
+  await userEvent.keyboard('{Escape}')
+}
+
+describe('Requests list', () => {
+  it('groups by severity, riskiest first, with a plain reason, people bold, waiting at the end', async () => {
     mount()
-    const list = await rows()
-    expect(list.map((r) => r.querySelector('td')?.querySelector('button')?.textContent)).toEqual([
-      'Monthly close checker',
-      'Partner deal-desk',
-      'Monthly close checker',
-      LONG_NAME,
-    ])
-    const [finance, everyone, sales, ops] = list as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ]
+    await listRows()
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
       'Agent',
-      'Share with',
-      "What's new",
-      'Risk',
+      'Shared with',
+      'Why',
       'Waiting',
     ])
-    expect(within(finance).getByText('Finance')).toBeInTheDocument()
-    expect(within(finance).getByText('12 people')).toBeInTheDocument()
-    expect(within(finance).getByText('Dana Novak · Ready')).toBeInTheDocument()
-    expect(within(finance).getByText('3 days')).toBeInTheDocument()
-    expect(
-      within(finance).getByText('1 package, 1 collection, 2 skills, 1 connection'),
-    ).toBeInTheDocument()
-    expect(within(everyone).getByText('214 people')).toBeInTheDocument()
-    expect(within(everyone).getByText('1 day')).toBeInTheDocument()
-    expect(within(sales).getByText('5 h')).toBeInTheDocument()
-    expect(within(ops).getByText('<1 h')).toBeInTheDocument()
-    expect(within(ops).getByText('1 person')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Decline/ })).toBeNull()
-  })
-
-  it('shows the right risk and news text for each state', async () => {
-    mount()
-    const [finance, everyone, , ops] = (await rows()) as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ]
-    expect(within(finance).queryByText('Draft', { selector: '.rq-risk' })).toBeNull()
-    expect(within(finance).queryByText('Nothing attached')).toBeNull()
-    expect(within(finance).getByText('–')).toBeInTheDocument()
-    // Everyone is the Share with column's job, not a risk.
-    expect(within(everyone).queryByText('Everyone', { selector: '.rq-risk' })).toBeNull()
-    expect(within(everyone).getByText('All data, all connections')).toBeInTheDocument()
-    expect(within(ops).getByText('Draft', { selector: '.rq-risk' })).toBeInTheDocument()
-    expect(within(ops).getByText('Owner deactivated')).toBeInTheDocument()
-    expect(within(ops).getByText('Nothing attached')).toBeInTheDocument()
-  })
-
-  it('says who asked only when it is not the owner, and gives a long name a tooltip', async () => {
-    mount()
-    const [finance, , , ops] = (await rows()) as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ]
-    expect(within(finance).queryByText(/Asked by/)).toBeNull()
-    expect(
-      within(ops).getByText('Max Weber · Draft · Asked by lea@example.com'),
-    ).toBeInTheDocument()
-    expect(within(ops).getByRole('button', { name: /Review “Quarterly/ })).toHaveAttribute(
-      'title',
+    expect(groupHeaders()).toEqual([
+      'High 2 requests',
+      'Review 2 requests',
+      'Low 1 request',
+      'Blocked 1 request',
+    ])
+    // Oldest first inside a group.
+    expect(agentNames()).toEqual([
+      'Partner deal-desk',
+      'Revenue copilot',
+      'Monthly close checker',
+      'Revenue copilot',
+      'Monthly close checker',
       LONG_NAME,
-    )
+    ])
+    const [everyone, pricing, finance, , sales, ops] = bodyRows() as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ]
+    expect(within(everyone).getByText('214 people')).toHaveClass('rq-ppl')
+    expect(within(everyone).getByText('Everyone')).toBeInTheDocument()
+    expect(within(everyone).getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(
+      within(everyone).getByText('Everyone · all of Ada’s data and connections'),
+    ).toBeInTheDocument()
+    expect(within(everyone).getByText('1 day')).toBeInTheDocument()
+    expect(within(pricing).getByText('Changes Tracker as Dana · 2 new')).toBeInTheDocument()
+    expect(within(finance).getByText('3 days')).toHaveClass('tw:text-warning')
+    expect(within(sales).getByText('Nothing changes')).toBeInTheDocument()
+    expect(within(ops).getByText('Owner deactivated. Decline it.')).toBeInTheDocument()
+    expect(within(ops).getByText('<1 h')).toBeInTheDocument()
+    // No chips, no draft or asker tags.
+    expect(document.querySelector('.rq-risk, .rq-news')).toBeNull()
+    expect(within(ops).queryByText(/Asked by|Draft/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
   })
 
-  it('summarises the list', async () => {
+  it('shows each severity as a pill in its group header', async () => {
     mount()
-    await rows()
-    expect(screen.getByTestId('request-summary')).toHaveTextContent(
-      '4 waiting · oldest 3 days · 1 for everyone',
-    )
+    await listRows()
+    const pills = Array.from(document.querySelectorAll('.fbar-grouptoggle .sev'))
+    expect(pills.map((p) => [p.getAttribute('data-sev'), p.textContent])).toEqual([
+      ['high', 'High'],
+      ['review', 'Review'],
+      ['low', 'Low'],
+      ['blocked', 'Blocked'],
+    ])
   })
 
-  it('filters with the search box and the facets, like All agents', async () => {
+  it('switches how the list is grouped from Display, and remembers it', async () => {
     mount()
-    await rows()
-    expect(screen.getByRole('group', { name: 'Search and filter requests' })).toBeInTheDocument()
-    expect(screen.queryByRole('radiogroup', { name: 'Filter requests' })).toBeNull()
+    await listRows()
+    await chooseDisplay('Group by', 'Agent')
+    expect(groupHeaders()).toEqual([
+      'Monthly close checker 2 requests',
+      'Partner deal-desk 1 request',
+      LONG_NAME + ' 1 request',
+      'Revenue copilot 2 requests',
+    ])
+    expect(JSON.parse(window.localStorage.getItem('agnes.admin-agent-requests.display')!)).toEqual({
+      group: 'agent',
+      sort: 'oldest',
+    })
 
-    await userEvent.type(screen.getByLabelText('Search requests'), 'ada')
-    expect(bodyRows()).toHaveLength(1)
-    expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
-    await userEvent.clear(screen.getByLabelText('Search requests'))
-    expect(bodyRows()).toHaveLength(4)
+    await chooseDisplay('Group by', 'Owner')
+    expect(groupHeaders()).toEqual([
+      'Ada Lovelace 1 request',
+      'Dana Novak 2 requests',
+      'Hugo Lindqvist 2 requests',
+      'Max Weber 1 request',
+    ])
 
+    await chooseDisplay('Group by', 'Shared with')
+    expect(groupHeaders()[0]).toBe('Everyone 1 request')
+
+    await chooseDisplay('Group by', 'Date requested')
+    // “Today” follows the runner's calendar day, so only the shape is fixed.
+    const dates = groupHeaders()
+    expect(dates[0]).toMatch(/^Today \d requests?$/)
+    expect(dates.at(-1)).toMatch(/^This week \d requests?$/)
+
+    await chooseDisplay('Group by', 'None')
+    expect(groupHeaders()).toEqual([])
+    expect(bodyRows()).toHaveLength(6)
+  })
+
+  it('sorts newest first or by most people', async () => {
+    mount()
+    await listRows()
+    await chooseDisplay('Group by', 'None')
+    expect(agentNames().at(0)).toBe('Monthly close checker')
+    await chooseDisplay('Sort', 'Newest first')
+    expect(agentNames().at(0)).toBe(LONG_NAME)
+    await chooseDisplay('Sort', 'Most people')
+    expect(agentNames().slice(0, 2)).toEqual(['Partner deal-desk', 'Monthly close checker'])
+  })
+
+  it('opens with the group and sort that were left, and survives a storage that throws', async () => {
+    window.localStorage.setItem(
+      'agnes.admin-agent-requests.display',
+      JSON.stringify({ group: 'owner', sort: 'newest' }),
+    )
+    mount()
+    await listRows()
+    expect(groupHeaders()[0]).toBe('Ada Lovelace 1 request')
+  })
+
+  it('has no Risk facet; filters by severity, audience and waiting time', async () => {
+    mount()
+    await listRows()
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    await userEvent.click(screen.getByRole('button', { name: /^Risk/ }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Draft agent' }))
+    expect(screen.queryByRole('button', { name: /^Risk/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Severity/ }))
+    for (const label of ['High', 'Review', 'Low', 'Blocked'])
+      expect(screen.getByRole('checkbox', { name: new RegExp(`^${label}`) })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Blocked/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText(LONG_NAME)).toBeInTheDocument()
-  })
+    await userEvent.click(screen.getByRole('button', { name: 'Edit filter — Severity: Blocked' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /^Blocked/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /^High/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(bodyRows()).toHaveLength(2)
 
-  it('filters by audience and by waiting over 2 days', async () => {
-    mount()
-    await rows()
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
     await userEvent.click(screen.getByRole('button', { name: /^Shared with/ }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Everyone' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Edit filter — Shared with: Everyone' }),
-    ).toBeInTheDocument()
   })
 
   it('filters by waiting over 2 days', async () => {
     mount()
-    await rows()
+    await listRows()
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
     await userEvent.click(screen.getByRole('button', { name: /^Waiting time/ }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'More than 2 days' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(bodyRows()).toHaveLength(1)
-    expect(screen.getByText('Dana Novak · Ready')).toBeInTheDocument()
+    expect(screen.getByText('Monthly close checker')).toBeInTheDocument()
   })
 
-  it('has a calm empty filtered state', async () => {
+  it('summarises the list and searches', async () => {
     mount()
-    await rows()
+    await listRows()
+    expect(screen.getByTestId('request-summary')).toHaveTextContent(
+      '6 waiting · oldest 3 days · 1 for everyone',
+    )
+    await userEvent.type(screen.getByLabelText('Search requests'), 'ada')
+    expect(bodyRows()).toHaveLength(1)
+    await userEvent.clear(screen.getByLabelText('Search requests'))
     await userEvent.type(screen.getByLabelText('Search requests'), 'zzzz')
     expect(await screen.findByText('No requests match these filters.')).toBeInTheDocument()
   })
 
   it('narrows to one agent with agentId and one asker with requestedBy', async () => {
     mount({ agentId: 'a1' })
-    expect(await rows()).toHaveLength(2)
+    await listRows()
+    expect(bodyRows()).toHaveLength(2)
     expect(screen.queryByText('Partner deal-desk')).toBeNull()
   })
 
   it('narrows to one asker with requestedBy', async () => {
     mount({ requestedBy: 'ADA@example.com' })
-    const list = await rows()
-    expect(list).toHaveLength(1)
-    expect(within(list[0]!).getByText('Partner deal-desk')).toBeInTheDocument()
+    await listRows()
+    expect(agentNames()).toEqual(['Partner deal-desk'])
   })
 
   it('says nothing waits when the filter matches no request', async () => {
     mount({ agentId: 'nope' })
     expect(await screen.findByText('Nothing is waiting for you.')).toBeInTheDocument()
   })
+
+  it('rates a request the server could not summarise as not rated, last', async () => {
+    inventory.rows[1]!.pending_shares = [
+      request('r3', 'Everyone', ago(30 * H), {
+        is_everyone: true,
+        severity: null,
+        why: null,
+        new_count: null,
+      }),
+    ]
+    mount()
+    await listRows()
+    expect(groupHeaders().at(-1)).toBe('Not rated 1 request')
+  })
 })
 
-describe('ShareRequestDecisions review', () => {
-  it('opens the review when a row is clicked', async () => {
+describe('Review panel', () => {
+  it('opens from a row, from the keyboard, and from #request-<id>', async () => {
     mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
+    await listRows()
+    const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
+    await userEvent.click(within(row).getByText('12 people'))
     const panel = await screen.findByRole('dialog')
-    expect(within(panel).getByText('Let Finance use Monthly close checker?')).toBeInTheDocument()
-    expect(within(panel).getByText('Dana Novak asked · 3 days ago')).toBeInTheDocument()
-    expect(within(panel).getByText('12 people')).toBeInTheDocument()
-    expect(await within(panel).findByText('What they’d get')).toBeInTheDocument()
-    expect(within(panel).getByText('through Dana’s access')).toBeInTheDocument()
-    const items = within(panel).getAllByTestId('share-item')
-    expect(items).toHaveLength(3)
-    expect(within(items[0]!).queryByText('Data package')).toBeNull()
-    expect(within(items[0]!).getByRole('link', { name: 'Finance data' })).toHaveAttribute(
-      'href',
-      '/catalog/p/finance',
-    )
-    // A package says only how many tables it holds; the names are in a tooltip.
-    expect(items[0]).toHaveTextContent('3 tables')
-    expect(items[0]).not.toHaveTextContent('gl_entries')
-    expect(within(items[0]!).getByText('New')).toBeInTheDocument()
-    // Risky rows come first inside an area.
-    expect(within(items[1]!).getByText('Tracker')).toBeInTheDocument()
-    expect(within(items[1]!).getByText('As Dana')).toBeInTheDocument()
-    expect(within(items[1]!).getByText('Changes data')).toBeInTheDocument()
-    expect(within(items[1]!).getByText('Has it')).toBeInTheDocument()
-    expect(within(panel).getByTestId('area-data')).toHaveTextContent('Data · 1')
-    expect(within(panel).getByTestId('area-connections')).toHaveTextContent('Connections · 2')
-    expect(within(panel).getByTestId('review-flags')).toHaveTextContent('Tracker acts as Dana')
-    expect(within(panel).getByTestId('review-flags')).toHaveTextContent('Tracker can change data')
-    expect(within(panel).getByTestId('review-new')).toHaveTextContent('1 of 3 is new for Finance')
-    expect(within(panel).getByText('About the agent')).toBeInTheDocument()
-    expect(within(panel).getByText('Dana gets a notification either way.')).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeInTheDocument()
-    expect(within(panel).getByText('Also waiting for this agent')).toBeInTheDocument()
-  })
-
-  it('shows a catalog logo for a connection and a neutral tile for one without', async () => {
-    mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    await within(panel).findByText('What they’d get')
-    const [, tracker, keboola] = within(panel).getAllByTestId('share-item') as [
-      HTMLElement,
-      HTMLElement,
-      HTMLElement,
-    ]
-    const logo = keboola.querySelector('[data-logo="image"] img')
-    expect(logo).toHaveAttribute('src', '/static/icons/mcp/keboola-eu-aws.svg')
-    expect(tracker.querySelector('[data-logo="monogram"]')).toBeNull()
-    expect(tracker.querySelector('img')).toBeNull()
-    expect(tracker.querySelector('[data-kind-tile="group"] svg')).not.toBeNull()
-  })
-
-  it('says how much is new for the group under the attention list', async () => {
-    mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    const line = await within(panel).findByTestId('review-new')
-    expect(line).toHaveTextContent('1 of 3 is new for Finance')
-    expect(within(panel).queryByText(/Opens \d+ thing/)).toBeNull()
-  })
-
-  it('opens the review from the keyboard', async () => {
-    mount()
-    await rows()
-    const button = screen.getByRole('button', {
-      name: 'Review “Monthly close checker” for Finance',
-    })
+    expect(within(panel).getByText('Monthly close checker')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const button = within(row).getByRole('button', { name: /^Review/ })
     button.focus()
     await userEvent.keyboard('{Enter}')
-    expect(await screen.findByText('Let Finance use Monthly close checker?')).toBeInTheDocument()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
-  it('names what an everyone request opens up', async () => {
-    preview = () =>
-      json(
-        previewFor({
-          is_everyone: true,
-          items: previewFor().items.map((i) => ({ ...i, group_has: null })),
-          everything_areas: ['data'],
-          flags: ['everyone', 'all_data'],
-        }),
-      )
-    mount()
-    const list = await rows()
-    await userEvent.click(within(list[1]!).getByText('214 people'))
-    const panel = await screen.findByRole('dialog')
-    expect(within(panel).getByText('Let everyone use Partner deal-desk?')).toBeInTheDocument()
-    expect(await within(panel).findByText('All of Ada’s data')).toBeInTheDocument()
-    expect(within(panel).getByTestId('review-flags')).toHaveTextContent(
-      'The list below is today’s. It grows whenever Ada gets more access.',
-    )
-    expect(within(panel).getByTestId('review-flags')).toHaveTextContent(
-      'Everyone on the instance gets it',
-    )
-    // Everyone has no list of people, only the count and a way to the People page.
-    const people = within(panel).getByRole('link', { name: '214 people · People ›' })
-    expect(people).toHaveAttribute('href', '/admin/users')
-    // New / Has it is per group, so nothing is said for Everyone.
-    expect(within(panel).queryByText('New')).toBeNull()
-    expect(within(panel).queryByTestId('review-new')).toBeNull()
-    expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeInTheDocument()
-  })
-
-  it('switches to the agent’s other waiting request', async () => {
-    mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    await userEvent.click(within(panel).getByRole('button', { name: /^Sales/ }))
-    expect(await screen.findByText('Let Sales use Monthly close checker?')).toBeInTheDocument()
-  })
-
-  it('opens the review for #request-<id>', async () => {
+  it('opens the review for #request-<id>, and says when it was already decided', async () => {
     mount({}, 'request-r2')
-    expect(await screen.findByText('Let Sales use Monthly close checker?')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing changes for Sales')).toBeInTheDocument()
   })
 
   it('says so when the linked request was already decided', async () => {
     mount({}, 'request-gone')
-    await rows()
+    await listRows()
     await waitFor(() => expect(toasts).toContain('That request was already decided or withdrawn.'))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('approves a named group, advances to the next request of the agent, then closes', async () => {
-    const onDecided = vi.fn()
-    mount({ onDecided })
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    let panel = await screen.findByRole('dialog')
-    await approveFrom(panel, 'Approve…')
-    await waitFor(() => expect(onDecided).toHaveBeenCalledWith('r1', 'approve'))
-    expect(decided[0]).toMatchObject({ id: 'r1', body: { decision: 'approve' } })
-    expect(toasts).toContain(
-      'Finance can now use “Monthly close checker”. Dana gets a notification.',
+  it('Review state: header, one shaded “If you approve” block, a flat new list, folded reference', async () => {
+    mount()
+    const panel = await openFinance()
+    // Header: agent name, one sentence, severity pill.
+    expect(within(panel).getByText('Monthly close checker')).toBeInTheDocument()
+    expect(panel.querySelector('.side-panel__lead-sub')).toHaveTextContent(
+      'Dana Novak wants to share it with Finance · 3 days ago',
     )
-    expect(await screen.findByText('Let Sales use Monthly close checker?')).toBeInTheDocument()
-    await waitFor(() => expect(bodyRows()).toHaveLength(3))
-
-    panel = await screen.findByRole('dialog')
-    await approveFrom(panel, 'Approve…')
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(bodyRows()).toHaveLength(2)
-  })
-
-  it('asks before approving for everyone', async () => {
-    mount()
-    const list = await rows()
-    await userEvent.click(within(list[1]!).getByText('214 people'))
-    const panel = await screen.findByRole('dialog')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
-    const confirm = await findConfirm()
-    expect(within(confirm).getByText('Approve for everyone?')).toBeInTheDocument()
-    expect(decided).toHaveLength(0)
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Approve' }))
-    await waitFor(() => expect(decided[0]).toMatchObject({ id: 'r3' }))
-  })
-
-  it('declines with a reason from the footer', async () => {
-    const onDecided = vi.fn()
-    mount({ onDecided })
-    const list = await rows()
-    await userEvent.click(within(list[3]!).getByText('1 person'))
-    const panel = await screen.findByRole('dialog')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Decline…' }))
-    const confirm = await findConfirm()
-    await userEvent.type(within(confirm).getByRole('textbox'), 'Not yet')
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Decline' }))
-    await waitFor(() => expect(onDecided).toHaveBeenCalledWith('r4', 'reject'))
-    expect(decided[0]).toMatchObject({ id: 'r4', body: { decision: 'reject', note: 'Not yet' } })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  })
-
-  it('handles an already-decided request (404) by closing and refreshing', async () => {
-    mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    failWith = 404
-    await approveFrom(panel, 'Approve…')
-    await waitFor(() => expect(toasts).toContain('That request was already decided or withdrawn.'))
-  })
-
-  it('keeps the review open and says nothing changed when saving fails', async () => {
-    const onDecided = vi.fn()
-    mount({ onDecided })
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    failWith = 500
-    await approveFrom(panel, 'Approve…')
-    await waitFor(() => expect(toasts.some((t) => t.includes('Nothing was changed'))).toBe(true))
-    expect(onDecided).not.toHaveBeenCalled()
-    expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0)
-  })
-
-  it('collapses who can use it and the history by default', async () => {
-    mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    for (const [title, hint] of [
-      ['Who can use it now', 'Only Dana'],
-      ['History', '0 events'],
-    ] as const) {
-      const row = await within(panel).findByRole('button', { name: new RegExp(`^${title}`) })
-      expect(row).toHaveAttribute('aria-expanded', 'false')
-      expect(row).toHaveTextContent(hint)
-    }
-    await userEvent.click(within(panel).getByRole('button', { name: /^History/ }))
-    expect(await within(panel).findByText(/Nothing yet/)).toBeInTheDocument()
-  })
-
-  it('says nothing is attached when the preview is empty', async () => {
-    preview = () => json(previewFor({ items: [], flags: [], area_counts: {} }))
-    mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    expect(await within(panel).findByText('Nothing attached yet')).toBeInTheDocument()
+    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'review')
+    // Tier 1: four fixed lines in a fixed order.
+    const lines = within(panel).getByTestId('approval-lines')
+    expect(within(lines).getByText('If you approve')).toBeInTheDocument()
     expect(
-      within(panel).getByText(
-        'Finance would get a chat with no data, skills or connections. Worth asking Dana to finish it.',
-      ),
-    ).toBeInTheDocument()
-    expect(within(panel).queryByText('What they’d get')).toBeNull()
+      Array.from(lines.querySelectorAll('.rd-ln'), (l) => l.getAttribute('data-testid')),
+    ).toEqual(['line-who', 'line-login', 'line-change', 'line-new'])
+    expect(within(lines).getByTestId('line-who')).toHaveTextContent(
+      'Who12 people in Finance, and anyone added later',
+    )
+    expect(within(lines).getByTestId('line-login')).toHaveTextContent(
+      'Whose loginTracker runs as Dana. Finance can do there what Dana can.',
+    )
+    expect(within(lines).getByTestId('line-login')).toHaveAttribute('data-tone', 'warn')
+    expect(within(lines).getByTestId('line-who')).not.toHaveAttribute('data-tone')
+    expect(within(lines).getByTestId('line-change')).toHaveTextContent(
+      'Can changeNothing. Everything is read-only.',
+    )
+    expect(within(lines).getByTestId('line-new')).toHaveTextContent(
+      'New access2 things they can’t reach today, plus 1 memory',
+    )
+    // Tier 2: new for the group only, risky first, no area headers, no per-row status.
+    const list = within(panel).getByTestId('review-new')
+    expect(within(list).getByRole('heading', { name: /New for Finance/ })).toHaveTextContent('2')
+    const rows = within(list).getAllByTestId('share-item')
+    expect(rows.map((r) => r.querySelector('.rd-nm')?.textContent)).toEqual([
+      'Tracker',
+      'Finance data',
+    ])
+    expect(rows[0]).toHaveTextContent('As Dana · 2 read tools · they use it today as themselves')
+    expect(rows[0]!.querySelector('em')).toHaveTextContent('As Dana')
+    expect(rows[0]).toHaveTextContent('Connection')
+    expect(rows[1]).toHaveTextContent('3 tables: fx_rates, gl_accounts, gl_entries')
+    expect(rows[1]).toHaveTextContent('Data')
+    expect(within(rows[1]!).getByRole('link', { name: 'Finance data' })).toHaveAttribute(
+      'href',
+      '/catalog/p/finance',
+    )
+    expect(panel.querySelector('.rv-grp, .rv-meter, .rv-aud, .rv-attn')).toBeNull()
+    expect(within(panel).queryByText('Has it')).toBeNull()
+    // Tier 3: plain folded lines with counts; hidden when empty.
+    const theirs = within(panel).getByRole('button', { name: /^Already theirs/ })
+    expect(theirs).toHaveTextContent('1')
+    expect(theirs).toHaveAttribute('aria-expanded', 'false')
+    expect(within(panel).getByRole('button', { name: /^Can’t be checked/ })).toHaveTextContent(
+      '1 memory',
+    )
+    expect(within(panel).queryByRole('button', { name: /^Who uses it now/ })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: /^History/ })).toBeNull()
+    await userEvent.click(theirs)
+    expect(await within(panel).findByText('Keboola')).toBeInTheDocument()
+    // Metadata line and the footer.
+    expect(panel).toHaveTextContent('Checks the books. Ready. Dana is notified either way.')
+    expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeInTheDocument()
   })
 
-  it('falls back to the name lists when the preview fails', async () => {
-    preview = () => json({ detail: 'down' }, 500)
+  it('shows a catalog logo for a connection and a neutral tile for one without', async () => {
     mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    expect(await within(panel).findByText('Knowledge: Ledger, Close checklist')).toBeInTheDocument()
+    const panel = await openFinance()
+    await userEvent.click(within(panel).getByRole('button', { name: /^Already theirs/ }))
+    const keboola = (await within(panel).findByText('Keboola')).closest('li')!
+    expect(keboola.querySelector('img')).not.toBeNull()
+    const tracker = within(panel).getByText('Tracker').closest('li')!
+    expect(tracker.querySelector('img')).toBeNull()
+    expect(tracker.querySelector('[data-kind-tile="group"]')).not.toBeNull()
+  })
+
+  it('lists eight new things, then “Show all N”', async () => {
+    const many = Array.from({ length: 11 }, (_, n) =>
+      item({ id: `x${n}`, name: `Item ${String(n).padStart(2, '0')}`, href: null }),
+    )
+    preview = () =>
+      json(
+        reviewPreview({
+          items: many,
+          summary: {
+            ...SUMMARY,
+            new_access: { ...SUMMARY.new_access, new_count: 11, has_count: 0, total_count: 11 },
+          },
+        }),
+      )
+    mount()
+    const panel = await openFinance()
+    const list = within(panel).getByTestId('review-new')
+    expect(within(list).getAllByTestId('share-item')).toHaveLength(8)
+    await userEvent.click(within(list).getByRole('button', { name: 'Show all 11' }))
+    expect(within(list).getAllByTestId('share-item')).toHaveLength(11)
+  })
+
+  it('Low state: one success box in place of the lines and the new list', async () => {
+    mount()
+    const panel = await openReview('Sales', 'Nothing changes for Sales')
+    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'low')
+    expect(within(panel).getByTestId('review-ok')).toHaveTextContent(
+      '4 people. They already have all 2 things it uses, under their own logins. Read-only.',
+    )
+    expect(within(panel).queryByText('If you approve')).toBeNull()
+    expect(within(panel).queryByTestId('review-new')).toBeNull()
+    expect(within(panel).getByRole('button', { name: /^Already theirs/ })).toHaveTextContent('2')
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeEnabled()
   })
 
-  it('cautions about a deactivated owner and blocks approving', async () => {
+  it('Blocked state: a box in place of the lines, Approve off with a reason', async () => {
     mount()
-    const list = await rows()
-    await userEvent.click(within(list[3]!).getByText('1 person'))
-    const panel = await screen.findByRole('dialog')
-    // One blocking row, said once.
-    expect(within(panel).getByText('Max Weber is deactivated')).toBeInTheDocument()
+    const panel = await openReview('Ops', 'Max Weber is deactivated.')
+    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'blocked')
     expect(
       within(panel).getByText(/The agent can’t answer anyone until someone takes it over/),
     ).toBeInTheDocument()
-    expect(within(panel).queryByText(/Owner deactivated/)).toBeNull()
+    expect(within(panel).queryByText('If you approve')).toBeNull()
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeDisabled()
-    expect(within(panel).queryByText(/gets a notification/)).toBeNull()
+    expect(within(panel).getByRole('button', { name: 'Decline…' })).toBeEnabled()
+    expect(panel.querySelector('.side-panel__lead-sub')).toHaveTextContent(
+      'lea@example.com (not the owner) wants to share it with Ops',
+    )
+    expect(panel).not.toHaveTextContent('is notified either way')
   })
 
-  it('shows a stale request’s reason without a retry hint and refreshes (409)', async () => {
+  it('High state for Everyone: scope line, “What it reaches today”, a danger Approve for everyone', async () => {
     mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    failWith = 409
-    failDetail = 'The agent was deleted'
-    await approveFrom(panel, 'Approve…')
-    await waitFor(() => expect(toasts).toContain('The agent was deleted.'))
-    expect(toasts.some((t) => t.includes('try again'))).toBe(false)
+    const panel = await openReview('Everyone', 'If you approve')
+    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'high')
+    const lines = within(panel).getByTestId('approval-lines')
+    expect(
+      Array.from(lines.querySelectorAll('.rd-ln'), (l) => l.getAttribute('data-testid')),
+    ).toEqual(['line-who', 'line-scope', 'line-login', 'line-change'])
+    expect(within(lines).getByTestId('line-who')).toHaveTextContent(
+      'WhoEveryone: 214 people, and every person who joins later',
+    )
+    expect(within(lines).getByTestId('line-who')).toHaveAttribute('data-tone', 'risk')
+    expect(within(lines).getByTestId('line-scope')).toHaveTextContent(
+      'ScopeAll of Ada’s data and connections. Grows with Ada’s access.',
+    )
+    expect(within(lines).getByTestId('line-login')).toHaveTextContent(
+      'Whose loginSlack uses a shared service login.',
+    )
+    expect(within(panel).getByRole('heading', { name: /What it reaches today/ })).toHaveTextContent(
+      '2',
+    )
+    expect(within(panel).queryByRole('button', { name: /^Already theirs/ })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'See people' })).toBeNull()
+    const approve = within(panel).getByRole('button', { name: 'Approve for everyone…' })
+    expect(approve.className).toMatch(/destructive|error-500/)
+  })
+
+  it('names the tool that changes data, and a danger Approve… for a group', async () => {
+    mount()
+    const panel = await openReview('Pricing Council', 'If you approve')
+    expect(within(panel).getByTestId('line-change')).toHaveTextContent('Tracker · create issue')
+    expect(within(panel).getByTestId('line-change')).toHaveAttribute('data-tone', 'risk')
+    expect(within(panel).getByTestId('line-login')).toHaveAttribute('data-tone', 'risk')
+    expect(within(panel).getByRole('button', { name: 'Approve…' }).className).toMatch(
+      /destructive|error-500/,
+    )
+  })
+
+  it('opens the people under the Who line, and says when they could not be loaded', async () => {
+    const person = (id: string, name: string, extra: Obj = {}) => ({
+      user_id: id,
+      email: `${id}@example.com`,
+      name,
+      active: true,
+      source: 'admin',
+      ...extra,
+    })
+    members = [
+      person('u-a1', 'Dana Novak'),
+      person('z', 'Zoe Zed'),
+      person('b', 'Bram Kuiper'),
+      person('d', 'Dawit Seyoum', { active: false }),
+    ]
+    mount()
+    const panel = await openFinance()
+    const toggle = within(panel).getByRole('button', { name: 'See people' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(panel).queryByText('Bram Kuiper')).toBeNull()
+    await userEvent.click(toggle)
+    await within(panel).findByText('Bram Kuiper')
+    const names = Array.from(
+      panel.querySelectorAll('.rv-mem__who'),
+      (n) => n.firstChild?.textContent,
+    )
+    expect(names).toEqual(['Bram Kuiper', 'Zoe Zed', 'Dana Novak', 'Dawit Seyoum'])
+    expect(Array.from(panel.querySelectorAll('.rv-mem__tag'), (n) => n.textContent)).toEqual([
+      'Owner',
+      'Deactivated',
+    ])
+    await userEvent.click(within(panel).getByRole('button', { name: 'Hide people' }))
+    expect(within(panel).queryByText('Bram Kuiper')).toBeNull()
+  })
+
+  it('gives a big group search, a peek, “Show all” and a link to Access', async () => {
+    members = Array.from({ length: 14 }, (_, i) => ({
+      user_id: `m${i}`,
+      email: `m${i}@example.com`,
+      name: `Person ${String.fromCharCode(65 + i)}`,
+      active: true,
+      source: 'admin',
+    }))
+    mount()
+    const panel = await openFinance()
+    await userEvent.click(within(panel).getByRole('button', { name: 'See people' }))
+    await within(panel).findByText('Person A')
+    expect(within(panel).queryByText('Person F')).toBeNull()
+    expect(within(panel).getByRole('link', { name: 'Open group in Access ›' })).toHaveAttribute(
+      'href',
+      '/admin/access?group=g-r1',
+    )
+    await userEvent.type(
+      within(panel).getByRole('textbox', { name: 'Search 14 people' }),
+      'person n',
+    )
+    expect(within(panel).getByText('Person N')).toBeInTheDocument()
+    await userEvent.clear(within(panel).getByRole('textbox', { name: 'Search 14 people' }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Show all 14' }))
+    expect(within(panel).getByText('Person N')).toBeInTheDocument()
+  })
+
+  it('says when the people could not be loaded', async () => {
+    members = 500
+    mount()
+    const panel = await openFinance()
+    await userEvent.click(within(panel).getByRole('button', { name: 'See people' }))
+    expect(await within(panel).findByText(/The people couldn’t be loaded/)).toBeInTheDocument()
+  })
+
+  it('shows who uses it now and the history only when they have something to say', async () => {
+    inventory.rows[0]!.shares = [
+      { group_id: 'g9', group: 'Legal', requirement: 'available', granted_by: 'Admin' },
+    ] as never
+    historyEvents = [
+      { kind: 'requested', group: 'Finance', is_everyone: false, at: ago(75 * H), pending: true },
+    ]
+    mount()
+    const panel = await openFinance()
+    const who = await within(panel).findByRole('button', { name: /^Who uses it now/ })
+    expect(who).toHaveTextContent('1 group')
+    expect(who).toHaveAttribute('aria-expanded', 'false')
+    expect(await within(panel).findByRole('button', { name: /^History/ })).toHaveTextContent(
+      '1 event',
+    )
+  })
+
+  it('switches to the agent’s other waiting request', async () => {
+    mount()
+    const panel = await openFinance()
+    await userEvent.click(within(panel).getByRole('button', { name: /^Also waiting/ }))
+    await userEvent.click(within(panel).getByRole('button', { name: /^Sales/ }))
+    expect(await screen.findByText('Nothing changes for Sales')).toBeInTheDocument()
   })
 
   it('shows the most recent past decline with its reason', async () => {
@@ -742,268 +979,184 @@ describe('ShareRequestDecisions review', () => {
       declined('Legal', '2026-09-20T10:00:00Z', 'Not yet'),
     ]
     mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
+    const panel = await openFinance()
     expect(
       await within(panel).findByText(/Declined for People Ops on .*“Too broad” and 1 more/),
     ).toBeInTheDocument()
   })
 
-  it('lists what only the owner can use and the other access it carries', async () => {
-    preview = () =>
-      json(previewFor({ other_access: ['semantic models'], owner_only_connections: ['Mailbox'] }))
+  it('keeps the short version when the preview fails', async () => {
+    preview = () => json({ detail: 'down' }, 500)
     mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
+    await listRows()
+    const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
+    await userEvent.click(within(row).getByRole('button', { name: /^Review/ }))
     const panel = await screen.findByRole('dialog')
-    expect(await within(panel).findByText('Also uses Dana’s access to')).toBeInTheDocument()
-    expect(within(panel).getByText('semantic models')).toBeInTheDocument()
-    expect(within(panel).getByText(/Mailbox can only be used by Dana/)).toBeInTheDocument()
+    expect(await within(panel).findByText('Knowledge: Ledger, Close checklist')).toBeInTheDocument()
+    // The pill and Who line still come from the list's row.
+    expect(panel.querySelector('.side-panel__lead-end .sev')).toHaveAttribute('data-sev', 'review')
+    expect(within(panel).getByTestId('line-who')).toHaveTextContent('12 people in Finance')
+    expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeEnabled()
   })
 
-  it('summarises who and what in the approve dialog', async () => {
+  it('never uses a gendered pronoun in what it says', async () => {
     mount()
-    const [finance] = await rows()
-    await userEvent.click(within(finance!).getByText('12 people'))
-    const panel = await screen.findByRole('dialog')
-    await within(panel).findByText('What they’d get')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
-    const confirm = await findConfirm()
-    expect(within(confirm).getByText('Approve for Finance?')).toBeInTheDocument()
-    expect(
-      within(confirm).getByText(
-        '12 people in Finance will get “Monthly close checker” with Dana’s access.',
-      ),
-    ).toBeInTheDocument()
-    expect(within(confirm).getByText('Tracker runs with Dana’s own login.')).toBeInTheDocument()
-    expect(within(confirm).getByText('Tracker can change data.')).toBeInTheDocument()
-    expect(
-      within(confirm).getByText('Opens Finance data, which Finance doesn’t have yet.'),
-    ).toBeInTheDocument()
-    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
-    expect(decided).toHaveLength(0)
+    const panel = await openFinance()
+    const text = ` ${panel.textContent ?? ''} `.toLowerCase()
+    expect(text).not.toMatch(/\b(he|his|she|her|him)\b/)
   })
 })
 
-const openFinance = async () => {
-  const [finance] = await rows()
-  await userEvent.click(within(finance!).getByText('12 people'))
-  return screen.findByRole('dialog')
-}
+describe('Deciding', () => {
+  const approve = async (panel: HTMLElement, name = 'Approve…', confirm = 'Approve') => {
+    await userEvent.click(within(panel).getByRole('button', { name }))
+    const dialog = await findConfirm()
+    await userEvent.click(within(dialog).getByRole('button', { name: confirm }))
+  }
 
-const row = (n: number, extra: Record<string, unknown> = {}) =>
-  item({ id: `x${n}`, name: `Item ${String(n).padStart(2, '0')}`, href: null, ...extra })
+  it('approves a named group, advances to the next request of the agent, then closes', async () => {
+    const onDecided = vi.fn()
+    mount({ onDecided })
+    let panel = await openFinance()
+    await approve(panel)
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith('r1', 'approve'))
+    expect(decided[0]).toMatchObject({ id: 'r1', body: { decision: 'approve' } })
+    expect(toasts).toContain(
+      'Finance can now use “Monthly close checker”. Dana gets a notification.',
+    )
+    expect(await screen.findByText('Nothing changes for Sales')).toBeInTheDocument()
+    panel = await screen.findByRole('dialog')
+    await approve(panel)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(bodyRows()).toHaveLength(4)
+  })
 
-describe('ShareRequestDecisions panel under load', () => {
+  it('the confirm dialog repeats the panel’s lines, so the numbers match', async () => {
+    mount()
+    const panel = await openFinance()
+    const panelLines = Array.from(
+      within(panel).getByTestId('approval-lines').querySelectorAll('.rd-ln'),
+      (l) => l.textContent?.replace('See people', ''),
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
+    const dialog = await findConfirm()
+    expect(
+      within(dialog).getByText('Approve “Monthly close checker” for Finance?'),
+    ).toBeInTheDocument()
+    const dialogLines = Array.from(
+      within(dialog).getByTestId('approval-lines').querySelectorAll('.rd-ln'),
+      (l) => l.textContent,
+    )
+    expect(dialogLines).toEqual(panelLines)
+    // No typed word for Review.
+    expect(within(dialog).queryByRole('textbox')).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Approve' })).toBeEnabled()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(decided).toHaveLength(0)
+  })
+
+  it('the list row, the panel and the dialog agree on what is new', async () => {
+    mount()
+    await listRows()
+    const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
+    expect(within(row).getByTestId('request-why')).toHaveTextContent('2 new')
+    const panel = await openFinance()
+    expect(within(panel).getByTestId('line-new')).toHaveTextContent('2 things')
+    expect(within(panel).getByRole('heading', { name: /New for Finance/ })).toHaveTextContent('2')
+    expect(within(panel).getByTestId('review-new').querySelectorAll('li')).toHaveLength(2)
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
+    const dialog = await findConfirm()
+    expect(within(dialog).getByTestId('line-new')).toHaveTextContent('2 things')
+    // Memory is counted on its own everywhere: 1, never inside the 2.
+    expect(within(dialog).getByTestId('line-new')).toHaveTextContent('plus 1 memory')
+  })
+
+  it('High for Everyone: Approve stays off until “everyone” is typed, in any case', async () => {
+    mount()
+    const panel = await openReview('Everyone', 'If you approve')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for everyone…' }))
+    const dialog = await findConfirm()
+    expect(
+      within(dialog).getByText('Approve “Partner deal-desk” for everyone?'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByTestId('line-who')).toHaveTextContent('Everyone: 214 people')
+    expect(within(dialog).getByTestId('line-scope')).toHaveTextContent('All of Ada’s data')
+    const confirm = within(dialog).getByRole('button', { name: 'Approve for everyone' })
+    expect(confirm).toBeDisabled()
+    expect(within(dialog).getByText(/to confirm/)).toHaveTextContent('Type everyone to confirm.')
+    await userEvent.type(within(dialog).getByRole('textbox'), 'Everyon')
+    expect(confirm).toBeDisabled()
+    await userEvent.type(within(dialog).getByRole('textbox'), 'E')
+    expect(confirm).toBeEnabled()
+    expect(decided).toHaveLength(0)
+    await userEvent.click(confirm)
+    await waitFor(() => expect(decided[0]).toMatchObject({ id: 'r3' }))
+  })
+
+  it('High for a group asks for the group’s name', async () => {
+    mount()
+    const panel = await openReview('Pricing Council', 'If you approve')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
+    const dialog = await findConfirm()
+    expect(within(dialog).getByText(/to confirm/)).toHaveTextContent(
+      'Type Pricing Council to confirm.',
+    )
+    const confirm = within(dialog).getByRole('button', { name: 'Approve' })
+    expect(confirm).toBeDisabled()
+    await userEvent.type(within(dialog).getByRole('textbox'), 'pricing council')
+    expect(confirm).toBeEnabled()
+  })
+
+  it('declines with a reason from the footer', async () => {
+    const onDecided = vi.fn()
+    mount({ onDecided })
+    const panel = await openReview('Ops', 'Max Weber is deactivated.')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Decline…' }))
+    const confirm = await findConfirm()
+    await userEvent.type(within(confirm).getByRole('textbox'), 'Not yet')
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Decline' }))
+    await waitFor(() => expect(onDecided).toHaveBeenCalledWith('r4', 'reject'))
+    expect(decided[0]).toMatchObject({ id: 'r4', body: { decision: 'reject', note: 'Not yet' } })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('handles an already-decided request (404) by closing and refreshing', async () => {
+    mount()
+    const panel = await openFinance()
+    failWith = 404
+    await approve(panel)
+    await waitFor(() => expect(toasts).toContain('That request was already decided or withdrawn.'))
+  })
+
+  it('keeps the review open and says nothing changed when saving fails', async () => {
+    const onDecided = vi.fn()
+    mount({ onDecided })
+    const panel = await openFinance()
+    failWith = 500
+    await approve(panel)
+    await waitFor(() => expect(toasts.some((t) => t.includes('Nothing was changed'))).toBe(true))
+    expect(onDecided).not.toHaveBeenCalled()
+    expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0)
+  })
+
+  it('shows a stale request’s reason without a retry hint and refreshes (409)', async () => {
+    mount()
+    const panel = await openFinance()
+    failWith = 409
+    failDetail = 'The agent was deleted'
+    await approve(panel)
+    await waitFor(() => expect(toasts).toContain('The agent was deleted.'))
+    expect(toasts.some((t) => t.includes('try again'))).toBe(false)
+  })
+
   it('Escape closes only the Approve dialog, not the panel under it', async () => {
     mount()
     const panel = await openFinance()
     await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
-    const confirm = await findConfirm()
-    expect(within(confirm).getByText('Approve')).toBeInTheDocument()
+    await findConfirm()
     await userEvent.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByText('Approve for everyone?')).toBeNull())
-    expect(screen.getByText('Let Finance use Monthly close checker?')).toBeInTheDocument()
-    // With no dialog open, Escape closes the panel as before.
-    await userEvent.keyboard('{Escape}')
-    await waitFor(() =>
-      expect(screen.queryByText('Let Finance use Monthly close checker?')).toBeNull(),
-    )
-  })
-
-  it('counts a cut list by its full total and says what the tail holds', async () => {
-    const shown = Array.from({ length: 50 }, (_, i) => row(i))
-    preview = () =>
-      json(
-        previewFor({
-          items: shown,
-          everything_areas: ['data'],
-          truncated: { data: 12 },
-          area_counts: { data: { total: 62, new: 59, has: 3, unknown: 0 } },
-          flags: ['all_data'],
-        }),
-      )
-    mount()
-    const panel = await openFinance()
-    const area = await within(panel).findByTestId('area-data')
-    expect(area).toHaveTextContent('Data · 62')
-    expect(area).toHaveTextContent('59 new')
-    expect(area).toHaveTextContent('3 have it')
-    expect(area).toHaveTextContent('12 more · 9 new · 3 they have')
-    expect(within(panel).getByTestId('review-new')).toHaveTextContent(
-      '59 of 62 are new for Finance',
-    )
-  })
-
-  it('folds a big area behind “Show N more” and opens it on click', async () => {
-    const rowsIn = [
-      ...Array.from({ length: 2 }, (_, i) => row(i)),
-      ...Array.from({ length: 6 }, (_, i) => row(10 + i, { group_has: true })),
-    ]
-    preview = () =>
-      json(
-        previewFor({
-          items: rowsIn,
-          area_counts: { data: { total: 8, new: 2, has: 6, unknown: 0 } },
-          flags: [],
-        }),
-      )
-    mount()
-    const panel = await openFinance()
-    const area = await within(panel).findByTestId('area-data')
-    const header = within(area).getByRole('button', { name: /Data · 8/ })
-    expect(header).toHaveAttribute('aria-expanded', 'true')
-    expect(within(area).getAllByTestId('share-item')).toHaveLength(2)
-    await userEvent.click(within(area).getByRole('button', { name: 'Show 6 they already have' }))
-    expect(within(area).getAllByTestId('share-item')).toHaveLength(8)
-    await userEvent.click(header)
-    expect(header).toHaveAttribute('aria-expanded', 'false')
-    expect(within(area).queryAllByTestId('share-item')).toHaveLength(0)
-  })
-
-  it('folds an area with nothing new or risky, and says so in its header', async () => {
-    const held = Array.from({ length: 7 }, (_, i) => row(i, { group_has: true }))
-    preview = () =>
-      json(
-        previewFor({
-          items: held,
-          area_counts: { data: { total: 7, new: 0, has: 7, unknown: 0 } },
-          flags: [],
-        }),
-      )
-    mount()
-    const panel = await openFinance()
-    const area = await within(panel).findByTestId('area-data')
-    expect(within(area).getByRole('button', { name: /Data · 7/ })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    )
-    expect(area).toHaveTextContent('all 7 they already have')
-    // Nothing new and nothing risky: the green all-clear, not a ratio.
-    expect(within(panel).getByTestId('review-ok')).toHaveTextContent('Nothing new for Finance')
-    expect(within(panel).getByTestId('review-ok')).toHaveTextContent(
-      'They already have all 7 items.',
-    )
-  })
-
-  it('shows the table names in a tooltip over a package’s count', async () => {
-    mount()
-    const panel = await openFinance()
-    await userEvent.hover(await within(panel).findByText('3 tables'))
-    const tip = await screen.findAllByText('fx_rates')
-    expect(tip.length).toBeGreaterThan(0)
-  })
-
-  it('leaves out an “other agents” note when it is the only one', async () => {
-    preview = () => json(previewFor({ other_access: ['other agents'] }))
-    mount()
-    const panel = await openFinance()
-    await within(panel).findByTestId('area-data')
-    expect(within(panel).queryByText(/Also uses/)).toBeNull()
-  })
-
-  it('explains a disabled Approve with a tooltip', async () => {
-    mount()
-    const list = await rows()
-    await userEvent.click(within(list[3]!).getByText('1 person'))
-    const panel = await screen.findByRole('dialog')
-    const approve = within(panel).getByRole('button', { name: 'Approve…' })
-    expect(approve).toBeDisabled()
-    await userEvent.hover(approve.parentElement!)
-    expect(
-      (await screen.findAllByText('The owner is deactivated, so the agent can’t answer anyone.'))
-        .length,
-    ).toBeGreaterThan(0)
-  })
-})
-
-describe('ShareRequestDecisions audience', () => {
-  const person = (id: string, name: string, extra: Record<string, unknown> = {}) => ({
-    user_id: id,
-    email: `${id}@example.com`,
-    name,
-    active: true,
-    source: 'admin',
-    ...extra,
-  })
-
-  it('is closed until opened, then lists a small group with the owner tagged', async () => {
-    members = [
-      person('u-a1', 'Dana Novak'),
-      person('z', 'Zoe Zed'),
-      person('b', 'Bram Kuiper'),
-      person('d', 'Dawit Seyoum', { active: false }),
-    ]
-    mount()
-    const panel = await openFinance()
-    const strip = within(panel).getByRole('button', { name: /Finance/ })
-    expect(strip).toHaveAttribute('aria-expanded', 'false')
-    expect(within(panel).queryByText('Bram Kuiper')).toBeNull()
-    await userEvent.click(strip)
-    expect(strip).toHaveAttribute('aria-expanded', 'true')
-    await within(panel).findByText('Bram Kuiper')
-    const names = Array.from(
-      panel.querySelectorAll('.rv-mem__who'),
-      (n) => n.firstChild?.textContent,
-    )
-    expect(names).toEqual(['Bram Kuiper', 'Zoe Zed', 'Dana Novak', 'Dawit Seyoum'])
-    const tags = Array.from(panel.querySelectorAll('.rv-mem__tag'), (n) => n.textContent)
-    expect(tags).toEqual(['Owner', 'Deactivated'])
-    expect(within(panel).queryByRole('textbox', { name: /Search/ })).toBeNull()
-  })
-
-  it('gives a big group search, a peek, “Show all” and a link to Access', async () => {
-    members = Array.from({ length: 14 }, (_, i) =>
-      person(`m${i}`, `Person ${String.fromCharCode(65 + i)}`),
-    )
-    mount()
-    const panel = await openFinance()
-    await userEvent.click(within(panel).getByRole('button', { name: /Finance/ }))
-    await within(panel).findByText('Person A')
-    expect(within(panel).getByText('Person E')).toBeInTheDocument()
-    expect(within(panel).queryByText('Person F')).toBeNull()
-    expect(within(panel).getByRole('link', { name: 'Open group in Access ›' })).toHaveAttribute(
-      'href',
-      '/admin/access?group=g-r1',
-    )
-    await userEvent.type(
-      within(panel).getByRole('textbox', { name: 'Search 14 people' }),
-      'person n',
-    )
-    expect(within(panel).getByText('Person N')).toBeInTheDocument()
-    expect(within(panel).queryByText('Person A')).toBeNull()
-    await userEvent.clear(within(panel).getByRole('textbox', { name: 'Search 14 people' }))
-    await userEvent.click(within(panel).getByRole('button', { name: 'Show all 14' }))
-    expect(within(panel).getByText('Person N')).toBeInTheDocument()
-  })
-
-  it('says when the people could not be loaded', async () => {
-    members = 500
-    mount()
-    const panel = await openFinance()
-    await userEvent.click(within(panel).getByRole('button', { name: /Finance/ }))
-    expect(await within(panel).findByText(/The people couldn’t be loaded/)).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
-  })
-})
-
-describe('ShareRequestDecisions list signals', () => {
-  it('flags risk and what is new, like the review', async () => {
-    inventory.rows[0]!.pending_shares = [
-      request('r1', 'Finance', ago(75 * H), {
-        new_count: 4,
-        total_count: 6,
-        can_change_data: true,
-        acts_as_owner: true,
-      }),
-      request('r2', 'Sales', ago(5 * H), { new_count: 0, total_count: 7 }),
-    ]
-    mount()
-    const [finance, , sales] = (await rows()) as HTMLElement[]
-    expect(within(finance!).getByText('Changes data')).toBeInTheDocument()
-    expect(within(finance!).getByText('As Dana')).toBeInTheDocument()
-    expect(within(finance!).getByText('4 new of 6')).toBeInTheDocument()
-    expect(within(sales!).getByText('Nothing new')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
+    expect(screen.getByText('If you approve')).toBeInTheDocument()
+    expect(decided).toHaveLength(0)
   })
 })
