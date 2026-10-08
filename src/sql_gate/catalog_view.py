@@ -125,6 +125,8 @@ def resolve(ref: RelationRef, view: CatalogView) -> ResolvedRelation:
         if name in view.temp_names or name.startswith(_SYSTEM_NAME_PREFIXES):
             return ResolvedRelation(ref, "temp", "main", name, "system")
         place = _place_in(view, view.default_catalog, "main", name)
+        if place == "unknown" and name in builtin_relation_names():
+            place = "system"
         return ResolvedRelation(ref, view.default_catalog, "main", name, place)
     if not catalog:
         is_schema = schema in view.default_schemas or schema in _SYSTEM_SCHEMAS

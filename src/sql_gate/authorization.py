@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Callable, Sequence
 
 from src.sql_gate.catalog_view import CatalogView, ResolvedRelation, resolve
 from src.sql_gate.functions import function_allowed
 from src.sql_gate.parse import ParsedSql, Refusal, parse_sql
+from src.sql_safe import SQL_INTROSPECTION_RE
 
 _EXTRACT_CATALOG_MESSAGE = (
     "query references an un-granted source catalog directly; use the granted table name (unqualified) instead"
@@ -96,6 +97,8 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
             return refusal
     for function in parsed.functions:
         if not function_allowed(function.name, function.kind):
+            if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
+                return _metadata_refusal()
             return Refusal(
                 "sql_function_not_allowed", 400, _FUNCTION_MESSAGE.format(name=function.name), subject=function.name
             )
