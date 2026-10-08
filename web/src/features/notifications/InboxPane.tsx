@@ -9,7 +9,7 @@ import { activityAt, relativeTime } from './format'
 import type { PaneContent } from './paneContent'
 import { KindTile } from './KindTile'
 import { displayTitle } from './kinds'
-import { NativePage } from './NativePage'
+import { NativePage, UNAVAILABLE_TEXT } from './NativePage'
 import { FramedPage } from './FramedPage'
 import { PaneSkeleton } from './skeletons'
 
@@ -317,14 +317,14 @@ export function InboxPane({
                 onChanged={onChanged}
               />
             </>
+          ) : frameFailed ? (
+            <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
+              <p className="tw:m-0 tw:text-sm tw:text-muted-foreground" data-pane-unavailable>
+                {UNAVAILABLE_TEXT}
+              </p>
+            </div>
           ) : (
-            <Summary
-              item={item}
-              now={now}
-              onOpenPage={onOpenPage}
-              onMarkRead={onMarkRead}
-              unavailable={frameFailed}
-            />
+            <Summary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
           )}
         </div>
         <div ref={setHostElement} data-pane-host style={HOST_STYLE} />
