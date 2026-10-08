@@ -274,6 +274,35 @@ def test_store_rename_failure_leaves_no_part(tmp_path, monkeypatch):
     assert not list((tmp_path / "file_corpora" / "col_ren").iterdir())
 
 
+def test_store_sweeps_stale_part_files_and_keeps_fresh_ones(tmp_path, monkeypatch):
+    import os
+    import time
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.file_storage import store_corpus_bytes, store_corpus_file
+
+    corpus_dir = tmp_path / "file_corpora" / "col_sweep"
+    corpus_dir.mkdir(parents=True)
+    stale = corpus_dir / "dead.part"
+    fresh = corpus_dir / "live.part"
+    stale.write_bytes(b"x")
+    fresh.write_bytes(b"y")
+    old = time.time() - 2 * 24 * 60 * 60
+    os.utime(stale, (old, old))
+
+    asyncio.run(store_corpus_file("col_sweep", "a.txt", _make_upload(b"data", "a.txt")))
+
+    assert not stale.exists()
+    assert fresh.exists()
+
+    stale.write_bytes(b"x")
+    os.utime(stale, (old, old))
+    store_corpus_bytes("col_sweep", "b.txt", b"other")
+
+    assert not stale.exists()
+    assert fresh.exists()
+
+
 def test_store_leaves_no_part_file_after_empty_upload(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from fastapi import HTTPException

@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from src.corpus_allowlist import MAX_UPLOAD_BYTES
 from src.db import _get_data_dir
@@ -32,6 +34,7 @@ from src.db import _get_data_dir
 logger = logging.getLogger(__name__)
 
 _CHUNK = 64 * 1024  # 64 KiB read chunks
+_STALE_PART_SECONDS = 24 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -48,11 +51,37 @@ def _corpus_dir(corpus_id: str) -> Path:
     """Resolve (and lazily create) the per-corpus storage directory."""
     p = _get_data_dir() / "file_corpora" / corpus_id
     p.mkdir(parents=True, exist_ok=True)
+    _sweep_stale_parts(p)
     return p
 
 
 def _new_tmp_path(directory: Path) -> Path:
     return directory / f"{uuid.uuid4().hex}.part"
+
+
+def _sweep_stale_parts(directory: Path) -> None:
+    cutoff = time.time() - _STALE_PART_SECONDS
+    try:
+        for part in directory.glob("*.part"):
+            try:
+                if part.stat().st_mtime < cutoff:
+                    part.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("could not sweep stale part file: %s", type(exc).__name__)
+    except OSError as exc:
+        logger.warning("could not scan for stale part files: %s", type(exc).__name__)
+
+
+def _write_chunk(fh, sha, chunk: bytes) -> None:
+    sha.update(chunk)
+    fh.write(chunk)
+
+
+def _publish(tmp: Path, target: Path) -> None:
+    if target.exists():
+        tmp.unlink(missing_ok=True)
+    else:
+        tmp.replace(target)
 
 
 def _discard_tmp(tmp: Path) -> None:
@@ -99,11 +128,12 @@ async def store_corpus_file(
     ext = _safe_ext(filename)
     sha = hashlib.sha256()
     total = 0
-    corpus_dir = _corpus_dir(corpus_id)
+    corpus_dir = await run_in_threadpool(_corpus_dir, corpus_id)
     tmp = _new_tmp_path(corpus_dir)
 
     try:
-        with tmp.open("wb") as fh:
+        fh = await run_in_threadpool(tmp.open, "wb")
+        try:
             while True:
                 chunk = await upload.read(_CHUNK)
                 if not chunk:
@@ -114,18 +144,16 @@ async def store_corpus_file(
                         status_code=413,
                         detail=f"file_too_large:max_{MAX_UPLOAD_BYTES}_bytes",
                     )
-                sha.update(chunk)
-                fh.write(chunk)
+                await run_in_threadpool(_write_chunk, fh, sha, chunk)
+        finally:
+            fh.close()
 
         if total == 0:
             raise HTTPException(status_code=400, detail="empty_upload")
 
         digest = sha.hexdigest()
         target = corpus_dir / f"{digest}{ext}"
-        if target.exists():
-            tmp.unlink(missing_ok=True)
-        else:
-            tmp.replace(target)
+        await run_in_threadpool(_publish, tmp, target)
     except BaseException:
         _discard_tmp(tmp)
         raise
