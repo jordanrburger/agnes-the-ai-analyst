@@ -299,12 +299,18 @@ Agnes runs.
 | `vocabulary_mismatch` | two datasets, their join fields | distinct-value counts on each side and counts of unmatched values each way (capped list) | unmatched count > 0 on either side |
 | `never_null_reference` | dataset, field, optional sentinel | NULL count, count equal to the sentinel, count of self-references | NULLs = 0 and the sentinel (if given) is present |
 | `constant_column` | dataset, field | `COUNT(DISTINCT field)` and the value | distinct = 1 |
-| `value_marks_subset` | dataset, field, value, the meaning claimed ("inactive") | share of rows holding the value | 0 < share < 1. A share of 0 or 1 **refutes**: a value held by no row or by every row cannot mark a subset. The meaning itself is never checked, so a `supports` here is shown as "partly verified" |
+| `value_marks_subset` | dataset, field, value, the meaning claimed ("inactive") | share of rows holding the value | **never supports**: a share cannot show what a value means. A share of 0 **refutes** (no row holds the value). Any other share is `inconclusive`, with the share as evidence; a share of 1 is flagged `value_on_every_row`, because a value every row holds can only mean the claimed thing if every row really is that thing |
 | `missing_field` | dataset, field name or concept, optional proxy field | schema lookup; proxy non-null share | the field is absent from the schema |
 | `datatype` | dataset, field, type | schema lookup | the declared type matches |
 | `count` | dataset, optional filter (field = value), stated number | `COUNT(*)` with the filter | the live count differs from the stated number, i.e. the text is stale; the edit it leads to removes the number rather than updating it (§5.4) |
 | `row_version_semantics` | dataset, version field, value | value distribution | **inconclusive by design**: a probe can show the distribution, never what it means |
 | `definitional` | — | none | **not checkable against data** |
+
+Only a probe that checks the **whole** claim can return `supports`. Claim types
+whose probe measures something the claim implies but not the claim itself
+(`value_marks_subset`, `row_version_semantics`) return at best `inconclusive`,
+so a reviewer's verification note is still required (§12) and nothing about a
+value's meaning reaches agents on a share alone.
 
 A probe has one of five verdicts: `supports`, `refutes`, `inconclusive`,
 `not_checkable` (the claim is `definitional`), or `not_runnable` (no table
@@ -315,14 +321,17 @@ the proposal as evidence (`evidence_kind = data_probe`).
 What the verdict does:
 
 - `refutes`: the proposal is not opened. The signal stays visible in the
-  pipeline view with the refuting run attached. Both of §1.1's wrong signals
-  were refuted this way. "Status 0 = inactive" is a `value_marks_subset`
-  claim, and every row holds 0. "Numeric columns are stored as text" is a
-  `datatype` claim, and the source had been retyped.
+  pipeline view with the refuting run attached. One of §1.1's wrong signals is
+  refuted this way: "numeric columns are stored as text" is a `datatype` claim,
+  and the source had been retyped.
 - `supports`: the proposal opens with the run attached.
 - `inconclusive` or `not_checkable`: the proposal opens marked "not verified
   against data", with the reason. A reviewer decides on the other evidence.
-  Of §1.1, row 6 lands here, and so do business-meaning claims in general.
+  Of §1.1, row 6 lands here, and so do business-meaning claims in general. So
+  does the other wrong signal, "status 0 = inactive": it is a
+  `value_marks_subset` claim, its probe finds every row holding 0 and flags
+  `value_on_every_row`. The reviewer sees that the claim would make every
+  customer inactive, and rejects it.
 - `not_runnable`: the proposal opens `unverified`, never `verified`, as the
   rebuild's memory checks do when they run out of budget.
 
@@ -915,14 +924,19 @@ The memory-rebuild term **Improvement proposal** is reused unchanged.
   shape (absent, string, structured) and for both ops. A deliberately invalid
   annotation is withheld and reported.
 - **Sync.** Against recorded source documents: an unchanged base keeps an
-  annotation; a changed base suspends a `replace_text` and keeps an
-  `append_caveat` while re-probing it; a removed object orphans; a renamed object
+  annotation; a changed base suspends any annotation whose claim was not
+  checked against data, which in slice 1 is every annotation; from slice 3, a
+  changed base under a data-backed `append_caveat` keeps it active and re-probes
+  it; a removed object orphans; a renamed object
   with an upstream id re-addresses; upstream adopting the text lands it; a sync
   that prunes the model leaves the annotations `orphaned`, never deleted; a
   `safe_prune` empty run changes nothing.
 - **Probes.** One DuckDB fixture per claim type with a supporting case and a
-  refuting case. These include §1.1's two refuted signals (a constant status
-  column, and a column retyped from text to numeric). Identifier quoting, with
+  refuting case. These include §1.1's two wrong signals: a column retyped from text
+  to numeric (`datatype` refutes), and a status column where every row holds 0
+  (`value_marks_subset` is `inconclusive` with `value_on_every_row`, never
+  `supports`). A `value_marks_subset` case with a share between 0 and 1 must
+  also come back `inconclusive`. Identifier quoting, with
   hostile names. Bound literals, with hostile values. The per-probe cap, the
   daily budget, `no_table_access`, and a missing identity.
 - **Volatile counts.** The three §1.1 phrasings are refused. Dates, years,
