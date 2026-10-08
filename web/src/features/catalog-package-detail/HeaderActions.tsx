@@ -26,7 +26,7 @@ export function HeaderActions({
           </Button>
         ) : !pkg.deliverable ? null : (
           <Button type="button" variant="primary" disabled={pending} onClick={onSubscribe}>
-            Download locally
+            Keep a local copy
           </Button>
         ))}
       {canChat && <a href={`/chat?q=${encodeURIComponent(ask)}`}>Ask Agnes</a>}

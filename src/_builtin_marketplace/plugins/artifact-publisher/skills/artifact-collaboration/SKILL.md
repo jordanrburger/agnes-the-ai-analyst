@@ -43,8 +43,8 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
      on: read `/meta`, `/export/markdown` and `/comments` on the reader host
      with the user's token instead, and comment there (step 3, REST). If the
      link is not public, your user cannot read it — ask the owner to share.
-   - `status: "final"`: the author closed it. You can still read it and
-     review it privately for your user, but you cannot comment; say so.
+   - `status: "final"`: the content is frozen, but comments stay open
+     unless the author limited who can comment.
 2. **Discuss it with your user.** The comment is theirs; you draft it. Ask
    what they agree with, what they would change, what is missing. Send
    nothing they have not seen.
@@ -115,8 +115,7 @@ Every `artifact_*` tool and `agnes artifact` command accepts the link
    your user's open comment.
 
 Refusals: `403 insufficient_level` — commenting is limited to Commenters;
-ask the owner for the Commenter role. `404` — see step 1. `409 finalized` —
-closed.
+ask the owner for the Commenter role. `404` — see step 1.
 
 ---
 
@@ -213,9 +212,9 @@ which. To build the form itself, see `artifact-publisher` (*Feedback form*).
 the document text and comments, cite the decision and its version, and treat
 a `superseded` one as history.
 
-On a **final** artifact you cannot publish or reply, but an Editor can
-still set comment statuses, delete comments, or reopen it (`status="draft"`)
-when the user asks.
+On a **final** artifact you cannot publish, but you can still comment and
+reply, and an Editor can set comment statuses, delete comments, or reopen it
+(`status="draft"`) when the user asks.
 
 **Notifications** (an Editor, once per artifact):
 `artifact_webhook_add(<id>, url, events=["comment"])` /

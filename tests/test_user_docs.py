@@ -266,10 +266,11 @@ def two_pages(docs_dir, monkeypatch):
 
 def test_web_index_and_page(seeded_app, two_pages):
     client, token = seeded_app["client"], seeded_app["analyst_token"]
-    index = client.get("/documentation", headers=_auth(token))
-    assert index.status_code == 200
-    assert 'href="/documentation/getting-started"' in index.text
-    assert "/documentation/apps" not in index.text  # feature off → not listed
+    for path in ("/documentation", "/documentation?q=first+steps"):
+        index = client.get(path, headers=_auth(token))
+        assert index.status_code == 200
+        assert 'id="agnes-spa"' in index.text and 'id="agnes-bootstrap"' in index.text
+    assert client.get("/_legacy/documentation", headers=_auth(token)).status_code == 404
 
     page = client.get("/documentation/getting-started", headers=_auth(token))
     assert page.status_code == 200
@@ -279,12 +280,6 @@ def test_web_index_and_page(seeded_app, two_pages):
 
     assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
     assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
-
-
-def test_web_search(seeded_app, two_pages):
-    resp = seeded_app["client"].get("/documentation?q=first+steps", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert "1 result" in resp.text and 'href="/documentation/getting-started"' in resp.text
 
 
 def test_documentation_api_stays_its_own_page(seeded_app, two_pages):

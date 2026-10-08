@@ -23,11 +23,11 @@ sweeps' ``_PG_ONLY_ROUTE_EXEMPTIONS``.
 from __future__ import annotations
 
 import logging
-from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
+from app.auth import sso_presets
 from app.auth.access import require_admin
 from app.secrets_vault import VaultKeyNotConfiguredError, vault_key_configured
 from src.repositories import audit_repo, sso_config_repo, user_external_identities_repo
@@ -41,9 +41,17 @@ _DISCOVERY_TIMEOUT_SECONDS = 10.0
 
 
 class SsoConfigBody(BaseModel):
-    tenant_id: str
+    """``preset`` picks the identity provider: ``entra`` (locate it by
+    ``tenant_id``), ``okta`` or ``generic`` (locate it by ``issuer``, an
+    absolute https URL). Only the locator the preset uses is read."""
+
+    preset: str = sso_presets.ENTRA
+    tenant_id: str | None = None
+    issuer: str | None = None
     client_id: str
-    display_name: str
+    display_name: str = Field(
+        description="Provider name, shown on the login page as “Sign in with <name>” — the name only, e.g. Okta"
+    )
     allowed_email_domains: list[str]
     enabled: bool = False
 
@@ -97,14 +105,26 @@ def _refuse_if_last_login_door(actor_hint: str) -> None:
     )
 
 
-def _config_response() -> dict:
+def _locator_problem(body: SsoConfigBody) -> str | None:
+    if sso_presets.uses_issuer(body.preset):
+        return sso_presets.issuer_error(body.issuer)
+    return _tenant_problem(body.tenant_id or "")
+
+
+def _registration(preset: str, request: Request) -> dict:
+    return sso_presets.idp_registration(preset, str(request.url_for("sso_callback")))
+
+
+def _config_response(request: Request) -> dict:
     cfg = sso_config_repo().get_config()
     if cfg is None:
         return {
             "configured": False,
             "enabled": False,
+            "preset": None,
             "provider_type": None,
             "tenant_id": None,
+            "issuer": None,
             "client_id": None,
             "display_name": None,
             "allowed_email_domains": [],
@@ -112,12 +132,15 @@ def _config_response() -> dict:
             "vault_key_configured": vault_key_configured(),
             "updated_at": None,
             "updated_by": None,
+            "idp_registration": {preset: _registration(preset, request) for preset in sso_presets.PRESETS},
         }
     return {
         "configured": True,
         "enabled": cfg["enabled"],
+        "preset": cfg["preset"],
         "provider_type": cfg["provider_type"],
         "tenant_id": cfg["tenant_id"],
+        "issuer": cfg["issuer"],
         "client_id": cfg["client_id"],
         "display_name": cfg["display_name"],
         "allowed_email_domains": cfg["allowed_email_domains"],
@@ -125,25 +148,38 @@ def _config_response() -> dict:
         "vault_key_configured": vault_key_configured(),
         "updated_at": cfg["updated_at"],
         "updated_by": cfg["updated_by"],
+        "idp_registration": {preset: _registration(preset, request) for preset in sso_presets.PRESETS},
     }
 
 
 @router.get("/config")
-async def get_sso_config(user: dict = Depends(require_admin)):
-    """Config status for the admin panel. Never returns the secret."""
-    return _config_response()
+async def get_sso_config(request: Request, user: dict = Depends(require_admin)):
+    """Config status for the admin panel. Never returns the secret.
+
+    ``idp_registration`` lists, per preset, what the identity provider's
+    admin must register for this instance: redirect URI, app type, scopes and
+    the claims the sign-in reads."""
+    return _config_response(request)
 
 
 @router.put("/config")
-async def put_sso_config(body: SsoConfigBody, user: dict = Depends(require_admin)):
-    """Upsert the singleton config. Validates the tenant via the imported
-    single-tenant validator; ``enabled=true`` additionally requires a stored,
-    decryptable secret (and the always-required non-empty domain list)."""
+async def put_sso_config(body: SsoConfigBody, request: Request, user: dict = Depends(require_admin)):
+    """Upsert the singleton config. ``entra`` validates ``tenant_id`` via the
+    imported single-tenant validator; ``okta`` and ``generic`` validate
+    ``issuer`` as an absolute https URL with no query or fragment.
+    ``enabled=true`` additionally requires a stored, decryptable secret (and
+    the always-required non-empty domain list)."""
     from src.repositories.sso_config_pg import normalize_domains
 
-    problem = _tenant_problem(body.tenant_id)
+    problem = sso_presets.preset_error(body.preset) or _locator_problem(body)
     if problem:
         raise HTTPException(status_code=422, detail=problem)
+    if sso_presets.uses_issuer(body.preset):
+        from starlette.concurrency import run_in_threadpool
+
+        problem = await run_in_threadpool(sso_presets.destination_error, body.issuer)
+        if problem:
+            raise HTTPException(status_code=422, detail=problem)
     if not body.client_id.strip():
         raise HTTPException(status_code=422, detail="client_id must not be empty")
     if not body.display_name.strip():
@@ -174,7 +210,9 @@ async def put_sso_config(body: SsoConfigBody, user: dict = Depends(require_admin
         _refuse_if_last_login_door("disabling SSO sign-in")
 
     repo.upsert_config(
-        tenant_id=body.tenant_id.strip(),
+        preset=body.preset,
+        tenant_id=body.tenant_id,
+        issuer=body.issuer,
         client_id=body.client_id.strip(),
         display_name=body.display_name.strip(),
         allowed_email_domains=domains,
@@ -186,7 +224,7 @@ async def put_sso_config(body: SsoConfigBody, user: dict = Depends(require_admin
         _audit(user["id"], "sso.config.enable", "sso_config:default")
     elif was_enabled and not body.enabled:
         _audit(user["id"], "sso.config.disable", "sso_config:default")
-    return _config_response()
+    return _config_response(request)
 
 
 @router.put("/client-secret", status_code=204)
@@ -226,51 +264,82 @@ async def delete_sso_config(user: dict = Depends(require_admin)):
     _audit(user["id"], "sso.config.delete", "sso_config:default")
 
 
-def _fetch_discovery_document(url: str) -> dict:
+def _fetch_discovery_document(url: str, private_networks: str = "refuse") -> dict:
     """GET the OIDC discovery document. Isolated for tests to monkeypatch."""
-    import httpx
+    from src.net.ssrf_safe_client import build_client
 
-    resp = httpx.get(url, timeout=_DISCOVERY_TIMEOUT_SECONDS)
+    with build_client(timeout=_DISCOVERY_TIMEOUT_SECONDS, https_only=True, private_networks=private_networks) as http:
+        resp = http.get(url)
     resp.raise_for_status()
     return resp.json()
 
 
+def _stored_locator_problem(cfg: dict) -> str | None:
+    if sso_presets.uses_issuer(cfg["preset"]):
+        problem = sso_presets.issuer_error(cfg["issuer"])
+        return f"issuer invalid: {problem}" if problem else None
+    problem = _tenant_problem(cfg["tenant_id"] or "")
+    return f"tenant_id invalid: {problem}" if problem else None
+
+
 @router.post("/test-config")
 async def test_sso_config(user: dict = Depends(require_admin)):
-    """Server-side reachability probe: tenant validation, secret presence +
-    decryptability, then the tenant's OIDC discovery document. No SSRF
-    surface: fixed host, tenant validated and quoted into a single path
-    segment (the ``microsoft.py`` discovery-URL pattern)."""
+    """Server-side reachability probe: locator validation, secret presence +
+    decryptability, then the provider's OIDC discovery document. For an
+    issuer-located preset the document's ``issuer`` must equal the configured
+    one, which is what the ID token's ``iss`` is later checked against. The
+    Entra URL is a fixed host with the tenant quoted into a single path
+    segment (the ``microsoft.py`` discovery-URL pattern); an issuer URL has
+    been validated as absolute https with no query or fragment."""
     repo = sso_config_repo()
     cfg = repo.get_config()
     if cfg is None:
         raise HTTPException(status_code=404, detail="sso_not_configured")
 
-    problem = _tenant_problem(cfg["tenant_id"])
+    problem = _stored_locator_problem(cfg)
     if problem:
-        return {"ok": False, "error": f"tenant_id invalid: {problem}"}
+        return {"ok": False, "error": problem}
     if not cfg["allowed_email_domains"]:
         return {"ok": False, "error": "allowed_email_domains is empty — the callback would fail closed"}
     if repo.get_client_secret() is None:
         return {"ok": False, "error": "client secret is missing or no longer decrypts — (re-)set it first"}
 
-    url = (
-        f"https://login.microsoftonline.com/{quote(cfg['tenant_id'].strip(), safe='')}"
-        "/v2.0/.well-known/openid-configuration"
-    )
+    from starlette.concurrency import run_in_threadpool
+
+    issuer_located = sso_presets.uses_issuer(cfg["preset"])
+    if issuer_located:
+        problem = await run_in_threadpool(sso_presets.destination_error, cfg["issuer"])
+        if problem:
+            return {"ok": False, "preset": cfg["preset"], "error": problem}
+
+    url = sso_presets.discovery_url(cfg)
+    mode = sso_presets.private_networks_mode(cfg["issuer"]) if issuer_located else "refuse"
     try:
         # Blocking httpx call (up to the 10s timeout) — off the event loop.
-        from starlette.concurrency import run_in_threadpool
-
-        doc = await run_in_threadpool(_fetch_discovery_document, url)
+        doc = await run_in_threadpool(_fetch_discovery_document, url, private_networks=mode)
     except Exception as exc:
         # %r + slice: the response body/exception text originates from the
         # network — same logging discipline as the OAuth callbacks.
         logger.warning("SSO test-config discovery fetch failed: %r", str(exc)[:500])
         return {"ok": False, "error": f"discovery fetch failed: {str(exc)[:200]}"}
 
+    published = sso_presets.normalize_issuer(str(doc.get("issuer") or ""))
+    expected = sso_presets.normalize_issuer(cfg["issuer"])
+    if issuer_located and published != expected:
+        return {
+            "ok": False,
+            "preset": cfg["preset"],
+            "error": (
+                f"issuer mismatch: the discovery document names {published or '(none)'!r}, "
+                f"the config says {expected!r} — enter the issuer exactly as the provider publishes it"
+            ),
+        }
+    problem = sso_presets.metadata_error(doc, cfg)
+    if problem:
+        return {"ok": False, "preset": cfg["preset"], "error": f"discovery document refused: {problem}"}
     return {
         "ok": True,
+        "preset": cfg["preset"],
         "issuer": doc.get("issuer"),
         "authorization_endpoint": doc.get("authorization_endpoint"),
         "token_endpoint": doc.get("token_endpoint"),
