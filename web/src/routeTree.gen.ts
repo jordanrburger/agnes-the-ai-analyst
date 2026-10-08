@@ -17,6 +17,7 @@ import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as SetupAdvancedRouteImport } from './routes/setup-advanced'
 import { Route as AdminAgentsRouteImport } from './routes/admin/agents'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
+import { Route as AdminContributeSkillRouteImport } from './routes/admin/contribute-skill'
 import { Route as AdminDatabaseRouteImport } from './routes/admin/database'
 import { Route as AdminDatasourceCredentialsRouteImport } from './routes/admin/datasource-credentials'
 import { Route as AdminIssuesRouteImport } from './routes/admin/issues'
@@ -104,6 +105,11 @@ const AdminAgentsRoute = AdminAgentsRouteImport.update({
 const AdminChatRoute = AdminChatRouteImport.update({
   id: '/admin/chat',
   path: '/admin/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminContributeSkillRoute = AdminContributeSkillRouteImport.update({
+  id: '/admin/contribute-skill',
+  path: '/admin/contribute-skill',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminDatabaseRoute = AdminDatabaseRouteImport.update({
@@ -364,6 +370,7 @@ export interface FileRoutesByFullPath {
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
+  '/admin/contribute-skill': typeof AdminContributeSkillRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -422,6 +429,7 @@ export interface FileRoutesByTo {
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
+  '/admin/contribute-skill': typeof AdminContributeSkillRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -481,6 +489,7 @@ export interface FileRoutesById {
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/agents': typeof AdminAgentsRoute
   '/admin/chat': typeof AdminChatRoute
+  '/admin/contribute-skill': typeof AdminContributeSkillRoute
   '/admin/database': typeof AdminDatabaseRoute
   '/admin/datasource-credentials': typeof AdminDatasourceCredentialsRoute
   '/admin/issues': typeof AdminIssuesRoute
@@ -541,6 +550,7 @@ export interface FileRouteTypes {
     | '/setup-advanced'
     | '/admin/agents'
     | '/admin/chat'
+    | '/admin/contribute-skill'
     | '/admin/database'
     | '/admin/datasource-credentials'
     | '/admin/issues'
@@ -599,6 +609,7 @@ export interface FileRouteTypes {
     | '/setup-advanced'
     | '/admin/agents'
     | '/admin/chat'
+    | '/admin/contribute-skill'
     | '/admin/database'
     | '/admin/datasource-credentials'
     | '/admin/issues'
@@ -657,6 +668,7 @@ export interface FileRouteTypes {
     | '/setup-advanced'
     | '/admin/agents'
     | '/admin/chat'
+    | '/admin/contribute-skill'
     | '/admin/database'
     | '/admin/datasource-credentials'
     | '/admin/issues'
@@ -716,6 +728,7 @@ export interface RootRouteChildren {
   SetupAdvancedRoute: typeof SetupAdvancedRoute
   AdminAgentsRoute: typeof AdminAgentsRoute
   AdminChatRoute: typeof AdminChatRoute
+  AdminContributeSkillRoute: typeof AdminContributeSkillRoute
   AdminDatabaseRoute: typeof AdminDatabaseRoute
   AdminDatasourceCredentialsRoute: typeof AdminDatasourceCredentialsRoute
   AdminIssuesRoute: typeof AdminIssuesRoute
@@ -822,6 +835,13 @@ declare module '@tanstack/react-router' {
       path: '/admin/chat'
       fullPath: '/admin/chat'
       preLoaderRoute: typeof AdminChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/contribute-skill': {
+      id: '/admin/contribute-skill'
+      path: '/admin/contribute-skill'
+      fullPath: '/admin/contribute-skill'
+      preLoaderRoute: typeof AdminContributeSkillRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/database': {
@@ -1172,6 +1192,7 @@ const rootRouteChildren: RootRouteChildren = {
   SetupAdvancedRoute: SetupAdvancedRoute,
   AdminAgentsRoute: AdminAgentsRoute,
   AdminChatRoute: AdminChatRoute,
+  AdminContributeSkillRoute: AdminContributeSkillRoute,
   AdminDatabaseRoute: AdminDatabaseRoute,
   AdminDatasourceCredentialsRoute: AdminDatasourceCredentialsRoute,
   AdminIssuesRoute: AdminIssuesRoute,

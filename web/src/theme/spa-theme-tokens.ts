@@ -9,7 +9,9 @@ export interface SpaTheme {
 export const SPA_TOKEN_SELECTOR =
   '#agnes-spa#agnes-spa, #agnes-spa#agnes-spa .tailwindcss-preflight, ' +
   '[data-agnes-spa-portal][data-agnes-spa-portal], ' +
-  '[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight'
+  '[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight, ' +
+  'body > [role=toolbar][role=toolbar], ' +
+  'body > [role=toolbar][role=toolbar] .tailwindcss-preflight'
 
 const TYPOGRAPHY_VAR_NAMES: Record<string, string> = {
   fontFamily: '--font-sans',
