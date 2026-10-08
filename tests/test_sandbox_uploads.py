@@ -412,10 +412,6 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
 
 
 def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
-    """``_extract_capped_text`` itself cuts at ``MAX_TURN_UPLOAD_BYTES`` before
-    ``text_sidecars`` ever compares against the turn's remaining budget — a
-    budget larger than that cap must not hide the fact that the real document
-    was longer than what came back."""
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
     from src.ingest import text_extract
     from src.ingest.text_extract import ExtractResult
@@ -432,9 +428,6 @@ def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploa
 
 
 def test_a_sidecar_the_extractor_did_not_cap_is_not_flagged_even_near_the_cap(uploads, monkeypatch, fresh_extractions):
-    """The inverse of the case above: a document whose own text happens to
-    land at (not over) the extractor's cap was never cut, and must not be
-    told it is missing an ending it actually has."""
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
     from src.ingest import text_extract
     from src.ingest.text_extract import ExtractResult
