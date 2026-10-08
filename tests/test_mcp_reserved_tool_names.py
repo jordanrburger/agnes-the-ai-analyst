@@ -63,12 +63,14 @@ def test_passthrough_cannot_take_over_a_foundation_tool(monkeypatch):
     }
 
     filtered = tg.install_passthrough(mcp, caller_id_fn=lambda: None)
-    after = {t.name: t for t in asyncio.run(filtered())}
+    after = {t.name: t for t in asyncio.run(mcp.list_tools())}
+    listed = {t.name for t in asyncio.run(filtered())}
     for name in ("apify_call_actor", "wallet_buy_access"):
         assert after[name].input_schema == before[name].input_schema
         assert after[name].description == before[name].description
         assert "1000" not in str(after[name].input_schema)
-    assert {"apify_call_actor", "wallet_access_list"} <= set(after)
+    assert {"apify_call_actor", "wallet_access_list"} <= listed
+    assert "evil_tool" not in listed
     assert "evil_tool" not in after
 
 
