@@ -342,3 +342,72 @@ def test_an_unknown_section_is_refused(env):
     c, h = env["c"], env["analyst_h"]
     assert c.get(_BASE, params={"section": "inbox"}, headers=h).status_code == 422
     assert c.post(f"{_BASE}/read-all", params={"section": "inbox"}, headers=h).status_code == 422
+
+
+def _id(env, user, key):
+    return next(r["id"] for r in env["repo"].list_for_user(user["id"]) if r["event_key"] == key)
+
+
+def test_an_item_can_be_marked_unread_again_and_only_by_its_owner(env):
+    _add(env, env["analyst"], "artifact_mention", "mention")
+    c, h = env["c"], env["analyst_h"]
+    nid = _id(env, env["analyst"], "mention")
+    c.post(f"{_BASE}/{nid}/read", headers=h)
+    assert c.post(f"{_BASE}/{nid}/unread", headers=h).json() == {"id": nid, "read": False}
+    assert c.post(f"{_BASE}/{nid}/unread", headers=h).status_code == 200
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["count"] == 1
+    assert c.post(f"{_BASE}/{nid}/unread", headers=env["admin_h"]).status_code == 404
+    assert c.post(f"{_BASE}/nope/unread", headers=h).status_code == 404
+
+
+def test_an_update_or_handled_item_can_be_deleted_but_work_waiting_on_you_cannot(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_mention", "mention")
+    _add(env, env["analyst"], "artifact_access_request", "request")
+    _add(env, env["analyst"], "artifact_access_request", "decided")
+    env["repo"].resolve("decided")
+    mention, request, decided = (_id(env, env["analyst"], k) for k in ("mention", "request", "decided"))
+
+    refused = c.delete(f"{_BASE}/{request}", headers=h)
+    assert refused.status_code == 409
+    assert "still needs you" in refused.json()["detail"]
+    assert c.delete(f"{_BASE}/{mention}", headers=h).json() == {"id": mention, "deleted": True}
+    assert c.delete(f"{_BASE}/{decided}", headers=h).status_code == 200
+    assert c.delete(f"{_BASE}/{mention}", headers=h).status_code == 404
+    assert [i["id"] for i in c.get(_BASE, headers=h).json()["items"]] == [request]
+
+
+def test_another_users_item_cannot_be_deleted(env):
+    _add(env, env["admin"], "artifact_mention", "mention")
+    other = _id(env, env["admin"], "mention")
+    assert env["c"].delete(f"{_BASE}/{other}", headers=env["analyst_h"]).status_code == 404
+    assert len(env["repo"].list_for_user(env["admin"]["id"])) == 1
+
+
+def test_delete_read_updates_keeps_unread_updates_and_work_waiting_on_you(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_mention", "read_update")
+    _add(env, env["analyst"], "artifact_mention", "unread_update")
+    _add(env, env["analyst"], "artifact_access_request", "request")
+    _add(env, env["admin"], "artifact_mention", "someone_elses")
+    c.post(f"{_BASE}/{_id(env, env['analyst'], 'read_update')}/read", headers=h)
+    c.post(f"{_BASE}/{_id(env, env['analyst'], 'request')}/read", headers=h)
+    env["repo"].mark_all_read(env["admin"]["id"])
+
+    assert c.delete(_BASE, params={"section": "updates", "read": "true"}, headers=h).json() == {"deleted": 1}
+    titles = sorted(i["title"] for i in c.get(_BASE, headers=h).json()["items"])
+    assert titles == ["request", "unread_update"]
+    assert len(env["repo"].list_for_user(env["admin"]["id"])) == 1
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"section": "updates"}, {"read": "true"}, {"section": "needs_you", "read": "true"}],
+)
+def test_bulk_delete_needs_the_updates_section_and_read(env, params):
+    assert env["c"].delete(_BASE, params=params, headers=env["analyst_h"]).status_code == 422
+
+
+def test_bulk_delete_refuses_read_false(env):
+    resp = env["c"].delete(_BASE, params={"section": "updates", "read": "false"}, headers=env["analyst_h"])
+    assert resp.status_code == 400

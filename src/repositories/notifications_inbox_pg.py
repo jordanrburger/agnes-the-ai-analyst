@@ -291,6 +291,40 @@ class NotificationsInboxPgRepository:
             ).first()
             return row is not None
 
+    def mark_unread(self, user_id: str, notification_id: str) -> bool:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text("UPDATE notifications SET read_at = NULL WHERE id = :id AND user_id = :uid RETURNING id"),
+                {"id": notification_id, "uid": user_id},
+            ).first()
+            return row is not None
+
+    def delete(self, user_id: str, notification_id: str, needs_you_kinds: Sequence[str]) -> str:
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    f"DELETE FROM notifications WHERE id = :id AND user_id = :uid AND NOT {_NEEDS_YOU} RETURNING id"
+                ),
+                {"id": notification_id, "uid": user_id, "nyk": list(needs_you_kinds)},
+            ).first()
+            if row is not None:
+                return "deleted"
+            exists = conn.execute(
+                sa.text("SELECT 1 FROM notifications WHERE id = :id AND user_id = :uid"),
+                {"id": notification_id, "uid": user_id},
+            ).first()
+            return "needs_you" if exists else "not_found"
+
+    def delete_read_updates(self, user_id: str, needs_you_kinds: Sequence[str]) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    f"DELETE FROM notifications WHERE user_id = :uid AND read_at IS NOT NULL AND NOT {_NEEDS_YOU}"
+                ),
+                {"uid": user_id, "nyk": list(needs_you_kinds)},
+            )
+            return int(result.rowcount or 0)
+
     def mark_all_read(self, user_id: str, *, section: str | None = None, needs_you_kinds: Sequence[str] = ()) -> int:
         where = "user_id = :uid AND read_at IS NULL AND resolved_at IS NULL AND created_at <= now()"
         if section is not None:

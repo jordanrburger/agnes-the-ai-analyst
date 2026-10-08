@@ -46,6 +46,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
     "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
+    "/api/notifications/{notification_id}/unread": ("notifications unread", "notification_mark_unread"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -1189,6 +1190,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/notifications/{notification_id}": (
+        "deleting one of your own notifications is a person's inbox housekeeping, reached by "
+        "`agnes notifications delete`; an agent marks an item read instead, so there is no MCP tool"
+    ),
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
