@@ -61,8 +61,13 @@ def _make_rest_passthrough_callable(
     HTTP REST rather than a direct ``connectors.mcp.client.call_tool_async``
     — the CLI runs on the analyst's laptop and has no DuckDB access.
     """
-    props: Dict[str, Dict[str, Any]] = (input_schema or {}).get("properties") or {}
-    raw_required = (input_schema or {}).get("required") or []
+    schema = input_schema or {}
+    props = schema.get("properties")
+    raw_required = schema.get("required")
+    if props is None:
+        props = {}
+    if raw_required is None:
+        raw_required = []
     if not isinstance(props, dict):
         raise TypeError("input_schema.properties must be an object")
     if not isinstance(raw_required, list) or not all(isinstance(n, str) for n in raw_required):

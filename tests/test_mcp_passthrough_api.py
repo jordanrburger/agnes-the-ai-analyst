@@ -1328,3 +1328,25 @@ def test_get_source_404_for_source_the_caller_has_no_visible_tool_on(seeded_app)
     )
     assert r.status_code == 404
     assert r.json()["detail"] == "connection_not_found"
+
+
+def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app):
+    _seed_two_tools_two_groups()
+    conn = get_system_db()
+    ToolRegistryRepository(conn).upsert(
+        tool_id="test-upstream.broken",
+        source_id="src_test",
+        original_name="broken",
+        exposed_name="broken",
+        mode=PASSTHROUGH,
+        input_schema={"type": "object", "properties": {}, "required": 7},
+    )
+    conn.close()
+    r = seeded_app["client"].get(
+        "/api/mcp/passthrough/tools",
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 200, r.text
+    ids = {t["tool_id"] for t in r.json()}
+    assert "test-upstream.broken" not in ids
+    assert {"test-upstream.lookup", "test-upstream.private"} <= ids

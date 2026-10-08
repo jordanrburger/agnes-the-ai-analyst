@@ -8,17 +8,19 @@ Cover:
   given FastMCP instance with the correct exposed name + description,
   and the synthesized callable posts to the right ``/call`` endpoint.
 """
+
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
+from mcp.server.mcpserver import MCPServer
+
 from cli.mcp._dynamic_passthrough import register_passthrough_tools
 from cli.v2_client import V2ClientError
-from mcp.server.mcpserver import MCPServer
 
 
 def _fresh_mcp() -> MCPServer:
@@ -252,3 +254,16 @@ def test_a_malformed_required_skips_only_that_tool(capsys):
         registered = register_passthrough_tools(mcp_inst)
     assert registered == ["src.first", "src.third"]
     assert "src.middle" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"q": {"type": "string"}}, "required": 0},
+        {"type": "object", "properties": [], "required": []},
+    ],
+)
+def test_falsy_malformed_schema_is_skipped(schema):
+    mcp_inst = _fresh_mcp()
+    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=[_tool("bad", schema)]):
+        assert register_passthrough_tools(mcp_inst) == []
