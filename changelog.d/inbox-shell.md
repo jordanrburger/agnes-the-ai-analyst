@@ -55,3 +55,8 @@
   bold name and a darker detail line and time, a read row is grey, in both
   tabs. Group headers are inset like rows, 28px tall, with the chevron, queue
   icon and the rows' icons sharing one left edge.
+- **Inbox icons match the rest of the platform.** A row's tile shows what the
+  thing is, with the same glyph and colour as the Library and the catalog:
+  artifacts, store entries, Corporate Memory items and agents keep their kind
+  colours, and issue reports, Studio suggestions and Agent Wallet notices use a
+  neutral tile. What happened stays in the second line and the status mark.
