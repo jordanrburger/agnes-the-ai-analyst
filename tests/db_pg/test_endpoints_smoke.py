@@ -191,6 +191,28 @@ class TestPhoneNumbersSmoke:
         assert responses["report"].status_code == 404
 
 
+class TestTwilioWebhooksSmoke:
+    COVERED_ROUTES = {
+        "POST /api/voice/twilio/incoming",
+        "POST /api/voice/twilio/status",
+    }
+
+    def test_unsigned_requests_refused(self, seeded_app_both):
+        c = seeded_app_both["client"]
+        form = {"CallSid": "CA" + "0" * 32, "AccountSid": "AC" + "0" * 32, "CallStatus": "completed"}
+        responses = [
+            c.post("/api/voice/twilio/incoming", data=form, headers={"X-Twilio-Signature": "forged"}),
+            c.post("/api/voice/twilio/status", data=form, headers={"X-Twilio-Signature": "forged"}),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            for r in responses:
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        for r in responses:
+            assert r.status_code == 403, r.text
+
+
 class TestVoiceCurrentCallSmoke:
     COVERED_ROUTES = {"GET /api/v1/voice/calls/current"}
 

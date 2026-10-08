@@ -723,6 +723,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A browser call to an agent was admitted and a one-shot ticket for its audio WebSocket was issued.",
     ),
+    "voice.twilio.incoming": AuditEvent(
+        "voice.twilio.incoming",
+        "mutation",
+        "Twilio delivered a phone call to an agent's number; the calling number and the outcome were recorded.",
+    ),
+    "voice.twilio.status": AuditEvent(
+        "voice.twilio.status",
+        "mutation",
+        "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
+    ),
     "voice.call.current_read": AuditEvent(
         "voice.call.current_read",
         "read",
