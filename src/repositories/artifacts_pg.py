@@ -1728,6 +1728,18 @@ class ArtifactsPgRepository:
             ).scalars()
             return {k for k in rows if k}
 
+    def card_inputs(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.title, v.summary AS head_summary, COALESCE(u.name, u.email) AS owner_name "
+                    "FROM artifacts p "
+                    "LEFT JOIN artifact_versions v ON v.artifact_id = p.id AND v.number = p.head_version "
+                    "LEFT JOIN users u ON u.id = p.owner_user_id"
+                )
+            ).mappings()
+            return [dict(r) for r in rows]
+
     def data_generations(self) -> dict[str, int]:
         """``{artifact id: latest committed live-data generation}`` for every
         existing artifact (0 when never refreshed) -- what the reconcile pass

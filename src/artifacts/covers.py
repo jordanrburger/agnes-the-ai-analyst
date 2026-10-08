@@ -21,7 +21,8 @@ from src.artifacts.errors import ArtifactError
 COVER_WIDTH = 1200
 COVER_HEIGHT = 630
 THUMBNAIL_WIDTH = 480
-MAX_BASE64_CHARS = 2_800_000
+MAX_DECODED_BYTES = 2 * 1024 * 1024
+MAX_BASE64_CHARS = -(-MAX_DECODED_BYTES // 3) * 4
 MAX_SIDE_PX = 6000
 MAX_PIXELS = 25_000_000
 MAX_OUTPUT_BYTES = 1_000_000
@@ -99,9 +100,12 @@ def _decode_data_url(data_url: Any) -> bytes:
     if len(payload) > MAX_BASE64_CHARS:
         raise CoverImageTooLarge("the cover image is larger than 2 MB")
     try:
-        return base64.b64decode(payload, validate=False)
+        decoded = base64.b64decode(payload, validate=False)
     except (binascii.Error, ValueError) as exc:
         raise CoverImageInvalid("not_base64", "the cover image is not valid base64") from exc
+    if len(decoded) > MAX_DECODED_BYTES:
+        raise CoverImageTooLarge("the cover image is larger than 2 MB")
+    return decoded
 
 
 def _open_checked(raw: bytes) -> Image.Image:

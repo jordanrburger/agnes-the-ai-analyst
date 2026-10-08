@@ -1016,6 +1016,62 @@ class ArtifactsService:
 
         artifact_id = secrets.token_urlsafe(18)
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
+        try:
+            artifact = self._create_uploaded(
+                artifact_id=artifact_id,
+                actor=actor,
+                built=built,
+                visibility=visibility,
+                instance_audience=instance_audience,
+                comments_open=comments_open,
+                comments_visible=comments_visible,
+                reader_menu=reader_menu,
+                hidden=hidden,
+                design_system_ref=design_system_ref,
+                design_system_state=design_system_state,
+                content_system=content_system,
+                writing_style=writing_style,
+                password=password,
+                manifest=manifest,
+                summary=summary,
+                keywords=keywords,
+            )
+        except Exception:
+            if cover_key is not None:
+                self._discard_blob(cover_key)
+            raise
+        if normalized_cover is not None and cover_key is not None:
+            self._commit_cover(artifact_id, cover_key, normalized_cover, actor)
+        created = self._require(artifact["id"])
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            created,
+            actor=actor,
+            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+        )
+        return self._decorated(created)
+
+    def _create_uploaded(
+        self,
+        *,
+        artifact_id: str,
+        actor: Any,
+        built: Any,
+        visibility: Any,
+        instance_audience: Any,
+        comments_open: Any,
+        comments_visible: Any,
+        reader_menu: Any,
+        hidden: Any,
+        design_system_ref: Any,
+        design_system_state: Any,
+        content_system: Any,
+        writing_style: Any,
+        password: Any,
+        manifest: Any,
+        summary: Any,
+        keywords: Any,
+    ) -> dict:
         artifact = self.repo.create(
             artifact_id=artifact_id,
             owner_user_id=self._user_id(actor),
@@ -1058,16 +1114,7 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
         )
-        if normalized_cover is not None and cover_key is not None:
-            self._commit_cover(artifact_id, cover_key, normalized_cover, actor)
-        created = self._require(artifact["id"])
-        usage_telemetry.emit(
-            usage_telemetry.EVENT_VERSION,
-            created,
-            actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
-        )
-        return self._decorated(created)
+        return artifact
 
     def submit_version(
         self,
@@ -2082,17 +2129,9 @@ class ArtifactsService:
         data = covers.render_card(row.get("title"), row.get("head_summary"), row.get("owner_name"), get_instance_name())
         try:
             self.store.put_bytes(key, data, _md5(data))
-            self._retire_stale_cards(str(row["id"]), key)
         except Exception:
             log.exception("artifacts: could not cache the cover card %s", key)
         return data
-
-    def _retire_stale_cards(self, artifact_id: str, current_key: str) -> None:
-        stale = [k for k in self.store.list_keys(covers.card_prefix(artifact_id)) if k != current_key]
-        if not stale:
-            return
-        with self.repo.engine.begin() as conn:
-            self.repo.enqueue_blob_deletions(conn, artifact_id, stale)
 
     # ------------------------------------------------------------------
     # comments — the one way someone else contributes

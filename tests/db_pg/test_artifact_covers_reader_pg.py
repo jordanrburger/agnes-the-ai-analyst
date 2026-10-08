@@ -117,7 +117,8 @@ def _set_author_cover(world, artifact) -> None:
 
 
 def _meta(html: str, name: str) -> str | None:
-    match = re.search(rf'<meta property="{re.escape(name)}" content="([^"]*)">', html)
+    attribute = "name" if name.startswith("twitter:") else "property"
+    match = re.search(rf'<meta {attribute}="{re.escape(name)}" content="([^"]*)">', html)
     return match.group(1) if match else None
 
 

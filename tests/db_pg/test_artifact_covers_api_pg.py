@@ -83,7 +83,7 @@ def test_new_artifact_gets_a_generated_cover(state_backend, seeded_app_both, fak
     assert [k for k in fake_store.objects if "/card/" in k]
 
 
-def test_generated_card_is_cached_and_stale_cards_are_retired(state_backend, seeded_app_both, fake_store):
+def test_generated_card_is_cached_and_stale_cards_are_swept_by_reconcile(state_backend, seeded_app_both, fake_store):
     _skip_unless_pg(state_backend)
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = _make(c, tok)
@@ -98,8 +98,40 @@ def test_generated_card_is_cached_and_stale_cards_are_retired(state_backend, see
     url_before = c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["cover_url"]
     assert c.patch(f"/api/artifacts/{pub['id']}", json={"title": "Renamed"}, headers=tok).status_code == 200
     assert c.get(url, headers=tok).content != first
-    assert cards[0] in _pending_deletions()
     assert c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()["cover_url"] != url_before
+    assert cards[0] not in _pending_deletions()
+
+    from src.artifacts.gc import reconcile
+    from src.repositories import artifacts_repo
+
+    all_cards = [k for k in fake_store.objects if "/card/" in k]
+    assert len(all_cards) == 2
+    reconcile(repo=artifacts_repo(), store=fake_store, grace_seconds=0)
+    remaining = [k for k in fake_store.objects if "/card/" in k]
+    assert remaining == [k for k in all_cards if k != cards[0]]
+    assert c.get(url, headers=tok).status_code == 200
+    assert [k for k in fake_store.objects if "/card/" in k] == remaining
+
+
+def test_older_row_render_never_queues_the_newer_card(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    from app.api.artifacts import _service
+    from src.repositories import artifacts_repo
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = _make(c, tok)
+    url = f"/api/artifacts/{pub['id']}/cover"
+    c.get(url, headers=tok)
+    old_row = artifacts_repo().get(pub["id"])
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"title": "Renamed"}, headers=tok).status_code == 200
+    c.get(url, headers=tok)
+    newer = [k for k in fake_store.objects if "/card/" in k]
+    assert len(newer) == 2
+
+    service = _service()
+    service._card_bytes(service.cover_row(old_row))
+    assert _pending_deletions() == []
+    assert all(k in fake_store.objects for k in newer)
 
 
 def test_put_cover_sets_the_author_cover(state_backend, seeded_app_both, fake_store):
@@ -454,3 +486,19 @@ def test_create_whose_cover_upload_fails_commits_nothing(state_backend, seeded_a
     assert response.status_code == 503
     assert response.json()["detail"]["error"] == "storage_failed"
     assert c.get("/api/artifacts", headers=tok).json()["total"] == 0
+
+
+def test_failed_create_discards_the_uploaded_cover(state_backend, seeded_app_both, fake_store, monkeypatch):
+    _skip_unless_pg(state_backend)
+    import app.instance_config as ic
+
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    real_limits = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real_limits(), "max_html_bytes": 200})
+    response = c.post(
+        "/api/artifacts",
+        json={"html": "<html><body>" + "x" * 5000 + "</body></html>", "cover": _image_url()},
+        headers=tok,
+    )
+    assert response.status_code >= 400
+    assert [k for k in fake_store.objects if "/cover/" in k] == []

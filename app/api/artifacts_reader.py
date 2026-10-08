@@ -818,7 +818,10 @@ def _preview_snippet(ctx: ReaderContext) -> bytes:
         ("twitter:image", image),
     ]
     lines = [
-        f'<meta property="{name}" content="{html_mod.escape(value, quote=True)}">\n' for name, value in tags if value
+        f'<meta {"name" if name.startswith("twitter:") else "property"}="{name}" '
+        f'content="{html_mod.escape(value, quote=True)}">\n'
+        for name, value in tags
+        if value
     ]
     return "".join(lines).encode("utf-8")
 

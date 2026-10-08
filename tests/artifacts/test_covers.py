@@ -293,3 +293,21 @@ class TestFields:
     def test_cover_errors_are_artifact_errors(self):
         assert issubclass(covers.CoverImageInvalid, ArtifactError)
         assert issubclass(covers.CoverImageTooLarge, ArtifactError)
+
+
+class TestDecodedCap:
+    @staticmethod
+    def _url(raw: bytes) -> str:
+        return "data:image/png;base64," + base64.b64encode(raw).decode()
+
+    def test_exactly_the_cap_is_accepted_by_the_decoder(self):
+        raw = b"\x00" * covers.MAX_DECODED_BYTES
+        assert len(covers._decode_data_url(self._url(raw))) == covers.MAX_DECODED_BYTES
+
+    def test_one_byte_over_the_cap_is_refused(self):
+        raw = b"\x00" * (covers.MAX_DECODED_BYTES + 1)
+        with pytest.raises(covers.CoverImageTooLarge):
+            covers._decode_data_url(self._url(raw))
+
+    def test_base64_char_cap_matches_the_decoded_cap(self):
+        assert covers.MAX_BASE64_CHARS == len(base64.b64encode(b"\x00" * covers.MAX_DECODED_BYTES))
