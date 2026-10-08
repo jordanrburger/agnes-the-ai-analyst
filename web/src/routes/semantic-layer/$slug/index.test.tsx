@@ -338,6 +338,19 @@ describe('SemanticModelOverviewRoute', () => {
     )
   })
 
+  it('withholds the admin actions while the next view is still loading', async () => {
+    mount({
+      isAdmin: true,
+      handler: (req) =>
+        new URL(req.url).searchParams.get('tab') === 'metrics'
+          ? new Promise<Response>(() => undefined)
+          : json(overview({ is_imported: true, source_label: 'dbt', detach_available: true })),
+    })
+    await screen.findByRole('button', { name: 'Detach to edit' })
+    fireEvent.click(screen.getByRole('tab', { name: /^Metrics/ }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Detach to edit' })).toBeNull())
+  })
+
   it('lets an admin re-attach a detached model after confirming', async () => {
     handlers.set('POST /api/admin/semantic-models/m-1/reattach', () => json({ ok: true }))
     mount({

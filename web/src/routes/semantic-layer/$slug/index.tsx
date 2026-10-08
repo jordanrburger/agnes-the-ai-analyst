@@ -99,7 +99,8 @@ function SemanticModelOverviewRoute() {
       ? `No ${noun} match “${q.trim()}”.`
       : `No ${noun}.`
 
-  const actions = data ? modelActions(data, isAdmin, setPending) : undefined
+  const actions =
+    data && !overview.isPlaceholderData ? modelActions(data, isAdmin, setPending) : undefined
 
   const back = search.from_chat
     ? {
