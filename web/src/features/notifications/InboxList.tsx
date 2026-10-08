@@ -413,19 +413,19 @@ function BacklogRow({
 
 function GroupHeader({
   group,
-  first,
   folded,
   phone,
   onToggle,
 }: {
   group: InboxGroup
-  first: boolean
   folded: boolean
   phone: boolean
   onToggle: (key: string) => void
 }) {
   const [hover, setHover] = useState(false)
+  const [focusVisible, setFocusVisible] = useState(false)
   const total = groupTotal(group)
+  const active = hover || focusVisible
   return (
     <h2
       className="tw:m-0"
@@ -434,8 +434,7 @@ function GroupHeader({
         top: 0,
         zIndex: 1,
         background: 'var(--ds-surface)',
-        borderTop: first ? undefined : '1px solid var(--ds-border)',
-        padding: `${first ? 8 : 12}px 0 2px`,
+        padding: folded ? 0 : '0 0 2px',
       }}
     >
       <Button
@@ -445,6 +444,14 @@ function GroupHeader({
         onClick={() => onToggle(group.key)}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
+        onFocus={(event) => {
+          try {
+            setFocusVisible(event.currentTarget.matches(':focus-visible'))
+          } catch {
+            setFocusVisible(false)
+          }
+        }}
+        onBlur={() => setFocusVisible(false)}
         className="tw:focus-visible:ring-2 tw:focus-visible:ring-inset tw:focus-visible:ring-ring"
         style={{
           display: 'flex',
@@ -459,8 +466,9 @@ function GroupHeader({
           fontSize: 12,
           lineHeight: '16px',
           fontWeight: 500,
-          color: 'var(--ds-text-secondary)',
-          background: hover ? 'var(--ds-surface-dim)' : 'transparent',
+          color: active ? 'var(--ds-text-primary)' : 'var(--ds-text-secondary)',
+          background: 'transparent',
+          border: 'none',
         }}
       >
         <span
@@ -471,7 +479,7 @@ function GroupHeader({
             width: 16,
             height: 16,
             flex: '0 0 auto',
-            color: 'var(--ds-text-muted)',
+            color: active ? 'var(--ds-text-primary)' : 'var(--ds-text-muted)',
           }}
         >
           {folded ? (
@@ -521,18 +529,28 @@ export function InboxList({
       {groups.map((group, index) => {
         const isFolded = group.label !== null && folded.has(group.key)
         return (
-          <section key={group.key} aria-label={group.label ?? undefined}>
+          <section
+            key={group.key}
+            aria-label={group.label ?? undefined}
+            style={
+              group.label
+                ? {
+                    padding: '8px 0',
+                    borderTop: index === 0 ? undefined : '1px solid var(--ds-border)',
+                  }
+                : undefined
+            }
+          >
             {group.label && (
               <GroupHeader
                 group={group}
-                first={index === 0}
                 folded={isFolded}
                 phone={state.phone}
                 onToggle={onToggleGroup}
               />
             )}
             {!isFolded && (
-              <ul className="tw:m-0 tw:list-none tw:p-0">
+              <ul className="tw:list-none tw:p-0" style={{ margin: group.label ? '0 0 -2px' : 0 }}>
                 {group.rows.map((item) => (
                   <li key={item.id}>
                     <InboxRow

@@ -604,8 +604,24 @@ describe('Inbox', () => {
       const later = screen.getByRole('button', { name: /^Issue reports/ })
       expect(later).toHaveStyle({ height: '28px', borderRadius: '6px', padding: '0 12px' })
       expect(later.querySelector('[data-chevron]')?.getAttribute('width')).toBe('12')
-      expect(first.closest('h2')?.style.borderTop).toBe('')
-      expect(later.closest('h2')?.style.borderTop).toContain('var(--ds-border)')
+      const sectionOf = (button: HTMLElement) => button.closest('section') as HTMLElement
+      expect(sectionOf(first).style.borderTop).toBe('')
+      expect(sectionOf(later).style.borderTop).toContain('var(--ds-border)')
+      expect(sectionOf(first)).toHaveStyle({ padding: '8px 0' })
+      expect(sectionOf(later)).toHaveStyle({ padding: '8px 0' })
+      expect(later.closest('h2')?.style.padding).toBe('0px 0px 2px')
+      await userEvent.click(later)
+      expect(later.closest('h2')?.style.padding).toBe('0px')
+    })
+
+    it('keeps the header hover quiet: only the colours change, with no box', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const header = screen.getByRole('button', { name: /^Issue reports/ })
+      expect(header).toHaveStyle({ background: 'transparent', color: 'var(--ds-text-secondary)' })
+      await userEvent.hover(header)
+      expect(header).toHaveStyle({ background: 'transparent', color: 'var(--ds-text-primary)' })
+      expect(header).toHaveStyle({ borderStyle: 'none' })
     })
 
     it('folds a group from its header, remembers it, and skips it with the arrow keys', async () => {
