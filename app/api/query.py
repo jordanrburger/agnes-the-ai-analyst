@@ -3714,8 +3714,8 @@ def _plan_bq_routing(sql: str, conn) -> _BqRouting:
 
 def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None):
     from connectors.internal.access import internal_table_ids
+    from src.db import CatalogSnapshotUnavailable
     from src.sql_gate import (
-        CatalogSnapshotUnavailable,
         CatalogView,
         Refusal,
         catalog_unavailable_refusal,
