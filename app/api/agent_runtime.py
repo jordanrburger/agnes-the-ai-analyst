@@ -1399,6 +1399,9 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
+_WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
+
+
 @dataclasses.dataclass(frozen=True)
 class RunViewer:
     user_id: str
@@ -1424,9 +1427,7 @@ def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
         return False
     if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
         return False
-    if row.get("status") in TERMINAL_STATUSES and (
-        row.get("status") == "cancelled" or row.get("completion_verified_at") is not None
-    ):
+    if row.get("status") not in _WEB_CANCELLABLE_STATUSES:
         return False
     if viewer.is_admin:
         return True

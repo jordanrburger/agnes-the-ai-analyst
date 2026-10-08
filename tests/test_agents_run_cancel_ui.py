@@ -118,11 +118,17 @@ SCENARIOS = {
         "status": 409,
         "body": {"detail": {"code": "run_already_finished"}},
     },
-    "unverified_finish": {
-        "rows": [{**RUNNING, "status": "succeeded"}],
+    "finished_meanwhile": {
+        "rows": [RUNNING],
         "click": "run_live",
         "status": 202,
         "body": {**REQUESTED_BODY, "run": {**REQUESTED_BODY["run"], "status": "succeeded"}},
+    },
+    "ended_rows": {
+        "rows": [
+            {**RUNNING, "id": "run_done", "status": "succeeded", "can_cancel": False},
+            {**RUNNING, "id": "run_queued", "status": "queued"},
+        ]
     },
     "declined": {"rows": [RUNNING], "click": "run_live", "confirm": False, "status": 202, "body": REQUESTED_BODY},
     "refused": {
@@ -193,8 +199,16 @@ def test_a_run_that_finished_first_reads_finished_and_loses_the_button(ran):
     assert out["rows"][0]["can_cancel"] is False
 
 
-def test_a_finish_without_confirmed_completion_says_so(ran):
-    assert "Finished without confirmed completion — stop requested" in ran["unverified_finish"]["after"]
+def test_a_run_that_ended_while_the_stop_was_sent_says_its_completion_was_not_confirmed(ran):
+    out = ran["finished_meanwhile"]
+    assert "Finished without confirmed completion — stop requested" in out["after"]
+    assert out["rows"][0]["status"] == "succeeded"
+
+
+def test_an_ended_run_offers_no_button_and_a_queued_one_does(ran):
+    before = ran["ended_rows"]["before"]
+    assert 'data-aa-run-cancel="run_done"' not in before
+    assert 'data-aa-run-cancel="run_queued"' in before
 
 
 def test_declining_the_confirmation_sends_nothing(ran):
