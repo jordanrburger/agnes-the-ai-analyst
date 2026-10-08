@@ -160,6 +160,17 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 
 STATE_CASES = [
     (
+        {
+            "threads": (
+                _devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),
+                _devin_thread(resolved=False, last_by=AUTHOR, last_minutes=14),
+            )
+        },
+        21,
+        State.DEVIN_REPLY_UNSEEN,
+        Verdict.ESCALATE,
+    ),
+    (
         {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
         19,
         State.DEVIN_REPLY_UNSEEN,

@@ -158,8 +158,8 @@ class Signals:
         return tuple(t for t in self.open_devin_threads if t.last_at is None or t.last_at > self.devin_done_at)
 
     @property
-    def last_reply_at(self) -> datetime:
-        return max((t.last_at for t in self.replies_after_devin if t.last_at), default=self.pushed_at)
+    def oldest_unanswered_reply_at(self) -> datetime:
+        return min((t.last_at for t in self.replies_after_devin if t.last_at), default=self.pushed_at)
 
     @property
     def self_resolved_devin_threads(self) -> tuple[Thread, ...]:
@@ -388,7 +388,7 @@ RULES: tuple[Rule, ...] = (
         lambda s, now: bool(s.replies_after_devin),
         "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. Wait for Devin "
         "to answer or resolve them.",
-        deadline=lambda s: s.last_reply_at + DEVIN_REPLY_TIMEOUT,
+        deadline=lambda s: s.oldest_unanswered_reply_at + DEVIN_REPLY_TIMEOUT,
         escalation="{unseen} open Devin thread(s) end with your reply, and Devin has not answered in 15 minutes. "
         "Ask a teammate on the PR: 'Please read my reply on Devin's finding and resolve the thread if you agree.'",
     ),
