@@ -468,6 +468,32 @@
     </div>
   </section>
 
+  <section class="cfg-section" id="kai-e2b-section" hidden>
+    <header>
+      <div>
+        <h3>Kai sandboxes &mdash; E2B API key</h3>
+        <div class="section-help">
+          Stored in the Agnes secrets vault and never returned by any
+          endpoint. The Kai engine reads it when the server boots. After
+          saving or clearing, the operator applies it with
+          <code>agnes-kai-e2b-key-sync.sh apply</code> on the server, which
+          restarts only the Kai engine.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="kai-e2b-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="kai-e2b-key">E2B API key</label>
+        <input type="password" id="kai-e2b-key" autocomplete="off" placeholder="e2b_…">
+      </div>
+    </div>
+    <div class="section-actions">
+      <button type="button" class="btn btn-secondary" id="kai-e2b-save-btn">Save key</button>
+      <button type="button" class="btn btn-secondary" id="kai-e2b-clear-btn">Clear key</button>
+    </div>
+  </section>
+
   <!-- Slack bot secrets — bespoke panel (not part of instance.yaml).
        Presence/source from /admin/slack-secrets, writes via PUT /admin/slack-secrets/{name}. -->
   <section class="cfg-section" id="slack-secrets-section">
@@ -1840,6 +1866,7 @@ const SECTION_GROUPS = [
   // feature, the bespoke card holds the provider keys the feature needs.
   { label: "Services",     sections: ["chat", "agents", "support", "jira", "artifacts", "group_sources"], bespoke: [
     { id: "chat-section",          title: "Cloud chat" },
+    { id: "kai-e2b-section",        title: "Kai E2B key" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
     { id: "jira-secrets-section", title: "Jira secrets" },
@@ -2824,6 +2851,7 @@ async function chatReadinessLoad() {
     const r = await fetch(CHAT_API + "/readiness", { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const s = await r.json();
+    kaiE2bVisibilityApply(s);
     // Friendly labels for the readiness keys the server reports. The rows are
     // driven by the payload (not a fixed list) so provider-specific entries —
     // e.g. the docker provider's APPS_RUNNER_TOKEN / chat.docker_image — show
@@ -3918,6 +3946,87 @@ document.getElementById("otlp-headers-save-btn").addEventListener("click", (e) =
 document.getElementById("otlp-headers-clear-btn").addEventListener("click", (e) => otlpHeadersClear(e.currentTarget));
 document.getElementById("otlp-test-btn").addEventListener("click", (e) => otlpTest(e.currentTarget));
 otlpStatusLoad();
+
+const KAI_E2B_API = "/api/admin/kai/e2b-key";
+
+async function kaiE2bStatusLoad() {
+  const el = document.getElementById("kai-e2b-status");
+  if (!el) return;
+  try {
+    const r = await fetch(KAI_E2B_API, { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    el.innerHTML = s.has_value
+      ? '<span style="color: var(--ds-accent-success-ink);">✓ Set</span>'
+      : '<span style="color: var(--ds-accent-danger-ink);">Not set — new chats cannot start an E2B sandbox</span>';
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load E2B key status: ' + escHtml(e.message) + "</span>";
+  }
+}
+
+function kaiE2bVisibilityApply(readiness) {
+  const section = document.getElementById("kai-e2b-section");
+  if (!section) return;
+  const jwt = (readiness.secrets || {}).kai_host_jwt_secret;
+  const show = readiness.provider === "kai-agent" && !!jwt && jwt.set === true;
+  const wasHidden = section.hidden;
+  section.hidden = !show;
+  if (show && wasHidden) kaiE2bStatusLoad();
+}
+
+async function kaiE2bSave(btn) {
+  const inp = document.getElementById("kai-e2b-key");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No E2B key entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(KAI_E2B_API, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store the E2B key.", "error");
+      return;
+    }
+    if (r.status === 422) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "That is not a valid E2B key.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";
+    showBanner("E2B key saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save the E2B key: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    kaiE2bStatusLoad();
+  }
+}
+
+async function kaiE2bClear(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(KAI_E2B_API, { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("E2B key cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear the E2B key: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    kaiE2bStatusLoad();
+  }
+}
+
+document.getElementById("kai-e2b-save-btn").addEventListener("click", (e) => kaiE2bSave(e.currentTarget));
+document.getElementById("kai-e2b-clear-btn").addEventListener("click", (e) => kaiE2bClear(e.currentTarget));
 
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +
