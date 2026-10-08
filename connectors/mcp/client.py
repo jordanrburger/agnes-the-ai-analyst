@@ -174,6 +174,12 @@ def _to_call_result(
 CREDENTIAL_ORIGINS = ("agent", "user", "shared", "env", "preview", "none")
 
 
+class PerUserCredentialUnavailable(Exception):
+    def __init__(self, source_id: str) -> None:
+        super().__init__(f"the caller's own credential for MCP source {source_id} could not be read")
+        self.source_id = source_id
+
+
 def _lookup_secret_for_source(
     source: Dict[str, Any],
     *,
@@ -260,7 +266,15 @@ def resolve_source_credential(
             from src.repositories import per_user_secrets_repo, shared_secrets_repo
 
             if scope == "per_user" and caller_user_id:
-                value = per_user_secrets_repo().get(source_id, caller_user_id)
+                try:
+                    value = per_user_secrets_repo().get(source_id, caller_user_id)
+                except Exception as exc:
+                    logger.warning(
+                        "per-user credential lookup failed for source %s — refusing the forward",
+                        source_id,
+                        exc_info=True,
+                    )
+                    raise PerUserCredentialUnavailable(source_id) from exc
                 if value:
                     return value, "user"
                 # Fail closed: an identified caller on a per_user source must
@@ -272,11 +286,15 @@ def resolve_source_credential(
             value = shared_secrets_repo().get(source_id)
             if value:
                 return value, "shared"
+        except PerUserCredentialUnavailable:
+            raise
         except Exception:
             # System DB unavailable (test fixtures, fresh setup before
             # migration) — silently fall through to the env-var path.
             pass
 
+    if scope == "per_user" and caller_user_id:
+        return None, "none"
     secret_env = source.get("auth_secret_env")
     if secret_env and secret_env in os.environ:
         return os.environ[secret_env], "env"
@@ -328,6 +346,8 @@ def credential_origin(
     except AgentCredentialUnavailable:
         # The agent's own (unreadable) credential — never the owner's.
         return "agent"
+    except PerUserCredentialUnavailable:
+        return "user"
 
 
 def _build_http_headers(
