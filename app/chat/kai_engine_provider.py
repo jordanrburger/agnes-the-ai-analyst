@@ -131,7 +131,7 @@ from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_
 
 logger = logging.getLogger(__name__)
 
-ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input")
+ACTIVITY_KINDS: tuple[str, ...] = ("starting", "thinking", "tool_input", "compacting")
 
 #: ``sandbox_id`` namespace persisted via ``set_sandbox_ref`` — carries the
 #: chat id so ``resume()`` (which may receive an empty env on legacy paths)
@@ -171,6 +171,15 @@ _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
     "The agent's owner can raise the run budget in the agent's execution settings."
 )
+_PAUSED_REASON_TURN_BUDGET = "turn-budget"
+TURN_PAUSED_KIND = "turn_paused"
+TURN_PAUSED_MESSAGE = (
+    "This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. "
+    "Any background tasks it had started were stopped. "
+    'Send "continue" to pick up where it left off.'
+)
+_COMPACTION_STARTED = "*Compacting conversation...*"
+_COMPACTION_FINISHED = "*Conversation compacted.*"
 
 
 def _refusal_names(body: Any) -> set[str]:
@@ -393,6 +402,7 @@ class _TurnState:
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
         self.dropped_events = 0
+        self.paused_for_spend = False
 
     def text(self) -> str:
         # Blank line between parts — the same block join the runner applies
@@ -1659,6 +1669,10 @@ class KaiEngineHandle:
             # drains only on an `assistant_message` frame reaching the
             # manager).
             self.stdout.feed_frame({"type": "assistant_message", "content": content})
+        if state.paused_for_spend:
+            self.stdout.feed_frame(
+                {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
+            )
         self.stdout.feed_frame({"type": "done"})
 
     # --- SSE → frame translation ------------------------------------------
@@ -1669,9 +1683,17 @@ class KaiEngineHandle:
             self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
         elif etype == "text-delta":
             delta = str(event.get("delta", ""))
-            if delta:
+            if delta.strip() == _COMPACTION_STARTED:
+                self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
+            elif delta.strip() == _COMPACTION_FINISHED:
+                self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
+            elif delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
                 self.stdout.feed_frame({"type": "token", "text": delta})
+        elif etype == "message-metadata":
+            metadata = event.get("messageMetadata")
+            if isinstance(metadata, dict) and metadata.get("pausedReason") == _PAUSED_REASON_TURN_BUDGET:
+                state.paused_for_spend = True
         elif etype == "tool-input-start":
             tool_name = str(event.get("toolName", "") or "")
             if tool_name:
