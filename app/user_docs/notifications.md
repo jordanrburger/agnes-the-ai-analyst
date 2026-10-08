@@ -43,7 +43,8 @@ A notification describes the event only. It never repeats the text of a comment,
 The Inbox always shows the list on the left and the selected item on the right. Select a row and it opens there, so you can act without leaving the Inbox; with nothing selected, the right side says how many things need you. Opening an item marks it as read.
 
 - When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
-- Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act.
+- An artifact's page, the store submissions and a submission's detail, Corporate Memory and a store entry also open in the panel, without the sidebar. Their buttons work as usual; a link that leaves the item opens in the main window.
+- Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act. A page that cannot be shown in the panel, for example because you were signed out, falls back to this summary.
 - **Open full page**, above a page shown in the panel, opens that page on its own. The close button (or Esc) closes the panel.
 - After you act on a page in the panel, the list catches up within a moment. An admin queue's count is checked every few minutes.
 - On a phone or a narrow window the list fills the screen. Opening an item shows it full screen, and **Back** returns to the list.
