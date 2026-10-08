@@ -70,3 +70,12 @@
   Filter and Display buttons, then the Needs you and Updates tabs underneath.
   The title is always visible, and this supersedes the earlier header notes in
   this entry (one row, standalone bulk buttons, the title hiding on narrow lists).
+- **Reading and catching up.** Opening the Inbox no longer marks Needs you
+  items read: a row is bold until you open it or mark it read, in both tabs,
+  and the bell's colour follows a separate "seen" time. After you act on a
+  page, the list catches up immediately, and an item you handled stays in its
+  place as handled until you move on (toast "Handled · moved to Updates"). A
+  page you can no longer open shows a plain explanation instead of an error,
+  live data on hold gets a blocked mark ("On hold"), empty tabs show one
+  centred message with a blank panel, and the Inbox makes far fewer duplicate
+  requests on load.

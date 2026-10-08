@@ -44,6 +44,14 @@ export function notificationsApi(api: ApiClient) {
       unwrap(
         api.DELETE('/api/notifications', { params: { query: { section: 'updates', read: true } } }),
       ),
+    seen: async (): Promise<void> => {
+      const loose = api as unknown as { POST: (path: string) => Promise<unknown> }
+      try {
+        await loose.POST('/api/notifications/seen')
+      } catch {
+        return
+      }
+    },
     markAllRead: (section: Section) =>
       unwrap(api.POST('/api/notifications/read-all', { params: { query: { section } } })),
   }
