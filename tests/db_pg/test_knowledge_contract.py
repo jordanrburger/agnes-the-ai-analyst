@@ -885,3 +885,16 @@ def test_concurrent_create_contradiction_unless_open_stores_one_row_on_pg(pg_eng
     assert sorted(created for _, created in results) == [False] * (workers - 1) + [True]
     assert len({cid for cid, _ in results}) == 1
     assert len(repo.list_contradictions()) == 1
+
+
+def test_count_and_list_relations_open_items_only(k_repo):
+    for item_id, status in (("item-a", "pending"), ("item-b", "approved"), ("item-c", "rejected")):
+        k_repo.create(id=item_id, title=item_id, content="content", category="general", status=status)
+    k_repo.create_relation("item-a", "item-b", "duplicate")
+    k_repo.create_relation("item-a", "item-c", "duplicate")
+    k_repo.create_relation("item-b", "item-c", "duplicate")
+
+    assert k_repo.count_relations(relation_type="duplicate", resolved=False) == 3
+    assert k_repo.count_relations(relation_type="duplicate", resolved=False, open_items_only=True) == 1
+    rels = k_repo.list_relations(relation_type="duplicate", resolved=False, open_items_only=True)
+    assert [(r["item_a_id"], r["item_b_id"]) for r in rels] == [("item-a", "item-b")]
