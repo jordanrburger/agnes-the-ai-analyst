@@ -1,0 +1,135 @@
+# Corporate memory v2 — item store and review queue (M2a)
+
+The rebuilt Corporate Memory: an item store with full revision history and a
+review queue that admins and domain curators decide proposals through.
+Off by default, Postgres-only, behind `corporate_memory_v2.enabled`. This
+page covers what M2a ships. The legacy corporate-memory pipeline (knowledge
+items, duplicate candidates, the `/api/memory` admin surface, `agnes admin
+memory tree/edit/approve/...`) keeps running unchanged until the project
+cuts over to the new store — nothing here replaces it yet.
+
+## What M2a ships
+
+- **`memory_items`** — approved organizational knowledge, one row per item,
+  with a status (`active` / `retired`), an audience, a set of domains, and an
+  append-only revision history where every revision traces back to the
+  proposal that produced it.
+- **`improvement_proposals`** — proposed creates, updates, retires and
+  conflict resolutions, each carrying its evidence and how many distinct
+  users support it. A proposal is `unverified`, `verified`, `rejected` or
+  `applied`. Each carries a `target_kind` (default `memory`); only memory
+  proposals exist in M2a. Nothing writes to `memory_items` except an applied proposal or a
+  reviewer retiring an item directly.
+- **A review queue** (`GET`/`PATCH /api/memory/proposals`, `agnes admin
+  memory proposals ...`) where an admin, or a curator holding the
+  `memory_domain_curation` grant for every domain on the proposal, approves
+  (optionally editing the title, statement, entities, audience or domains
+  first) or rejects it. Approving applies the proposal to the item store in
+  one step.
+- **Item browsing and retirement** (`GET /api/memory/items`, `agnes admin
+  memory items ...`). Retiring an item keeps its history; it is simply no
+  longer active.
+- **An hourly legacy import job** (`corporate-memory-import`, Postgres-only,
+  only scheduled while the feature is on) that copies approved, non-personal
+  legacy knowledge items into `memory_items`, keeping their ids. Pending,
+  rejected and personal legacy items are never imported, and a legacy item
+  already imported is skipped on every later run — the import is safe to run
+  repeatedly and reports how many items it actually inserted.
+
+Nothing in M2a creates a proposal on its own. The improvement agent that
+turns memory signals into proposals is M2b; nothing is delivered to agents
+from `memory_items` until M3 wires up selection and retrieval. Until then
+this store only accumulates history that M2b and M3 will build on.
+
+## Configuration
+
+Two `instance.yaml` keys under `corporate_memory_v2`, read on every call
+through `app/instance_config.py::get_memory_config()` — no environment
+variable, no restart:
+
+```yaml
+corporate_memory_v2:
+  enabled: false
+  approval_policy: review      # review | auto
+  min_distinct_users: 2        # under auto only, 1-50
+```
+
+- **`enabled`** (default `false`) — turns the item store, the review queue
+  endpoints, and the hourly legacy import on. `get_memory_config()` returns
+  `None` while off, and every caller treats `None` as "the feature does not
+  exist here."
+- **`approval_policy`** (default `review`) — `review` requires a person to
+  decide every proposal; `auto` is accepted as a value but has no code path
+  that reaches it in M2a. Applying a proposal without a person requires a
+  `verified` proposal, and nothing sets `verified` until the memory checks
+  ship in M4. A `retire`, a conflict, a directive finding, or a proposal
+  naming more than one domain is routed to `review` even once `auto`
+  eventually becomes reachable.
+- **`min_distinct_users`** — only consulted once `auto` is reachable; bounded
+  1-50, default 2.
+
+This is the fail-closed rule: with no configuration, `approval_policy` is
+`review`, and an unknown value falls back to `review` too. In M2a every
+proposal therefore waits for a person, because `auto` cannot be reached.
+
+## Who can decide a proposal
+
+Every `/api/memory/proposals*` and `/api/memory/items*` route requires a
+signed-in person's own credential — a browser session or their own `agnes
+login` personal access token. A chat-sandbox, MCP-OAuth, agent, service
+account or scheduler credential gets `403`.
+
+- A caller who is neither an admin nor holds any `memory_domain_curation`
+  grant gets `403 not_a_curator`.
+- An admin who has paused their own admin elevation falls back to whatever
+  curation grants they hold directly; with none, they get
+  `403 admin_elevation_paused`.
+- A curator can **read** a proposal or item that touches any domain they
+  curate (if it touches several, seeing it needs only one in common), but can
+  **decide** (approve/reject a proposal) or **retire** an item only when they
+  curate every domain it carries. A proposal with no domain at all can only
+  be decided by an admin.
+- The `memory_domain_curation` grant is one of the withheld resource types:
+  it can never be given to the `Everyone` group, only to a named group.
+
+See [`RBAC.md`](RBAC.md) for the grant's full definition and
+[`GLOSSARY.md`](../GLOSSARY.md) for Memory Item, Improvement Proposal and
+Memory Curator.
+
+## REST surface
+
+All under `/api/memory` (never `/api/admin/*` — that prefix is admin-only by
+convention, and these routes are also reachable by a non-admin curator):
+
+| Method | Path | What |
+|---|---|---|
+| `GET` | `/api/memory/proposals` | List proposals an admin or curator may see, optionally filtered by status |
+| `GET` | `/api/memory/proposals/{proposal_id}` | One proposal with its evidence |
+| `PATCH` | `/api/memory/proposals/{proposal_id}` | Decide it — `{"decision": "approve"\|"reject", ...}`, optionally editing fields on approve |
+| `GET` | `/api/memory/items` | List items, optionally filtered by status and domain |
+| `GET` | `/api/memory/items/{item_id}` | One item with its revision history |
+| `POST` | `/api/memory/items/{item_id}/retire` | Retire an item |
+
+A decision is always a `PATCH` with a `decision` field — there is no
+`/approve` or `/reject` path, matching the share-requests precedent already
+used elsewhere in the API.
+
+## CLI surface
+
+`agnes admin memory proposals list|show|approve|reject` and
+`agnes admin memory items list|show|retire` — a thin client over the REST
+surface above, with the same person-credential and curation rules applied
+server-side.
+
+## What is out of scope here
+
+- **M2b** — the improvement agent: grouping memory signals, retrieving the
+  nearest items and open proposals, the LLM decision itself, and attaching
+  new evidence to an open proposal instead of creating a duplicate.
+- **M3** — delivery: selecting items for an agent, building per-domain
+  bundles, and `knowledge_search` reading from `memory_items`.
+- **M4** — memory checks, the only path that can ever mark a proposal
+  `verified`, and so the only way `approval_policy: auto` becomes reachable.
+
+See [`session-analysis.md`](session-analysis.md) for the signal source memory
+proposals will eventually be built from.
