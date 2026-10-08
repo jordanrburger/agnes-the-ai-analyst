@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { StateView } from './StateView'
 import { ApiError } from '../api/errors'
-import { ProseView, type ProseNav } from './ProseView'
+import { DetailPage } from './DetailPage'
+import { FactList } from './FactList'
+import { ProseBlock, ProseView, type ProseNav } from './ProseView'
 
 interface Guide {
   title: string
@@ -117,4 +119,47 @@ export const NotFound: Story = {
 
 export const Failed: Story = {
   args: { query: { isPending: false, isError: true, error: new ApiError('boom', 500) } },
+}
+
+const README = `Pulls the tables a data package grants you and keeps them fresh.
+
+## Usage
+
+1. Install the plugin from the marketplace.
+2. Run \`agnes pull\` in your workspace.
+
+> [!NOTE]
+> Remote tables are queried on the server and never downloaded.
+
+\`\`\`bash
+agnes pull --quiet
+\`\`\`
+`
+
+export const ProseBlockInDetailSection: Story = {
+  render: () => (
+    <DetailPage<{ name: string; readme: string }>
+      query={{ data: { name: 'agnes-sync', readme: README }, isPending: false, isError: false }}
+      header={(item) => ({ eyebrow: 'Plugin', title: item.name })}
+      sections={(item) => [
+        { id: 'readme', title: 'README', body: <ProseBlock source={item.readme} /> },
+      ]}
+      aside={() => [
+        {
+          id: 'facts',
+          title: 'Details',
+          body: (
+            <FactList
+              facts={[
+                { label: 'Version', value: '1.4.0' },
+                { label: 'Owner', value: 'Data team' },
+              ]}
+            />
+          ),
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading…" />}
+      notFound={<StateView state="not_found" message="This plugin does not exist." />}
+    />
+  ),
 }

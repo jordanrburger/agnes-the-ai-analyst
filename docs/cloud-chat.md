@@ -1291,12 +1291,34 @@ The provider translates each engine SSE event into at most one runner frame.
 |---|---|
 | (turn accepted, before the `POST /api/chat`) | `activity`, `kind: "starting"` |
 | `start` | `activity`, `kind: "thinking"` |
-| `text-delta` | `token` |
+| `text-delta` | `token`; the engine's own compaction status lines are phases instead: `*Compacting conversation...*` is `activity`, `kind: "compacting"`, and `*Conversation compacted.*` is `activity`, `kind: "thinking"` |
 | `tool-input-start` | `activity`, `kind: "tool_input"`, `tool`, `tool_use_id`; nothing when the event names no tool |
 | `tool-input-available` | `tool_call` |
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+
+**A turn the engine paused for spend.** The engine's per-turn spend fuse
+stops a turn that has used an unusually large amount of AI in one go: the
+calls still in flight come back as `tool-output-error` "Paused to prevent
+runaway spend", it sends `message-metadata` with `pausedReason:
+"turn-budget"`, retires the SDK process (which also stops any compaction and
+background subagents it had running) and closes the stream with no `error`
+event. The next message to the chat resumes the turn. The provider ends such
+a turn on a `turn_paused` error frame, so it is the last thing every surface
+shows: the web chat renders it as a warning with a **Continue** button, Slack
+as a `:warning:` reply, the AG-UI stream as a terminal `RUN_ERROR` with
+`code: "turn_paused"`. The manager reads `interrupted_reason` off the answer
+frame before it closes the turn, so the turn span, the turn outcome and an
+agent run all record the turn as failed with `turn_paused` rather than as a
+success. It persists the answer as the turn's one assistant row, under the
+executing turn's id, with the `{interrupted: true, reason: "turn_paused"}`
+marker ahead of its tool calls, even when the answer is empty; a reload
+renders the notice under the answer. A turn bound to an agent job writes that
+row through the job protocol like any answer, with an `error` outcome of kind
+`turn_paused` whose message is `interrupted_message`. Any other
+`message-metadata` is ignored.
 
 Dropped on purpose:
 
@@ -1321,6 +1343,7 @@ Dropped on purpose:
 | `starting` | the turn is handed to the engine, the agent is not running it yet (a cold session's sandbox boot, or the engine's turn preparation) | "Getting the agent ready…" | "Getting the agent ready…" |
 | `thinking` | the agent or the model is working | "Thinking…" | "Thinking…" |
 | `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | the tool card's generic headline, such as "Running a command…"; "Thinking…" for a call that never becomes a card (`AskUserQuestion`, the data-app preview tools) | "Running *tool*…" |
+| `compacting` | the engine is compacting the conversation's context | "Compacting the conversation…" | "Compacting the conversation…" |
 
 On `/chat` the label sits beside the waiting dots and fades in only when the
 wait outlasts about a second. A `tool_input` frame also seals a streaming text

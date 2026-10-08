@@ -36,6 +36,7 @@ import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
+import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
 import { Route as WalletNoticesRouteImport } from './routes/wallet/notices'
@@ -202,6 +203,11 @@ const MeMemoriesRoute = MeMemoriesRouteImport.update({
 const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
   id: '/me/memory-mining',
   path: '/me/memory-mining',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StoreExamplesRoute = StoreExamplesRouteImport.update({
+  id: '/store/examples',
+  path: '/store/examples',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WalletIndexRoute = WalletIndexRouteImport.update({
@@ -393,6 +399,7 @@ export interface FileRoutesByFullPath {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
@@ -453,6 +460,7 @@ export interface FileRoutesByTo {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
@@ -514,6 +522,7 @@ export interface FileRoutesById {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/me/memory-mining': typeof MeMemoryMiningRoute
+  '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
   '/wallet/reconciliation': typeof WalletReconciliationRoute
@@ -576,6 +585,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
+    | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
@@ -636,6 +646,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
+    | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
@@ -696,6 +707,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/me/memory-mining'
+    | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
     | '/wallet/reconciliation'
@@ -757,6 +769,7 @@ export interface RootRouteChildren {
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MeMemoryMiningRoute: typeof MeMemoryMiningRoute
+  StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
   WalletReconciliationRoute: typeof WalletReconciliationRoute
@@ -981,6 +994,13 @@ declare module '@tanstack/react-router' {
       path: '/me/memory-mining'
       fullPath: '/me/memory-mining'
       preLoaderRoute: typeof MeMemoryMiningRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/store/examples': {
+      id: '/store/examples'
+      path: '/store/examples'
+      fullPath: '/store/examples'
+      preLoaderRoute: typeof StoreExamplesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wallet/': {
@@ -1229,6 +1249,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MeMemoryMiningRoute: MeMemoryMiningRoute,
+  StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
   WalletReconciliationRoute: WalletReconciliationRoute,

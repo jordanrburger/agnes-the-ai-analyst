@@ -133,7 +133,7 @@ class TestDA001NodeStaticRoot:
     def test_scaffold_shape_passes(self):
         """The CRITICAL false-positive constraint: the shipped scaffold's
         exact `path.resolve(__dirname, "..", "..", "dist")` indirection
-        (app/initial_workspace_default/scaffolds/nodejs-dashboard/server/index.ts)
+        (src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/scaffolds/nodejs-dashboard/server/index.ts)
         must not fire — it always serves `dist/`, never an ancestor's tree."""
         content = 'const distDir = path.resolve(__dirname, "..", "..", "dist");\napp.use(express.static(distDir));\n'
         report = check_tree({"server/index.ts": content})

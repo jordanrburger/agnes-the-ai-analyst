@@ -20,13 +20,13 @@ is broad enough that the honest answer is "the whole suite".
 
 Reasons go to **stderr**, paths to **stdout**, and the exit status says which
 answer you got: ``0`` = here are the impacted files, ``1`` = this diff is too
-broad to target (run ``pytest --lane fast`` and let CI cover the rest), ``2`` =
+broad to target (run the test files you changed and let CI cover the rest), ``2`` =
 the selector itself could not run. It never widens to "the whole suite" behind
 the caller's back.
 
 ``pytest --lane impacted`` (see the root ``conftest.py``) is the normal way to
-use this — same selection, no shell quoting, and it degrades to the fast lane
-on its own when the answer is "too broad".
+use this — same selection, no shell quoting, and it stops before collection
+when the answer is "too broad".
 """
 
 from __future__ import annotations
@@ -38,10 +38,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Sentinel returned instead of a path list when the diff is too broad to
-# target usefully. The caller degrades to the fast lane rather than to the full
-# suite: "I cannot tell you which tests matter" is an argument for the cheap
-# gate plus CI, never for 24 000 tests on a laptop.
 TOO_BROAD: list[str] = []
 
 # Source trees whose files map to tests. Anything outside these still gets the
@@ -236,7 +232,7 @@ def select_for_paths(repo: Path, changed: list[str]) -> tuple[list[str], str]:
             [],
             f"no test file names any of the {len(changed)} changed paths — "
             "either the change is untested or its tests reach it indirectly; "
-            "run --lane fast and let CI cover the rest",
+            "run the test files you changed and let CI cover the rest",
         )
 
     share = recorded_time_share(repo, selected)
