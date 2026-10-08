@@ -27040,6 +27040,17 @@
             "title": "Hint",
             "type": "string"
           },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
           "id": {
             "title": "Id",
             "type": "string"

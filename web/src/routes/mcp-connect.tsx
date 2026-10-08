@@ -5,7 +5,8 @@ import { ProseView } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
 import { mcpConnectApi } from '../features/mcp-connect/api'
 import { GenerateTokenButton } from '../features/mcp-connect/GenerateTokenButton'
-import { editorList, setupMarkdown } from '../features/mcp-connect/setupMarkdown'
+import { EditorSetup } from '../features/mcp-connect/EditorSetup'
+import { editorList, otherEditorsMarkdown } from '../features/mcp-connect/setupMarkdown'
 import { TokenStatus, type TokenState } from '../features/mcp-connect/TokenStatus'
 import type { McpConnectConfig } from '../features/mcp-connect/types'
 
@@ -50,8 +51,13 @@ function McpConnectRoute() {
           />
         ),
       })}
-      notes={(entity) => <TokenStatus state={tokenState(entity)} />}
-      source={(entity) => setupMarkdown(entity, token)}
+      notes={(entity) => (
+        <>
+          <TokenStatus state={tokenState(entity)} />
+          <EditorSetup config={entity} token={token} />
+        </>
+      )}
+      source={otherEditorsMarkdown}
       loading={<StateView state="loading" message="Loading editor setup…" />}
       failed={<StateView state="failed" message="Failed to load editor setup." />}
       notFound={

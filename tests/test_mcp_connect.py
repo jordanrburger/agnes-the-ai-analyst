@@ -69,6 +69,18 @@ class TestMcpConnectConfig:
         assert [e["id"] for e in body["editors"]] == [a.id for a in token_snippet_agents()]
         assert [e["label"] for e in body["editors"]] == [a.label for a in token_snippet_agents()]
 
+    def test_icon_url_points_at_the_bundled_tool_icon(self, seeded_app):
+        from app.web.agent_registry import token_snippet_agents
+
+        editors = {e["id"]: e for e in self._get(seeded_app).json()["editors"]}
+        for agent in token_snippet_agents():
+            icon_url = editors[agent.id]["icon_url"]
+            if agent.icon is None:
+                assert icon_url is None
+            else:
+                assert icon_url.startswith(f"/static/{agent.icon}?v=")
+                assert seeded_app["client"].get(icon_url).status_code == 200
+
     def test_every_snippet_editor_has_a_template(self):
         from app.api.mcp_connect import EDITOR_SNIPPETS
         from app.web.agent_registry import token_snippet_agents
@@ -154,6 +166,7 @@ class TestWwwAuthenticate:
 
     def test_401_includes_www_authenticate_header(self, seeded_app):
         import asyncio
+
         from app.api.mcp_http import _send_401
 
         received_headers = {}

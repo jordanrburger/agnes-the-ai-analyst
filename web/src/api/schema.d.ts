@@ -37533,6 +37533,8 @@ export interface components {
         McpConnectEditor: {
             /** Hint */
             hint: string;
+            /** Icon Url */
+            icon_url?: string | null;
             /** Id */
             id: string;
             /** Label */

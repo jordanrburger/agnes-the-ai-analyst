@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
@@ -39,6 +39,7 @@ const CONFIG = {
       language: 'bash',
       snippet: `claude mcp add --transport sse agnes ${ENDPOINT} \\\n  --header "Authorization: Bearer <your-token>"`,
       hint: 'Run in a terminal, then **restart Claude Code**.',
+      icon_url: '/static/img/tools/claude-code.ico?v=1',
     },
     {
       id: 'cursor',
@@ -46,6 +47,7 @@ const CONFIG = {
       language: 'json',
       snippet: `{\n  "mcpServers": {\n    "agnes": {\n      "url": "${ENDPOINT}",\n      "headers": {\n        "Authorization": "Bearer <your-token>"\n      }\n    }\n  }\n}`,
       hint: 'File: `~/.cursor/mcp.json`',
+      icon_url: null,
     },
   ],
 }
@@ -77,8 +79,8 @@ function mount(overrides: Record<string, Handler> = {}) {
 }
 
 describe('/mcp-connect', () => {
-  it('renders one section per editor with the placeholder where the token goes', async () => {
-    const { container } = mount()
+  it('renders one tab per editor with the placeholder where the token goes', async () => {
+    mount()
     expect(
       await screen.findByRole('heading', { level: 1, name: 'Connect your editor' }),
     ).toBeTruthy()
@@ -87,39 +89,67 @@ describe('/mcp-connect', () => {
         'Connect Claude Code, Cursor or any MCP editor to Acme Data Analyst — no browser sign-in.',
       ),
     ).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'Claude Code' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'Cursor' })).toBeTruthy()
-    expect(screen.getByText('~/.cursor/mcp.json').tagName).toBe('CODE')
-    expect(container.textContent).toContain(ENDPOINT)
-    expect(container.textContent).toContain('Bearer <your-token>')
+    expect(screen.getAllByRole('tab')).toEqual([
+      screen.getByRole('tab', { name: 'Claude Code' }),
+      screen.getByRole('tab', { name: 'Cursor' }),
+    ])
+    expect(screen.getByRole('tab', { name: 'Claude Code' }).getAttribute('aria-selected')).toBe(
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'Claude Code' }).querySelector('img')?.src).toContain(
+      '/static/img/tools/claude-code.ico',
+    )
+    const panel = screen.getByRole('tabpanel')
+    expect(panel.textContent).toContain(ENDPOINT)
+    expect(panel.textContent).toContain('Bearer <your-token>')
+    expect(screen.getByRole('heading', { level: 2, name: 'Any other MCP editor' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Generate connector token' })).toBeTruthy()
   })
 
-  it('fills the issued token into every snippet and warns it is shown once', async () => {
+  it('switches the snippet with the editor tab', async () => {
+    mount()
+    const cursor = await screen.findByRole('tab', { name: 'Cursor' })
+    fireEvent.mouseDown(cursor)
+    expect(cursor.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tabpanel').textContent).toContain('"mcpServers"')
+    expect(screen.getByText('~/.cursor/mcp.json').tagName).toBe('CODE')
+  })
+
+  it('masks the issued token, reveals it on request and copies the real value', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     const issued = vi.fn(() =>
       json({ token: 'pat-issued-123', base_url: '', expires_at: '2027-10-07' }),
     )
-    const { container } = mount({ 'POST /api/mcp-connect/token': issued })
+    mount({ 'POST /api/mcp-connect/token': issued })
     fireEvent.click(await screen.findByRole('button', { name: 'Generate connector token' }))
     expect(await screen.findByText(/the token won't be shown again/)).toBeTruthy()
     expect(issued).toHaveBeenCalledTimes(1)
-    expect(container.textContent).not.toContain('<your-token>')
-    expect(container.textContent?.match(/Bearer pat-issued-123/g)).toHaveLength(2)
+    const panel = screen.getByRole('tabpanel')
+    expect(panel.textContent).not.toContain('<your-token>')
+    expect(panel.textContent).not.toContain('pat-issued-123')
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    expect(panel.textContent).toContain('Bearer pat-issued-123')
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Code config' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    expect(writeText.mock.calls[0]).toEqual([
+      CONFIG.editors[0]!.snippet.replace('<your-token>', 'pat-issued-123'),
+    ])
     expect(screen.getByRole('button', { name: 'Regenerate token' })).toBeTruthy()
   })
 
   it('reports a failed token request and keeps the placeholder', async () => {
-    const { container } = mount({
+    mount({
       'POST /api/mcp-connect/token': () => json({ detail: 'session required' }, 403),
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Generate connector token' }))
     expect(await screen.findByText(/Could not generate a token/)).toBeTruthy()
-    expect(container.textContent).toContain('Bearer <your-token>')
+    expect(screen.getByRole('tabpanel').textContent).toContain('Bearer <your-token>')
   })
 
   it('keeps the issued token in the snippets when regenerating fails', async () => {
     let calls = 0
-    const { container } = mount({
+    mount({
       'POST /api/mcp-connect/token': () =>
         ++calls === 1
           ? json({ token: 'pat-issued-123', base_url: '', expires_at: '2027-10-07' })
@@ -128,7 +158,8 @@ describe('/mcp-connect', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Generate connector token' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Regenerate token' }))
     expect(await screen.findByText(/Could not generate a token/)).toBeTruthy()
-    expect(container.textContent?.match(/Bearer pat-issued-123/g)).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    expect(screen.getByRole('tabpanel').textContent).toContain('Bearer pat-issued-123')
   })
 
   it('says the page is off when the instance disables it', async () => {

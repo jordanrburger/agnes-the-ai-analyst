@@ -183,7 +183,7 @@ export function ProseView<T>({
       {sibling && <SiblingNav nav={sibling} />}
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
-        {notes?.(entity)}
+        {notes && <div className="prose-view__notes">{notes(entity)}</div>}
         <Prose source={source(entity)} toc={toc} />
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
