@@ -438,21 +438,6 @@ before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
 the 150 KB guard is exceeded independently of `FormPage` and the figures above
 are out of date.
 
-**`ProseView` stays out of the barrel (2026-10-07, #3131).** Same reason: it
-carries `react-markdown` and `remark-gfm` through the DS `Markdown`, which a
-page without a document must not download. The archetype guard accepts
-`patterns/ProseView`.
-
-**`ProseView` and untrusted Markdown.** The DS `Markdown` is `react-markdown`
-v10 with `remark-gfm`, no `rehype-raw` and the default URL transform: raw
-`<script>`, `<iframe>` and event-handler HTML render as escaped text, and
-`javascript:`, `vbscript:` and `data:` URLs (also entity-encoded) lose their
-`href`/`src`. `ProseView.test.tsx` pins that. A page that needs raw HTML in
-its document therefore cannot use the pattern; that is a pattern decision, not
-a reason to add a second sanitizer. Headings get their ids from the ATX lines
-of the source (`patterns/prose.ts`, the same slugging as the server's
-`app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
-
 **`CollapsibleList` — what `<details>` would have done (2026-10-08, #3131).**
 `ProseView` cannot fold anything away, so a list that should (release notes,
 a long history, a plugin's command list) is `CollapsibleList` inside a section
@@ -467,6 +452,21 @@ ellipsis. An item without `detail` is plain text, indented to line up with
 the expandable ones. A hidden item is not in the DOM, so the browser's
 find-in-page does not see it — a list a reader must search belongs on an
 `IndexPage`.
+
+**`ProseView` stays out of the barrel (2026-10-07, #3131).** Same reason: it
+carries `react-markdown` and `remark-gfm` through the DS `Markdown`, which a
+page without a document must not download. The archetype guard accepts
+`patterns/ProseView`.
+
+**`ProseView` and untrusted Markdown.** The DS `Markdown` is `react-markdown`
+v10 with `remark-gfm`, no `rehype-raw` and the default URL transform: raw
+`<script>`, `<iframe>` and event-handler HTML render as escaped text, and
+`javascript:`, `vbscript:` and `data:` URLs (also entity-encoded) lose their
+`href`/`src`. `ProseView.test.tsx` pins that. A page that needs raw HTML in
+its document therefore cannot use the pattern; that is a pattern decision, not
+a reason to add a second sanitizer. Headings get their ids from the ATX lines
+of the source (`patterns/prose.ts`, the same slugging as the server's
+`app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
 
 ## Spacing and frames
 
