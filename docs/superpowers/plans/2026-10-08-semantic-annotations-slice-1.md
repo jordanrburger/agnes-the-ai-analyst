@@ -53,7 +53,7 @@
 3. **Annotation text with YAML-significant or non-ASCII characters** (`: `, `#`, quotes, `é`). The effective document still validates, and the YAML export round-trips. Covered by Task 5 `test_yaml_significant_text_still_validates` and Task 9 `test_export_serves_effective_yaml_for_an_annotated_model`.
 4. **Switch turned off after annotations exist.** Readers return the stored document and the stored hash, and turning it back on restores the annotations. Covered by Task 5 `test_switch_off_returns_rows_unchanged` and Task 9 `test_switch_off_hides_annotations_from_readers`.
 5. **Two spellings of one object** (`orders` and `Orders`). They must become one canonical address, so the uniqueness rules see one object. Covered by Task 8 `test_two_spellings_of_one_object_are_one_address`.
-6. **A model pruned upstream.** Its annotations must be orphaned, so a later model that reuses the id never inherits them. Covered by Task 6 `test_annotations_of_a_pruned_model_are_orphaned`.
+6. **A model pruned upstream, versus a document that briefly fails validation.** A real removal orphans the model's annotations, so a later model that reuses the id never inherits them. A sync with an invalid document orphans nothing, so a broken file upstream never discards approved edits. Covered by Task 6 `test_annotations_of_a_pruned_model_are_orphaned` and `test_a_sync_with_an_invalid_document_orphans_nothing`.
 7. **A Keboola model whose stored slug was disambiguated** (`orders-1a2b`, model name `orders`). Address resolution must still find the model. Covered by Task 3 `test_single_model_document_resolves_whatever_the_slug`.
 
 ---
@@ -1653,6 +1653,22 @@ def test_annotations_of_a_pruned_model_are_orphaned(monkeypatch):
     assert audits[0]["action"] == "semantic_annotation.orphan"
 
 
+def test_a_sync_with_an_invalid_document_orphans_nothing(monkeypatch, e2e_env):
+    import yaml
+
+    from src.semantic import importer
+
+    calls: list = []
+    monkeypatch.setattr(importer, "orphan_pruned", lambda source, source_ref: calls.append((source, source_ref)) or 0)
+    importer.import_documents(
+        {"source": "git", "source_ref": "repo-a"},
+        [yaml.safe_dump(DOC, sort_keys=False), "semantic_model: not-a-list"],
+    )
+    assert calls == []
+    importer.import_documents({"source": "git", "source_ref": "repo-a"}, [yaml.safe_dump(DOC, sort_keys=False)])
+    assert calls == [("git", "repo-a")]
+
+
 def test_importer_projects_effective_documents(monkeypatch, e2e_env):
     import yaml
 
@@ -1813,7 +1829,7 @@ In `src/semantic/importer.py`:
 1. Add `from src.semantic.scope_projection import effective_scope_documents, orphan_pruned` with the other imports.
 2. Next to `valid_documents: List[Dict[str, Any]] = []`, add `valid_model_ids: List[str] = []`.
 3. Where it does `valid_documents.append(document_json)`, also do `valid_model_ids.append("/".join([src_name, src_ref or "_", slug_key]))`.
-4. Right after the prune (`repo.delete_missing(...)`, or its `safe_prune` skip), call `orphan_pruned(src_name, src_ref)`. Then change the merge before `project_document` to:
+4. Right after the prune (`repo.delete_missing(...)`, or its `safe_prune` skip), call `orphan_pruned(src_name, src_ref)` **only when `not report.invalid`**. A document that fails validation still has its old row pruned, and that is a broken upstream file, not a removal. Orphaning is final, so it waits for a sync where every document parsed. Until then the annotations stay active but are not served, because their row is gone. When the document is valid again, the same sync recreates the row and reconciles the annotations against it (`reconcile=True`). Then change the merge before `project_document` to:
 
 ```python
         projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
@@ -1833,14 +1849,15 @@ At the caller (around `:955`), replace the loop that builds `merged`:
 ```python
     from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
-    orphan_pruned("keboola_metastore", source_ref)
+    if not partial_composition:
+        orphan_pruned("keboola_metastore", source_ref)
     projected = effective_scope_documents(parsed_documents, reconcile=True)
     merged: dict[str, list] = {"semantic_model": []}
     for doc in projected:
         merged["semantic_model"].extend(doc.get("semantic_model") or [])
 ```
 
-`len(parsed_documents)` in `partial_composition` keeps working, because the list still has one entry per stored document. `_store_ossie_documents` has already pruned by this point, so `orphan_pruned` sees the models that survived.
+`len(parsed_documents)` in `partial_composition` keeps working, because the list still has one entry per stored document. Place this block after `partial_composition` is computed. `_store_ossie_documents` has already pruned by this point, so `orphan_pruned` sees the models that survived. As in the importer, a partial composition (a document failed validation) never orphans.
 
 Reconciling (suspend, orphan) runs whether or not the switch is on: it only keeps statuses true and never changes what is served. Applying annotations to the projected documents follows the switch. So after an admin flips the switch, readers of documents change on the next call. The projected glossary, metric and column descriptions follow at the next sync of each source; `agnes admin semantic source sync <id>` does it at once. Say so in `docs/semantic-layer.md` (Task 11) and in the feature-flags row (Task 1).
 
