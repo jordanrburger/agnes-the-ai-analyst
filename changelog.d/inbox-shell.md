@@ -60,3 +60,8 @@
   artifacts, store entries, Corporate Memory items and agents keep their kind
   colours, and issue reports, Studio suggestions and Agent Wallet notices use a
   neutral tile. What happened stays in the second line and the status mark.
+- A drawer opened by a page inside the Inbox panel now slides in from the right
+  of the panel with a light scrim over the panel only, and closes with its X, a
+  click on the scrim or Esc, instead of covering the whole panel. The Inbox
+  header fits narrow lists: icon buttons are tighter and the title text gives
+  way before the tabs do. Group headers no longer repeat the queue icon.
