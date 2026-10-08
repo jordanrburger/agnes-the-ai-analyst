@@ -1277,6 +1277,19 @@ def test_a_full_width_route_drops_the_centred_container(tmp_path: Path, monkeypa
     assert "{% if spa_full_width %}container--full{% endif %}" in real
 
 
+def test_an_app_screen_route_marks_the_body_and_the_stylesheet_strips_the_page_chrome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes = [spa.SpaRoute(path="/screen", spa=True, title="Screen", chrome="app", admin=False, app_screen=True)]
+    client = _shell_client(tmp_path, monkeypatch, routes)
+    (tmp_path / "templates" / "spa_shell.html").write_text("APP|{{ spa_title }}|screen={{ spa_app_screen }}")
+    assert "screen=True" in client.get("/screen").text
+    real = (Path(spa.__file__).parent / "templates" / "spa_shell.html").read_text()
+    assert "{% if spa_app_screen %} container--app-screen{% endif %}" in real
+    css = (Path(spa.__file__).parent / "static" / "style-custom.css").read_text()
+    assert ".container--app-screen > footer { display: none; }" in css
+
+
 class TestRecipeShellHidesWhatTheApiHides:
     @pytest.fixture
     def recipe_shell(self, seeded_app, shell_app: TestClient) -> TestClient:

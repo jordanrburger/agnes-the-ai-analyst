@@ -30,7 +30,7 @@ import { Button } from '@keboola/design'
 import { Inbox as InboxIcon } from '@keboola/design/icons'
 import { failureText } from '../user-memory/format'
 import { notificationsApi, type NotificationItem, type NotificationPage } from './api'
-import { isUnread, type CellState } from './state'
+import { isHandled, isUnread, type CellState } from './state'
 import { InboxList } from './InboxList'
 import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
@@ -42,7 +42,7 @@ import { kindLabel } from './kinds'
 import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
-import { useNarrow } from './useNarrow'
+import { PHONE_QUERY, useNarrow } from './useNarrow'
 
 const SPLIT_QUERY = '(max-width: 1023px)'
 
@@ -62,16 +62,23 @@ const UNAVAILABLE =
 
 const MIN_SPLIT_HEIGHT = 384
 const LIST_STYLE: CSSProperties = {
-  flex: '0 0 26rem',
-  maxWidth: '26rem',
+  flex: '0 0 400px',
+  minWidth: 0,
+  height: '100%',
+  display: 'flex',
+  flexDirection: 'column',
+  borderRight: '1px solid var(--ds-border)',
+}
+const LIST_ALONE_STYLE: CSSProperties = {
+  flex: '1 1 auto',
   minWidth: 0,
   height: '100%',
   display: 'flex',
   flexDirection: 'column',
 }
-const LIST_ALONE_STYLE: CSSProperties = { minWidth: 0 }
-const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto' }
+const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto', paddingTop: 6 }
 const PANE_STYLE: CSSProperties = { flex: '1 1 auto', minWidth: 0, height: '100%' }
+const PHONE_SCROLL_PADDING = 'calc(env(safe-area-inset-bottom) + 64px)'
 
 function useViewportRest(ref: RefObject<HTMLElement | null>, active: boolean): number {
   const [height, setHeight] = useState(0)
@@ -104,13 +111,88 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+const KBD: CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  height: 20,
+  padding: '0 6px',
+  borderRadius: 4,
+  border: '1px solid var(--ds-border)',
+  fontSize: 11,
+  fontFamily: 'inherit',
+  color: 'var(--ds-text-muted)',
+  boxSizing: 'border-box',
+}
+
+function Hint() {
+  return (
+    <p
+      className="tw:m-0"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        fontSize: 12,
+        color: 'var(--ds-text-muted)',
+      }}
+    >
+      <kbd style={KBD}>↑</kbd>
+      <kbd style={KBD}>↓</kbd>
+      <span>move</span>
+      <span aria-hidden>·</span>
+      <kbd style={KBD}>↵</kbd>
+      <span>open</span>
+      <span aria-hidden>·</span>
+      <kbd style={KBD}>Esc</kbd>
+      <span>close</span>
+    </p>
+  )
+}
+
 function EmptyPane({ text }: { text: string }) {
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center tw:gap-3 tw:text-muted-foreground">
-      <InboxIcon aria-hidden size={56} strokeWidth={1} />
-      <p className="tw:m-0 tw:text-sm">{text}</p>
+    <div
+      className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center"
+      style={{ gap: 12 }}
+    >
+      <InboxIcon
+        aria-hidden
+        size={40}
+        strokeWidth={1.25}
+        style={{ color: 'var(--ds-text-disabled)' }}
+      />
+      <p
+        className="tw:m-0"
+        style={{ fontSize: 14, fontWeight: 500, color: 'var(--ds-text-secondary)' }}
+      >
+        {text}
+      </p>
+      <Hint />
     </div>
   )
+}
+
+export function emptyPaneText({
+  tab,
+  isAdmin,
+  needsYou,
+  updatesUnread,
+  forYou,
+}: {
+  tab: InboxTab
+  isAdmin: boolean
+  needsYou: number
+  updatesUnread: number
+  forYou: number
+}): string {
+  if (tab === 'updates')
+    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'You are all caught up'
+  if (needsYou <= 0) return 'Nothing needs you right now'
+  const lead = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
+  if (!isAdmin) return lead
+  const mine = Math.min(forYou, needsYou)
+  return `${lead} · ${mine} for you, ${needsYou - mine} in admin queues`
 }
 
 export interface InboxPageProps {
@@ -119,18 +201,27 @@ export interface InboxPageProps {
   search: InboxSearch
   onSearch: (next: InboxSearch, replace?: boolean) => void
   onLeave: (href: string) => void
+  isAdmin?: boolean
 }
 
-export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageProps) {
+export function InboxPage({
+  api,
+  routes,
+  search,
+  onSearch,
+  onLeave,
+  isAdmin = false,
+}: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
   const narrow = useNarrow(SPLIT_QUERY)
+  const phone = useNarrow(PHONE_QUERY)
   const refocus = useRef<string | null>(null)
   const seen = useRef<Set<string>>(new Set())
   const rows = useRef<Map<string, HTMLAnchorElement>>(new Map())
   const split = useRef<HTMLDivElement>(null)
-  const splitHeight = useViewportRest(split, !narrow)
+  const splitHeight = useViewportRest(split, true)
   const tab: InboxTab = search.tab ?? 'needs_you'
   const openId = search.item
 
@@ -159,6 +250,12 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
   })
   const refetchCounts = counts.refetch
   const refreshedAt = Math.max(needsYou.dataUpdatedAt, updates.dataUpdatedAt)
+  const countedAt = useRef(refreshedAt)
+  useEffect(() => {
+    if (countedAt.current === refreshedAt) return
+    countedAt.current = refreshedAt
+    void refetchCounts()
+  }, [refreshedAt, refetchCounts])
   const now = useMemo(() => (refreshedAt ? new Date(refreshedAt) : new Date()), [refreshedAt])
 
   const fail = (e: Error) => toast(failureText(e), 'error')
@@ -283,10 +380,15 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
 
   const [display, setDisplay] = useInboxDisplay()
   const isNew = useCallback(
-    (item: NotificationItem) => seen.current.has(seenKey(item)) || isUnread(item),
-    [],
+    (item: NotificationItem) =>
+      tab === 'updates' ? !item.read_at : seen.current.has(seenKey(item)) || isUnread(item),
+    [tab],
   )
-  const groups = useMemo(() => groupRows(shown, display, isNew, now), [shown, display, isNew, now])
+  const sections = isAdmin && tab === 'needs_you'
+  const groups = useMemo(
+    () => groupRows(shown, display, isNew, now, { sections }),
+    [shown, display, isNew, now, sections],
+  )
 
   const order = useMemo(() => groups.flatMap((group) => group.rows), [groups])
   const selected = openId
@@ -330,9 +432,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
 
   const query = tab === 'updates' ? updates : needsYou
   const listError = query.error
-  const cellState: CellState = {
-    isNew,
-  }
+  const cellState: CellState = { isNew, needsYouTab: tab === 'needs_you', phone }
 
   const listBody = query.isPending ? (
     <StateView
@@ -349,7 +449,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
         </Button>
       }
     />
-  ) : order.length === 0 && types.length > 0 ? (
+  ) : groups.length === 0 && types.length > 0 ? (
     <>
       <StateView
         state="nothing_found"
@@ -359,7 +459,7 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
         <LoadMore busy={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} />
       )}
     </>
-  ) : order.length === 0 ? (
+  ) : groups.length === 0 ? (
     <StateView
       state="empty"
       message={
@@ -415,9 +515,10 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
         onDisplay={setDisplay}
         markUpdatesBusy={markUpdates.isPending}
         onMarkUpdates={() => markUpdates.mutate()}
+        phone={phone}
       />
       {types.length > 0 && (
-        <div className="tw:px-4 tw:py-2">
+        <div style={{ padding: '8px 16px' }}>
           <FacetChips
             facets={[TYPE_FACET]}
             selection={selection}
@@ -426,7 +527,13 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
           />
         </div>
       )}
-      <div style={narrow ? undefined : LIST_SCROLL_STYLE}>{listBody}</div>
+      <div
+        style={
+          phone ? { ...LIST_SCROLL_STYLE, paddingBottom: PHONE_SCROLL_PADDING } : LIST_SCROLL_STYLE
+        }
+      >
+        {listBody}
+      </div>
       <p className="tw:sr-only" aria-live="polite">
         {selected ? `Opened: ${selected.title}` : ''}
       </p>
@@ -447,26 +554,31 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
     />
   ) : null
 
-  if (narrow) return pane ?? list
-  return (
-    <div ref={split} style={{ display: 'flex', height: splitHeight || undefined }}>
+  const forYou = needsRows.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
+  const body = narrow ? (
+    <div style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}>{pane ?? list}</div>
+  ) : (
+    <>
       {list}
-      <div className="tw:border-l tw:border-border" style={PANE_STYLE}>
+      <div style={PANE_STYLE}>
         {pane ??
           (counts.data ? (
             <EmptyPane
-              text={
-                tab === 'updates'
-                  ? updatesUnread > 0
-                    ? `${cappedCount(updatesUnread)} unread ${updatesUnread === 1 ? 'update' : 'updates'}`
-                    : 'You are all caught up'
-                  : needsYouCount > 0
-                    ? `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'item needs' : 'items need'} you`
-                    : 'Nothing needs you right now'
-              }
+              text={emptyPaneText({
+                tab,
+                isAdmin,
+                needsYou: needsYouCount,
+                updatesUnread,
+                forYou,
+              })}
             />
           ) : null)}
       </div>
+    </>
+  )
+  return (
+    <div ref={split} style={{ display: 'flex', height: splitHeight || '100dvh' }}>
+      {body}
     </div>
   )
 }

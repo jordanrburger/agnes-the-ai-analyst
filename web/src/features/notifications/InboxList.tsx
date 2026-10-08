@@ -1,16 +1,19 @@
-import { CircleCheck } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
+import { CircleAlert, CircleCheck, TriangleAlert } from '@keboola/design/icons'
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { NotificationItem } from './api'
-import { isHandled, type CellState } from './state'
-import { activityAt, relativeTime, shortTime } from './format'
+import { isHandled, rowStatus, type CellState, type RowStatus } from './state'
+import { activityAt, cappedCount, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
-import { kindLabel, kindStyle, queueArea } from './kinds'
+import { KindTile } from './KindTile'
+import { queueArea } from './kinds'
 
 export interface InboxGroup {
   key: string
   label: string | null
   rows: NotificationItem[]
+  backlog?: NotificationItem
 }
 
 export interface InboxListProps {
@@ -24,36 +27,61 @@ export interface InboxListProps {
   footer?: ReactNode
 }
 
-const ROW = 'tw:flex tw:items-center tw:gap-3 tw:px-4 tw:py-2.5 tw:text-foreground tw:no-underline'
-const ONE_LINE = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const
-const DOT = {
-  width: 7,
-  height: 7,
+const ONE_LINE: CSSProperties = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
+const CLAMP_TWO: CSSProperties = {
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
+}
+const DOT: CSSProperties = {
+  width: 6,
+  height: 6,
   borderRadius: 999,
-  flex: '0 0 auto',
-  background: 'currentColor',
-} as const
+  background: 'var(--ds-primary)',
+}
+const SELECTED_BAR = 'inset 2px 0 0 color-mix(in srgb, var(--ds-text-primary) 55%, transparent)'
+
+const STATUS: Record<
+  Exclude<RowStatus, null>,
+  { Icon: typeof CircleCheck; label: string; color: string }
+> = {
+  handled: { Icon: CircleCheck, label: 'Handled', color: 'var(--ds-accent-success-ink)' },
+  blocked: { Icon: CircleAlert, label: 'Needs attention', color: 'var(--ds-accent-danger-ink)' },
+  expiring: { Icon: TriangleAlert, label: 'Expiring', color: 'var(--ds-accent-warn-ink)' },
+}
 
 export function contextLine(item: NotificationItem): string {
-  const label = kindLabel(item)
-  if (item.kind === 'admin_queue' && label === kindStyle(item.kind).label && !isHandled(item))
-    return queueArea(item.url)
-  const detail =
-    isHandled(item) && item.resolution
-      ? item.resolution
-      : (item.body ?? (item.kind === 'admin_queue' ? null : item.reason))
-  return detail ? `${label} · ${detail}` : label
+  if (isHandled(item) && item.resolution) return item.resolution
+  const body = item.body?.trim()
+  if (body) return body
+  return item.kind === 'admin_queue' ? queueArea(item.url) : item.reason
 }
 
 function StatusMark({ item }: { item: NotificationItem }) {
-  if (isHandled(item))
-    return (
-      <span title="Handled" className="tw:flex tw:text-primary">
-        <CircleCheck aria-hidden size={16} />
-        <span className="tw:sr-only">Handled</span>
-      </span>
-    )
-  return null
+  const status = rowStatus(item)
+  if (!status) return null
+  const { Icon, label, color } = STATUS[status]
+  return (
+    <span
+      title={label}
+      data-status={status}
+      style={{ display: 'inline-flex', flex: '0 0 auto', color, marginLeft: 6 }}
+    >
+      <Icon aria-hidden size={14} strokeWidth={1.75} />
+      <span className="tw:sr-only">{label}</span>
+    </span>
+  )
+}
+
+function titleStyle(item: NotificationItem, isNew: boolean, needsYouTab: boolean): CSSProperties {
+  if (isHandled(item) && !isNew) return { fontWeight: 400, color: 'var(--ds-text-muted)' }
+  if (isNew || needsYouTab) return { fontWeight: 500, color: 'var(--ds-text-primary)' }
+  return { fontWeight: 400, color: 'var(--ds-text-secondary)' }
 }
 
 function InboxRow({
@@ -73,7 +101,7 @@ function InboxRow({
   onOpen: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLAnchorElement | null) => void
 }) {
-  const { Icon } = kindStyle(item.kind, item.target_type)
+  const [hover, setHover] = useState(false)
   const isNew = state.isNew(item)
   const handled = isHandled(item)
   const at = activityAt(item)
@@ -85,46 +113,84 @@ function InboxRow({
       ref={(el) => rowRef(item.id, el)}
       data-inbox-row={item.id}
       aria-current={open ? 'true' : undefined}
-      className={open ? `${ROW} tw:bg-primary/10` : `${ROW} tw:hover:bg-muted`}
+      className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '12px 28px minmax(0, 1fr)',
+        margin: '0 6px 2px',
+        minHeight: 54,
+        padding: state.phone ? 12 : '8px 12px 8px 6px',
+        borderRadius: 8,
+        color: 'var(--ds-text-primary)',
+        background: open
+          ? 'var(--ds-surface-sunken)'
+          : hover
+            ? 'var(--ds-surface-dim)'
+            : 'transparent',
+        boxShadow: open ? SELECTED_BAR : undefined,
+        transition: 'background-color 120ms',
+      }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
         onOpen(item)
       }}
     >
-      <span className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-muted-foreground">
-        <Icon className="tw:size-4" aria-hidden />
+      <span style={{ alignSelf: 'start', paddingTop: 6 }}>
+        {isNew && <span style={{ ...DOT, display: 'block' }} aria-hidden data-new-dot />}
+        {isNew && <span className="tw:sr-only">Unread:</span>}
       </span>
-      <span className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
-        <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-          {isNew && <span className="tw:text-primary" style={DOT} aria-hidden data-new-dot />}
-          {isNew && <span className="tw:sr-only">Unread:</span>}
+      <KindTile
+        kind={item.kind}
+        targetType={item.target_type}
+        size={28}
+        glyph={16}
+        radius={8}
+        dimmed={handled}
+      />
+      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+        <span style={{ display: 'flex', alignItems: 'flex-start', minWidth: 0 }}>
           <span
-            className={
-              isNew
-                ? 'tw:min-w-0 tw:flex-1 tw:text-sm tw:font-semibold tw:text-foreground'
-                : handled
-                  ? 'tw:min-w-0 tw:flex-1 tw:text-sm tw:text-muted-foreground'
-                  : 'tw:min-w-0 tw:flex-1 tw:text-sm tw:text-foreground'
-            }
-            style={ONE_LINE}
+            style={{
+              flex: '1 1 auto',
+              minWidth: 0,
+              fontSize: 13,
+              lineHeight: '18px',
+              ...(state.phone ? CLAMP_TWO : ONE_LINE),
+              ...titleStyle(item, isNew, state.needsYouTab),
+            }}
             title={item.title}
           >
             {item.title}
           </span>
           <StatusMark item={item} />
         </span>
-        <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span
-            className="tw:min-w-0 tw:flex-1 tw:text-xs tw:text-muted-foreground"
-            style={ONE_LINE}
+            style={{
+              flex: '1 1 auto',
+              minWidth: 0,
+              fontSize: 12,
+              lineHeight: '16px',
+              color: 'var(--ds-text-muted)',
+              ...ONE_LINE,
+            }}
           >
             {contextLine(item)}
           </span>
           <time
-            className="tw:shrink-0 tw:text-xs tw:text-muted-foreground"
             dateTime={at}
             title={absolute}
+            style={{
+              flex: '0 0 auto',
+              fontSize: 12,
+              lineHeight: '16px',
+              color: 'var(--ds-text-muted)',
+              fontVariantNumeric: 'tabular-nums',
+              textAlign: 'right',
+            }}
           >
             <span aria-hidden>{shortTime(at, now)}</span>
             <span className="tw:sr-only">{relativeTime(at, now)}</span>
@@ -132,6 +198,59 @@ function InboxRow({
         </span>
       </span>
     </Link>
+  )
+}
+
+function backlogCount(item: NotificationItem): number | null {
+  const match = /^\d+/.exec(item.title)
+  return match ? Number(match[0]) : null
+}
+
+function GroupHeader({
+  group,
+  onOpen,
+}: {
+  group: InboxGroup
+  onOpen: (item: NotificationItem) => void
+}) {
+  const backlog = group.backlog
+  const before = backlog ? backlogCount(backlog) : null
+  const link = backlog
+    ? `${group.rows.length > 0 ? '+' : ''}${before === null ? '' : `${cappedCount(before)} `}from before the Inbox`
+    : null
+  return (
+    <h2
+      className="tw:m-0"
+      style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 6,
+        padding: '14px 18px 6px 36px',
+        fontSize: 12,
+        lineHeight: '16px',
+        fontWeight: 500,
+        color: 'var(--ds-text-muted)',
+      }}
+    >
+      <span>{group.label}</span>
+      {group.rows.length > 0 && (
+        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 400 }}>
+          {cappedCount(group.rows.length)}
+        </span>
+      )}
+      {backlog && link && (
+        <span style={{ marginLeft: 'auto' }}>
+          <Button
+            variant="invisible"
+            size="small"
+            style={{ height: 'auto', padding: 0, fontSize: 12, fontWeight: 400 }}
+            onClick={() => onOpen(backlog)}
+          >
+            {link}
+          </Button>
+        </span>
+      )}
+    </h2>
   )
 }
 
@@ -146,17 +265,10 @@ export function InboxList({
   footer,
 }: InboxListProps) {
   return (
-    <div className="tw:flex tw:flex-col">
+    <div style={{ display: 'flex', flexDirection: 'column' }}>
       {groups.map((group) => (
         <section key={group.key} aria-label={group.label ?? undefined}>
-          {group.label && (
-            <h2
-              className="tw:m-0 tw:px-4 tw:pt-4 tw:text-xs tw:font-medium tw:text-muted-foreground"
-              style={{ paddingBottom: 4 }}
-            >
-              {group.label}
-            </h2>
-          )}
+          {group.label && <GroupHeader group={group} onOpen={onOpen} />}
           <ul className="tw:m-0 tw:list-none tw:p-0">
             {group.rows.map((item) => (
               <li key={item.id}>

@@ -13,11 +13,11 @@ Your [Inbox](/inbox) holds your notifications in two tabs:
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
 
-Above the list:
+The Inbox fills the page and never scrolls as a whole: the list and the open item scroll on their own. One header row carries the title, the two tabs and three icon buttons. A small dot beside **Updates** means there are unread updates.
 
+- **Mark all as read** (the double check mark) appears only on Updates, and only while something there is unread. It marks every update you have so far as read and never touches Needs you.
 - **Filter** (the funnel icon) narrows a tab to one kind of notification, such as access requests, mentions or store submissions. The filter stays in the page address, so a reload or a shared link keeps it.
-- **Display** (the sliders icon) changes the order (newest or oldest first), groups the list by day or by type, and can show unread items first. Your choice is remembered in this browser, and a dot on the icon reminds you it differs from the default.
-- **···** next to the title holds **Mark all updates as read**, which marks every update you have so far as read. It never touches Needs you.
+- **Display** (the sliders icon) changes the order (newest or oldest first), groups the list as **Sections** (the default), by day or by type, or not at all, and can show unread items first. Your choice is remembered in this browser, and a dot on the icon reminds you it differs from the default.
 
 ## What the Inbox entry tells you
 
@@ -31,20 +31,21 @@ The number stays current while the page is open. On a phone or tablet, a dot on 
 
 ## What each row tells you
 
-- **What happened**, for example "Jana requests access to “Q3 plan”". A dot and bold text mean it is new.
-- **What kind of thing it is**, for example "Access request", "Scheduled agent", "Expiry" or "Mention", with an icon, and why you got it, for example "You own this artifact". A handled item shows how it ended instead.
+- **What happened**, for example "Jana requests access to “Q3 plan”". A dot before the icon means it is new since you looked. In Needs you the text stays bold while the work is waiting. In Updates, new items are bold and ones you have read turn grey.
+- **A coloured icon** for the kind of thing it is, for example a bug for an issue report, a package for the store, a clock for an expiry or an at sign for a mention.
+- **A detail line** with what the notification says, for example "requested · Q3 plan", or why you got it when it says nothing more. A handled item shows how it ended instead.
 - **When** it happened, in short form: "5m", "3h", "2d", then the date. Hover it for the exact time.
-- A **check mark** on the right means the work is handled.
+- **A status mark** after the title only when it matters: a green check mark means the work is handled, a red mark means something is blocked or failed (a store submission waiting for you, a scheduled agent that needs attention, a store submission of yours that was blocked), and an amber mark means something is about to expire.
 
 A notification describes the event only. It never repeats the text of a comment, a request message or an agent's answer, so open the item to read those.
 
 ## Acting on a notification
 
-The Inbox always shows the list on the left and the selected item on the right. Select a row and it opens there, so you can act without leaving the Inbox; with nothing selected, the right side says how many things need you. Opening an item marks it as read.
+The Inbox always shows the list beside the selected item. Select a row and it opens there, so you can act without leaving the Inbox; with nothing selected, the empty panel says how many things need you (for an admin, how many are for you and how many are in admin queues) or that you are all caught up, and reminds you of the keys below. Opening an item marks it as read.
 
 - When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
 - Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act.
-- **Open full page**, above a page shown in the panel, opens that page on its own. The close button (or Esc) closes the panel.
+- **Open full page**, in the panel's header, opens that page on its own. The close button (or Esc) closes the panel.
 - After you act on a page in the panel, the list catches up within a moment. An admin queue's count is checked every few minutes.
 - On a phone or a narrow window the list fills the screen. Opening an item shows it full screen, and **Back** returns to the list.
 - **Load more** shows older items.
@@ -81,7 +82,9 @@ When any admin handles an item, it is marked **Handled** for every admin and sto
 
 Items that were already waiting when a queue switched to this behaviour do not get a notification each. They are summarised in one notification per queue, such as "120 Corporate Memory items were already waiting", which opens the queue, gets smaller as the backlog is worked through and is marked **Handled** ("Queue cleared") when none are left. An old item that comes back later, such as a rejected Corporate Memory item or a reopened issue, gets its own notification. A queue is marked **Handled** when its feature is turned off ("Turned off"), and when it is turned on again whatever is waiting then is summarised in one notification rather than announced item by item.
 
-The bell and the Needs you tab show "99+" when more than 99 things need you. To see the admin work on its own, group the list by type under **Display**, or filter by one queue's type.
+In Needs you, the default **Sections** grouping starts with **For you**, your own work, and then shows one group per admin queue, such as Store submissions or Issue reports, the queue with the most recent item first. Each header shows how many items it holds. When a queue also has the summary notification described above, its header ends with "+120 from before the Inbox", which opens that summary. Updates is a flat list, and people who are not admins see no group headers.
+
+The bell and the Needs you tab show "99+" when more than 99 things need you. To see the admin work in another shape, group the list by day or by type under **Display**, or filter by one queue's type. In those groupings the summary notification is an ordinary row.
 
 To stop the Corporate Memory notification, turn off `notify_on_new_items` in the `corporate_memory` section of [server configuration](/admin/server-config).
 

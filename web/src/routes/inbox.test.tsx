@@ -91,7 +91,11 @@ afterEach(() => vi.unstubAllGlobals())
 function mount(
   needsYou: Item[],
   updatePages: Item[][],
-  { at = PAGE, admin = false }: { at?: string; admin?: boolean } = {},
+  {
+    at = PAGE,
+    admin = false,
+    updatesUnread = 2,
+  }: { at?: string; admin?: boolean; updatesUnread?: number } = {},
 ) {
   if (!handlers.has(`GET ${LIST}`))
     handlers.set(`GET ${LIST}`, (req) => {
@@ -105,7 +109,7 @@ function mount(
       })
     })
   handlers.set(`GET ${COUNT}`, () =>
-    json({ count: 0, needs_you: needsYou.length, needs_you_new: 0, updates_unread: 2 }),
+    json({ count: 0, needs_you: needsYou.length, needs_you_new: 0, updates_unread: updatesUnread }),
   )
   if (!handlers.has(`POST ${READ_ALL}`)) handlers.set(`POST ${READ_ALL}`, () => json({ marked: 0 }))
   const queryClient = new QueryClient({
@@ -135,7 +139,7 @@ function mount(
 
 const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.path + c.search)
 const row = (title: string) => screen.getByText(title).closest('a') as HTMLAnchorElement
-const tab = (name: RegExp) => screen.getByRole('radio', { name })
+const tab = (name: RegExp) => screen.getByRole('tab', { name })
 const rowTitles = () =>
   Array.from(document.querySelectorAll('[data-inbox-row]'), (row) =>
     row.querySelector('[title]')?.getAttribute('title'),
@@ -146,10 +150,14 @@ const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
     kind: 'admin_queue',
     reason: 'You are an admin on this instance',
     url: '/admin/store/submissions',
+    target_type: 'store_submissions',
     needs_you: true,
     read_at: '2026-10-07T08:00:00Z',
     ...extra,
   })
+
+const backlog = (id: string, title: string, queueKey = 'store_submissions') =>
+  queue(id, title, { target_type: 'admin_queue', target_id: queueKey })
 
 describe('Inbox', () => {
   it('says the Inbox needs Postgres when the API answers the typed 501', async () => {
@@ -173,7 +181,7 @@ describe('Inbox', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Inbox' })).toBeInTheDocument()
     await waitFor(() => expect(tab(/Needs you/).textContent).toContain('1'))
     await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
-    expect(screen.getByText('Access request · You own this artifact')).toBeInTheDocument()
+    expect(screen.getByText('You own this artifact')).toBeInTheDocument()
     expect(screen.queryByText('Jana mentioned you in “Q3 plan”')).not.toBeInTheDocument()
     await userEvent.click(tab(/Updates/))
     expect(await screen.findByText('Jana mentioned you in “Q3 plan”')).toBeInTheDocument()
@@ -219,6 +227,10 @@ describe('Inbox', () => {
   })
 
   it('groups and orders the list from Display, and remembers it', async () => {
+    window.localStorage.setItem(
+      'agnes.inbox.display',
+      JSON.stringify({ ordering: 'newest', grouping: 'none', unreadFirst: false }),
+    )
     mount(
       [
         queue('q1', '6 submissions need review before publishing', {
@@ -234,7 +246,7 @@ describe('Inbox', () => {
       { admin: true },
     )
     await screen.findByText('Lucie wants access')
-    await userEvent.click(screen.getByRole('button', { name: 'Display' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Display/ }))
     await userEvent.click(screen.getByRole('switch', { name: 'Show unread first' }))
     await waitFor(() =>
       expect(JSON.parse(window.localStorage.getItem('agnes.inbox.display') ?? '{}')).toEqual({
@@ -271,9 +283,9 @@ describe('Inbox', () => {
       { admin: true },
     )
     expect(
-      await screen.findByRole('heading', { level: 2, name: 'Admin queue' }),
+      await screen.findByRole('heading', { level: 2, name: /^Store submission/ }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 2, name: 'Access request' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: /^Access request/ })).toBeInTheDocument()
     expect(rowTitles()).toEqual([
       '6 submissions need review before publishing',
       'Lucie wants access',
@@ -479,12 +491,247 @@ describe('Inbox', () => {
     handlers.set(`POST ${READ_ALL}`, () => json({ marked: 3 }))
     mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
-    await userEvent.click(screen.getByRole('button', { name: 'Inbox actions' }))
-    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark all updates as read' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mark all as read' }))
     await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=updates`))
     await waitFor(() =>
       expect(appToast).toHaveBeenCalledWith({ msg: 'Marked 3 updates as read', kind: 'success' }),
     )
+  })
+
+  it('offers Mark all as read only on Updates and only while something is unread', async () => {
+    mount([request('r1', 'Lucie wants access')], [[item('m1', 'First')]])
+    await screen.findByText('Lucie wants access')
+    await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
+    await userEvent.click(tab(/Updates/))
+    expect(await screen.findByRole('button', { name: 'Mark all as read' })).toBeInTheDocument()
+    expect(document.querySelector('[data-unread-dot]')).not.toBeNull()
+  })
+
+  it('hides Mark all as read when there is nothing unread in Updates', async () => {
+    mount([], [[item('m1', 'First', { read_at: '2026-10-07T08:00:00Z' })]], {
+      at: `${PAGE}?tab=updates`,
+      updatesUnread: 0,
+    })
+    await screen.findByText('First')
+    await waitFor(() => expect(tab(/Updates/)).toHaveAttribute('aria-selected', 'true'))
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
+    expect(document.querySelector('[data-unread-dot]')).toBeNull()
+  })
+
+  it('has no actions menu any more', async () => {
+    mount([request('r1', 'Lucie wants access')], [[]])
+    await screen.findByText('Lucie wants access')
+    expect(screen.queryByRole('button', { name: 'Inbox actions' })).not.toBeInTheDocument()
+  })
+
+  describe('Sections', () => {
+    const adminQueues = () => [
+      request('r1', 'Lucie wants access', {
+        read_at: '2026-10-07T08:00:00Z',
+        created_at: '2026-10-07T10:00:00Z',
+      }),
+      queue('q1', 'Pack A was blocked', { created_at: '2026-10-07T09:00:00Z' }),
+      queue('q2', 'Pack B was blocked', { created_at: '2026-10-07T09:30:00Z' }),
+      queue('i1', '#4 Chart is broken', {
+        target_type: 'issue_reports',
+        created_at: '2026-10-07T11:00:00Z',
+      }),
+      backlog('b1', '3 store submissions were already waiting'),
+    ]
+
+    it('groups an admin into For you and one group per queue, newest queue first', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+      expect(headings).toEqual([
+        expect.stringMatching(/^For you/),
+        expect.stringMatching(/^Issue reports/),
+        expect.stringMatching(/^Store submissions/),
+      ])
+      expect(rowTitles()).toEqual([
+        'Lucie wants access',
+        '#4 Chart is broken',
+        'Pack B was blocked',
+        'Pack A was blocked',
+      ])
+    })
+
+    it('keeps the backlog reachable from its queue header instead of as a row', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      expect(screen.queryByText('3 store submissions were already waiting')).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: '+3 from before the Inbox' }))
+      expect(
+        await screen.findByRole('region', { name: '3 store submissions were already waiting' }),
+      ).toBeInTheDocument()
+    })
+
+    it('shows a queue that has only a backlog with just that link', async () => {
+      mount([backlog('b1', '4 issue reports were already waiting', 'issue_reports')], [[]], {
+        admin: true,
+      })
+      const link = await screen.findByRole('button', { name: '4 from before the Inbox' })
+      expect(link.closest('section')).toHaveAccessibleName('Issue reports')
+      expect(rowTitles()).toEqual([])
+    })
+
+    it('shows a non-admin a flat list without headers', async () => {
+      mount([request('r1', 'Lucie wants access')], [[]])
+      await screen.findByText('Lucie wants access')
+      expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
+    })
+
+    it('keeps Updates flat for an admin', async () => {
+      mount([], [[item('m1', 'First')]], { admin: true, at: `${PAGE}?tab=updates` })
+      await screen.findByText('First')
+      expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
+    })
+
+    it('shows the backlog as a normal row when grouping by day', async () => {
+      window.localStorage.setItem(
+        'agnes.inbox.display',
+        JSON.stringify({ ordering: 'newest', grouping: 'day', unreadFirst: false }),
+      )
+      mount([backlog('b1', '3 store submissions were already waiting')], [[]], { admin: true })
+      expect(await screen.findByText('3 store submissions were already waiting')).toBeVisible()
+    })
+  })
+
+  describe('rows', () => {
+    it('marks handled, blocked and expiring rows, and nothing else', async () => {
+      mount(
+        [
+          queue('q1', 'Pack A was blocked', { read_at: null }),
+          request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
+          item('e1', 'Your artifact expires soon', {
+            kind: 'artifact_expiry',
+            needs_you: true,
+            read_at: '2026-10-07T08:00:00Z',
+          }),
+        ],
+        [
+          [
+            item('h1', 'Petr wanted access', {
+              read_at: '2026-10-07T08:00:00Z',
+              resolved_at: '2026-10-06T00:00:00Z',
+              resolution: 'Approved by Petr',
+            }),
+          ],
+        ],
+        { admin: true },
+      )
+      await screen.findByText('Lucie wants access')
+      const status = (title: string) =>
+        row(title).querySelector('[data-status]')?.getAttribute('data-status') ?? null
+      expect(status('Pack A was blocked')).toBe('blocked')
+      expect(status('Your artifact expires soon')).toBe('expiring')
+      expect(status('Lucie wants access')).toBeNull()
+      await userEvent.click(tab(/Updates/))
+      await screen.findByText('Petr wanted access')
+      expect(status('Petr wanted access')).toBe('handled')
+      expect(screen.getByText('Approved by Petr')).toBeInTheDocument()
+    })
+
+    it('shows the body as the second line, falling back to the reason, with no type prefix', async () => {
+      mount(
+        [
+          request('r1', 'Lucie wants access', {
+            body: 'requested · Churn drivers',
+            read_at: '2026-10-07T08:00:00Z',
+          }),
+          request('r2', 'Marek wants access', { read_at: '2026-10-07T08:00:00Z' }),
+        ],
+        [[]],
+      )
+      expect(await screen.findByText('requested · Churn drivers')).toBeInTheDocument()
+      expect(screen.getByText('You own this artifact')).toBeInTheDocument()
+    })
+
+    it('in Updates marks only unread rows as new, and lets a read handled row go quiet', async () => {
+      mount(
+        [],
+        [
+          [
+            item('m1', 'Unread mention'),
+            item('m2', 'Read mention', { read_at: '2026-10-07T08:00:00Z' }),
+            item('m3', 'Handled elsewhere', {
+              read_at: '2026-10-07T08:00:00Z',
+              resolved_at: '2026-10-07T09:00:00Z',
+              resolution: 'Approved',
+            }),
+          ],
+        ],
+        { at: `${PAGE}?tab=updates` },
+      )
+      await screen.findByText('Unread mention')
+      const dotted = (title: string) => row(title).querySelector('[data-new-dot]') !== null
+      expect(dotted('Unread mention')).toBe(true)
+      expect(dotted('Read mention')).toBe(false)
+      expect(dotted('Handled elsewhere')).toBe(false)
+      expect(screen.getByText('Read mention')).toHaveStyle({ fontWeight: '400' })
+      expect(screen.getByText('Unread mention')).toHaveStyle({ fontWeight: '500' })
+    })
+
+    it('keeps Needs you rows at primary weight once they are read', async () => {
+      mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
+      const title = await screen.findByText('Lucie wants access')
+      expect(title).toHaveStyle({ fontWeight: '500' })
+      expect(row('Lucie wants access').querySelector('[data-new-dot]')).toBeNull()
+    })
+
+    it('refreshes the counts when a list refetches', async () => {
+      mount([request('r1', 'Lucie wants access')], [[]])
+      await screen.findByText('Lucie wants access')
+      const before = calls.filter((c) => c.path === COUNT).length
+      document.dispatchEvent(new Event('visibilitychange'))
+      await waitFor(() =>
+        expect(calls.filter((c) => c.path === COUNT).length).toBeGreaterThan(before),
+      )
+    })
+  })
+
+  describe('empty pane', () => {
+    it('tells an admin how the waiting work splits', async () => {
+      mount(
+        [
+          request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' }),
+          queue('q1', 'Pack A was blocked'),
+          queue('q2', 'Pack B was blocked'),
+        ],
+        [[]],
+        { admin: true },
+      )
+      expect(
+        await screen.findByText('3 need you · 1 for you, 2 in admin queues'),
+      ).toBeInTheDocument()
+      expect(screen.getByText('move')).toBeInTheDocument()
+      expect(screen.getByText('open')).toBeInTheDocument()
+      expect(screen.getByText('close')).toBeInTheDocument()
+    })
+
+    it('tells a non-admin only how many need them', async () => {
+      mount([request('r1', 'Lucie wants access')], [[]])
+      expect(await screen.findByText('1 needs you')).toBeInTheDocument()
+    })
+
+    it('says nothing needs you when nothing does', async () => {
+      mount([], [[]])
+      expect(await screen.findByText('Nothing needs you right now')).toBeInTheDocument()
+    })
+
+    it('counts unread updates', async () => {
+      mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
+      expect(await screen.findByText('2 unread')).toBeInTheDocument()
+    })
+
+    it('says you are caught up when no update is unread', async () => {
+      mount([], [[item('m1', 'First', { read_at: '2026-10-07T08:00:00Z' })]], {
+        at: `${PAGE}?tab=updates`,
+        updatesUnread: 0,
+      })
+      expect(await screen.findByText('You are all caught up')).toBeInTheDocument()
+    })
   })
 
   it('loads older updates with the cursor', async () => {

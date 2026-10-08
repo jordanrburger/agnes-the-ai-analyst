@@ -1,6 +1,5 @@
 import {
   AtSign,
-  BadgeCheck,
   Bell,
   BookOpen,
   Bot,
@@ -18,40 +17,103 @@ import {
 } from '@keboola/design/icons'
 import type { ComponentType } from 'react'
 
+export type KindTone = 'danger' | 'plugin' | 'warn' | 'memory' | 'agent' | 'info' | 'neutral'
+
 export interface KindStyle {
   label: string
-  Icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
+  Icon: ComponentType<{
+    className?: string
+    size?: number
+    strokeWidth?: number
+    'aria-hidden'?: boolean
+  }>
+  tone: KindTone
+}
+
+export const TONES: Record<KindTone, { background: string; color: string }> = {
+  danger: { background: 'var(--ds-accent-danger-bg)', color: 'var(--ds-accent-danger-ink)' },
+  plugin: { background: 'var(--ds-resource-plugin-soft)', color: 'var(--ds-resource-plugin-ink)' },
+  warn: { background: 'var(--ds-accent-warn-bg)', color: 'var(--ds-accent-warn-ink)' },
+  memory: { background: 'var(--ds-resource-memory-soft)', color: 'var(--ds-resource-memory-ink)' },
+  agent: { background: 'var(--ds-resource-agent-soft)', color: 'var(--ds-resource-agent-ink)' },
+  info: { background: 'var(--ds-accent-info-bg)', color: 'var(--ds-accent-info-ink)' },
+  neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
 }
 
 const KINDS: Record<string, KindStyle> = {
-  admin_queue: { label: 'Admin queue', Icon: LayoutList },
-  artifact_access_request: { label: 'Access request', Icon: KeyRound },
-  artifact_access_request_declined: { label: 'Access request', Icon: KeyRound },
-  agent_schedule_attention: { label: 'Scheduled agent', Icon: Bot },
-  artifact_expiry: { label: 'Expiry', Icon: Clock },
-  artifact_code_review: { label: 'Live data review', Icon: ShieldAlert },
-  artifact_mention: { label: 'Mention', Icon: AtSign },
-  artifact_share: { label: 'Shared with you', Icon: Share2 },
-  artifact_watch: { label: 'Watch', Icon: Eye },
-  store_verification: { label: 'Store', Icon: BadgeCheck },
-  store_submission: { label: 'Store', Icon: BadgeCheck },
-  corporate_memory_pending: { label: 'Corporate Memory', Icon: BookOpen },
-  issue_support_reply: { label: 'Support reply', Icon: LifeBuoy },
-  agent_share_decision: { label: 'Agent sharing', Icon: Share2 },
-  agent_share_changed: { label: 'Agent sharing', Icon: Share2 },
+  admin_queue: { label: 'Admin queue', Icon: LayoutList, tone: 'neutral' },
+  artifact_access_request: { label: 'Access request', Icon: KeyRound, tone: 'info' },
+  artifact_access_request_declined: { label: 'Access request', Icon: KeyRound, tone: 'info' },
+  agent_schedule_attention: { label: 'Scheduled agent', Icon: Bot, tone: 'agent' },
+  artifact_expiry: { label: 'Expiry', Icon: Clock, tone: 'warn' },
+  artifact_code_review: { label: 'Live data review', Icon: ShieldAlert, tone: 'warn' },
+  artifact_mention: { label: 'Mention', Icon: AtSign, tone: 'info' },
+  artifact_share: { label: 'Shared with you', Icon: Share2, tone: 'info' },
+  artifact_watch: { label: 'Watch', Icon: Eye, tone: 'neutral' },
+  store_verification: { label: 'Store', Icon: Package, tone: 'plugin' },
+  store_submission: { label: 'Store', Icon: Package, tone: 'plugin' },
+  corporate_memory_pending: { label: 'Corporate Memory', Icon: BookOpen, tone: 'memory' },
+  issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, tone: 'neutral' },
+  agent_share_decision: { label: 'Agent sharing', Icon: Share2, tone: 'agent' },
+  agent_share_changed: { label: 'Agent sharing', Icon: Share2, tone: 'agent' },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {
-  store_submissions: { label: 'Store submission', Icon: Package },
-  store_verification: { label: 'Verification request', Icon: BadgeCheck },
-  agent_share_requests: { label: 'Agent share', Icon: Share2 },
-  memory_items: { label: 'Corporate Memory', Icon: BookOpen },
-  studio_suggestions: { label: 'Studio suggestion', Icon: Lightbulb },
-  issue_reports: { label: 'Issue report', Icon: Bug },
+  store_submissions: { label: 'Store submission', Icon: Package, tone: 'plugin' },
+  store_verification: { label: 'Verification request', Icon: Package, tone: 'plugin' },
+  agent_share_requests: { label: 'Agent share', Icon: Share2, tone: 'agent' },
+  memory_items: { label: 'Corporate Memory', Icon: BookOpen, tone: 'memory' },
+  studio_suggestions: { label: 'Studio suggestion', Icon: Lightbulb, tone: 'warn' },
+  issue_reports: { label: 'Issue report', Icon: Bug, tone: 'danger' },
 }
 
-const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet }
-const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell }
+export const QUEUE_GROUP_LABELS: Record<string, string> = {
+  store_submissions: 'Store submissions',
+  store_verification: 'Verification requests',
+  agent_share_requests: 'Agent share requests',
+  memory_items: 'Corporate Memory',
+  studio_suggestions: 'Studio suggestions',
+  issue_reports: 'Issue reports',
+}
+
+const QUEUE_URLS: [string, string][] = [
+  ['/admin/store/submissions', 'store_submissions'],
+  ['/admin/agents/requests', 'agent_share_requests'],
+  ['/admin/corporate-memory', 'memory_items'],
+  ['/admin/studio', 'studio_suggestions'],
+  ['/admin/issues', 'issue_reports'],
+]
+
+export function isBacklog(item: { kind: string; target_type?: string | null }): boolean {
+  return item.kind === 'admin_queue' && item.target_type === 'admin_queue'
+}
+
+export function isQueueItem(item: { kind: string; target_type?: string | null }): boolean {
+  return (
+    item.kind === 'admin_queue' &&
+    !isBacklog(item) &&
+    (item.target_type ?? '') in QUEUE_GROUP_LABELS
+  )
+}
+
+export function backlogQueue(item: {
+  target_id?: string | null
+  url?: string | null
+}): string | null {
+  if (item.target_id && item.target_id in QUEUE_GROUP_LABELS) return item.target_id
+  if (!item.url) return null
+  let path: string
+  try {
+    path = new URL(item.url, 'http://agnes.invalid').pathname
+  } catch {
+    return null
+  }
+  const hit = QUEUE_URLS.find(([prefix]) => path === prefix || path.startsWith(prefix + '/'))
+  return hit ? hit[1] : null
+}
+
+const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet, tone: 'neutral' }
+const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell, tone: 'neutral' }
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
 export function kindStyle(kind: string, targetType?: string | null): KindStyle {

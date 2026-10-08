@@ -1,16 +1,6 @@
-import {
-  Button,
-  DropdownMenu,
-  Label,
-  Popover,
-  Select,
-  Switch,
-  ToggleGroup,
-  Tooltip,
-  type SelectItem,
-} from '@keboola/design'
-import { CheckCheck, MoreHorizontal, SlidersHorizontal } from '@keboola/design/icons'
-import { useId, type ReactNode } from 'react'
+import { Button, Label, Popover, Select, Switch, Tooltip, type SelectItem } from '@keboola/design'
+import { CheckCheck, SlidersHorizontal } from '@keboola/design/icons'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   DEFAULT_INBOX_DISPLAY,
   GROUPINGS,
@@ -24,12 +14,18 @@ import type { InboxTab } from './inboxSearch'
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
 const GROUPING_ITEMS: SelectItem[] = GROUPINGS.map((g) => ({ value: g.value, label: g.label }))
 
+export function iconButtonStyle(phone: boolean): CSSProperties {
+  return { width: phone ? 44 : 28, height: phone ? 44 : 28, color: 'var(--ds-text-muted)' }
+}
+
 export function DisplayMenu({
   display,
   onChange,
+  phone = false,
 }: {
   display: InboxDisplay
   onChange: (next: InboxDisplay) => void
+  phone?: boolean
 }) {
   const id = useId()
   const changed = !isDefaultInboxDisplay(display)
@@ -43,6 +39,7 @@ export function DisplayMenu({
             size="icon-sm"
             aria-label={changed ? 'Display (changed)' : 'Display'}
             className="tw:relative"
+            style={iconButtonStyle(phone)}
           >
             <SlidersHorizontal aria-hidden size={16} />
             {changed && (
@@ -129,14 +126,75 @@ export interface InboxToolbarProps {
   onDisplay: (next: InboxDisplay) => void
   markUpdatesBusy: boolean
   onMarkUpdates: () => void
+  phone: boolean
 }
 
-function tabLabel(label: string, count: number) {
+function Tab({
+  active,
+  label,
+  count,
+  unread,
+  onSelect,
+}: {
+  active: boolean
+  label: string
+  count: number
+  unread: boolean
+  onSelect: () => void
+}) {
+  const [hover, setHover] = useState(false)
   return (
-    <>
+    <Button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      variant="invisible"
+      size="small"
+      onClick={onSelect}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        height: 28,
+        padding: '0 10px',
+        borderRadius: 999,
+        fontSize: 13,
+        fontWeight: 500,
+        gap: 0,
+        color: active ? 'var(--ds-text-primary)' : 'var(--ds-text-secondary)',
+        background: active
+          ? 'var(--ds-surface-sunken)'
+          : hover
+            ? 'var(--ds-surface-dim)'
+            : 'transparent',
+      }}
+    >
       {label}
-      {count > 0 && <span className="tw:text-muted-foreground">{cappedCount(count)}</span>}
-    </>
+      {count > 0 && (
+        <span
+          style={{
+            marginLeft: 6,
+            fontSize: 12,
+            fontVariantNumeric: 'tabular-nums',
+            color: 'var(--ds-text-muted)',
+          }}
+        >
+          {cappedCount(count)}
+        </span>
+      )}
+      {unread && (
+        <span
+          data-unread-dot
+          aria-hidden
+          style={{
+            marginLeft: 6,
+            width: 5,
+            height: 5,
+            borderRadius: 999,
+            background: 'var(--ds-primary)',
+          }}
+        />
+      )}
+    </Button>
   )
 }
 
@@ -150,45 +208,70 @@ export function InboxToolbar({
   onDisplay,
   markUpdatesBusy,
   onMarkUpdates,
+  phone,
 }: InboxToolbarProps) {
+  const tabs = (
+    <div role="tablist" aria-label="Inbox sections" style={{ display: 'flex', gap: 2 }}>
+      <Tab
+        active={tab === 'needs_you'}
+        label="Needs you"
+        count={needsYouCount}
+        unread={false}
+        onSelect={() => onTab('needs_you')}
+      />
+      <Tab
+        active={tab === 'updates'}
+        label="Updates"
+        count={updatesCount}
+        unread={updatesCount > 0}
+        onSelect={() => onTab('updates')}
+      />
+    </div>
+  )
   return (
-    <div className="tw:flex tw:flex-col tw:border-b tw:border-border">
-      <div className="tw:flex tw:items-center tw:gap-1 tw:px-4 tw:py-2">
-        <h1 className="tw:m-0 tw:text-base tw:font-semibold tw:text-foreground">Inbox</h1>
-        <DropdownMenu>
-          <DropdownMenu.Trigger asChild>
-            <Button type="button" variant="invisible" size="icon-sm" aria-label="Inbox actions">
-              <MoreHorizontal aria-hidden size={16} />
-            </Button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content align="start">
-            <DropdownMenu.Item disabled={markUpdatesBusy} onSelect={() => onMarkUpdates()}>
-              <CheckCheck aria-hidden size={14} />
-              Mark all updates as read
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu>
-        <div className="tw:ml-auto tw:flex tw:items-center tw:gap-1">
+    <div style={{ borderBottom: '1px solid var(--ds-border)' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          height: phone ? 52 : 48,
+          padding: '0 12px 0 18px',
+          boxSizing: 'border-box',
+        }}
+      >
+        <h1
+          className="tw:m-0"
+          style={{ fontSize: 15, fontWeight: 600, color: 'var(--ds-text-primary)' }}
+        >
+          Inbox
+        </h1>
+        {!phone && tabs}
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+          {tab === 'updates' && updatesCount > 0 && (
+            <Tooltip tooltip="Mark all as read" triggerAsChild>
+              <Button
+                type="button"
+                variant="invisible"
+                size="icon-sm"
+                aria-label="Mark all as read"
+                disabled={markUpdatesBusy}
+                style={iconButtonStyle(phone)}
+                onClick={onMarkUpdates}
+              >
+                <CheckCheck aria-hidden size={16} />
+              </Button>
+            </Tooltip>
+          )}
           {filter}
-          <DisplayMenu display={display} onChange={onDisplay} />
+          <DisplayMenu display={display} onChange={onDisplay} phone={phone} />
         </div>
       </div>
-      <div className="tw:px-4" style={{ paddingBottom: 12 }}>
-        <ToggleGroup
-          type="single"
-          size="small"
-          aria-label="Inbox sections"
-          value={tab}
-          onValueChange={(next) => {
-            if (next === 'needs_you' || next === 'updates') onTab(next)
-          }}
-        >
-          <ToggleGroup.Item value="needs_you">
-            {tabLabel('Needs you', needsYouCount)}
-          </ToggleGroup.Item>
-          <ToggleGroup.Item value="updates">{tabLabel('Updates', updatesCount)}</ToggleGroup.Item>
-        </ToggleGroup>
-      </div>
+      {phone && (
+        <div style={{ display: 'flex', alignItems: 'center', height: 40, padding: '0 12px' }}>
+          {tabs}
+        </div>
+      )}
     </div>
   )
 }
