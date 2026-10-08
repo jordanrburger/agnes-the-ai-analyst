@@ -849,7 +849,7 @@ document.addEventListener("DOMContentLoaded", function () {
   let challengeId = null;
   const messages = {
     invalid_phone_number: "Enter the number in international format, for example +420 600 000 000.",
-    number_taken: "This number is already registered in Agnes.",
+    number_taken: "This number is already registered in " + {{ (instance_brand or 'Agnes') | tojson }} + ".",
     enrolment_rate_limited: "You can request at most three verification calls a day.",
     voice_not_configured: "Phone calls are not set up on this instance.",
     voice_enrolment_not_configured: "Phone calls are not set up on this instance.",

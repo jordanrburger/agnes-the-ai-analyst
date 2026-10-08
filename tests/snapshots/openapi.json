@@ -115840,7 +115840,7 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "instructions_not_accessible"
+            "description": "agent_not_accessible or instructions_not_accessible"
           },
           "409": {
             "description": "line_busy, agent_voice_disabled or instructions_too_long"

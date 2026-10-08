@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -50,9 +51,21 @@ class _Coordination:
 def env(state_backend, seeded_app_both, pg_engine, monkeypatch):  # noqa: F811
     if state_backend != "pg":
         pytest.skip("Voice calls are Postgres-only")
-    from src.repositories import agent_voice_settings_repo, agents_repo
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import (
+        agent_voice_settings_repo,
+        agents_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
     from src.voice import config as voice_config_module
 
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)["id"]
+    with contextlib.suppress(Exception):
+        user_group_members_repo().add_member("analyst1", everyone, source="system_seed")
+    with contextlib.suppress(Exception):
+        resource_grants_repo().create(everyone, "chat", "chat", assigned_by="test")
     section = {"enabled": True}
     monkeypatch.setattr(
         voice_config_module,

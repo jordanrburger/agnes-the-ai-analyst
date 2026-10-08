@@ -91197,7 +91197,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description instructions_not_accessible */
+            /** @description agent_not_accessible or instructions_not_accessible */
             403: {
                 headers: {
                     [name: string]: unknown;

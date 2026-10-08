@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 ADMISSION_CODES = (
     "voice_not_configured",
+    "agent_not_accessible",
     "agent_voice_disabled",
     "instructions_not_accessible",
     "instructions_unavailable",
@@ -92,6 +93,18 @@ def _refuse(user: dict, agent: dict, channel: str, code: str, reason: str | None
     return AdmissionRefused(code, reason)
 
 
+def caller_may_run_agent(user: dict, agent: dict) -> bool:
+    from app.auth.access import can_access
+    from app.resource_types import ResourceType
+    from src.repositories import agents_repo
+
+    user_id = str(user["id"])
+    runnable = agents_repo().get_runnable_by_slug(user_id, str(agent["id"]))
+    if runnable is None or runnable.get("deleted_at") is not None or str(runnable["id"]) != str(agent["id"]):
+        return False
+    return can_access(user_id, ResourceType.CHAT.value, "chat")
+
+
 def admit_call(
     *,
     user: dict,
@@ -108,6 +121,8 @@ def admit_call(
         config, _ = require_voice_ready(phone=channel == "phone")
     except VoiceNotConfigured as exc:
         raise _refuse(user, agent, channel, "voice_not_configured", str(exc)) from exc
+    if not caller_may_run_agent(user, agent):
+        raise _refuse(user, agent, channel, "agent_not_accessible")
     settings = agent_voice_settings_repo().get(str(agent["id"]))
     if not settings.get("enabled"):
         raise _refuse(user, agent, channel, "agent_voice_disabled")

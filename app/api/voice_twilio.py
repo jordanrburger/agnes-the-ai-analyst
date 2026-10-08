@@ -63,6 +63,10 @@ _TEXTS: dict[str, dict[str, str]] = {
         "cs": "Tento agent teď hovory nepřijímá. Na shledanou.",
         "en": "This agent does not take calls right now. Goodbye.",
     },
+    "agent_not_accessible": {
+        "cs": "K tomuto agentovi nemáte přístup. Na shledanou.",
+        "en": "You do not have access to this agent. Goodbye.",
+    },
     "instructions_not_accessible": {
         "cs": "K tomuto agentovi nemáte přístup. Na shledanou.",
         "en": "You do not have access to this agent. Goodbye.",

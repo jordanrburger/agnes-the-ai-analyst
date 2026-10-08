@@ -7571,7 +7571,7 @@ off stops new calls; running calls finish.
 browser's language, used when the agent's hint is `auto`). Admits the call and
 → `201 {call_id, ticket, ws_url, allowance_seconds, agent: {id, slug, name}}`;
 the ticket is single-use and lives 60 seconds. Refusals are `{"error",
-"message"}`: `403 instructions_not_accessible`, `409 agent_voice_disabled`,
+"message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `409 agent_voice_disabled`,
 `409 instructions_too_long`, `409 line_busy` (instance, agent or caller at its
 concurrency limit, or less than two minutes left under a minute cap), `503
 instructions_unavailable`, `503 voice_not_configured`, `503

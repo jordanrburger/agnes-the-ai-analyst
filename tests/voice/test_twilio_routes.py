@@ -243,6 +243,25 @@ def test_registered_caller_gets_stream_and_retry_is_deduplicated(signed, registe
     assert (row["state"], row["channel"], row["caller_user_id"]) == ("ringing", "phone", "analyst1")
 
 
+def test_verified_caller_without_agent_access_refused(signed, registered_number):
+    from src.repositories import agent_voice_settings_repo, agents_repo
+
+    other_number = "+420228811811"
+    agents_repo().create(id="agent-other", owner_user_id="admin1", name="Other", slug="other", system_prompt="x")
+    agent_voice_settings_repo().upsert(
+        "agent-other",
+        enabled=True,
+        voice_name=None,
+        language_hint="auto",
+        twilio_number=other_number,
+        updated_by="admin1",
+    )
+    r = signed(INCOMING, form(To=other_number))
+    assert "K tomuto agentovi nemáte přístup" in r.text and "<Stream" not in r.text
+    row = _row()
+    assert (row["state"], row["end_reason"], row["agent_id"]) == ("rejected", "agent_not_accessible", "agent-other")
+
+
 def test_failed_caller_id_attestation_rejected(signed, registered_number):
     r = signed(INCOMING, form(StirVerstat="TN-Validation-Failed-A"))
     assert "<Hangup/>" in r.text and "<Stream" not in r.text
