@@ -21528,6 +21528,10 @@
             "title": "Job Id",
             "type": "string"
           },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
           "size_level": {
             "anyOf": [
               {
@@ -21557,6 +21561,7 @@
         "required": [
           "job_id",
           "state",
+          "path",
           "files_in_folder",
           "size_level"
         ],
@@ -21570,16 +21575,33 @@
             "title": "Confirm Large",
             "type": "boolean"
           },
+          "link": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
           "path": {
-            "maxLength": 2000,
-            "minLength": 1,
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           }
         },
-        "required": [
-          "path"
-        ],
         "title": "FolderReindexRequest",
         "type": "object"
       },
@@ -92620,7 +92642,7 @@
             "description": "Not authenticated"
           },
           "403": {
-            "description": "an agent or co-session principal cannot request a folder reindex yet"
+            "description": "a principal other than a user or an agent, such as a co-session, cannot request a folder reindex"
           },
           "404": {
             "description": "the path is not a folder of this collection that can be reindexed"
