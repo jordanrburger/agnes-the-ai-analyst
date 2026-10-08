@@ -282,7 +282,7 @@
   document.querySelectorAll('.subs-table tbody tr[data-href]').forEach((tr) => {
     tr.addEventListener('click', (ev) => {
       if (ev.target.closest('a[data-noprop]')) return;
-      window.location.href = tr.dataset.href;
+      if (window.AgnesNav) window.AgnesNav.go(tr.dataset.href); else window.location.href = tr.dataset.href;
     });
   });
 

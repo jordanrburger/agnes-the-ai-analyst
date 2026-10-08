@@ -1030,7 +1030,7 @@
         const url = `/api/store/entities/${encodeURIComponent(root.dataset.entityId)}${opts.hard ? '?hard=true' : ''}`;
         const r = await fetch(url, {method: 'DELETE'});
         if (!r.ok) { await alertModal((opts.hard ? 'Hard delete' : 'Archive') + ' failed (' + r.status + ')'); return; }
-        window.location = '/marketplace?tab=flea';
+        if (window.AgnesNav) window.AgnesNav.go('/marketplace?tab=flea'); else window.location = '/marketplace?tab=flea';
       });
     }
     bindDel('owner-archive-btn', {hard: false, confirm: 'Archive this entity? Disappears from browse; existing installs keep working.'});

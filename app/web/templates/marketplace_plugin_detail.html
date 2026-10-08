@@ -1498,7 +1498,7 @@
         await alertModal((opts.hard ? 'Hard delete' : 'Archive') + ' failed (' + r.status + ')');
         return;
       }
-      window.location = '/marketplace?tab=flea';
+      if (window.AgnesNav) window.AgnesNav.go('/marketplace?tab=flea'); else window.location = '/marketplace?tab=flea';
     });
   }
   bindDelete('owner-archive-btn', {
