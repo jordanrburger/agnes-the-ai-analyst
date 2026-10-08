@@ -51,3 +51,7 @@
   and `DELETE /api/notifications?section=updates&read=true`, with
   `agnes notifications unread` and `agnes notifications delete`, and the MCP
   tool `notification_mark_unread`. Toasts can carry an action button.
+- **Inbox rows read like Linear.** The unread dot is gone: an unread row has a
+  bold name and a darker detail line and time, a read row is grey, in both
+  tabs. Group headers are inset like rows, 28px tall, with the chevron, queue
+  icon and the rows' icons sharing one left edge.

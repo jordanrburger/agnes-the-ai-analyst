@@ -81,7 +81,7 @@ const LIST_ALONE_STYLE: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
 }
-const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto', paddingTop: 6 }
+const LIST_SCROLL_STYLE: CSSProperties = { flex: 1, minHeight: 0, overflowY: 'auto' }
 const PANE_STYLE: CSSProperties = { flex: '1 1 auto', minWidth: 0, height: '100%' }
 const PHONE_SCROLL_PADDING = 'calc(env(safe-area-inset-bottom) + 64px)'
 
