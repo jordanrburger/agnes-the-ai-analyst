@@ -2,6 +2,7 @@ import numpy as np
 import soxr
 
 _BIAS = 0x84
+ULAW_SILENCE = b"\xff"
 _CLIP = 32635
 
 
@@ -74,6 +75,14 @@ class PhoneDownlink:
         frames = [bytes(self._buffer[i * self.FRAME_BYTES : (i + 1) * self.FRAME_BYTES]) for i in range(count)]
         del self._buffer[: count * self.FRAME_BYTES]
         return frames
+
+    def finish(self) -> list[bytes]:
+        self._buffer += ulaw_encode(self._resampler.flush())
+        self._resampler = StreamResampler(24000, 8000)
+        partial = len(self._buffer) % self.FRAME_BYTES
+        if partial:
+            self._buffer += ULAW_SILENCE * (self.FRAME_BYTES - partial)
+        return self.pop_frames()
 
     def clear(self) -> None:
         self._buffer.clear()

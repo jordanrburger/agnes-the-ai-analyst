@@ -19200,7 +19200,7 @@ export interface paths {
         put?: never;
         /**
          * Report Phone Call
-         * @description Report a phone call the caller did not make. Its chat session is deleted.
+         * @description Report a phone call the caller did not make. Its transcript and chat session are deleted.
          */
         post: operations["report_phone_call_api_me_phone_calls__call_id__report_post"];
         delete?: never;
@@ -44164,7 +44164,7 @@ export interface components {
         };
         /**
          * VoiceTicketResponse
-         * @description A one-shot, 60-second ticket that opens the call's audio WebSocket.
+         * @description A one-shot, 60-second ticket; the call's audio WebSocket at `ws_url` sends it as its first message.
          */
         VoiceTicketResponse: {
             agent: components["schemas"]["VoiceTicketAgent"];

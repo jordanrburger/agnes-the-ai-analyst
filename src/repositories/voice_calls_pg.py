@@ -307,6 +307,14 @@ class VoiceCallsPgRepository:
                 {"id": call_id, "seqs": list(seqs)},
             )
 
+    def delete_chunks(self, call_id: str) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM voice_call_transcript_chunks WHERE call_id = :id"),
+                {"id": call_id},
+            )
+        return int(result.rowcount or 0)
+
     def chunks(self, call_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(

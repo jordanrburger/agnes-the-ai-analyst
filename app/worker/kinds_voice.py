@@ -54,6 +54,8 @@ def _write_summary(call: dict, chunks: list[dict]) -> str:
 
     call_id = str(call["id"])
     session_id = call.get("chat_session_id") or chat_session_id_for(call_id)
+    if call.get("reported_at") is not None:
+        return "reported"
     if not chunks or chat_session_repo().get_session(session_id) is None:
         return "no_transcript"
     client_msg_id = f"{call_id}:summary"

@@ -177,10 +177,11 @@ def list_phone_calls(user: dict = Depends(current_user)) -> PhoneCalls:
 
 @router.post("/phone-calls/{call_id}/report", response_model=PhoneCallReported)
 def report_phone_call(call_id: str, user: dict = Depends(current_user)) -> Any:
-    """Report a phone call the caller did not make. Its chat session is deleted."""
+    """Report a phone call the caller did not make. Its transcript and chat session are deleted."""
     row = voice_calls_repo().mark_reported(call_id, user["id"])
     if row is None:
         return JSONResponse(status_code=404, content={"error": "phone_call_not_found"})
+    voice_calls_repo().delete_chunks(call_id)
     session_id = row.get("chat_session_id") or f"voice-{call_id}"
     deleted = bool(chat_session_repo().hard_delete_session(session_id))
     log_safe(

@@ -51,6 +51,8 @@ class Transport(Protocol):
 
     async def play(self, pcm24k: bytes, mark: int) -> None: ...
 
+    async def end_turn(self) -> None: ...
+
     async def flush(self) -> None: ...
 
     def played_marks(self) -> set[int]: ...
@@ -334,6 +336,7 @@ class VoiceSession:
         elif isinstance(event, OutputTranscript):
             self._turn.add("agent", event.text)
         elif isinstance(event, TurnComplete):
+            await self.transport.end_turn()
             await self._write_turn(interrupted=False)
             self._turn_completed.set()
         elif isinstance(event, Interrupted):
@@ -445,6 +448,16 @@ class VoiceSession:
         while self._pending_marks - self.transport.played_marks() and call_clock() < deadline:
             await asyncio.sleep(0.1)
 
+    async def _persist_usage(self) -> None:
+        if self._lease_token is None or not self._usage:
+            return
+        try:
+            await asyncio.to_thread(
+                renew_lease, self.call_id, self._lease_token, model=self.model, provider_usage=dict(self._usage)
+            )
+        except Exception:
+            logger.warning("voice call %s: the final usage was not stored", self.call_id, exc_info=True)
+
     async def _end(self, state: str, reason: str) -> None:
         if self._ended:
             return
@@ -456,6 +469,7 @@ class VoiceSession:
         if self._session is not None:
             with contextlib.suppress(Exception):
                 await self._session.close()
+        await self._persist_usage()
         try:
             await asyncio.to_thread(finalize_call, self.call_id, state, reason)
         except Exception:

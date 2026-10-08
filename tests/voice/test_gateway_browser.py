@@ -97,8 +97,14 @@ def _ticket(env) -> dict:
     return r.json()
 
 
-def _url(ticket: dict) -> str:
-    return f"/api/v1/agents/{SLUG}/voice?ticket={ticket['ticket']}"
+URL = f"/api/v1/agents/{SLUG}/voice"
+
+
+@contextlib.contextmanager
+def _socket(env, ticket: dict, headers: dict | None = None):
+    with env["c"].websocket_connect(URL, headers=ORIGIN if headers is None else headers) as ws:
+        ws.send_json({"type": "auth", "ticket": ticket["ticket"]})
+        yield ws
 
 
 def _call(cid: str) -> dict:
@@ -147,7 +153,7 @@ def test_full_browser_call(env, fake_provider):
     ]
     t = _ticket(env)
     assert t["agent"]["slug"] == SLUG
-    with env["c"].websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         ws.send_bytes(pcm16k(0.2))
         frames = _until(ws, _is_audio)
         audio = frames[-1]["bytes"]
@@ -171,7 +177,7 @@ def test_goaway_resumes_without_second_greeting(env, fake_provider):
 
     fake_provider.script = [ResumptionHandle("h1"), go_away_first, _hold]
     t = _ticket(env)
-    with env["c"].websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         _until(ws, _is_audio)
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
@@ -190,7 +196,7 @@ def test_barge_in_flushes_and_marks_unplayed_interrupted(env, fake_provider):
         _hold,
     ]
     t = _ticket(env)
-    with env["c"].websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         frames = _until(ws, lambda message: (_json(message) or {}).get("type") == "flush")
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
@@ -202,7 +208,7 @@ def test_barge_in_flushes_and_marks_unplayed_interrupted(env, fake_provider):
 
 def test_closing_socket_ends_call(env, fake_provider):
     t = _ticket(env)
-    with env["c"].websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         _until(ws, _is_state("connected"))
         ws.close(1001)
         _until_closed(ws)
@@ -214,12 +220,12 @@ def test_wrong_origin_and_reused_ticket_refused(env, fake_provider):
     t = _ticket(env)
     with (
         pytest.raises(WebSocketDisconnect) as refused,
-        env["c"].websocket_connect(_url(t), headers={"Origin": "https://evil.example"}),
+        _socket(env, t, {"Origin": "https://evil.example"}) as ws,
     ):
-        pass
+        ws.receive_text()
     assert refused.value.code == 4403
-    with pytest.raises(WebSocketDisconnect) as reused, env["c"].websocket_connect(_url(t), headers=ORIGIN):
-        pass
+    with pytest.raises(WebSocketDisconnect) as reused, _socket(env, t) as ws:
+        ws.receive_text()
     assert reused.value.code == 4401
     assert _call(t["call_id"])["state"] == "failed"
     assert fake_provider.connect_configs == []
@@ -230,12 +236,30 @@ def test_access_lost_between_ticket_and_socket_refused(env, fake_provider):
 
     t = _ticket(env)
     agents_repo().soft_delete("agent-ceo")
-    with pytest.raises(WebSocketDisconnect) as refused, env["c"].websocket_connect(_url(t), headers=ORIGIN):
-        pass
+    with pytest.raises(WebSocketDisconnect) as refused, _socket(env, t) as ws:
+        ws.receive_text()
     assert refused.value.code == 4403
     call = _call(t["call_id"])
     assert (call["state"], call["end_reason"]) == ("failed", "agent_not_accessible")
     assert fake_provider.connect_configs == []
+
+
+def test_ticket_only_accepted_as_first_message(env, fake_provider):
+    t = _ticket(env)
+    assert t["ws_url"] == URL and t["ticket"] not in t["ws_url"]
+    with (
+        pytest.raises(WebSocketDisconnect) as refused,
+        env["c"].websocket_connect(f"{URL}?ticket={t['ticket']}", headers=ORIGIN) as ws,
+    ):
+        ws.send_json({"type": "hangup"})
+        ws.receive_text()
+    assert refused.value.code == 4401
+    assert _call(t["call_id"])["state"] == "ringing"
+    with _socket(env, t) as ws:
+        _until(ws, _is_state("ringing"))
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    assert _call(t["call_id"])["state"] == "ended"
 
 
 @pytest.fixture
@@ -260,7 +284,7 @@ def test_artifact_edit_mid_call_keeps_snapshot(env, artifacts_env, fake_provider
         f"/api/artifacts/{art.json()['id']}/versions", json={"markdown": "New text", "base_version": 1}, headers=h
     )
     assert v2.status_code in (200, 201), v2.text
-    with c.websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         _until(ws, _is_state("connected"))
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
@@ -277,7 +301,7 @@ def test_allowance_end_says_goodbye(env, fake_provider, monkeypatch):
     monkeypatch.setattr(VoiceSession, "PLAYBACK_DRAIN_S", 0.2)
     monkeypatch.setattr(VoiceSession, "TICK_S", 0.05)
     t = _ticket(env)
-    with env["c"].websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         _until(ws, _is_state("connected"))
         offset["s"] = 10_000.0
         frames = _until_closed(ws)
@@ -295,7 +319,7 @@ def test_hangup_while_ringing_ends_call(env, fake_provider, monkeypatch):
 
     monkeypatch.setattr(fake_provider, "connect", never_connects)
     t = _ticket(env)
-    with env["c"].websocket_connect(_url(t), headers=ORIGIN) as ws:
+    with _socket(env, t) as ws:
         _until(ws, _is_state("ringing"))
         ws.send_json({"type": "hangup"})
         frames = _until_closed(ws)

@@ -406,29 +406,38 @@
     finish(c, text);
   }
 
+  function authFrame(ticket) {
+    return JSON.stringify({ type: 'auth', ticket: ticket });
+  }
+
+  function hangUpOpenSocket(ws) {
+    try { ws.send(JSON.stringify({ type: 'hangup' })); ws.close(1000); } catch (_e) { }
+  }
+
   function openSocket(c, ticket) {
-    var ws = new window.WebSocket(socketUrl(c.slug, ticket));
+    var ws = new window.WebSocket(socketUrl(c.slug));
     ws.binaryType = 'arraybuffer';
     c.ws = ws;
     ws.onopen = function () {
-      if (C !== c || c.phase === 'ended') { try { ws.close(1000); } catch (_e) { } return; }
+      try { ws.send(authFrame(ticket)); } catch (_e) { }
+      if (C !== c || c.phase === 'ended') { hangUpOpenSocket(ws); return; }
       try { startCapture(c); } catch (_e) { finish(c, MESSAGES.audio_unsupported, { hangup: true }); }
     };
     ws.onmessage = function (ev) { onMessage(c, ev); };
     ws.onclose = function (ev) { if (c.ws === ws || c.ws === null) onClose(c, ev); };
   }
 
-  function socketUrl(slug, ticket) {
+  function socketUrl(slug) {
     var proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
-    return proto + window.location.host + '/api/v1/agents/' + encodeURIComponent(slug) +
-      '/voice?ticket=' + encodeURIComponent(ticket);
+    return proto + window.location.host + '/api/v1/agents/' + encodeURIComponent(slug) + '/voice';
   }
 
   function abandon(slug, ticket) {
     var ws;
-    try { ws = new window.WebSocket(socketUrl(slug, ticket)); } catch (_e) { return; }
+    try { ws = new window.WebSocket(socketUrl(slug)); } catch (_e) { return; }
     ws.onopen = function () {
-      try { ws.send(JSON.stringify({ type: 'hangup' })); ws.close(1000); } catch (_e) { }
+      try { ws.send(authFrame(ticket)); } catch (_e) { }
+      hangUpOpenSocket(ws);
     };
   }
 

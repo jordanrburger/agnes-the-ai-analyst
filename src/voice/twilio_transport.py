@@ -114,9 +114,8 @@ class TwilioTransport:
             except (WebSocketDisconnect, RuntimeError, OSError):
                 self._closed = True
 
-    async def play(self, pcm24k: bytes, mark: int) -> None:
-        self._downlink.push(pcm24k)
-        for frame in self._downlink.pop_frames():
+    async def _send_frames(self, frames: list[bytes]) -> None:
+        for frame in frames:
             await self._send(
                 {
                     "event": "media",
@@ -124,8 +123,15 @@ class TwilioTransport:
                     "media": {"payload": base64.b64encode(frame).decode("ascii")},
                 }
             )
+
+    async def play(self, pcm24k: bytes, mark: int) -> None:
+        self._downlink.push(pcm24k)
+        await self._send_frames(self._downlink.pop_frames())
         self._sent.add(mark)
         await self._send({"event": "mark", "streamSid": self._stream_sid, "mark": {"name": str(mark)}})
+
+    async def end_turn(self) -> None:
+        await self._send_frames(self._downlink.finish())
 
     async def flush(self) -> None:
         self._downlink.clear()
@@ -146,6 +152,7 @@ class TwilioTransport:
         await self._close_socket()
 
     async def close(self) -> None:
+        await self.end_turn()
         if not (self._fallback or self._stopped):
             await self._hang_up()
         await self._close_socket()

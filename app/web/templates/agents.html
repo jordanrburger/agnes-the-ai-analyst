@@ -937,7 +937,7 @@
     } else if (a.slug) {
       alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
       if (a.voice_enabled && AgnesVoiceCall.available()) {
-        alt = '<button type="button" class="ag-chat" data-ag-call="' + esc(a.slug) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
+        alt = '<button type="button" class="ag-chat" data-ag-call="' + esc(a.mine ? a.slug : a.id) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>' + alt;
       }
     }
     var facts = agentCounts(a);

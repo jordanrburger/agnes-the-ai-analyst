@@ -7582,12 +7582,15 @@ concurrency limit, or less than two minutes left under a minute cap), `503
 instructions_unavailable`, `503 voice_not_configured`, `503
 coordination_unavailable`.
 
-`WS /api/v1/agents/{slug}/voice?ticket=…` — the call's audio socket, browser
-only: PCM16 16 kHz up, 24 kHz down, JSON control frames. The `Origin` must be
-the instance's own origin. Close codes: `4401 invalid_or_expired_ticket`,
-`4403 forbidden` / `call_not_ringing`, `4503 voice_gateway_unavailable` (not a
-gateway-role process, or draining). Closing the socket ends the call
-(`client_disconnected`).
+`WS /api/v1/agents/{slug}/voice` — the call's audio socket, browser
+only: PCM16 16 kHz up, 24 kHz down, JSON control frames. `{slug}` is the same
+identifier the ticket was issued for (the agent's id for a shared agent). The
+ticket never travels in the URL: the first message must be the text frame
+`{"type": "auth", "ticket": "…"}`, sent within 5 seconds. The `Origin` must be
+the instance's own origin. Close codes: `4401 missing_or_invalid_auth` /
+`invalid_or_expired_ticket`, `4403 forbidden` / `call_not_ringing` /
+`agent_not_accessible`, `4503 voice_gateway_unavailable` (not a gateway-role
+process, or draining). Closing the socket ends the call (`client_disconnected`).
 
 `GET /api/v1/voice/calls/current` — the caller's own ringing or connected call
 → `200 {call_id, agent_id, agent_slug, agent_name, channel, state, started_at,

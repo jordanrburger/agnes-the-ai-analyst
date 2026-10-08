@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 TICKET_KEY_PREFIX = "voice-ticket:"
 TICKET_TTL_SECONDS = 60
 MAX_UP_FRAME_BYTES = 32 * 1024
+AUTH_TIMEOUT_S = 5.0
+MAX_AUTH_FRAME_CHARS = 1024
 _WS_SCHEMES = {"ws": "http", "wss": "https"}
 _REFUSAL_STATUS = {
     "voice_not_configured": 503,
@@ -63,7 +65,7 @@ class VoiceTicketAgent(BaseModel):
 
 
 class VoiceTicketResponse(BaseModel):
-    """A one-shot, 60-second ticket that opens the call's audio WebSocket."""
+    """A one-shot, 60-second ticket; the call's audio WebSocket at `ws_url` sends it as its first message."""
 
     call_id: str
     ticket: str
@@ -116,7 +118,7 @@ async def issue_voice_ticket(
     return VoiceTicketResponse(
         call_id=str(call["id"]),
         ticket=ticket,
-        ws_url=f"/api/v1/agents/{slug}/voice?ticket={ticket}",
+        ws_url=f"/api/v1/agents/{slug}/voice",
         allowance_seconds=int(call.get("allowance_seconds") or 0),
         agent=VoiceTicketAgent(id=str(agent["id"]), slug=agent.get("slug"), name=agent.get("name")),
     )
@@ -177,6 +179,9 @@ class BrowserTransport:
 
     async def play(self, pcm24k: bytes, mark: int) -> None:
         await self._send({"type": "websocket.send", "bytes": struct.pack(">I", mark & 0xFFFFFFFF) + pcm24k})
+
+    async def end_turn(self) -> None:
+        return None
 
     async def flush(self) -> None:
         await self._send({"type": "websocket.send", "text": json.dumps({"type": "flush"})})
@@ -252,32 +257,59 @@ def _caller_still_allowed(call: dict) -> bool:
     return caller_may_run_agent(dict(user), dict(agent))
 
 
+async def _read_auth_ticket(ws: WebSocket) -> str | None:
+    try:
+        message = await asyncio.wait_for(ws.receive(), timeout=AUTH_TIMEOUT_S)
+    except (TimeoutError, WebSocketDisconnect, RuntimeError):
+        return None
+    text = message.get("text")
+    if not text or len(text) > MAX_AUTH_FRAME_CHARS:
+        return None
+    try:
+        frame = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(frame, dict) or frame.get("type") != "auth":
+        return None
+    ticket = frame.get("ticket")
+    return ticket if isinstance(ticket, str) and ticket else None
+
+
+async def _close(ws: WebSocket, code: int, reason: str) -> None:
+    with contextlib.suppress(Exception):
+        await ws.close(code=code, reason=reason)
+
+
 @ws_router.websocket("/api/v1/agents/{slug}/voice")
-async def voice_call_socket(ws: WebSocket, slug: str, ticket: str = "") -> None:
+async def voice_call_socket(ws: WebSocket, slug: str) -> None:
     if not role_enabled(Role.GATEWAY) or voice_registry().draining:
         await ws.close(code=4503, reason="voice_gateway_unavailable")
+        return
+    await ws.accept()
+    ticket = await _read_auth_ticket(ws)
+    if ticket is None:
+        await _close(ws, 4401, "missing_or_invalid_auth")
         return
     try:
         claims = _consume_ticket(ticket)
     except CoordinationUnavailable:
-        await ws.close(code=4503, reason="coordination_unavailable")
+        await _close(ws, 4503, "coordination_unavailable")
         return
     if claims is None:
-        await ws.close(code=4401, reason="invalid_or_expired_ticket")
+        await _close(ws, 4401, "invalid_or_expired_ticket")
         return
     call_id = claims["call_id"]
     if claims["slug"] != slug or not _origin_allowed(ws):
         await asyncio.to_thread(finalize_call, call_id, "failed", "ticket_refused")
-        await ws.close(code=4403, reason="forbidden")
+        await _close(ws, 4403, "forbidden")
         return
     call = await asyncio.to_thread(_ringing_call, call_id, claims["user_id"])
     if call is None:
-        await ws.close(code=4403, reason="call_not_ringing")
+        await _close(ws, 4403, "call_not_ringing")
         return
     if not await asyncio.to_thread(_caller_still_allowed, call):
         await asyncio.to_thread(finalize_call, call_id, "failed", "agent_not_accessible")
-        await ws.close(code=4403, reason="agent_not_accessible")
+        await _close(ws, 4403, "agent_not_accessible")
         return
-    await ws.accept()
     session = VoiceSession(call, BrowserTransport(ws), make_provider(), process_id=lease_owner())
     await session.run()

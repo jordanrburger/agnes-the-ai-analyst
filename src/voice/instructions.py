@@ -14,6 +14,11 @@ INSTRUCTIONS_UNAVAILABLE_PERSONA = (
 
 ACCESS_DENIED_MESSAGE = "You do not have access to this agent's instructions."
 
+UNAVAILABLE_MESSAGES = {
+    "instructions_unavailable": "This agent's instructions are unavailable right now.",
+    "instructions_too_long": "This agent's instructions are too long.",
+}
+
 _WARNINGS = {
     "instructions_unavailable": (
         "The instruction artifact was deleted or this agent can no longer read it. "
@@ -38,6 +43,10 @@ class InstructionsUnavailable(Exception):
     def __init__(self, code: str = "instructions_unavailable") -> None:
         super().__init__(code)
         self.code = code
+
+    @property
+    def message(self) -> str:
+        return UNAVAILABLE_MESSAGES.get(self.code, UNAVAILABLE_MESSAGES["instructions_unavailable"])
 
 
 class InstructionAccessDenied(Exception):
@@ -179,6 +188,7 @@ def assert_email_may_use(user_email: str, agent_id: str) -> None:
     if user is None:
         raise InstructionAccessDenied()
     assert_caller_may_use(dict(user), agent_row)
+    resolve_agent_instructions(agent_row)
 
 
 def instruction_editors(artifact: dict) -> list[dict]:

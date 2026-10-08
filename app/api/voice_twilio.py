@@ -8,6 +8,7 @@ import math
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -24,7 +25,14 @@ from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, voice_calls_repo
 from src.voice.config import twilio_credentials
 from src.voice.enrolment import normalize_e164
-from src.voice.lifecycle import AdmissionRefused, admit_call, finalize_call, lease_owner, new_call_id
+from src.voice.lifecycle import (
+    AdmissionRefused,
+    admit_call,
+    finalize_call,
+    lease_owner,
+    new_call_id,
+    stream_start_refusal,
+)
 from src.voice.prompt import apology_text
 from src.voice.session import VoiceSession, make_provider, voice_registry
 from src.voice.twilio import twiml_connect_stream, twiml_say_hangup, validate_signature
@@ -304,20 +312,37 @@ def _twilio_minutes(raw: str | None) -> int | None:
     return math.ceil(seconds / 60) if seconds >= 0 else None
 
 
-def _apply_status(params: dict[str, str]) -> None:
+def _lease_live(row: dict) -> bool:
+    expires = row.get("lease_expires_at")
+    return isinstance(expires, datetime) and expires > datetime.now(UTC)
+
+
+def _stop_local_session(call_id: str, state: str, reason: str) -> None:
+    for session in voice_registry().active():
+        if session.call_id == call_id:
+            session.stop(state, reason)
+
+
+def _apply_status(params: dict[str, str]) -> tuple[str, str, str] | None:
     status = params.get("CallStatus", "")
     if status not in TWILIO_TERMINAL_STATUSES:
-        return
+        return None
     repo = voice_calls_repo()
     row = repo.get_by_call_sid(params.get("CallSid", ""))
     if row is None:
-        return
+        return None
     call_id = str(row["id"])
+    live: tuple[str, str, str] | None = None
     if row.get("state") in ("ringing", "connected"):
-        finalize_call(call_id, "ended" if status == "completed" else "failed", f"twilio_{status}")
+        terminal = "ended" if status == "completed" else "failed"
+        if _lease_live(row):
+            live = (call_id, terminal, f"twilio_{status}")
+        else:
+            finalize_call(call_id, terminal, f"twilio_{status}")
     minutes = _twilio_minutes(params.get("CallDuration"))
     if minutes is not None:
         repo.set_twilio_minutes(call_id, minutes)
+    return live
 
 
 @router.post(
@@ -336,7 +361,9 @@ async def twilio_status(request: Request) -> Response:
     if isinstance(signed, JSONResponse):
         return signed
     params, _ = signed
-    await asyncio.to_thread(_apply_status, params)
+    live = await asyncio.to_thread(_apply_status, params)
+    if live is not None:
+        _stop_local_session(*live)
     return Response(status_code=204)
 
 
@@ -441,6 +468,11 @@ async def twilio_media_stream(ws: WebSocket) -> None:
     call = await asyncio.to_thread(_ringing_phone_call, claims["call_id"], call_sid)
     if call is None:
         await ws.close(code=4401, reason="call_not_ringing")
+        return
+    refusal = await asyncio.to_thread(stream_start_refusal, call)
+    if refusal is not None:
+        await asyncio.to_thread(finalize_call, str(call["id"]), "failed", refusal)
+        await ws.close(code=4403, reason=refusal)
         return
     transport = TwilioTransport(ws, stream_sid, call_id=str(call["id"]), call_sid=call_sid)
     session = VoiceSession(call, transport, make_provider(), process_id=lease_owner())

@@ -38,6 +38,7 @@ POST_JOB_KIND = "voice-call-post"
 POST_JOB_MAX_ATTEMPTS = 5
 TRANSCRIPT_OPEN = "<voice_transcript>"
 TRANSCRIPT_CLOSE = "</voice_transcript>"
+VOICE_SESSION_ORIGIN = "session"
 
 
 class AdmissionRefused(Exception):
@@ -103,6 +104,17 @@ def caller_may_run_agent(user: dict, agent: dict) -> bool:
     if runnable is None or runnable.get("deleted_at") is not None or str(runnable["id"]) != str(agent["id"]):
         return False
     return can_access(user_id, ResourceType.CHAT.value, "chat")
+
+
+def stream_start_refusal(call: dict) -> str | None:
+    user, agent = _people(call)
+    if user is None or agent is None or not caller_may_run_agent(user, agent):
+        return "agent_not_accessible"
+    try:
+        assert_caller_may_use(user, agent)
+    except InstructionAccessDenied:
+        return "instructions_not_accessible"
+    return None
 
 
 def admit_call(
@@ -325,6 +337,8 @@ def _ensure_session(session_id: str, *, user_email: str, agent_id: str, title: s
             agent_id=agent_id,
             session_id=session_id,
             title=title,
+            origin=VOICE_SESSION_ORIGIN,
+            private=True,
         )
     except sa.exc.IntegrityError:
         if repo.get_session(session_id) is None:
@@ -375,7 +389,7 @@ def complete_post_end(call_id: str) -> None:
     call = repo.get(call_id)
     if call is None or call.get("state") not in TERMINAL_STATES or call.get("post_end_done_at") is not None:
         return
-    chunks = repo.chunks(call_id)
+    chunks = repo.chunks(call_id) if call.get("reported_at") is None else []
     if chunks:
         _write_transcript_session(call, chunks)
     jobs_repo().enqueue(

@@ -294,6 +294,23 @@ def test_stream_handshake_and_token_rules(env, signed, registered_number, fake_p
     assert len(fake_provider.connect_configs) == 1
 
 
+def test_access_lost_before_stream_start_refused(env, signed, registered_number, fake_provider, hangups):
+    from src.repositories import agents_repo
+
+    token = _token(signed(INCOMING, form()).text)
+    agents_repo().soft_delete("agent-ceo")
+    with (
+        pytest.raises(WebSocketDisconnect) as refused,
+        env.websocket_connect(STREAM, headers=_stream_headers()) as ws,
+    ):
+        _start(ws, token)
+        ws.receive_json()
+    assert refused.value.code == 4403
+    row = _row()
+    assert (row["state"], row["end_reason"]) == ("failed", "agent_not_accessible")
+    assert fake_provider.connect_configs == []
+
+
 def test_gateway_end_hangs_up_at_twilio(env, signed, registered_number, fake_provider, hangups, monkeypatch):
     from src.voice.session import VoiceSession
 

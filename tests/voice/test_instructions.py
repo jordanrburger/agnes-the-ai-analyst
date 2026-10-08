@@ -173,3 +173,38 @@ def test_text_session_refused_for_caller_without_read(env):
         asyncio.run(
             manager.create_session(user_email="stranger@test.com", surface=Surface.API, agent_id="agent-ceo")
         )
+
+
+def test_agent_token_cannot_change_agent_configuration(env):
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo, users_repo
+
+    owner = users_repo().get_by_id("analyst1")
+    token_id = str(uuid.uuid4())
+    token = create_access_token(
+        user_id="analyst1",
+        email=owner["email"],
+        token_id=token_id,
+        typ="agent_pat",
+        extra_claims={"agent_id": "agent-ceo"},
+    )
+    access_token_repo().create(
+        id=token_id,
+        user_id="analyst1",
+        name="t",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        agent_id="agent-ceo",
+    )
+    agent_headers = {"Authorization": f"Bearer {token}"}
+    art = _artifact(env, TEXT_V1)
+    answers = [
+        env["c"].put(_url("agent-scoped"), json={"artifact_id": art["id"]}, headers=agent_headers),
+        env["c"].delete(_url("agent-scoped"), headers=agent_headers),
+        env["c"].put("/api/v1/agents/agent-scoped/voice-settings", json={"enabled": True}, headers=agent_headers),
+    ]
+    assert [r.status_code for r in answers] == [403, 403, 403]
+    shown = env["c"].get(_url("agent-scoped"), headers=env["owner"]).json()
+    assert shown["artifact_id"] is None

@@ -116,7 +116,8 @@ To use such an agent, in a call or in chat, you need to be able to read that
 artifact yourself. If you cannot, you are told you do not have access to the
 agent's instructions, without the artifact being named. If the artifact is
 deleted or the agent can no longer read it, the agent stops taking calls and
-says its instructions are unavailable in chat, until the owner fixes it.
+new chats with it are refused with a message that its instructions are
+unavailable, until the owner fixes it.
 
 ## For agent owners
 
