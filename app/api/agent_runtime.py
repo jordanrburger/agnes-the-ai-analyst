@@ -2385,7 +2385,7 @@ async def cancel_agent_run(
             action="agent_run.cancel",
             resource=f"agent_run:{run_id}",
             params={**audit, "state": RUN_IS_CHAT_TURN},
-            result="refused",
+            result="denied",
         )
         raise HTTPException(status_code=409, detail={"code": RUN_IS_CHAT_TURN})
     from app.chat import agent_run_cancel
@@ -2397,7 +2397,7 @@ async def cancel_agent_run(
         action="agent_run.cancel",
         resource=f"agent_run:{run_id}",
         params={**audit, "state": state},
-        result="success" if state in _CANCEL_STATUS else "refused",
+        result="success" if state in _CANCEL_STATUS else "denied",
     )
     if state == "finished":
         raise HTTPException(
