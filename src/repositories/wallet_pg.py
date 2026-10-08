@@ -1085,6 +1085,29 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    def purchases_for_turn(self, session_id: str, turn_id: str, *, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.state, p.amount_atomic, w.network, m.origin AS merchant_origin,"
+                    " p.reserved_at, p.resolved_at, p.refusal"
+                    " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    " JOIN wallets w ON w.id = p.wallet_id"
+                    " WHERE p.session_id = :s AND p.turn_id = :t ORDER BY p.reserved_at, p.id LIMIT :limit"
+                ),
+                {"s": session_id, "t": turn_id, "limit": limit},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def count_unattributed_purchases(self, session_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM wallet_purchases WHERE session_id = :s AND turn_id IS NULL"),
+                    {"s": session_id},
+                ).scalar_one()
+            )
+
     def record_manifest(
         self,
         merchant_id: str,
