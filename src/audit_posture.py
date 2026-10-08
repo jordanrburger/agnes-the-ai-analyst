@@ -2855,8 +2855,6 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_link_add": "artifact.related.add",
     "artifact_link_remove": "artifact.related.remove",
     "artifact_set_summary": "artifact.version.summary.update",
-    "artifact_set_cover": "artifact.cover.update",
-    "artifact_clear_cover": "artifact.cover.clear",
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "artifact_access_requests": "artifact.access_request.list",
     "artifact_access_request_decide": "artifact.access_request.decide",

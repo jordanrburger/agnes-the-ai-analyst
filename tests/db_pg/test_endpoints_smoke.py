@@ -6013,8 +6013,6 @@ KNOWN_UNTESTED = {
     "PUT /api/artifacts/{artifact_id}/password",
     "DELETE /api/artifacts/{artifact_id}/password",
     "POST /api/artifacts/{artifact_id}/rotate-link",
-    # Cover image: PG-only; permissions, limits, audit and the reader host
-    # live in tests/db_pg/test_artifact_covers_api_pg.py.
     "GET /api/artifacts/{artifact_id}/cover",
     "PUT /api/artifacts/{artifact_id}/cover",
     "DELETE /api/artifacts/{artifact_id}/cover",

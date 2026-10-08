@@ -467,9 +467,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `artifact_trash`; PATCH /{id} is `artifact settings` / `artifact_settings`).
     "/api/artifacts/{artifact_id}/visibility": ("artifact visibility", "artifact_settings"),
     "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
-    "/api/artifacts/{artifact_id}/cover": ("artifact cover set", "artifact_set_cover"),
     "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
-    "/api/artifacts/{artifact_id}/cover": ("artifact cover", "artifact_set_cover"),
+    "/api/artifacts/{artifact_id}/cover": ("artifact cover set", "artifact_set_cover"),
     "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
     "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
