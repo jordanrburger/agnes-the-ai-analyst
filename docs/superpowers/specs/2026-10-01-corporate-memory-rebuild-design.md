@@ -1,6 +1,6 @@
 # Corporate memory, rebuilt on session analysis
 
-**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367 and was tightened after its first pilot run (signals prompt version 3, `claude/memory-signal-quality`); the rest is unbuilt.
+**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367 and was tightened after its first pilot run (signals prompt version 3, #3649); the rest is unbuilt. Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12). Milestones are sub-issues of #3258: M2a #3833, M2b #3834, M3 #3835, M4 #3836, M5 #3326, M6 #3837, M7 #3838 (legacy clean-up), semantic annotations #3839, memory benchmarks #3840.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
@@ -665,7 +665,11 @@ sources disagreeing, so its default destination is the source itself.
    source's text matches it. Writing back through the source itself, such as a
    Keboola metastore, is a later handoff route behind a separate write-back
    protocol, off by default (#3821 §6.5). A memory item stays the stopgap only
-   for a table no semantic model covers.
+   for a table no semantic model covers. An annotation is visible only to
+   those who may read its dataset: it follows the dataset's grants on every
+   read path, exactly as the source's own text does, so it can never become a
+   way to show a caveat (and the values its evidence quotes) to a group
+   without access.
 4. **Notification.** When a run opens new source-gap proposals, each reviewer
    of the affected domain (admins and its curators) gets one in-app
    notification through the existing inbox (`app/notifications.py`), naming how
@@ -700,17 +704,14 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 `memory_detection_runs` (migration 0095) is kept and widened into the run ledger
 for every stage.
 
-**Existing data.** On cutover, approved and required `knowledge_items` are
-imported as `memory_items` with their ids preserved — so existing
-`resource_grants` on `memory_item` and domain memberships keep working — and
-with a `legacy` provenance that marks them **unverified** until a check is
-drafted and run for them. Pending and rejected items are exported to an archive
-file and not imported: they were produced by the defective detector. Items
-with `is_personal` set are never imported, whatever their status: they are
-about one person, and the organisation store has no place for them. They go to
-the archive file, and their owners can re-save what still matters with
-`remember` in personal scope. The
-legacy tables are dropped in the clean-up PR (§12).
+**Existing data.** Nothing is imported from `knowledge_items` (decided
+2026-10-08; M2a #3833 drops the import it had built). The legacy store was
+produced by the defective detector, and the pilot's legacy items are being
+wiped by hand. The new store starts empty and fills from signals, explicit
+capture and Kai's notes. A fact worth keeping from the old store comes back the
+way any fact does: someone teaches it again, or an admin captures it with
+`remember` in organisation scope. The legacy tables are dropped in the clean-up
+PR right after M2 (§12, M7 #3838).
 
 ## 7. Surfaces
 
@@ -794,7 +795,9 @@ separate. The two were settled together on the #3113 thread (2026-10-04):
   data win.
 - **Personal signals.** Dropped in phase 1 (§5.2). Later, a session-analysis
   origin writes them as pending notes the person reviews, with the conversation
-  as evidence.
+  as evidence. When it lands, the memory benchmark measures it as arm B2
+  (automatic capture) against B1 (notes written through `remember`) on the
+  regression tier (§8.4).
 - **One personal consent.** #3113's "Remember things about me" setting covers
   every way a note about a person is captured, including that later origin. The
   separate memory-mining consent is deleted with memory mining (§9).
@@ -807,8 +810,20 @@ separate. The two were settled together on the #3113 thread (2026-10-04):
 
 ### 8.4 Eval harness (#2525, #2531)
 
-`scripts/eval/` remains the offline harness for benchmark comparisons. Memory
-checks run on-instance through the agent-response path. #2531's tool-call
+`scripts/eval/` remains the offline harness for benchmark comparisons, and
+`scripts/bench_memory/` is the offline memory benchmark (#3840, design in
+#3829). Its corporate dataset is the company-brain benchmark (CBB): the
+labelled corpus of §10 criterion 2 plus multi-user, contradiction and
+access-control scenarios, written in the §5.4 check expectation shape
+(`must_contain` / `must_not_contain` / tables / metrics / `memory_items`), so
+the two instruments share one item format. The CBB scores the agent's answer,
+not where a fact came from, so a fact delivered through a semantic annotation
+(§5.10) counts the same as one delivered as a memory item. Memory checks stay
+the on-instance, per-proposal instrument and run through the agent-response
+path; the benchmark adds nothing to the check runner. LoCoMo and LongMemEval
+measure personal memory (Memory Notes) only: corporate signals need several
+distinct users and drop personal-audience facts, so a corporate arm on those
+datasets scores at the floor by construction. #2531's tool-call
 capture is reused for the tool-argument expectations; its chain grader is not
 (it under-scored correct answers, see #2531's thread).
 
@@ -865,7 +880,7 @@ over `/api/kai/mcp` like the other foundation tools.
 | `confidence.py`, `governance.py`, `tagger.py`, `entities.py`, `contradiction.py`, `duplicates.py`, `_is_duplicate_content` | **Delete** | Lookup-table confidence, fail-open governance, hardcoded vocabularies, unsafe dedup. |
 | Memory mining (`app/api/memory_mining.py`, consent table, `/me/memory-mining`) | **Delete** | A placeholder that extracts nothing. #3113's "Remember things about me" becomes the one personal consent (§8.3); `/me/memories` replaces the mining link. |
 | `distribution_mode`, upvote-gated delivery, votes as a delivery trigger | **Delete** | Approved means delivered. |
-| `knowledge_items` and its satellites (contradictions, relations, verification_evidence, votes, dismissals) | **Replace** by the §6 tables; dismissals carried over | Frozen DuckDB↔PG pair; new state is Postgres-only. |
+| `knowledge_items` and its satellites (contradictions, relations, verification_evidence, votes, dismissals) | **Delete**, with no import (§6) | Frozen DuckDB↔PG pair produced by the defective detector; new state is Postgres-only. |
 | `app/api/memory.py` (35 routes), `admin_corporate_memory.html`, `corporate_memory.html`, `cli/commands/memory_admin.py` | **Replace** | Rewritten against the new model (§7). |
 | `corporate_memory.*` instance keys | **Replace** with the keys in §5.4–5.5, live (not restart-bound) | Several are unwired today; the section is classified restart. |
 | `docs/corporate-memory-governance.md`, `docs/ADR-corporate-memory-v1.md`, `services/corporate_memory/README.md` | **Archive**; one new reference doc | They describe the behaviour being removed. |
@@ -880,13 +895,20 @@ judgement.
    → memory check (baseline fails, candidate passes) → approval → a new
    conversation by a different user receives the item and passes the check.
 2. **A labelled corpus.** A committed, neutral fixture set of at least 40
-   conversations across: taught, corrected, agent-discovered, no signal,
+   conversations across: taught, corrected, source gap, no signal,
    personal preference, contradicting an existing item, several unrelated
    lessons in one conversation, and PII-heavy. Targets:
    proposal precision ≥ 0.8 (a reviewer would accept it); recall ≥ 0.7 on taught
    and corrected; zero proposals that name a person; every contradicting case
    produces `resolve_conflict`, never `create` or a merge; every multi-lesson
-   case yields one proposal per lesson.
+   case yields one proposal per lesson. Each expected signal is labelled with
+   the rubric first used to score the pilot's v2 signals: 3 keep, 2 keep with
+   edit, 1 right signal but wrong destination, 0 reject, plus a failure tag
+   (instance state, restates a source, one-off, wrong, duplicate). The corpus
+   also carries the cases that rubric found most often: a conversation about
+   what is registered or permitted, one where the agent only repeats the
+   semantic model, and one with a figure the excerpt does not support. Each
+   must produce no signal.
 3. **The #3226 cases** (negation, 10× number change, self-pair) are regression
    tests and pass.
 4. **Fail closed.** With no configuration, nothing is applied without a person.
@@ -925,6 +947,15 @@ judgement.
 11. **Checks see the post-approval state.** For an `update` proposal, the
     with-candidate run's rules contain the candidate revision and not the
     current one; for a `retire`, they contain neither.
+12. **The company-brain benchmark does not regress.** From M3 on, every
+    delivery change runs the CBB regression slice (§8.4) and scores no lower
+    than the previous M3 run. There is no legacy baseline, because legacy
+    memory is removed (§12). The leak rate is 0: no `must_not_contain` hit
+    reaches a group without access. The slice includes the four ways a
+    semantic annotation can go wrong (§5.10): an annotation reaching a group
+    without access to its dataset, a refuted claim still delivered, a stale
+    annotation still served after the source's text changed, and an agent
+    receiving both an annotation and the stopgap item it superseded.
 
 ## 11. Phases 2 and 3 (sketch)
 
@@ -955,20 +986,24 @@ can regress anything.
    in `app/switches.py`, off by default, shipped in #3367. While off, the legacy
    pipeline runs unchanged and session analysis keeps its version 1 prompt.
 2. **Switching on** an instance moves session analysis to the signals prompt
-   (one re-extraction of its corpus, §5.1), stops the legacy jobs
-   (`corporate-memory` collector, `session-processor:verification`, memory
-   mining) and runs the one-time import (§6). Switching off again resumes them; the import is
-   idempotent.
+   (one re-extraction of its corpus, §5.1), turns every legacy job into a
+   no-op (`corporate-memory` collector, `session-processor:verification`,
+   memory mining) and hides the legacy `corporate_memory` section of
+   `/admin/server-config` (#3827). Nothing is imported (§6). Switching off
+   again resumes the legacy jobs.
 3. **Development instance first**, then the pilot instance (TEAG-283), then the
    fleet default.
-4. **Clean-up PR** once the fleet has run phase 1 for four weeks: delete the
-   legacy modules, routes, templates and tests in §9, drop the legacy tables in
-   an Alembic revision, remove the frozen DuckDB repository pair, and archive the
-   old docs.
+4. **Clean-up PR right after M2** (M7 #3838; decided 2026-10-08, replacing
+   "after four weeks on the fleet"): delete every §9 Delete and Replace row
+   (the legacy modules, routes, templates and tests), drop `knowledge_items`
+   and its satellite tables in an Alembic revision, remove the frozen DuckDB
+   repository pair, and archive the old docs. It keeps memory domains, the
+   `km_*.md` delivery path, the directive scan and the detection-run ledger
+   (§9 Keep rows).
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records.
 
 | # | Question | Decision |
 |---|---|---|
@@ -977,7 +1012,7 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 3 | Who may curate a domain without being an admin, and how it is granted. | A resource grant on the domain, managed in `/admin/access`. |
 | 4 | Keep `CLAUDE.local.md` as a signal source? | Yes, diff-based. It is the only source that has produced items in practice. |
 | 5 | Daily check budget default. | A conservative USD cap per instance; unverified proposals still reach review. |
-| 6 | What happens to legacy items that never get a passing check. | Proposed for retirement after the re-check window, with the failing runs as evidence. |
+| 6 | What happens to legacy items that never get a passing check. | Moot since 2026-10-08: legacy items are not imported (§6), and the legacy store is deleted right after M2 (§12). |
 | 7 | Should a user see why an item reached them (evidence count, source)? | Yes; it is also how flagging (a `user_corrected` signal) becomes natural. |
 | 8 | Does an explicit in-chat capture need the user's confirmation before a signal is written? | Yes, on every surface that can show the confirm line. It keeps the tool from becoming a second, noisier detector. |
 | 9 | Does Kai's admin approval count as review in Agnes? | Not by default. `trust_upstream_approval` is an opt-in per instance, and it still requires a `verified` check and no open conflict. |
@@ -985,7 +1020,8 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 11 | Should Agnes write its items back to Kai's Metastore? | Not in phase 1. Revisit once both products have run with one-way import, and decide which side owns review before writing. |
 | 12 | One capture tool or two? | One: `remember` with `scope: personal \| organization`, the person choosing on the line (settled with #3113, 2026-10-04). `memory_suggest` is not built. |
 | 13 | What happens to a `personal` signal? | Dropped in phase 1; later a pending note in the person's notebook behind "Remember things about me" (§5.2, §8.3). |
-| 14 | Are legacy `is_personal` items imported? | No, whatever their status; they go to the archive file (§6). |
+| 14 | Are legacy `is_personal` items imported? | No. Since 2026-10-08 no legacy item is imported (§6, row 18); owners can re-save what still matters with `remember` in personal scope. |
 | 15 | Where does a signal that a written-down source is wrong or silent go? | To that source, not to memory: a reviewed proposal to change the semantic model, metric, glossary entry or skill; reviewers get an in-app notification and the gap shows in semantic layer health. A memory item only as a recorded stopgap (§5.10; decided 2026-10-07 after scoring the pilot run). |
 | 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
 | 17 | How does an approved fix reach agents when a source owns the semantic model? | Through a semantic annotation merged into the effective document; the source wins on change, and the PR or feedback row is the handoff, not the apply step. Data facts are verified by a data probe before a proposal opens, one `semantic_model` target kind covers datasets, fields, metrics and glossary terms, and reviewers can retarget between semantic and memory (§5.3, §5.10, §7; adopted from #3821's amendments, 2026-10-08). Amendment 1 changes how source-owned models behave and needs the semantic layer owner's sign-off on #3821. |
+| 18 | When is legacy corporate memory removed? | Right after M2, with no import (§6, §12; M7 #3838). Decided 2026-10-08: the legacy store came from the defective detector, the pilot's items are being wiped, and turning v2 on already stops every legacy job (#3827). |
