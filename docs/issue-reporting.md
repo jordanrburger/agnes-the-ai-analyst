@@ -290,8 +290,11 @@ admin's reply) on those issues; an admin sees every row. Server-side only
 every reporter — the same shape as `/me/issues` plus who filed it. Opening
 one adds a reply box and a **Resolve** action with an optional note; a
 second Resolve on an already-closed report surfaces the exact 409 message
-("#42 was already resolved by X at T") rather than a generic failure. Same
-CLI and MCP surface underneath:
+("#42 was already resolved by X at T") rather than a generic failure. The
+reply box on both pages is a Markdown editor (CodeMirror, under
+`web/src/features/issues/`): a formatting toolbar, Cmd/Ctrl+B/I/K, marks
+hidden except where the cursor is, and an 8,000-character counter that
+refuses input past the limit. Same CLI and MCP surface underneath:
 
 ```bash
 agnes admin issue list [--status active|open|awaiting_customer|resolved|all] [--limit N] [--json]

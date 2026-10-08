@@ -1,18 +1,10 @@
 import { useState, type ClipboardEvent, type ReactNode } from 'react'
-import {
-  Badge,
-  Button,
-  ButtonInline,
-  FileUpload,
-  Label,
-  Link,
-  Textarea,
-  TooltipProvider,
-} from '@keboola/design'
+import { Badge, Button, ButtonInline, FileUpload, Link, TooltipProvider } from '@keboola/design'
 import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { IssueCommentEditor } from './IssueCommentEditor'
 import { IssueMarkdown } from './IssueMarkdown'
 import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
 import {
@@ -437,11 +429,11 @@ export function IssueDetailSheetBody({
             }}
             onPaste={onPaste}
           >
-            <Label htmlFor="issue-comment-draft">{reply ? 'Reply' : 'Add a comment'}</Label>
-            <Textarea
+            <IssueCommentEditor
               id="issue-comment-draft"
+              label={reply ? 'Reply' : 'Add a comment'}
               value={composer.draft}
-              onValueChange={composer.setDraft}
+              onChange={composer.setDraft}
               placeholder={
                 reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
               }

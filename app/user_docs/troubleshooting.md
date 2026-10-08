@@ -180,6 +180,10 @@ own reporting form instead, and it collects the same details.
 To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment (browse, drop them, or paste a screenshot).
+A comment can be formatted with Markdown: the toolbar above the box (or
+Cmd/Ctrl+B, I and K) adds bold, italic, code, links, lists, quotes and code
+blocks, and the box shows the formatting as you type. A comment holds up to
+8,000 characters; the counter under the toolbar shows how many are used.
 Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An

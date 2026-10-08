@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { commentEditorView, typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/me/issues'
@@ -336,13 +337,15 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
-    await userEvent.type(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
+    typeComment(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await vi.waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
-    expect(within(panel).getByLabelText('Add a comment')).toHaveValue('')
+    expect(commentEditorView(within(panel).getByLabelText('Add a comment')).state.doc.length).toBe(
+      0,
+    )
   })
 
   it('reports a load failure through the shared toast', async () => {
@@ -406,7 +409,7 @@ describe('MyIssuesPage closed report', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'Still broken')
     await userEvent.upload(
       document.getElementById('iss-attach-input') as HTMLInputElement,
       new File(['d'], 'draft.txt', { type: 'text/plain' }),
