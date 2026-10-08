@@ -69,7 +69,10 @@ class _Handler(BaseHTTPRequestHandler):
                     {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": f"rejected {echoed}"}},
                 )
                 return
-            result = {"content": [{"type": "text", "text": "tool says no"}], "isError": mode == "iserror"}
+            text = "tool says no"
+            if mode == "iserror":
+                text = f"tool says no to {self.headers.get('Authorization') or 'anonymous'}"
+            result = {"content": [{"type": "text", "text": text}], "isError": mode == "iserror"}
         else:
             result = {}
         self._send(200, {"jsonrpc": "2.0", "id": msg_id, "result": result})

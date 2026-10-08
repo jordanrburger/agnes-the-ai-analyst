@@ -148,9 +148,42 @@ def test_disabled_removed_and_tool_error_wording():
     assert source_unavailable_text(None, "lookup", "src_gone") == (
         'MCP source "src_gone" behind tool "lookup" is disabled or was removed.'
     )
-    assert tool_error_text(SOURCE, "lookup", "x" * 400) == (
+    assert tool_error_text(SOURCE, "lookup", "x" * 400, is_admin=True) == (
         'Tool "lookup" on MCP source "CRM Tools" returned an error: ' + "x" * 300
     )
+
+
+def test_a_tool_error_never_forwards_credentials_or_the_host_to_a_non_admin():
+    raw = (
+        f"denied: Authorization: Bearer {TOKEN} calling "
+        "http://bob:hunter2@mcp.internal.example:8080/mcp?api_key=abc123 token=zzz-secret\x00"
+    )
+    text = tool_error_text(SOURCE, "lookup", raw, is_admin=False)
+    for leaked in (TOKEN, "hunter2", "abc123", "zzz-secret", "mcp.internal.example", "\x00"):
+        assert leaked not in text
+    assert text.startswith('Tool "lookup" on MCP source "CRM Tools" returned an error: denied')
+
+
+def test_a_tool_error_prefers_the_client_scrubbed_text_with_the_resolved_credential_removed():
+    text = tool_error_text(SOURCE, "lookup", f"echo {TOKEN}", is_admin=True, scrubbed="echo [redacted]")
+    assert TOKEN not in text and text.endswith("echo [redacted]")
+
+
+def test_a_personal_credential_that_cannot_be_resolved_asks_to_reconnect():
+    diag = diagnose(
+        RuntimeError("refresh lease unavailable"), "local", personal_credential=True, credential_failure=True
+    )
+    assert diag.outcome is None and diag.personal_credential
+    text = connection_error_text(SOURCE, diag, NEVER, is_admin=False)
+    assert text == (
+        'Connection to MCP source "CRM Tools" failed: your sign-in for this source could not be used. '
+        "Reconnect it at /connections/src_crm."
+    )
+
+
+def test_a_shared_credential_that_cannot_be_resolved_is_not_called_personal():
+    diag = diagnose(RuntimeError("vault down"), "local", personal_credential=False, credential_failure=True)
+    assert not diag.personal_credential
 
 
 def test_a_deleted_source_falls_back_to_its_id():
@@ -173,9 +206,17 @@ def test_a_system_creator_serializes_with_an_explicit_id_and_label():
     assert payload["label"] == "Agnes (keboola-chat-tools)"
 
 
-def test_fingerprint_ignores_names_and_secret_values_but_not_connection_settings():
-    base = {"transport": "http", "url": "https://a.example/mcp", "auth_method": "bearer", "env": {"K": "v1"}}
-    same = {**base, "name": "renamed", "connect_hint": "hint", "env": {"K": "other-value"}}
-    moved = {**base, "url": "https://b.example/mcp"}
+def test_fingerprint_ignores_names_but_not_connection_settings_or_env_values():
+    base = {
+        "transport": "stdio",
+        "command": "crm-mcp",
+        "auth_method": "bearer",
+        "env": {"CRM_URL": "https://a.example"},
+    }
+    same = {**base, "name": "renamed", "connect_hint": "hint"}
+    moved = {**base, "command": "other-mcp"}
+    new_value = {**base, "env": {"CRM_URL": "https://b.example"}}
     assert mcp_source_health.fingerprint(base) == mcp_source_health.fingerprint(same)
     assert mcp_source_health.fingerprint(base) != mcp_source_health.fingerprint(moved)
+    assert mcp_source_health.fingerprint(base) != mcp_source_health.fingerprint(new_value)
+    assert "https://a.example" not in mcp_source_health.fingerprint(base)

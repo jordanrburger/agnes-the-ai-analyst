@@ -895,6 +895,8 @@ def _failure_reason(diag: Any, source_id: str) -> str:
     detail = f": {diag.message}" if diag.message else ""
     outcome = diag.outcome
     if diag.personal_credential:
+        if diag.http_status is None:
+            return f"your sign-in for this source could not be used. Reconnect it at /connections/{source_id}."
         return (
             f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
             f"Reconnect it at /connections/{source_id}."
@@ -947,8 +949,17 @@ def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admi
     return connection_error_text(source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin)
 
 
-def tool_error_text(source: dict[str, Any], tool_name: str, text: str) -> str:
-    return f'Tool "{tool_name}" on MCP source "{source_label(source)}" returned an error: {text[:300]}'
+def tool_error_text(
+    source: dict[str, Any], tool_name: str, text: str, *, is_admin: bool, scrubbed: str | None = None
+) -> str:
+    from connectors.mcp.client import TOOL_ERROR_TEXT_LIMIT
+    from src.redaction import scrub
+
+    label = source_label(source)
+    detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
+    if not is_admin:
+        detail = _hide_source_address(detail, source, label)
+    return f'Tool "{tool_name}" on MCP source "{label}" returned an error: {detail}'
 
 
 def source_unavailable_text(source: dict[str, Any] | None, tool_name: str, fallback: str | None = None) -> str:

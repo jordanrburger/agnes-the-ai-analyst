@@ -110,6 +110,7 @@ class ToolCallResult:
     is_error: bool
     structured_present: bool = False
     block_types: tuple[str, ...] = ()
+    error_text: Optional[str] = None
 
 
 def _parse_json(text: str) -> Optional[Any]:
@@ -889,12 +890,23 @@ async def _open_pinned_session(
         raise outcome
 
 
+_MIN_SCRUBBED_LENGTH = 4
+TOOL_ERROR_TEXT_LIMIT = 300
+
+
+def _scrubbed_error_text(text: str, secrets: List[str]) -> str:
+    from src.redaction import scrub
+
+    return scrub(text, secrets, limit=TOOL_ERROR_TEXT_LIMIT)
+
+
 @dataclass
 class _Probe:
     phase: str = "local"
     secrets: List[str] = field(default_factory=list)
     session: Any = None
     http_status: Optional[int] = None
+    resolving_credential: bool = False
 
     async def on_response(self, response: httpx2.Response) -> None:
         if response.request.method == "POST" and response.status_code >= 400:
@@ -940,10 +952,17 @@ async def _observe_failure(
     from src import mcp_source_health
 
     personal = False
-    if pinned is None and (probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)):
+    if pinned is None and (
+        probe.resolving_credential or probe.http_status in (401, 403) or mcp_source_health.is_auth_failure(exc)
+    ):
         personal = await asyncio.to_thread(_personal_credential, source, caller_user_id, caller_agent_id)
     diag = mcp_source_health.diagnose(
-        exc, probe.effective_phase(), probe.secrets, personal_credential=personal, http_status=probe.http_status
+        exc,
+        probe.effective_phase(),
+        probe.secrets,
+        personal_credential=personal,
+        http_status=probe.http_status,
+        credential_failure=probe.resolving_credential,
     )
     if diag is None:
         return
@@ -1011,6 +1030,7 @@ async def _open_session(
         # Per-source non-secret env (e.g. CRM_API_URL) is the base; the
         # auth_secret_env secret overlays it (takes precedence).
         env_extra: Dict[str, str] = dict(source.get("env") or {})
+        probe.secrets.extend(str(v) for v in env_extra.values() if v and len(str(v)) >= _MIN_SCRUBBED_LENGTH)
         secret_env = source.get("auth_secret_env")
         if secret_env:
             # Vault first, env-var second — same precedence as the HTTP
@@ -1069,9 +1089,11 @@ async def _open_session(
         from app.api.mcp_policy import enforce_source_url_runtime_policy
 
         enforce_source_url_runtime_policy(source)
+        probe.resolving_credential = True
         headers = await _resolve_http_headers_async(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
+        probe.resolving_credential = False
         probe.remember_headers(headers)
 
         probe.phase = "connect"
@@ -1215,6 +1237,8 @@ async def call_tool_async(
                 structured=result.structured_content,
                 is_error=bool(result.is_error),
             )
+            if outcome.is_error:
+                outcome.error_text = _scrubbed_error_text(outcome.text, probe.secrets)
     except BaseException as exc:
         leaf = _single_leaf(exc)
         if isinstance(leaf, _CallerAbort):

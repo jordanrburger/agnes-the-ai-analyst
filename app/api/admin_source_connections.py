@@ -1665,6 +1665,9 @@ def _resync_derived_chat_tools(connection_id: str) -> None:
             )
             return
         mcp_sources_repo().upsert(**spec)
+        from src import mcp_source_health
+
+        mcp_source_health.reset_for(source_id, previous=existing)
     except Exception:
         logger.warning(
             "updated connection %s but could not re-sync its chat-tools source",
@@ -1982,6 +1985,9 @@ async def _store_connection_secret(connection_id: str, row: dict[str, Any], valu
             # (Devin Review on this PR.)
             if mcp_sources_repo().get(derived) is not None:
                 shared_secrets_repo().upsert(derived, value)
+                from src import mcp_source_health
+
+                mcp_source_health.reset_for(derived)
         except Exception:
             logger.warning(
                 "stored a new token for connection %s but could not re-sync the chat-tools copy",

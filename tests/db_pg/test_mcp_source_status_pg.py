@@ -253,7 +253,11 @@ def keboola_connection(pg, monkeypatch):
         verify.return_value = {"isMasterToken": False, "owner": {"id": 4242, "name": "Test Project"}}
         created = client.post(
             "/api/admin/source-connections",
-            json={"name": "kbc_status", "source_type": "keboola", "config": {"stack_url": "https://connection.example.com"}},
+            json={
+                "name": "kbc_status",
+                "source_type": "keboola",
+                "config": {"stack_url": "https://connection.example.com"},
+            },
             headers=_h(token),
         )
         assert created.status_code == 201, created.text
@@ -278,6 +282,53 @@ def test_enabling_chat_tools_records_the_enabling_admin_once(pg, keboola_connect
     row = _row(source_id)
     assert (row["created_by_kind"], row["created_by_id"]) == ("user", "admin1")
     assert row["last_outcome"] is None
+
+
+def test_storing_a_new_connection_token_resets_the_chat_tools_source(pg, keboola_connection):
+    from unittest.mock import patch
+
+    from src.keboola_chat_tools import derived_source_id
+
+    client, token = pg["client"], pg["admin_token"]
+    assert (
+        client.post(f"/api/admin/source-connections/{keboola_connection}/chat-tools", headers=_h(token)).status_code
+        == 201
+    )
+    source_id = derived_source_id(keboola_connection)
+    _repo().record_observation(source_id, _fp(source_id), T0, "auth_rejected", {**FAILED, "http_status": 401})
+    with (
+        patch("app.api.admin_source_connections.KeboolaStorageClient.verify_token") as verify,
+        patch("app.api.admin._validate_url_not_private", return_value=None),
+    ):
+        verify.return_value = {"isMasterToken": False, "owner": {"id": 4242, "name": "Test Project"}}
+        stored = client.put(
+            f"/api/admin/source-connections/{keboola_connection}/secret", json={"value": "rotated"}, headers=_h(token)
+        )
+    assert stored.status_code == 204, stored.text
+    assert _row(source_id)["last_outcome"] is None
+    assert _row(source_id)["created_by_id"] == "admin1"
+
+
+def test_resyncing_the_chat_tools_source_after_a_stack_change_resets_it(pg, keboola_connection):
+    from app.api.admin_source_connections import _resync_derived_chat_tools
+    from src.keboola_chat_tools import derived_source_id
+    from src.repositories import source_connections_repo
+
+    client, token = pg["client"], pg["admin_token"]
+    assert (
+        client.post(f"/api/admin/source-connections/{keboola_connection}/chat-tools", headers=_h(token)).status_code
+        == 201
+    )
+    source_id = derived_source_id(keboola_connection)
+    _repo().record_observation(source_id, _fp(source_id), T0, "unreachable", FAILED)
+    row = source_connections_repo().get(keboola_connection)
+    source_connections_repo().update(
+        keboola_connection,
+        config={**(row.get("config") or {}), "stack_url": "https://connection.eu-central-1.example.com"},
+    )
+    _resync_derived_chat_tools(keboola_connection)
+    assert _row(source_id)["last_outcome"] is None
+    assert _row(source_id)["created_by_id"] == "admin1"
 
 
 def test_purchase_provisioning_records_the_buying_agent_and_funder(pg, monkeypatch):

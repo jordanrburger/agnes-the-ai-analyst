@@ -129,6 +129,7 @@ def diagnose(
     *,
     personal_credential: bool = False,
     http_status: int | None = None,
+    credential_failure: bool = False,
 ) -> Diag | None:
     leaf = failure_leaf(exc)
     if leaf is None or type(leaf).__name__ == "_CallerAbort":
@@ -166,6 +167,8 @@ def diagnose(
         outcome = None
     else:
         outcome = ENDPOINT_ERROR
+    if effective == PHASE_LOCAL and credential_failure and personal_credential:
+        personal = True
     return Diag(
         outcome=outcome,
         phase=effective,
@@ -200,7 +203,7 @@ def fingerprint(source: dict[str, Any]) -> str:
         "url": source.get("url") or None,
         "command": source.get("command") or None,
         "args": list(args or []),
-        "env_keys": sorted((env or {}).keys()) if isinstance(env, dict) else [],
+        "env": sorted((str(k), str(v)) for k, v in env.items()) if isinstance(env, dict) else [],
         "auth_method": (source.get("auth_method") or "").lower() or None,
         "auth_secret_env": source.get("auth_secret_env") or None,
         "scope": (source.get("scope") or "shared").lower(),

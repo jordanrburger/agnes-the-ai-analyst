@@ -149,6 +149,44 @@ def test_a_tool_result_marked_as_error_is_reachable(status):
     assert obs["diag"] is None
 
 
+def test_a_tool_error_text_is_scrubbed_of_the_resolved_credential(status, monkeypatch):
+    monkeypatch.setenv("STUB_MCP_TOKEN", TOKEN)
+    with stub_server() as base:
+        result = _call(_source(f"{base}/iserror", auth_method="bearer", auth_secret_env="STUB_MCP_TOKEN"))
+    assert result.is_error
+    assert TOKEN in result.text
+    assert TOKEN not in result.error_text
+    assert result.error_text.startswith("tool says no to")
+
+
+def test_a_stdio_spawn_failure_never_carries_an_env_value(status):
+    secret_value = "env-secret-value-42"
+    source = {
+        "id": "src_stdio",
+        "name": "stdio",
+        "transport": "stdio",
+        "command": f"/nonexistent/agnes-mcp-{secret_value}",
+        "env": {"CRM_TOKEN": secret_value},
+    }
+    exc = _fails(source)
+    assert exc.mcp_diagnosis.outcome == "unreachable"
+    assert secret_value not in (exc.mcp_diagnosis.message or "")
+    [obs] = _observed(status)
+    assert secret_value not in str(obs)
+
+
+def test_an_oauth_credential_failure_before_dialing_is_personal_and_not_recorded(status, monkeypatch):
+    async def _broken(source, caller_user_id):
+        raise RuntimeError("oauth refresh lease unavailable")
+
+    monkeypatch.setattr(mcp_client, "_resolve_oauth_access_token", _broken)
+    with stub_server() as base:
+        exc = _fails(_source(f"{base}/ok", auth_method="oauth", scope="per_user"), caller_user_id="analyst1")
+    assert exc.mcp_diagnosis.personal_credential is True
+    assert exc.mcp_diagnosis.outcome is None
+    assert _observed(status) == []
+
+
 def test_a_local_parse_failure_after_a_valid_reply_is_reachable(status):
     with stub_server() as base:
         exc = _fails(_source(f"{base}/badshape"))

@@ -180,7 +180,9 @@ async def _forward_with_gates(
         logger.warning("mcp tool call to source %s failed: %s", source.get("id"), exc_summary(exc), exc_info=True)
         raise RuntimeError(upstream_failure_text(exc, source, is_admin=caller_is_admin)) from exc
     if result.is_error:
-        raise RuntimeError(tool_error_text(source, original_name, result.text))
+        raise RuntimeError(
+            tool_error_text(source, original_name, result.text, is_admin=caller_is_admin, scrubbed=result.error_text)
+        )
     if pii_fields:
         from app.api.mcp_policy import redact_response
 
