@@ -105,6 +105,8 @@ def _bound_text(part: dict[str, Any]) -> dict[str, Any]:
     elif part.get("truncated"):
         out["truncated"] = True
         out["original_chars"] = part.get("original_chars")
+    if part.get("notice"):
+        out["notice"] = True
     return out
 
 
@@ -166,13 +168,15 @@ def transcript_message(message: dict[str, Any]) -> dict[str, Any]:
 def fit_message(message: dict[str, Any], budget: int) -> dict[str, Any]:
     if serialized_size(message) <= budget:
         return message
-    parts = list(message.get("parts") or [])
+    all_parts = list(message.get("parts") or [])
+    notices = [p for p in all_parts if p.get("notice")]
+    body = [p for p in all_parts if not p.get("notice")]
     omitted = int(message.get("parts_omitted") or 0)
     fitted = dict(message)
-    while len(parts) > 1:
-        parts.pop()
+    while body and len(body) + len(notices) > 1:
+        body.pop()
         omitted += 1
-        fitted = {**message, "parts": parts, "parts_omitted": omitted}
+        fitted = {**message, "parts": body + notices, "parts_omitted": omitted}
         if serialized_size(fitted) <= budget:
             break
     return fitted

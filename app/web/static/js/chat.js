@@ -10036,7 +10036,7 @@ const _MASKED_HEADER_VALUE = "••••••••";
 const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
-const _CREDENTIAL_VALUE_RE = /^\S+$/;
+const _CREDENTIAL_VALUE_RE = /^([A-Za-z][A-Za-z0-9-]*[ \t]+)?\S+$/;
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";

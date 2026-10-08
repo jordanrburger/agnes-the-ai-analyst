@@ -15,7 +15,7 @@ _CREDENTIAL_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
-_CREDENTIAL_VALUE_RE = re.compile(r"\S+")
+_CREDENTIAL_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z0-9-]*[ \t]+)?\S+")
 MASKED_HEADER_VALUE = "•" * 8
 
 
