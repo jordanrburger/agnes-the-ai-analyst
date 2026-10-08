@@ -760,7 +760,10 @@ class WalletService:
             else:
                 await asyncio.to_thread(repo.mark_refused, row["id"], exc.code)
             raise
-        except (ChainUnavailable, SignerMismatch):
+        except ChainUnavailable:
+            await asyncio.to_thread(repo.mark_released, row["id"], Refusal.chain_unavailable.value)
+            raise
+        except SignerMismatch:
             await asyncio.to_thread(repo.mark_released, row["id"], SIGNING_UNAVAILABLE)
             raise
         header = payment_header(requirement, auth, signature)

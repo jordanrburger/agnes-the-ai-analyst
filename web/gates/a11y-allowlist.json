@@ -174,38 +174,6 @@
         "target": "#usage > .hiw-fold > summary > div > .aic-eyebrow",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       }
-    ],
-    "/setup-advanced": [
-      {
-        "id": "scrollable-region-focusable",
-        "target": "#first-task > pre:nth-child(11)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "#first-task > pre:nth-child(5)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "#first-task > pre:nth-child(8)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "#second-opinions > pre:nth-child(5)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "#second-opinions > pre:nth-child(8)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      },
-      {
-        "id": "scrollable-region-focusable",
-        "target": "#yolo > pre:nth-child(11)",
-        "reason": "horizontally scrollable <pre> code block with no keyboard focus target; the fix belongs in the shared code-block markup so every docs page gains it at once."
-      }
     ]
   }
 }

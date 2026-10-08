@@ -121,7 +121,10 @@ def profile_set(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Set (merge) an agent's execution profile. Values above the instance's
-    ceilings are refused by the server with a named error."""
+    ceilings are refused by the server with a named error.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     given = {
         "sandbox_template": template,
         "egress_allow": list(egress_host) if egress_host else None,

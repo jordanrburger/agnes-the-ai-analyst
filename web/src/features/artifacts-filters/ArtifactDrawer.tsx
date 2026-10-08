@@ -73,7 +73,6 @@ export interface ArtifactDrawerProps {
   onRestore: () => void
 }
 
-const SHEET_WIDTH = 'min(28rem, calc(100vw - 4rem))'
 const FOCUS_TRIES = 20
 const FOCUS_RETRY_MS = 100
 const PROPERTY_GRID = {
@@ -604,10 +603,7 @@ export function ArtifactDrawer({
   )
 
   return (
-    <div
-      className="tw:flex tw:flex-col tw:gap-6"
-      style={inSheet ? { width: SHEET_WIDTH } : undefined}
-    >
+    <div className="tw:flex tw:flex-col tw:gap-6">
       <div className="tw:flex tw:flex-col tw:gap-4">
         <div className="tw:flex tw:items-center tw:justify-end tw:gap-1">
           {trashed && canEdit && (

@@ -107,6 +107,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; the token fallback for editors that cannot finish a browser sign-in"
     ),
+    "/setup-advanced": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the advanced setup guide linked from the onboarding home"
+    ),
     "/documentation": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; the user guide index linked from the rail's account menu"

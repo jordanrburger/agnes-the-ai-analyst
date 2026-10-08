@@ -73,3 +73,23 @@ def tool_name(tool: Optional[Dict[str, Any]]) -> str:
     if not tool:
         return ""
     return str(tool.get("original_name") or tool.get("exposed_name") or "")
+
+
+def input_schema_problem(schema: Any) -> Optional[str]:
+    if not isinstance(schema, dict):
+        return "input_schema must be a JSON object"
+    properties = schema.get("properties", {})
+    if not isinstance(properties, dict):
+        return "input_schema `properties` must be an object"
+    for name, spec in properties.items():
+        if name.startswith("__"):
+            return f"input_schema property {name!r} is reserved: names starting with '__' are not allowed"
+        if not isinstance(spec, (dict, bool)):
+            return f"input_schema property {name!r} must be an object"
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(r, str) for r in required):
+        return "input_schema `required` must be a list of strings"
+    missing = [r for r in required if r not in properties]
+    if missing:
+        return f"input_schema `required` names {', '.join(map(repr, missing))}, which is not in `properties`"
+    return None

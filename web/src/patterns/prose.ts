@@ -11,7 +11,7 @@ export interface MdNode {
   depth?: number
   lang?: string | null
   children?: MdNode[]
-  data?: { hProperties?: Record<string, unknown> }
+  data?: { hName?: string; hProperties?: Record<string, unknown> }
   position?: { start: { line: number } }
 }
 
@@ -122,5 +122,24 @@ export function proseRemarkPlugin(outline: readonly ProseHeading[]) {
       }
       node.data = { ...node.data, hProperties: { ...node.data?.hProperties, id } }
     })
+  }
+}
+
+function startsSection(node: MdNode): boolean {
+  return node.type === 'heading' && (node.depth ?? 0) <= 2
+}
+
+export function sectionsRemarkPlugin() {
+  return () => (tree: MdNode) => {
+    const sections: MdNode[] = []
+    for (const child of tree.children ?? []) {
+      const current = sections[sections.length - 1]
+      if (current === undefined || startsSection(child)) {
+        sections.push({ type: 'proseSection', data: { hName: 'section' }, children: [child] })
+      } else {
+        current.children?.push(child)
+      }
+    }
+    tree.children = sections
   }
 }
