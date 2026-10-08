@@ -469,7 +469,7 @@
       if (open) document.documentElement.style.setProperty("--rail-bar-h", rail.offsetHeight + "px");
       rail.classList.toggle("is-nav-open", open);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — unread notifications" : "Menu");
+      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — new notifications" : "Menu");
       if (!open) closeAll();
     }
     var onWidthChange = function (e) {
@@ -691,7 +691,8 @@
     if (!row) return;
     row.setAttribute("aria-label", bellLabel(c));
     if (c.needs_you > 0) {
-      var badge = marker(row, doc, "data-rail-badge", c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet");
+      var badgeClass = (c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet") + (c.needs_you > 99 ? " is-wide" : "");
+      var badge = marker(row, doc, "data-rail-badge", badgeClass);
       badge.textContent = cappedCount(c.needs_you);
     } else {
       var oldBadge = row.querySelector('[data-rail-badge="notifications"]');

@@ -71,7 +71,10 @@ describe('rail badges', () => {
     expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 99 need you, 99 new')
     syncRailBadge(counts(100, 140, 0))
     expect(badge('nav-notifications')?.textContent).toBe('99+')
+    expect(badge('nav-notifications')?.className).toBe('rail-i-attn is-wide')
     expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 99+ need you, 99+ new')
+    syncRailBadge(counts(99, 1, 0))
+    expect(badge('nav-notifications')?.className).toBe('rail-i-attn')
   })
 
   it('unread updates show a dot, not a number', () => {

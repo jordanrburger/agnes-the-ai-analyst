@@ -782,6 +782,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/share-requests/{request_id}": "share_request.decide",
     # -- app.api.sharing -------------------------------------------------------
     "PUT /api/sharing/{resource_type}/{resource_id}": "sharing.state_update",
+    "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
     "POST /api/slack/commands": "slack.command_received",
@@ -1761,6 +1762,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     "GET /api/admin/agents": "admin.agents_browse",
+    "GET /api/admin/agents/{agent_id}/sharing-history": "admin.agents_browse",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/admin/agents/prompt-bindings": "exempt:ui_support",
@@ -1915,6 +1917,7 @@ READ_POSTURE: dict[str, str] = {
     # admin reach, so a real read action rather than the HTML-shell exemption.
     "GET /admin/agents": "admin.agents_browse",
     "GET /_legacy/admin/agents": "admin.agents_browse",
+    "GET /admin/agents/requests": "exempt:ui_support",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",

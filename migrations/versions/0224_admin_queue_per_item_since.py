@@ -1,7 +1,7 @@
 """Admin queue notifications: per-queue cutoff for one-notification-per-item mode.
 
-Revision ID: 0223_admin_queue_per_item_since
-Revises: 0222_agent_scope_plugin_ids
+Revision ID: 0224_admin_queue_per_item_since
+Revises: 0223_share_requests_owner_seen
 Create Date: 2026-10-08
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0223_admin_queue_per_item_since"
-down_revision: str | Sequence[str] | None = "0222_agent_scope_plugin_ids"
+revision: str = "0224_admin_queue_per_item_since"
+down_revision: str | Sequence[str] | None = "0223_share_requests_owner_seen"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

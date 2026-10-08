@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -66,7 +66,7 @@ const VERIFICATION_ONE = {
   created_at: '2026-09-20T09:00:00Z',
 }
 
-function mount(overrides: Record<string, Handler> = {}, path = PILOT) {
+function mount(overrides: Record<string, Handler> = {}) {
   handlers.set('GET /api/admin/store/submissions', () =>
     json({ items: [], total: 3, limit: 1, skip: 0 }),
   )
@@ -88,7 +88,7 @@ function mount(overrides: Record<string, Handler> = {}, path = PILOT) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -106,33 +106,6 @@ describe('StoreModerationPage', () => {
       'href',
       '/marketplace/flea/v1?from=admin-moderation',
     )
-  })
-
-  it('highlights and scrolls to the share request a notification opened', async () => {
-    const scrolled = vi.fn()
-    Element.prototype.scrollIntoView = scrolled
-    const other = { ...SHARE_ONE, id: 's2', resource_name: 'Support triage agent' }
-    mount(
-      {
-        'GET /api/admin/share-requests': () =>
-          json({ data: [SHARE_ONE, other], total: 2, limit: 200, skip: 0 }),
-      },
-      PILOT + '?share=s2',
-    )
-    const target = (await screen.findByText('Support triage agent')).closest('tr') as HTMLElement
-    expect(target).toHaveClass('index-row--target')
-    expect(screen.getByText('Billing analyst agent').closest('tr')).not.toHaveClass(
-      'index-row--target',
-    )
-    await waitFor(() => expect(scrolled).toHaveBeenCalled())
-    expect(screen.queryByText(/already been decided/)).not.toBeInTheDocument()
-  })
-
-  it('says so when the opened share request was already decided', async () => {
-    mount({}, PILOT + '?share=gone')
-    await screen.findByText('Billing analyst agent')
-    expect(await screen.findByText(/already been decided/)).toBeInTheDocument()
-    expect(document.querySelector('.index-row--target')).toBeNull()
   })
 
   it('says the review count could not load instead of showing zero', async () => {

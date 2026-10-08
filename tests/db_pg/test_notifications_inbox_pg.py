@@ -368,3 +368,34 @@ def test_resolve_target_except_users_handles_rows_of_everyone_else(repo):
     assert repo.open_target_pairs("admin_queue", "issue_reports") == [("u2", "b")]
     [row] = [r for r in repo.list_for_user("u2") if r["target_type"] == "memory_items"]
     assert row["resolution"] == "You are no longer an admin"
+
+
+def test_update_open_text_rewrites_every_open_row_of_one_item_and_keeps_read_state(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u1", "b")
+    repo.mark_read("u1", [r for r in repo.list_for_user("u1") if r["target_id"] == "a"][0]["id"])
+    assert repo.update_open_text("admin_queue", "memory_items", "a", title="New", body="B", url="/x") == 2
+    assert repo.update_open_text("admin_queue", "memory_items", "a", title="New", body="B", url="/x") == 0
+    rows = {r["target_id"]: r for r in repo.list_for_user("u1")}
+    assert rows["a"]["title"] == "New" and rows["a"]["read_at"] is not None
+    assert rows["b"]["title"] == "T"
+    open_rows = repo.open_target_rows("admin_queue", "memory_items")
+    assert ("u2", "a", "New") in {(r["user_id"], r["target_id"], r["title"]) for r in open_rows}
+
+
+def test_upsert_rolling_many_writes_every_user_at_once_and_rearms_a_handled_row(repo):
+    kw = {
+        "kind": "admin_queue",
+        "title": "T",
+        "event_key": "admin_queue:memory_items:a",
+        "target_type": "memory_items",
+        "target_id": "a",
+    }
+    assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2", "ghost"], **kw)) == ["u1", "u2"]
+    repo.resolve("admin_queue:memory_items:a", "Approved")
+    [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
+    repo.mark_read("u1", row["id"])
+    assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2"], **kw)) == ["u1", "u2"]
+    [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
+    assert row["resolved_at"] is None and row["read_at"] is None
