@@ -129,24 +129,22 @@ def latest_question(comments):
     }
 
 
-def status_of(issue, prs):
-    if any(p["state"] == "MERGED" for p in prs) or (
-        issue and issue["state"] == "CLOSED" and issue.get("stateReason") == "COMPLETED"
-    ):
-        return "merged"
-    if issue and issue["state"] == "CLOSED":
-        return "closed"
-    if any(p["state"] == "OPEN" for p in prs):
-        return "pr-open"
+def status_of(finding, issue, prs):
     if issue is None:
-        return "accept-risk"
+        if finding["vote"] == "accept-risk":
+            return "accept-risk"
+        sys.exit(f"{finding['id']} is voted {finding['vote']} but has no open or closed issue labelled security-review")
+    if issue["state"] == "CLOSED":
+        return "merged" if issue.get("stateReason") == "COMPLETED" else "closed"
     labels = {lb["name"] for lb in issue["labels"]}
-    if issue["assignees"]:
-        return "in-progress"
     if "sr:needs-decision" in labels:
         return "needs-decision"
     if "sr:later" in labels:
         return "later"
+    if any(p["state"] == "OPEN" for p in prs):
+        return "pr-open"
+    if issue["assignees"]:
+        return "in-progress"
     return "ready"
 
 
@@ -170,7 +168,7 @@ def enrich(findings, by_id, details, prs):
             {"number": p["number"], "state": p["state"], "isDraft": bool(p.get("isDraft")), "url": p["url"]}
             for p in plist
         ]
-        f["status"] = status_of(issue, plist)
+        f["status"] = status_of(f, issue, plist)
         f["question"] = latest_question(details[issue["number"]]["comments"]) if issue else None
     return findings
 
