@@ -1,19 +1,20 @@
 import { TooltipProvider } from '@keboola/design'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { commentEditorView, typeComment } from './commentEditorTesting'
-import { EDITOR_ACTIONS } from './editorEdits'
-import { IssueCommentEditor, hintFor } from './IssueCommentEditor'
+import { typeComment } from './commentEditorTesting'
+import { IssueCommentEditor } from './IssueCommentEditor'
 
 function Harness({
   initial = '',
   max = 20,
   spy,
+  onSubmit = () => {},
 }: {
   initial?: string
   max?: number
   spy?: (v: string) => void
+  onSubmit?: () => void
 }) {
   const [value, setValue] = useState(initial)
   return (
@@ -26,6 +27,7 @@ function Harness({
           spy?.(next)
           setValue(next)
         }}
+        onSubmit={onSubmit}
         placeholder="Write…"
         maxLength={max}
       />
@@ -36,67 +38,55 @@ function Harness({
   )
 }
 
-function editor(container: HTMLElement) {
-  const content = container.querySelector<HTMLElement>('.cm-content')
-  if (!content) throw new Error('no editor')
-  return commentEditorView(content)
-}
-
 describe('IssueCommentEditor', () => {
-  it('reports typed text and counts it', () => {
+  it('labels the editable box and links it to the counter', async () => {
+    render(<Harness />)
+    const box = await screen.findByLabelText('Reply')
+    expect(box.getAttribute('contenteditable')).toBe('true')
+    expect(box.id).toBe('draft')
+    expect(box.getAttribute('aria-describedby')).toBe('draft-count')
+    expect(screen.getByText('0 / 20')).toBeTruthy()
+  })
+
+  it('reports typed text as Markdown and counts it', async () => {
     const spy = vi.fn()
-    const { container } = render(<Harness spy={spy} />)
-    typeComment(container.querySelector<HTMLElement>('.cm-content')!, 'hello')
-    expect(spy).toHaveBeenLastCalledWith('hello')
+    render(<Harness spy={spy} />)
+    const box = await screen.findByLabelText('Reply')
+    typeComment(box, 'hello')
+    await waitFor(() => expect(spy).toHaveBeenLastCalledWith('hello'))
     expect(screen.getByText('5 / 20')).toBeTruthy()
   })
 
-  it('labels the editable area', () => {
-    const { container } = render(<Harness />)
-    const content = container.querySelector('.cm-content')
-    expect(content?.id).toBe('draft')
-    expect(content?.getAttribute('aria-labelledby')).toBe('draft-label')
-    expect(screen.getByRole('toolbar', { name: 'Formatting' })).toBeTruthy()
+  it('marks the box invalid and announces it when the draft is over the limit', async () => {
+    render(<Harness initial={'x'.repeat(25)} max={20} />)
+    const box = await screen.findByLabelText('Reply')
+    await waitFor(() => expect(box.getAttribute('aria-invalid')).toBe('true'))
+    expect(screen.getByText('25 / 20').className).toContain('tw:text-destructive')
+    expect(screen.getByRole('status').textContent).toBe('Comment is over the 20 character limit.')
   })
 
-  it('applies a toolbar action to the selection', () => {
-    const spy = vi.fn()
-    const { container } = render(<Harness initial="make this bold" spy={spy} />)
-    const view = editor(container)
-    act(() => view.dispatch({ selection: { anchor: 5, head: 9 } }))
-    fireEvent.click(screen.getByRole('button', { name: /^Bold/ }))
-    expect(spy).toHaveBeenLastCalledWith('make **this** bold')
+  it('submits on Cmd/Ctrl+Enter', async () => {
+    const onSubmit = vi.fn()
+    render(<Harness initial="ready" onSubmit={onSubmit} />)
+    const box = await screen.findByLabelText('Reply')
+    act(() => box.focus())
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true })
+    expect(onSubmit).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses input past the limit and announces it', () => {
-    const spy = vi.fn()
-    const { container } = render(<Harness initial="0123456789" max={12} spy={spy} />)
-    const view = editor(container)
-    act(() => view.dispatch({ selection: { anchor: 10 } }))
-    typeComment(view.contentDOM, 'abc')
-    expect(view.state.doc.toString()).toBe('0123456789')
-    expect(spy).not.toHaveBeenCalled()
-    expect(screen.getByRole('status').textContent).toContain('12 character limit')
-  })
-
-  it('clears when the draft is reset from outside', () => {
-    const { container } = render(<Harness initial="sent text" />)
-    fireEvent.click(screen.getByText('reset'))
-    expect(editor(container).state.doc.toString()).toBe('')
+  it('clears the box when the value is reset from outside', async () => {
+    render(<Harness initial="draft text" />)
+    const box = await screen.findByLabelText('Reply')
+    await waitFor(() => expect(box.textContent).toBe('draft text'))
+    fireEvent.click(screen.getByRole('button', { name: 'reset' }))
+    await waitFor(() => expect(box.textContent).toBe(''))
     expect(screen.getByText('0 / 20')).toBeTruthy()
   })
-})
 
-describe('hintFor', () => {
-  it('names the shortcut for the platform', () => {
-    const bold = EDITOR_ACTIONS[0]!
-    expect(hintFor(bold, true)).toBe('Bold (Cmd+B)')
-    expect(hintFor(bold, false)).toBe('Bold (Ctrl+B)')
-    expect(
-      hintFor(
-        EDITOR_ACTIONS.find((a) => a.id === 'quote')!,
-        true,
-      ),
-    ).toBe('Quote')
+  it('focuses the box when the label is clicked', async () => {
+    render(<Harness />)
+    const box = await screen.findByLabelText('Reply')
+    fireEvent.click(screen.getByText('Reply'))
+    expect(document.activeElement).toBe(box)
   })
 })

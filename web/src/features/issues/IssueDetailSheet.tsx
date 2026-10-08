@@ -369,6 +369,7 @@ export function IssueDetailSheetBody({
   const errors = recentErrors(detail)
   const { attachments } = composer
   const reply = viewer === 'admin'
+  const canSend = composer.canPost && composer.draft.length <= COMMENT_MAX_LENGTH
 
   const pickFrom = (list: FileList | null | undefined) => {
     if (list && list.length > 0) attachments.onPick(Array.from(list))
@@ -466,7 +467,7 @@ export function IssueDetailSheetBody({
             className="tw:flex tw:flex-col tw:gap-2"
             onSubmit={(event) => {
               event.preventDefault()
-              if (composer.canPost) composer.submit()
+              if (canSend) composer.submit()
             }}
             onPaste={onPaste}
           >
@@ -476,6 +477,9 @@ export function IssueDetailSheetBody({
                 label={reply ? 'Reply' : 'Add a comment'}
                 value={composer.draft}
                 onChange={composer.setDraft}
+                onSubmit={() => {
+                  if (canSend) composer.submit()
+                }}
                 placeholder={
                   reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
                 }
@@ -489,7 +493,7 @@ export function IssueDetailSheetBody({
               </FileUpload.DropZone>
             </FileUpload>
             <div>
-              <Button type="submit" disabled={!composer.canPost}>
+              <Button type="submit" disabled={!canSend}>
                 {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
               </Button>
             </div>
