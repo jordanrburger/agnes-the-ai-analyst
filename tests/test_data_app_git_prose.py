@@ -51,7 +51,10 @@ def test_data_app_git_credential_warns_off_chat_sandboxes_in_its_first_paragraph
     listed = {t.name: t.description for t in asyncio.run(mcp.list_tools())}
     summary = _flat(listed["data_app_git_credential"])
     assert "outside the chat sandbox only" in summary
-    assert "chat sandbox" in _flat(docs["data_app_git_credential"])
+    body = _flat(docs["data_app_git_credential"])
+    assert "so a chat agent uses the relay instead" in body
+    assert "prefer the CLI" not in body
+    assert "Not gated to an interactive session" not in body
     assert RELAY in _flat(docs["data_app_git_credential"])
 
 

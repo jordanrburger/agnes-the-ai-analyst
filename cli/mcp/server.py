@@ -1250,7 +1250,7 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
-    """Mint a git push credential URL for a data app — for a client outside the chat sandbox only; app owner or Admin.
+    """Mint a git push credential URL for a data app — outside the chat sandbox only; owner or Admin.
 
     In a chat sandbox never call this: the URL carries a 24h push token that
     would land in the conversation, and the sandbox cannot reach its host.
@@ -1264,6 +1264,18 @@ def data_app_git_credential(slug: str) -> dict:
     Returns ``{"git_clone_url": "..."}`` with an embedded, time-scoped push
     credential. Mirrors ``POST /api/data-apps/{slug}/git-credential`` and
     ``agnes app git-credential``.
+
+    For clients outside the chat sandbox (an analyst's own machine, an
+    external MCP client). The mint is deliberately not refused for a
+    chat-session token: it is not what grants push authority, since the git
+    surface admits a plain PAT for a push directly (``allowed = is_owner or
+    admin`` in ``app/api/data_apps_git.py``), and refusing would break
+    ``agnes app git-credential`` for a boundary that does not exist. The
+    credential is pinned to the app's slug, usable for git only, and dies
+    with the token that minted it. The returned URL embeds a live 24-hour
+    push credential and a tool result is archived in the conversation
+    transcript, so a chat agent uses the relay instead; revoke the parent
+    PAT if a transcript leaks.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/git-credential", {})

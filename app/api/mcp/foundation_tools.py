@@ -2610,13 +2610,7 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         params: dict[str, Any] = {"limit": max(1, min(200, int(limit)))}
-        for name, value in (
-            ("agent", agent),
-            ("status", status),
-            ("since", since),
-            ("until", until),
-            ("cursor", cursor),
-        ):
+        for name, value in (("agent", agent), ("status", status), ("since", since), ("until", until), ("cursor", cursor)):
             if value.strip():
                 params[name] = value.strip()
         status_code, data = await _wallet_call("GET", "/api/v1/wallet/my/purchases", params=params)
@@ -7587,7 +7581,7 @@ def register_foundation_tools(
 
     @tool(read_only=False)
     async def data_app_git_credential(slug: str) -> dict:
-        """Mint a git push credential URL for a data app — for a client outside the chat sandbox only; app owner or Admin.
+        """Mint a git push credential URL for a data app — outside the chat sandbox only; owner or Admin.
 
         In a chat sandbox never call this: the URL carries a 24h push token that
         would land in the conversation, and the sandbox cannot reach its host.
@@ -7602,22 +7596,17 @@ def register_foundation_tools(
         push credential. Mirrors ``POST /api/data-apps/{slug}/git-credential``
         and ``agnes app git-credential``.
 
-        Not gated to an interactive session, and deliberately so — note the
-        contrast with ``agent_list`` above, which 403s on this PAT-authenticated
-        SSE transport. The mint is not what grants push authority: the git
+        For clients outside the chat sandbox (an analyst's own machine, an
+        external MCP client). The mint is deliberately not refused for a
+        chat-session token: it is not what grants push authority, since the git
         surface admits a plain PAT for a push directly (``allowed = is_owner or
-        admin`` in ``app/api/data_apps_git.py``, pinned by
-        ``tests/test_data_apps_git.py::test_push_allowed_for_owner``), so the
-        same caller reaches the same repo one ``git push`` away with no tool
-        call at all. Refusing here would break ``agnes app git-credential``
-        (PAT-authenticated) for a boundary that does not exist.
-
-        What the credential no longer is, since the parent-binding fix, is
-        durable past its minter: it carries the caller's own token id and dies
-        when that credential is revoked. Still, the returned URL embeds a live
-        24-hour push credential and a tool result is archived in the
-        conversation transcript — prefer the CLI when a human is at a terminal,
-        and revoke the parent PAT if a transcript leaks.
+        admin`` in ``app/api/data_apps_git.py``), and refusing would break
+        ``agnes app git-credential`` for a boundary that does not exist. The
+        credential is pinned to the app's slug, usable for git only, and dies
+        with the token that minted it. The returned URL embeds a live 24-hour
+        push credential and a tool result is archived in the conversation
+        transcript, so a chat agent uses the relay instead; revoke the parent
+        PAT if a transcript leaks.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
