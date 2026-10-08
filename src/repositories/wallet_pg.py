@@ -260,15 +260,16 @@ def _usage(
         raise ValueError(f"invalid usage scope: {sorted(scope)}")
     clauses = [f"{k} = :{k}" for k in scope]
     params: dict[str, Any] = dict(scope)
+    window = ["state = 'settled'"]
     if since is not None:
-        clauses.append("reserved_at >= :since")
+        window.append("reserved_at >= :since")
         params["since"] = since
     if until is not None:
-        clauses.append("reserved_at < :until")
+        window.append("reserved_at < :until")
         params["until"] = until
     row = conn.execute(
         sa.text(
-            "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'), 0) AS settled,"
+            f"SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE {' AND '.join(window)}), 0) AS settled,"
             " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
             f" FROM wallet_purchases WHERE {' AND '.join(clauses)}"
         ),
