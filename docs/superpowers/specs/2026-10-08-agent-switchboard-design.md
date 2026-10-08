@@ -34,7 +34,7 @@ to a locked agent then also asks for the caller's personal **Phone PIN**.
 | S12 | Three wrong PINs end the call and are recorded as a rejected call with reason `pin_failed`. Ten wrong PINs within 24 hours lock the user's phone access to every locked agent until they set a new PIN in their profile. A user without a PIN hears that the agent needs a PIN set in their profile. |
 | S13 | Browser calls to a locked agent ask for no PIN: the browser session already authenticates the caller. |
 
-## 3. Data (Postgres-only, Alembic `0230_agent_switchboard`)
+## 3. Data (Postgres-only, Alembic `0238_agent_switchboard`)
 
 - `agent_voice_extensions(extension PK 1000–9999, agent_id UNIQUE, assigned_at)`
   — never deleted; the row is the tombstone of a deleted agent.

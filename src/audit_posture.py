@@ -1075,6 +1075,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
     "POST /api/admin/observability/otlp-test": "observability.otlp_test",
+    "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
+    "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
+    "PUT /api/admin/kai/e2b-domain": "instance_config.update",
 }
 
 
@@ -2287,6 +2290,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
+    "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /{full_path:path}": "exempt:ui_support",
@@ -2316,6 +2320,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/activity/sync",
         "GET /api/admin/adoption/kpis",
         "GET /api/admin/adoption/users/{user_id}/kpis",
+        "GET /api/admin/kai/e2b-key",
         "GET /api/admin/reports/marketplace-digest",
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",

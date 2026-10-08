@@ -318,6 +318,63 @@ class TestSourceCredentialsSmoke:
         assert d.status_code == 204
 
 
+class TestKaiE2bKeySmoke:
+    COVERED_ROUTES = {
+        "GET /api/admin/kai/e2b-key",
+        "PUT /api/admin/kai/e2b-key",
+        "DELETE /api/admin/kai/e2b-key",
+        "PUT /api/admin/kai/e2b-domain",
+    }
+    _PATH = "/api/admin/kai/e2b-key"
+
+    def test_key_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.get(self._PATH, headers=h).json()["has_value"] is False
+            p = c.put(self._PATH, json={"value": "e2b_smoketok1"}, headers=h)
+            if seeded_app_both["backend"] == "duckdb":
+                assert p.status_code == 501 and p.json()["error"] == "requires_postgres_backend"
+                assert "smoketok1" not in p.text
+                assert c.get(self._PATH, headers=h).json()["has_value"] is False
+                assert c.delete(self._PATH, headers=h).status_code == 204
+                return
+            assert p.status_code == 204
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200 and r.json()["has_value"] is True
+            assert "smoketok1" not in r.text
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["has_value"] is False
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+    def test_domain_round_trip(self, seeded_app_both, tmp_path, monkeypatch):
+        from app.instance_config import reset_cache
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("STATE_DIR", raising=False)
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        reset_cache()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            if seeded_app_both["backend"] == "duckdb":
+                refused = c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h)
+                assert refused.status_code == 501 and refused.json()["error"] == "requires_postgres_backend"
+                assert c.get(self._PATH, headers=h).json()["domain"] == ""
+                return
+            assert c.put("/api/admin/kai/e2b-domain", json={"domain": "e2b-juliett.dev"}, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["domain"] == "e2b-juliett.dev"
+            assert c.put("/api/admin/kai/e2b-domain", json={"domain": ""}, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json()["domain"] == ""
+        finally:
+            reset_cache()
+
+
 class TestOtlpHeadersSmoke:
     """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
     (a frozen pre-A3 pair), so the round trip works on both backends.

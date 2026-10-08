@@ -258,7 +258,12 @@ is never lost), then holds the session alive for a linger window
 during the linger window, the session is **paused** — `docker pause`
 (SIGSTOP, process memory preserved while the daemon lives) under the
 docker provider; bookkeeping only under kai-agent, where the engine keeps
-the transcript and parks its own sandbox.
+the transcript and parks its own sandbox. The exception is an API session
+(an agent run, a schedule, `agnes chat <slug>`): pausing, killing or destroying it
+asks the engine to end its sandbox (`DELETE /api/chat/{id}/sandbox`), so a
+batch of one-shot runs does not hold a paused sandbox each for the
+retention window. A later turn on that session gets a fresh sandbox; the
+transcript stays in the engine.
 
 When the user reconnects (web or Slack), Agnes **resumes** the paused
 session — unpause + reattach under docker, a fresh engine connection by
@@ -1396,6 +1401,49 @@ the key is not an `e2b_` key yet: the engine starts either way. Keboola's
 Kubernetes chart runs the same script as a pre-upgrade hook. On a hand-run
 compose deployment, run it in the engine container whenever its image changes.
 
+**The E2B key lives in the Agnes vault, not in Secret Manager.** An admin
+enters it in Server config under **Chat sandboxes — E2B API key**; Agnes stores
+it in its secrets vault (`kai/e2b_api_key`) and never returns it. Every boot of
+a `customer-instance` VM reads it from the vault with
+`/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh boot` and writes it into the engine's env before the
+engine image is pulled, so the template build above runs against it. After
+entering or changing the key, the operator applies it with
+`sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` (or reboots the
+VM): it rebuilds the template unless the engine env sets `SANDBOX_BACKEND_DEFAULT=keboola` (the docker sandbox backend) and recreates only the
+engine container. When that template build fails, `apply` exits 1 with
+`the E2B sandbox template build failed; the engine was not recreated — fix the
+cause and run apply again` and leaves the running engine untouched; the env
+file already holds the new key and domain, so a reboot would start the engine
+with them. The recreate interrupts the turns in flight: Docker stops the
+engine after 10 s, so a long turn ends without the engine's restart notice.
+The same panel holds the **E2B domain** (`kai.e2b_domain` in the writable
+instance config overlay, not the vault). The whole E2B handoff, key and
+domain alike, needs the Postgres app-state backend: on DuckDB both saves answer
+`501 requires_postgres_backend`. The boot and `apply` write the domain as
+`E2B_DOMAIN` into the same managed block, which the boot appends after the
+deployment's `kai_agent_env`, so it wins over an `E2B_DOMAIN` set there. The
+domain is one of the two E2B endpoints, `e2b.dev` or `e2b-juliett.dev` (EU);
+any other value is refused, because the engine sends the key to that host.
+"Not set here" (empty) leaves the deployment's `E2B_DOMAIN` in place, else
+E2B's default `e2b.dev`. The key must belong to a team on that domain;
+otherwise the first sandbox turn answers 401.
+Change the key outside working hours. A key from a different E2B team cannot
+reach the sandboxes created under the old one, so chats whose sandbox lives in
+the old team lose it. Without a key, the boot writes the placeholder
+`E2B_API_KEY=not-configured`: the engine starts and chat works, but every E2B
+sandbox turn fails until a key is entered and applied. The boot writes the same
+placeholder when it cannot read the vault or the image has no sync helper; if
+E2B sandbox turns fail after a reboot while Server config shows the key as set,
+run the apply command again. The vault key requires the Postgres app-state
+backend (the module's `postgres_image`): on a DuckDB-backed instance the
+in-container CLI cannot open the database while the app holds it, so `apply` and
+the boot read fail and the engine runs with the placeholder. The
+`kai_agent_e2b_key_secret`
+module input is retired; a non-empty value fails the plan. An existing VM keeps
+its startup script (`ignore_changes` on `metadata_startup_script`) and loses
+access to the Secret Manager secret on this module version, so moving an
+instance to it must replace the VM in the same apply (bump `vm_revision`).
+
 Why bother: no third-party cloud in the loop (single-tenant deployments), no
 per-call internet hop between engine and sandbox, and a container start
 instead of a microVM boot. It is the same design Keboola's own stack runs on
@@ -1487,7 +1535,8 @@ already harvested into the Files panel, but neither is copied back into the
 fresh sandbox the next turn builds from the workspace template. This is why
 `KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
 same files with no memory pressure to justify it, and the stop above already
-releases the memory. The cap is not a memory budget: up to an hour after their
+releases the memory. API sessions do not wait for it: Agnes ends their
+sandbox when it pauses the session (see *Session lifecycle*). The cap is not a memory budget: up to an hour after their
 last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
 20 GB, so size it against the host.
 
