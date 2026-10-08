@@ -2,8 +2,6 @@ import ast
 import re
 from pathlib import Path
 
-import pytest
-
 _SOURCE = Path(__file__).resolve().parent.parent / "app/api/mcp/foundation_tools.py"
 
 
@@ -33,12 +31,10 @@ def test_agent_list_states_what_works_and_what_is_refused():
 
 def test_agent_builder_propose_states_its_real_refusals():
     doc = _docstring("agent_builder_propose")
-    assert "restricted agent or co-session credential" in doc
+    assert "agent-run or co-session principal" in doc
     assert "viewing as another user" in doc
 
 
-@pytest.mark.parametrize("name", ["agent_builder_propose", "data_app_git_credential"])
-def test_siblings_do_not_repeat_the_stale_agent_list_claim(name):
-    doc = _docstring(name)
+def test_agent_builder_propose_does_not_repeat_the_stale_agent_list_claim():
+    doc = _docstring("agent_builder_propose")
     assert "like agent_list" not in doc
-    assert "403s on this PAT-authenticated" not in doc

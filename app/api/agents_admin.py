@@ -2,10 +2,9 @@
 
 Owner-scoped CRUD over agent profiles (v96, `docs/superpowers/specs/
 2026-07-21-agent-profiles-and-agent-api-design.md` §2), per-agent scope
-grants, and agent PAT issuance. Every route requires an interactive session —
-`require_session_token` already rejects every PAT flavor (plain PAT and
-agent PAT alike), matching the spec's "Management endpoints require
-interactive owner auth" rule.
+grants, and agent PAT issuance. Mutating routes require an interactive
+session (`require_session_token`), matching the spec's "Management endpoints
+require interactive owner auth" rule.
 
 Ownership (normative, per the spec's auth matrix):
   - non-owner, non-admin -> 404 on every `{id}` route (existence is not

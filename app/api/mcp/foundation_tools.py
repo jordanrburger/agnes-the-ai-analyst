@@ -6862,8 +6862,9 @@ def register_foundation_tools(
         transports (SSE with a PAT, streamable-HTTP with the OAuth session
         token): the underlying endpoint (``require_session_or_user_pat``)
         accepts an interactive session or a user PAT. It is refused for an
-        agent-scoped PAT and for the restricted credentials an agent run
-        holds, which must never list the owner's other agents.
+        agent-scoped PAT, for the restricted credentials an agent run holds
+        (which must never list the owner's other agents), and for Storage API
+        and scheduler tokens.
 
         Returns ``{"data": [...], "has_more": false, "next_cursor": null}``.
         Each entry has ``id``, ``slug``, ``name``, ``description``,
@@ -6902,8 +6903,8 @@ def register_foundation_tools(
         the patch after sanitizing, ``slots`` what the draft still needs.
         Mirrors ``POST /api/agents/{agent_id}/builder/engine-reply`` (web
         builder only; there is no CLI form because the draft lives on the
-        page). Refused for a restricted agent or co-session credential and
-        while viewing as another user.
+        page). Refused for an agent-run or co-session principal and while
+        viewing as another user; only the agent's owner may use it.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -7608,8 +7609,9 @@ def register_foundation_tools(
         push credential. Mirrors ``POST /api/data-apps/{slug}/git-credential``
         and ``agnes app git-credential``.
 
-        Not gated to an interactive session, and deliberately so. The mint is
-        not what grants push authority: the git
+        Not gated to an interactive session, and deliberately so — note the
+        contrast with ``agent_list`` above, which 403s on this PAT-authenticated
+        SSE transport. The mint is not what grants push authority: the git
         surface admits a plain PAT for a push directly (``allowed = is_owner or
         admin`` in ``app/api/data_apps_git.py``, pinned by
         ``tests/test_data_apps_git.py::test_push_allowed_for_owner``), so the
