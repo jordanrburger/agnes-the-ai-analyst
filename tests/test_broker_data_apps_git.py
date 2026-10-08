@@ -166,8 +166,11 @@ def test_the_skill_sends_the_agent_through_the_relay():
     skill = Path("src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/SKILL.md")
     body = skill.read_text(encoding="utf-8")
     assert "/data-apps.git/<slug>" in body
-    assert "127.0.0.1" in body, "the loopback relay is the reachable origin"
-    assert "Do **not** use the URL from `data_app_git_credential(slug)` here" in body
+    assert 'echo "$AGNES_SERVER_BASE"' in body, "the relay is used only where the runner exports it"
+    assert "do **not** use the URL from `data_app_git_credential(slug)`" in body
+    assert "engine sandbox, no relay" in body
+    assert "never\nprint it" in body, "the engine path must not echo the credential URL"
+    assert "## 0c." in body and "`modify_python_js_data_app`" in body
 
 
 def test_a_draft_is_proxied_to_its_parents_repo():

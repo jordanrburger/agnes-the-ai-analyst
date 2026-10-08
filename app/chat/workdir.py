@@ -47,10 +47,6 @@ UPLOADS_OBJECTS_DIRNAME = ".objects"
 UPLOAD_STORAGE_FLAT = "flat"
 UPLOAD_STORAGE_BY_ID = "by_id"
 
-#: Workspace entries ``prepare_session_dir`` symlinks into a session dir
-#: (``CLAUDE.local.md`` only when ``include_personal_override``). Co-sessions
-#: deliberately get no workspace symlinks (see prepare_ephemeral_session_dir).
-#:
 #: ``uploads`` is what the user hands IN — a pasted screenshot, a CSV from the
 #: "+" menu. Without the link the endpoint's own hint ("available in your next
 #: chat sandbox session") was not true of any path the agent could name: the

@@ -108,7 +108,10 @@ def export_marketplace_tree(
         shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True, exist_ok=True)
 
+    shadowed_prefixes = _shadowed_member_prefixes(plugins)
     for arcname, payload, executable in _collect_members(plugins, etag):
+        if _is_shadowed_member(arcname, shadowed_prefixes):
+            continue
         target = staging / arcname
         # `_collect_members` builds every arcname from `prefixed_name` +
         # marketplace-relative paths that `escapes_base` already contained, but
@@ -122,29 +125,10 @@ def export_marketplace_tree(
         if executable:
             target.chmod(0o755)
 
-    _remove_shadowed_skills(staging, plugins)
-
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
     staging.replace(dest)
     return [p["manifest_name"] for p in plugins]
-
-
-def _remove_shadowed_skills(staging: Path, plugins: list[dict]) -> None:
-    from app.chat.skills_catalog import plugin_skill_entries
-
-    shadowed = shadowed_skill_names(plugins)
-    for plugin in plugins:
-        names = shadowed.get(plugin["prefixed_name"])
-        plugin_dir = plugin.get("plugin_dir")
-        if not names or plugin_dir is None:
-            continue
-        for name, _description, skill_md in plugin_skill_entries(plugin_dir):
-            if name not in names or skill_md.parent.resolve() == plugin_dir.resolve():
-                continue
-            target = staging / "plugins" / plugin["prefixed_name"] / skill_md.parent.relative_to(plugin_dir)
-            if _within(target, staging):
-                shutil.rmtree(target, ignore_errors=True)
 
 
 def _within(path: Path, base: Path) -> bool:
@@ -227,6 +211,33 @@ def shadowed_skill_names(plugins: list[dict]) -> dict[str, frozenset[str]]:
                     plugin.get("manifest_name"),
                 )
     return shadowed
+
+
+def _shadowed_member_prefixes(plugins: list[dict]) -> list[tuple[str, bool]]:
+    from app.chat.skills_catalog import plugin_skill_entries
+
+    shadowed = shadowed_skill_names(plugins)
+    out: list[tuple[str, bool]] = []
+    for plugin in plugins:
+        names = shadowed.get(plugin["prefixed_name"])
+        if not names:
+            continue
+        base = f"plugins/{plugin['prefixed_name']}"
+        for root in _plugin_roots(plugin):
+            if root is None or not root.is_dir():
+                continue
+            for name, _description, skill_md in plugin_skill_entries(root):
+                if name not in names:
+                    continue
+                if skill_md.parent.resolve() == root.resolve():
+                    out.append((f"{base}/SKILL.md", True))
+                else:
+                    out.append((f"{base}/{skill_md.parent.relative_to(root).as_posix()}/", False))
+    return out
+
+
+def _is_shadowed_member(arcname: str, prefixes: list[tuple[str, bool]]) -> bool:
+    return any(arcname == prefix if exact else arcname.startswith(prefix) for prefix, exact in prefixes)
 
 
 def materialize_plugin_components(

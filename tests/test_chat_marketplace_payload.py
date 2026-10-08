@@ -552,7 +552,7 @@ def _skill_plugin(root: Path, plugin: str, skill: str, marker: str) -> Path:
     skill_dir = plugin_dir / "skills" / skill
     skill_dir.mkdir(parents=True)
     (skill_dir / "SKILL.md").write_text(
-        f"---\nname: {skill}\ndescription: d\n---\n{marker}\n", encoding="utf-8"
+        f"---\nname: {skill}\ndescription: {marker}\n---\n{marker}\n", encoding="utf-8"
     )
     (skill_dir / "extra.md").write_text(marker, encoding="utf-8")
     return plugin_dir
@@ -666,3 +666,74 @@ def test_the_skipped_duplicate_is_logged_once(db_conn, tmp_path, caplog):
         )
         == 1
     )
+def _foreign_shape_plugins(tmp_path: Path) -> list[dict]:
+    builtin = _builtin_and_foreign(tmp_path)[1]
+    bundle_src = _skill_plugin(
+        tmp_path / "store", "bundled-one", "dataapp-development", "bundle"
+    )
+    bundle_keep = _skill_plugin(tmp_path / "store", "bundled-two", "kept", "kept")
+    root_plugin = tmp_path / "rootskill"
+    root_plugin.mkdir()
+    (root_plugin / "SKILL.md").write_text(
+        "---\nname: dataapp-development\ndescription: root\n---\nroot\n", encoding="utf-8"
+    )
+    bundle = {
+        "marketplace_id": "store",
+        "original_name": "bundle",
+        "prefixed_name": "store-bundle",
+        "manifest_name": "bundle",
+        "plugin_dir": None,
+        "bundle_dirs": [bundle_src, bundle_keep],
+        "raw": {"name": "bundle"},
+        "version": "1.0.0",
+    }
+    return [builtin, bundle, _resolved("ai-kit", "rootskill", root_plugin)]
+
+
+def test_store_bundle_and_root_skill_shapes_are_shadowed_in_the_installed_tree(
+    db_conn, tmp_path
+):
+    plugins = _foreign_shape_plugins(tmp_path)
+    dest = tmp_path / "tree"
+
+    export_marketplace_tree(db_conn, {"id": "u"}, dest, plugins=plugins)
+
+    assert not (
+        dest / "plugins" / "store-bundle" / "skills" / "dataapp-development"
+    ).exists()
+    assert (
+        dest / "plugins" / "store-bundle" / "skills" / "kept" / "SKILL.md"
+    ).is_file()
+    assert not (dest / "plugins" / "ai-kit-rootskill" / "SKILL.md").exists()
+
+
+def test_both_delivery_modes_agree_on_every_shape(db_conn, tmp_path):
+    plugins = _foreign_shape_plugins(tmp_path)
+    dest = tmp_path / "tree"
+
+    export_marketplace_tree(db_conn, {"id": "u"}, dest, plugins=plugins)
+    files, _h, _m = materialize_plugin_components(db_conn, {"id": "u"}, plugins=plugins)
+
+    assert (
+        files[".claude/skills/dataapp-development/SKILL.md"]
+        .read_text(encoding="utf-8")
+        .strip()
+        .endswith("builtin")
+    )
+    assert ".claude/skills/kept/SKILL.md" in files
+    exported = {p.relative_to(dest).as_posix() for p in dest.rglob("SKILL.md")}
+    assert exported == {
+        "plugins/agnes-builtin-data-app-builder/skills/dataapp-development/SKILL.md",
+        "plugins/store-bundle/skills/kept/SKILL.md",
+    }
+
+
+def test_the_skill_menu_describes_the_builtin_copy_in_any_resolver_order(db_conn, tmp_path, monkeypatch):
+    from app.chat import skills_catalog
+
+    plugins = _builtin_and_foreign(tmp_path)
+    for order in (plugins, list(reversed(plugins))):
+        monkeypatch.setattr(skills_catalog, "resolve_user_marketplace", lambda conn, user, o=order: o)
+        entries = skills_catalog.list_marketplace_skills(db_conn, {"id": "u"})
+        matching = [e for e in entries if e["name"] == "dataapp-development"]
+        assert [e["description"] for e in matching] == ["builtin"]
