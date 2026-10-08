@@ -133,10 +133,7 @@ def _template_entries_for() -> frozenset[str]:
     drawer too. So the set is derived from the SAME tree the archive packs
     (``_workspace_template_root``, minus the top-level names the archive
     itself drops) — not from the owner's per-user workspace, which can lag the
-    template and carries per-user files. Everything the archive overlays per
-    session (skills and memory under ``.claude/``, the rendered
-    ``CLAUDE.md``, ``uploads/``) is already in the shipped floor, except the
-    rendered ``semantic/`` cache, which :data:`_OVERLAID_PER_SESSION` adds.
+    template and carries per-user files.
 
     This is deliberately WIDER than the host walk's set
     (``app/api/chat_session_files.py``): a host session dir inherits only the
