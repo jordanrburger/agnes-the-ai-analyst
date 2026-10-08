@@ -551,6 +551,10 @@ _Avoid_: personal source, user-scoped connection
 An admin's standing rule on one MCP Source: these groups get every tool it offers, including tools found later when one of them connects their account. Write tools are included only when the admin allows them. Members of those groups can connect to the source before any of its tools are known.
 _Avoid_: Auto-grant, enablement, source policy
 
+**Last Check**:
+What the most recent real call to an MCP Source observed: whether it got through, when, and the last error, kept after a later success. It is a record of the last call, never a continuous health signal, so it is always shown with its age. A failure of one person's or one agent's own credential does not count against the source.
+_Avoid_: health, uptime, connected status
+
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.
 _Avoid_: Marketplace, directory, registry, store

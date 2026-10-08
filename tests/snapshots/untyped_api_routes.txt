@@ -254,7 +254,6 @@ POST /api/admin/mcp-sources/builder/turn
 POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/mcp-sources/{source_id}/classify
 POST /api/admin/mcp-sources/{source_id}/materialize
-POST /api/admin/mcp-sources/{source_id}/test
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains

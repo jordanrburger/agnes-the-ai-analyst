@@ -875,21 +875,103 @@ def redact_response(
     return json.dumps(redacted), redacted
 
 
-def caller_safe_upstream_error(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
-    from connectors.mcp.client import exc_summary
+def _quoted(value: str) -> str:
+    return '"' + value + '"'
 
-    summary = exc_summary(exc)
-    if is_admin:
-        return f"upstream call failed: {summary}"
-    label = str(source.get("name") or source.get("id") or "the upstream MCP source")
+
+def source_label(source: dict[str, Any] | None, fallback: str | None = None) -> str:
+    source = source or {}
+    return str(source.get("name") or source.get("id") or fallback or "unknown")
+
+
+def _hide_source_address(text: str, source: dict[str, Any], label: str) -> str:
     for literal in _source_address_literals(str(source.get("url") or "")):
-        summary = re.sub(
+        text = re.sub(
             rf"(?<![\w.-]){re.escape(literal)}(?![\w-])",
             lambda _match: label,
-            summary,
+            text,
             flags=re.IGNORECASE,
         )
-    return f"upstream call to {label} failed: {summary}"
+    return text
+
+
+def _failure_reason(diag: Any, source_id: str) -> str:
+    detail = f": {diag.message}" if diag.message else ""
+    outcome = diag.outcome
+    if diag.credential_unavailable:
+        return (
+            f"Agnes could not load the credential for this source right now ({diag.error_class}). "
+            "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
+        )
+    if diag.personal_credential:
+        return (
+            f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
+            f"Reconnect it at /connections/{source_id}."
+        )
+    if outcome == "unreachable":
+        return f"could not connect ({diag.error_class}{detail})."
+    if outcome == "timeout":
+        return f"connected, but no answer within the time limit ({diag.error_class})."
+    if outcome == "auth_rejected":
+        return f"the source rejected the shared credential (HTTP {diag.http_status})."
+    if outcome == "endpoint_error":
+        if diag.http_status is not None:
+            answer = f"HTTP {diag.http_status}"
+        elif diag.mcp_code is not None:
+            answer = f"MCP error {diag.mcp_code}{detail}"
+        else:
+            answer = f"{diag.error_class}{detail}"
+        return f"the source answered with an error ({answer})."
+    if outcome == "reachable":
+        return f"the source answered, but its reply could not be processed ({diag.error_class}{detail})."
+    return f"the call could not be made ({diag.error_class}{detail})."
+
+
+def connection_error_text(
+    source: dict[str, Any],
+    diag: Any,
+    last_ok: tuple[bool, datetime | None],
+    *,
+    is_admin: bool,
+) -> str:
+    label = source_label(source)
+    quoted = _quoted(label)
+    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, str(source.get('id') or ''))}"
+    if not diag.personal_credential and not diag.credential_unavailable:
+        text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
+        known, ok_at = last_ok
+        if known:
+            text += f" Last successful call: {ok_at.astimezone(timezone.utc).isoformat() if ok_at else 'never'}."
+        text += " An admin can check it at /admin/mcp-sources."
+    if not is_admin:
+        text = _hide_source_address(text, source, label)
+    return text
+
+
+def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+    from src import mcp_source_health
+
+    diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
+    if diag is None:
+        diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
+    return connection_error_text(source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin)
+
+
+def tool_error_text(
+    source: dict[str, Any], tool_name: str, text: str, *, is_admin: bool, scrubbed: str | None = None
+) -> str:
+    from connectors.mcp.client import TOOL_ERROR_TEXT_LIMIT
+    from src.redaction import scrub
+
+    label = source_label(source)
+    detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
+    if not is_admin:
+        detail = _hide_source_address(detail, source, label)
+    return f"Tool {_quoted(tool_name)} on MCP source {_quoted(label)} returned an error: {detail}"
+
+
+def source_unavailable_text(source: dict[str, Any] | None, tool_name: str, fallback: str | None = None) -> str:
+    return f"MCP source {_quoted(source_label(source, fallback))} behind tool {_quoted(tool_name)} is disabled or was removed."
 
 
 def _source_address_literals(url: str) -> list[str]:
