@@ -527,12 +527,6 @@ def _guard_data_app_broad_share(resource_id: str, group_ids: list[str], confirme
 def _audit_confirmed_data_app_broad_share(
     pending: dict | None, actor_id: str, resource_id: str, written_group_ids: list[str]
 ) -> None:
-    """Writes the ``data_app.broad_share_confirmed`` row ``_guard_data_app_
-    broad_share`` found a reason for — but only once the share it describes
-    is actually in ``written_group_ids``, the post-write group set. The guard
-    runs before ``set_shares`` writes anything, so auditing there unconditionally
-    would record a confirmed broad share that a later failure, or a skipped
-    ``everyone`` grant with no carrier group, never committed."""
     if pending is None:
         return
     if not (set(pending["group_ids"]) & set(written_group_ids)):

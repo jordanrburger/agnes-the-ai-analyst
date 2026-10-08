@@ -506,8 +506,6 @@ _MAX_SIDECARS_PER_TURN = 8
 
 _MAX_NAMES_IN_NOTE = 5
 
-_EXTRACTION_CAP_UTF8_TRIM_SLACK_BYTES = 3
-
 _EXTRACTION_WORKERS = 2
 
 _FINISHED_EXTRACTIONS_KEPT = 8
@@ -541,29 +539,41 @@ def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-def _extract_capped_text(path: str) -> str:
+_extraction_capped: dict[tuple[str, int, int], bool] = {}
+
+
+def _extraction_key(path: Path) -> tuple[str, int, int]:
+    try:
+        stat = path.stat()
+        return (str(path), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return (str(path), 0, 0)
+
+
+def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
     from src.ingest.text_extract import extract_text
 
     data = extract_text(path).full_text.strip().encode("utf-8")
+    _extraction_capped[key] = len(data) > MAX_TURN_UPLOAD_BYTES
     return data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore")
 
 
 def _extraction_future(path: Path) -> Future:
-
-    try:
-        stat = path.stat()
-        key = (str(path), stat.st_size, stat.st_mtime_ns)
-    except OSError:
-        key = (str(path), 0, 0)
+    key = _extraction_key(path)
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(_extract_capped_text, str(path))
+            future = _extraction_pool.submit(_extract_capped_text, str(path), key)
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
                 del _extractions[k]
+                _extraction_capped.pop(k, None)
         return future
+
+
+def _was_extraction_capped(path: Path) -> bool:
+    return _extraction_capped.get(_extraction_key(path), False)
 
 
 def _document_text(path: Path) -> str | None:
@@ -612,9 +622,7 @@ def text_sidecars(
             unreadable.append(entry)
             continue
         encoded = text.encode("utf-8")
-        truncated = (
-            len(encoded) > remaining or len(encoded) >= MAX_TURN_UPLOAD_BYTES - _EXTRACTION_CAP_UTF8_TRIM_SLACK_BYTES
-        )
+        truncated = len(encoded) > remaining or _was_extraction_capped(entry.path)
         if truncated:
             text = encoded[:remaining].decode("utf-8", "ignore")
         sidecars.append(TextSidecar(source=entry, name=sidecar_name(entry), text=text, truncated=truncated))

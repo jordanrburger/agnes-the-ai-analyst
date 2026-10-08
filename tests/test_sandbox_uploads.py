@@ -411,21 +411,41 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
     assert "cut at the size limit" in sidecar_note([sidecar])
 
 
-def test_a_sidecar_at_the_extraction_cap_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
+def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
     """``_extract_capped_text`` itself cuts at ``MAX_TURN_UPLOAD_BYTES`` before
     ``text_sidecars`` ever compares against the turn's remaining budget — a
     budget larger than that cap must not hide the fact that the real document
     was longer than what came back."""
-    from app.chat import sandbox_uploads
-    from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, sidecar_note, text_sidecars
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+    from src.ingest import text_extract
+    from src.ingest.text_extract import ExtractResult
 
-    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * MAX_TURN_UPLOAD_BYTES)
+    monkeypatch.setattr(
+        text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * (MAX_TURN_UPLOAD_BYTES + 50_000))
+    )
     entry = _entry(uploads, "cim.pdf", 5000)
 
     (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
 
     assert sidecar.truncated is True
     assert "cut at the size limit" in sidecar_note([sidecar])
+
+
+def test_a_sidecar_the_extractor_did_not_cap_is_not_flagged_even_near_the_cap(uploads, monkeypatch, fresh_extractions):
+    """The inverse of the case above: a document whose own text happens to
+    land at (not over) the extractor's cap was never cut, and must not be
+    told it is missing an ending it actually has."""
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+    from src.ingest import text_extract
+    from src.ingest.text_extract import ExtractResult
+
+    monkeypatch.setattr(text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * MAX_TURN_UPLOAD_BYTES))
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
+
+    assert sidecar.truncated is False
+    assert "cut at the size limit" not in sidecar_note([sidecar])
 
 
 def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractions):
@@ -582,7 +602,7 @@ def test_a_stalled_extraction_does_not_stop_finished_ones_being_evicted(uploads,
     sandbox_uploads._extractions[("stalled", 0, 0)] = stalled
     release = threading.Event()
     monkeypatch.setattr(
-        sandbox_uploads._extraction_pool, "submit", lambda fn, path: _finished_future(path), raising=False
+        sandbox_uploads._extraction_pool, "submit", lambda fn, path, key: _finished_future(path), raising=False
     )
     for i in range(30):
         sandbox_uploads._extraction_future(uploads / f"doc{i}.pdf")
