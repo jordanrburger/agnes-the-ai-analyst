@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -92,7 +93,14 @@ def env(pg_engine, monkeypatch, tmp_path):
 
 
 def _dispatch(env, chat_id: str, turn_id: str, owner: str | None = None) -> tuple[str, str, int]:
-    created = env.protocol.create("agent_run", {"agent_id": "ag_1"})
+    run = {
+        "id": f"run_{uuid.uuid4().hex[:12]}",
+        "agent_id": "ag_1",
+        "owner_user_id": "u",
+        "trigger_kind": "api",
+        "prompt": "p",
+    }
+    created = env.protocol.create("agent_run", {"agent_id": "ag_1"}, run=run)
     claimed = env.jobs.claim_next(kinds=["agent_run"], worker_id="w1")
     assert claimed["id"] == created["id"]
     generation = env.protocol.begin_dispatch(

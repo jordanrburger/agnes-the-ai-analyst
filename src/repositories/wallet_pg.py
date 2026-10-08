@@ -303,6 +303,31 @@ def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str,
     )
 
 
+def _run_fence(conn: Connection, session_id: str | None) -> Refusal | None:
+    if not session_id:
+        return None
+    parent = conn.execute(
+        sa.text(
+            "SELECT c.delegated_from, EXISTS (SELECT 1 FROM chat_sessions p WHERE p.id = c.delegated_from) AS alive"
+            " FROM chat_sessions c WHERE c.id = :s"
+        ),
+        {"s": session_id},
+    ).first()
+    if parent is not None and parent.delegated_from is not None and not parent.alive:
+        return Refusal.run_cancelled
+    root = parent.delegated_from if parent is not None else None
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, cancel_requested_at FROM agent_runs WHERE session_id IN (:s, :root)"
+            " AND trigger_kind <> 'chat' ORDER BY id FOR SHARE"
+        ),
+        {"s": session_id, "root": root or session_id},
+    ).all()
+    if any(row.cancel_requested_at is not None for row in rows):
+        return Refusal.run_cancelled
+    return None
+
+
 def _lock_chain(
     conn: Connection, wallet_id: str, funding_user_id: str, mandate_id: str, merchant_id: str | None
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
@@ -905,6 +930,11 @@ class WalletPgRepository:
                 },
             )
 
+    def get_merchant(self, merchant_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT * FROM merchants WHERE id = :id"), {"id": merchant_id}).first()
+        return dict(row._mapping) if row is not None else None
+
     def list_merchants(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT * FROM merchants ORDER BY created_at DESC, id")).all()
@@ -1136,6 +1166,8 @@ class WalletPgRepository:
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
+            if refusal is None:
+                refusal = _run_fence(conn, fields.get("session_id"))
             if refusal is not None:
                 raise WalletRefused(refusal)
             assert allowance is not None and mandate is not None
@@ -1363,6 +1395,8 @@ class WalletPgRepository:
                 refusal = Refusal.wallet_frozen
             if refusal is None and purchase["kind"] == "access":
                 refusal = _fence_access_operation(conn, purchase["access_credential_id"], access_operation_token)
+            if refusal is None:
+                refusal = _run_fence(conn, purchase.get("session_id"))
             if refusal is not None:
                 self._transition(conn, purchase_id, ("reserved",), "released", refusal=refusal.value)
                 return False

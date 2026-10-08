@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from app.coordination import CoordinationUnavailable, coordination
 from app.instance_config import get_value
 from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet import access_adapters
@@ -318,6 +319,17 @@ def _merchant_view(merchant: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _manifest_refetch_seconds() -> int:
+    return int(get_value("wallet", "manifest_refetch_seconds", default=60))
+
+
+def _claim_manifest_refetch(merchant_id: str, interval_s: int) -> bool:
+    try:
+        return coordination().incr(f"wallet:manifest_refetch:{merchant_id}", ttl_s=interval_s) == 1
+    except CoordinationUnavailable:
+        return False
+
+
 def _reservation_settings() -> ReservationSettings:
     return ReservationSettings(
         duplicate_window_s=int(get_value("wallet", "duplicate_window_seconds", default=600)),
@@ -546,6 +558,7 @@ class WalletService:
             if req.quote_only and req.kind == "access":
                 return await self._access_quote(repo, requirement, prepared.url, mandate)
             merchant = await self._known_merchant(repo, spender, requirement, prepared.url, network, started)
+            merchant = await self._refetch_over_published_max(repo, merchant, requirement, network, started)
             if req.quote_only:
                 _check_per_purchase_caps(requirement, mandate, merchant)
                 return PurchaseQuote(
@@ -619,6 +632,43 @@ class WalletService:
             return await self._deliver(
                 repo, client, row, prepared, header, valid_before, _merchant_view(merchant), access
             )
+
+    async def _refetch_over_published_max(
+        self,
+        repo: Any,
+        merchant: dict[str, Any],
+        requirement: PaymentRequirement,
+        network: Network,
+        now: datetime,
+    ) -> dict[str, Any]:
+        published_max = merchant.get("published_max_atomic")
+        if published_max is None or requirement.amount <= published_max:
+            return merchant
+        interval_s = _manifest_refetch_seconds()
+        if interval_s <= 0:
+            return merchant
+        fetched_at = merchant.get("manifest_fetched_at")
+        if fetched_at is not None and fetched_at > now - timedelta(seconds=interval_s):
+            return merchant
+        if not await asyncio.to_thread(_claim_manifest_refetch, merchant["id"], interval_s):
+            current = await asyncio.to_thread(repo.get_merchant, merchant["id"])
+            return current or merchant
+        manifest = await asyncio.to_thread(self._fetch_manifest, merchant["origin"])
+        if manifest is None:
+            return merchant
+        facts = manifest_facts(manifest, network)
+        check_payee(requirement, facts)
+        if facts.max_per_call_atomic is None:
+            return merchant
+        await asyncio.to_thread(repo.record_manifest, merchant["id"], manifest, facts, now)
+        return {
+            **merchant,
+            "manifest": manifest,
+            "manifest_fetched_at": now,
+            "display_name": facts.display_name,
+            "operator_claim": facts.operator,
+            "published_max_atomic": facts.max_per_call_atomic,
+        }
 
     async def _access_quote(
         self, repo: Any, requirement: PaymentRequirement, url: str, mandate: dict[str, Any]

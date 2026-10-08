@@ -92,10 +92,11 @@ def test_a_reader_with_comments_closed_is_not(reader, reader_state, monkeypatch)
     assert 'data-may-comment="0"' in page
 
 
-def test_a_final_artifact_is_not(reader, reader_state):
+def test_a_final_artifact_is_still_offered_commenting(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, reader_menu=True, status="final")
     page = _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
-    assert 'data-may-comment="0"' in page
+    assert 'data-may-comment="1"' in page
+
 
 
 def test_a_view_as_session_is_not(reader, reader_state):

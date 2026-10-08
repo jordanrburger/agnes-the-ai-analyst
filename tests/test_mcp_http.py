@@ -1935,6 +1935,106 @@ class TestToolDocs:
         with pytest.raises(ValueError, match="Valid tool names"):
             _run(mod.tool_docs("nope"))
 
+    def test_non_admin_cannot_read_admin_tool_docs_or_names(self, seeded_app):
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+        from app.api.mcp_http import _current_user_id
+
+        mod = _import_mod()
+        token = _current_user_id.set("analyst1")
+        try:
+            for name in ("issue_queue_list", "admin_config_surface"):
+                with pytest.raises(ValueError) as exc_info:
+                    _run(mod.tool_docs(name))
+                message = str(exc_info.value)
+                assert "Unknown tool" in message
+                assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES), [
+                    admin_name for admin_name in ADMIN_TOOL_NAMES if admin_name in message
+                ]
+        finally:
+            _current_user_id.reset(token)
+
+    def test_streamable_caller_cannot_read_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=False),
+            patch.object(mcp_streamable, "_current_caller_id", return_value="analyst1"),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            _run(mod.tool_docs("issue_queue_list"))
+        message = str(exc_info.value)
+        assert "Unknown tool" in message
+        assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES), [
+            admin_name for admin_name in ADMIN_TOOL_NAMES if admin_name in message
+        ]
+
+    def test_streamable_native_broker_gate_hides_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=True),
+            patch.object(mcp_streamable, "_current_caller_id", return_value="admin1"),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            _run(mod.tool_docs("issue_queue_list"))
+        message = str(exc_info.value)
+        assert "Unknown tool" in message
+        assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES)
+
+    def test_streamable_admin_can_read_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=False),
+            patch.object(mcp_streamable, "_current_caller_id", return_value="admin1"),
+        ):
+            result = _run(mod.tool_docs("issue_queue_list"))
+        assert result["tool"] == "issue_queue_list"
+        assert result["docs"]
+
+    def test_admin_can_read_admin_tool_docs(self, seeded_app):
+        from app.api.mcp_http import _current_user_id
+
+        mod = _import_mod()
+        token = _current_user_id.set("admin1")
+        try:
+            result = _run(mod.tool_docs("issue_queue_list"))
+        finally:
+            _current_user_id.reset(token)
+        assert result["tool"] == "issue_queue_list"
+        assert result["docs"]
+
+    def test_unresolved_caller_cannot_read_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=False),
+            patch.object(mcp_streamable, "_current_caller_id", return_value=None),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            _run(mod.tool_docs("issue_queue_list"))
+        message = str(exc_info.value)
+        assert "Unknown tool" in message
+        assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES)
+
+    def test_non_admin_can_read_non_admin_tool_docs(self, seeded_app):
+        from app.api.mcp_http import _current_user_id
+
+        mod = _import_mod()
+        token = _current_user_id.set("analyst1")
+        try:
+            result = _run(mod.tool_docs("whoami"))
+        finally:
+            _current_user_id.reset(token)
+        assert result["tool"] == "whoami"
+
 
 class TestWireDescriptions:
     def _pristine(self):

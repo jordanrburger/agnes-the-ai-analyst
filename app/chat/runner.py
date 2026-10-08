@@ -282,7 +282,6 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
-        "activity",
         "agent_attention",
         "agent_builder_propose",
         "agent_job_file_download",
@@ -348,11 +347,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
-        "issue_queue_list",
         "knowledge_search",
         "library_list",
         "library_show",
-        "list_contributed_skills",
         "list_my_issues",
         "marketplace_detail",
         "marketplace_search",
@@ -361,13 +358,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "notifications_list",
         "query",
         "schema",
-        "semantic_feedback_list",
-        "semantic_layer_health",
-        "semantic_model_coverage",
         "semantic_model_get",
         "semantic_model_search",
-        "semantic_mutes_list",
-        "semantic_source_list",
         "server_info",
         "skills",
         "source_credentials_status",

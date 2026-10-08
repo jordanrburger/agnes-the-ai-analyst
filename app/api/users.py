@@ -544,6 +544,71 @@ def _reject_if_sso(target_id: str, conn: duckdb.DuckDBPyConnection | None = None
         raise HTTPException(status_code=409, detail=_SSO_LOCKED_DETAIL)
 
 
+USER_DELETED_REASON = "the person was deleted"
+
+
+def _disarm_wallet(user_id: str, actor_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.control_audit import ControlAudit
+
+    try:
+        repo = wallet_repo()
+        for mandate in repo.list_mandates(funding_user_id=user_id, status="active"):
+            repo.revoke_mandate(
+                mandate["id"],
+                actor_id,
+                USER_DELETED_REASON,
+                audit=ControlAudit(actor_id, "wallet.mandate.revoke", "mandate", USER_DELETED_REASON),
+            )
+        repo.set_allowance_frozen(
+            user_id,
+            True,
+            actor_id,
+            reason=USER_DELETED_REASON,
+            audit=ControlAudit(
+                actor_id, "wallet.allowance.freeze", "allowance", USER_DELETED_REASON, resource=f"user:{user_id}"
+            ),
+        )
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("GDPR purge: could not revoke the wallet authority of %s", user_id)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "wallet_disarm_unavailable",
+                "message": "this person's spending could not be stopped, so nothing was deleted; retry",
+            },
+        ) from None
+
+
+async def _stop_before_purge(
+    request, conn: duckdb.DuckDBPyConnection, user_id: str, user_email: str, *, actor_id: str
+) -> None:
+    import asyncio
+
+    from app.api.chat import fence_runs_before_teardown, tear_down_for_purge
+    from app.chat.persistence import ChatRepository
+
+    chat_ids = [
+        s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
+    ]
+    await asyncio.to_thread(fence_runs_before_teardown, chat_ids, user_id=user_id)
+    await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
+    for chat_id in chat_ids:
+        torn_down, why = await tear_down_for_purge(request, chat_id)
+        if not torn_down:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "session_teardown_failed",
+                    "message": "a conversation of this user could not be stopped, so nothing was deleted; retry",
+                    "session_id": chat_id,
+                    "reason": why,
+                },
+            )
+
+
 @router.delete("/{user_id}", status_code=204)
 async def delete_user(
     user_id: str,
@@ -562,6 +627,8 @@ async def delete_user(
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
     target_email = target["email"]
+    if hard:
+        await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
     repo.delete(user_id)
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 

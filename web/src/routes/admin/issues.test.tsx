@@ -83,6 +83,7 @@ const DETAIL = {
   source_surface: 'web',
   comment_count: 1,
   comments: [COMMENT],
+  max_upload_bytes: 50_000_000,
 }
 
 const REFUSED = {

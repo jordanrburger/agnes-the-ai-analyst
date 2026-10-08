@@ -592,7 +592,7 @@ def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> lis
     ``:token`` in the literal as a bind parameter.
     """
     n = max(1, int(n))
-    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {n}"
+    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {int(n)}"
 
     from src.repositories import use_pg
 
