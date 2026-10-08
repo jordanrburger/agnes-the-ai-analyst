@@ -32,6 +32,7 @@ from fastapi import HTTPException
 
 from app.api.query import UnresolvedTableDependency, resolve_table_dependencies
 from src.artifacts.live_data import LiveDataService, _is_authorization_failure
+from tests.helpers.analytics_catalog import GateCatalog
 
 # -- a registry with physical paths that differ from ids and names ----------
 
@@ -148,7 +149,7 @@ def uc_attach(monkeypatch, registry):
     remote row, so execution runs a mixed join locally (round-3 review #2)."""
 
     def install(views: list[str]) -> None:
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: _FakeAnalytics(views))
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_FakeAnalytics(views), views=views))
         monkeypatch.setattr("src.repositories.table_registry_repo", lambda: registry)
 
     return install

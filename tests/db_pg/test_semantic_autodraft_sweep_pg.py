@@ -415,7 +415,7 @@ class _FakeManager:
     async def attach(self, chat_id, sink, is_primary=True):
         self._sinks[chat_id] = sink
 
-    async def send_user_message(self, chat_id, prompt, sender_email=None):
+    async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
         sink = self._sinks[chat_id]
         await sink.send_json({"type": "assistant_message", "content": "drafted"})
         await sink.send_json({"type": "done"})

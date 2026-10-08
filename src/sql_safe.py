@@ -11,6 +11,13 @@ import re
 
 logger = logging.getLogger(__name__)
 
+SQL_INTROSPECTION_RE = re.compile(
+    r"(?<![a-z0-9_$])(?:duckdb_|pragma_|pg_)[a-z0-9_]*"
+    r"|(?<![a-z0-9_$])(?:current_setting|getvariable|which_secret|pg_catalog)(?![a-z0-9_$])"
+)
+
+SQL_EMBEDDED_CATALOG_STATEMENT_RE = re.compile(r"\(\s*(?:show|summarize|describe)\b")
+
 _SAFE_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 
 # GCP project IDs: 6-30 chars, lowercase letters / digits / hyphens, must start

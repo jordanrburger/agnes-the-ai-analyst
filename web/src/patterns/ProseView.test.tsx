@@ -243,3 +243,43 @@ describe('ProseView — untrusted Markdown', () => {
     expect(screen.getByText('after')).toBeInTheDocument()
   })
 })
+
+describe('ProseView — cards layout', () => {
+  const GUIDE =
+    'Intro text.\n\n## Install\n\nRun:\n\n```\nagnes pull\n```\n\n### Detail\n\nMore.\n\n## Use\n\nDone.'
+
+  it('keeps the article layout by default, with plain code blocks', () => {
+    const { container } = view(GUIDE)
+    expect(container.querySelector('.prose-view__section')).toBeNull()
+    expect(container.querySelector('pre')).not.toBeNull()
+  })
+
+  it('puts the intro and each h2 section, with its sub-headings, in its own card', () => {
+    const { container } = view(GUIDE, { layout: 'cards' })
+    const cards = [...container.querySelectorAll('.prose-view__section')]
+    expect(cards).toHaveLength(3)
+    expect(cards[0]).toHaveTextContent('Intro text.')
+    expect(
+      within(cards[1] as HTMLElement).getByRole('heading', { name: 'Install' }),
+    ).toBeInTheDocument()
+    expect(
+      within(cards[1] as HTMLElement).getByRole('heading', { name: 'Detail' }),
+    ).toBeInTheDocument()
+    expect(
+      within(cards[2] as HTMLElement).getByRole('heading', { name: 'Use' }),
+    ).toBeInTheDocument()
+  })
+
+  it('renders a code block as a copy field holding the code', () => {
+    const { container } = view(GUIDE, { layout: 'cards' })
+    expect(container.querySelector('pre')).toBeNull()
+    const copy = screen.getByRole('button', { name: /agnes pull/ })
+    expect(copy).toHaveTextContent(/^agnes pull$/)
+  })
+
+  it('keeps the heading anchors the table of contents links to', () => {
+    const { container } = view(GUIDE, { layout: 'cards', toc: true })
+    expect(container.querySelector('#install')).not.toBeNull()
+    expect(container.querySelector('#detail')).not.toBeNull()
+  })
+})

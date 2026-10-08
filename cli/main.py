@@ -644,8 +644,15 @@ def main() -> None:
     traceback to the analyst's terminal. Now: one clean line + a hint,
     return code 1.
     """
+    import httpx
+
     from cli.auth_errors import AuthError, emit
-    from cli.client import AgnesTransportError, RedirectHardStop, _log_traceback
+    from cli.client import (
+        AgnesTransportError,
+        RedirectHardStop,
+        _log_traceback,
+        translate_unhandled_transport_error,
+    )
     from cli.profile import ProfileNotFound, WorkspaceProfileMismatch
 
     try:
@@ -703,6 +710,12 @@ def main() -> None:
         if exc.hint:
             typer.echo(exc.hint, err=True)
         sys.exit(exc.exit_code)
+    except httpx.TransportError as exc:
+        translated = translate_unhandled_transport_error(exc)
+        typer.echo(f"Error: {translated.user_message}", err=True)
+        if translated.hint:
+            typer.echo(translated.hint, err=True)
+        sys.exit(translated.exit_code)
     except (WorkspaceProfileMismatch, ProfileNotFound, InvalidProfileName) as exc:
         typer.echo(f"error: {exc.user_message}", err=True)
         if exc.hint:

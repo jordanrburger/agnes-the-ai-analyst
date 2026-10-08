@@ -65,19 +65,19 @@ describe('SidePanel', () => {
     expect(trigger).toHaveFocus()
   })
 
-  it('fills the width given to a wide panel and leaves a default one to its content', () => {
+  it('bounds a default panel at 600px and a wide one at 46rem, never past the viewport', () => {
     const { rerender } = render(
       <SidePanel open onOpenChange={() => {}} title="Default">
         <p>Body</p>
       </SidePanel>,
     )
-    expect(screen.getByRole('dialog', { name: 'Default' }).style.width).toBe('')
+    expect(screen.getByRole('dialog', { name: 'Default' }).style.width).toBe('min(37.5rem, 100vw)')
     rerender(
       <SidePanel open onOpenChange={() => {}} title="Wide" size="wide">
         <p>Body</p>
       </SidePanel>,
     )
-    expect(screen.getByRole('dialog', { name: 'Wide' }).style.width).toContain('46rem')
+    expect(screen.getByRole('dialog', { name: 'Wide' }).style.width).toBe('min(46rem, 100vw)')
   })
 
   it('closes via the header close button', async () => {

@@ -177,8 +177,8 @@ SWITCHES: tuple[Switch, ...] = (
             'entry — the landing target for an external "Load skill to Agnes" button. '
             "Off by default since the admin cleanup: the Library's skill builder "
             "(/library '+ New') is the supported path, and this page duplicated it with "
-            "a worse flow. Its POST handlers are gated with the page, so a stale "
-            "external button gets a redirect home rather than a silent publish."
+            "a worse flow. While it is off, a stale external button lands on the home "
+            "page rather than a publish form."
         ),
     ),
     Switch(
@@ -1217,6 +1217,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
             "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
             "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="agent_job_durable_runs",
+        config_keys=("features", "agent_job_durable_runs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Agent runs (the agent API, schedules, webhook triggers, artifact watches) are created as "
+            "durable `agent_run` jobs that the gateway hosting the session completes when the turn ends, "
+            "instead of a worker slot waiting for the answer. Off: every producer uses the existing "
+            "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
+            "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
+            "that consumes `agent_run` jobs."
         ),
     ),
     Switch(

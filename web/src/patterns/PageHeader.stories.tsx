@@ -27,3 +27,17 @@ export const WithBackAndActions: Story = {
 export const TitleOnly: Story = {
   args: { eyebrow: undefined, subtitle: undefined },
 }
+
+export const LongUnbrokenTitleOnPhone: Story = {
+  args: {
+    title: 'Technology_due_diligence_scoring_rubric_with_weights_and_red_flags_FINAL_v7',
+    actions: <Button>New package</Button>,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 375 }}>
+        <Story />
+      </div>
+    ),
+  ],
+}

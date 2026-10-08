@@ -36,6 +36,7 @@
 .wn-item > details > summary::before { content: "›"; color: var(--ds-text-muted); flex: 0 0 10px; transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
 .wn-item > details[open] > summary::before { transform: rotate(90deg); }
 .wn-item .wn-plain { display: flex; gap: 8px; align-items: flex-start; padding: 7px 0 7px 18px; font-size: 14.5px; line-height: 1.45; color: var(--ds-text-primary); }
+.wn-headline { min-width: 0; overflow-wrap: anywhere; }
 .wn-headline p { margin: 0; display: inline; }
 .wn-headline code, .wn-detail code { font-family: var(--ds-font-mono); font-size: .88em; background: var(--ds-surface-sunken); padding: 1px 4px; border-radius: 4px; }
 .wn-detail { margin: 0 0 10px 18px; padding: 10px 14px; background: var(--ds-surface-dim); border-radius: var(--ds-radius-md); font-size: 13.5px; line-height: 1.55; color: var(--ds-text-secondary); overflow-x: auto; }

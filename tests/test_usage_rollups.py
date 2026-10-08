@@ -530,3 +530,107 @@ class TestMarketplaceItemWindow:
             "SELECT processed_at FROM session_processor_state WHERE processor_name='marketplace_rollup_30d'"
         ).fetchone()[0]
         assert t3 > t1
+
+
+def _write_plugin_skill(data_dir, marketplace_id: str, plugin: str, skill: str) -> None:
+    skill_md = data_dir / "marketplaces" / marketplace_id / "plugins" / plugin / "skills" / skill / "SKILL.md"
+    skill_md.parent.mkdir(parents=True, exist_ok=True)
+    skill_md.write_text(f"---\nname: {skill}\n---\nbody\n", encoding="utf-8")
+
+
+def _tracker_version(conn):
+    row = conn.execute(
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    ).fetchone()
+    return row[0] if row else None
+
+
+class TestBareNameAttribution:
+    def test_bare_skill_event_produces_plugin_level_row(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        _seed_curated_plugin(conn, "wallet")
+        _write_plugin_skill(tmp_path, "mp", "wallet", "agent-wallet")
+        today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+        _seed_event(conn, occurred_at=today, tool_name="Skill", skill_name="agent-wallet", user_id="u1", event_id="b1")
+        _seed_event(conn, occurred_at=today, tool_name="Skill", skill_name="agent-wallet", user_id="u2", event_id="b2")
+        _seed_event(conn, occurred_at=today, tool_name="Skill", skill_name="agent-wallet", user_id="u2", event_id="b3")
+
+        UsageRepository(conn).rebuild_rollups(since_day=today.date())
+
+        window = conn.execute(
+            "SELECT source, type, parent_plugin, name, invocations, distinct_users "
+            "FROM usage_marketplace_item_window WHERE period_label = 'last_7d' ORDER BY type"
+        ).fetchall()
+        assert window == [
+            ("curated", "plugin", "", "wallet", 3, 2),
+            ("curated", "skill", "wallet", "agent-wallet", 3, 2),
+        ]
+        daily = conn.execute(
+            "SELECT count, distinct_users FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet'"
+        ).fetchone()
+        assert daily == (3, 2)
+
+    def test_unreadable_plugin_dirs_do_not_fail_the_rebuild(self, tmp_path, monkeypatch):
+        from src import marketplace_item_index
+
+        conn = _fresh_db(tmp_path, monkeypatch)
+        _seed_curated_plugin(conn, "wallet")
+        today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+        _seed_event(conn, occurred_at=today, tool_name="Skill", skill_name="wallet:pay", event_id="p1")
+
+        def boom(*_args, **_kwargs):
+            raise OSError("disk gone")
+
+        monkeypatch.setattr(marketplace_item_index, "build_bare_name_index", boom)
+        UsageRepository(conn).rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+        rows = conn.execute("SELECT name FROM usage_marketplace_item_daily WHERE type = 'skill'").fetchall()
+        assert rows == [("pay",)]
+        assert _tracker_version(conn) is None
+
+    def test_attribution_upgrade_rebuilds_history_once(self, tmp_path, monkeypatch):
+        from services.session_processors.usage_lib import MARKETPLACE_ATTRIBUTION_VERSION
+
+        conn = _fresh_db(tmp_path, monkeypatch)
+        _seed_curated_plugin(conn, "wallet")
+        _write_plugin_skill(tmp_path, "mp", "wallet", "agent-wallet")
+        today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+        old_day = today - timedelta(days=20)
+        _seed_event(conn, occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet", event_id="old-1")
+
+        repo = UsageRepository(conn)
+        repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+        assert _tracker_version(conn) == MARKETPLACE_ATTRIBUTION_VERSION
+        healed = conn.execute(
+            "SELECT day, count FROM usage_marketplace_item_daily WHERE type = 'skill' AND name = 'agent-wallet'"
+        ).fetchall()
+        assert healed == [(old_day.date(), 1)]
+        thirty = conn.execute(
+            "SELECT invocations FROM usage_marketplace_item_window "
+            "WHERE period_label = 'last_30d' AND type = 'plugin' AND name = 'wallet'"
+        ).fetchone()
+        assert thirty == (1,)
+
+        _seed_event(conn, occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet", event_id="old-2")
+        repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+        again = conn.execute(
+            "SELECT count FROM usage_marketplace_item_daily WHERE type = 'skill' AND name = 'agent-wallet'"
+        ).fetchall()
+        assert again == [(1,)]
+
+    def test_rebuild_without_upgrade_flag_stays_incremental(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        _seed_curated_plugin(conn, "wallet")
+        _write_plugin_skill(tmp_path, "mp", "wallet", "agent-wallet")
+        today = datetime.now(timezone.utc).replace(hour=10, minute=0, second=0, microsecond=0)
+        _seed_event(
+            conn, occurred_at=today - timedelta(days=20), tool_name="Skill", skill_name="agent-wallet", event_id="o"
+        )
+
+        UsageRepository(conn).rebuild_rollups(since_day=today.date())
+
+        assert conn.execute("SELECT COUNT(*) FROM usage_marketplace_item_daily").fetchone()[0] == 0
+        assert _tracker_version(conn) is None

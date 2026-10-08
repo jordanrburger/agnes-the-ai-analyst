@@ -391,8 +391,14 @@ def _reject_bad_table_references(
             # to check here -- rule 5's identifier-position check rejects it.
             continue
         name = table.name
-        if name.lower() in cte_names:
+        if name.lower() in cte_names and not table.db:
             continue
+        if table.catalog or (table.db or "").lower() not in ("", "main"):
+            raise PolicyValidationError(
+                "policy_qualified_table_reference",
+                f"policy references {table.sql()!r} with a catalog or schema; reference this table and "
+                "mapping tables by their unqualified registered names",
+            )
         if name.lower() not in allowed:
             raise PolicyValidationError(
                 "policy_unlisted_table_reference",

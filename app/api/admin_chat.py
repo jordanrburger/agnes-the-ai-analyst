@@ -81,31 +81,21 @@ class AdminChatTailTicket(BaseModel):
 async def list_active(request: Request, admin: dict = Depends(require_admin)):
     """List active chat sessions (or render the dashboard shell).
 
-    Content-negotiated: browsers (``Accept: text/html``) get the
-    ``admin_chat.html`` shell which then re-fetches this endpoint with
+    Content-negotiated: browsers (``Accept: text/html``) get the React
+    page shell, which then re-fetches this endpoint with
     ``Accept: application/json`` to populate the table.  Programmatic
-    callers and the dashboard JS get the JSON payload directly.
+    callers get the JSON payload directly.
 
     Single-endpoint design (per Task B.3 + architect finding #8) — the
     dashboard URL must match the JSON URL so admins typing /admin/chat
     in the address bar see something, not a 404.
     """
-    # Content-negotiated route. Browsers (Accept: text/html) get the admin_chat.html
-    # template; XHR / tooling get JSON {"sessions": [...]}. If you add a new
-    # /admin/chat/{subpath} route, mirror this pattern: don't add a separate HTML
-    # route in app/web/router.py — it would never match because this prefix wins.
     accept = request.headers.get("accept", "")
     if "text/html" in accept and "application/json" not in accept:
         from app.web import spa
-        from app.web.router import _build_context as _build_ctx
-        from app.web.router import templates as _templates
 
-        shell = next((r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix), None)
-        if shell is not None:
-            return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
-
-        ctx = _build_ctx(request, user=admin)
-        return _templates.TemplateResponse(request, "admin_chat.html", ctx)
+        shell = next(r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix)
+        return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
         return AdminChatSessionList(sessions=[], warning="chat_disabled")

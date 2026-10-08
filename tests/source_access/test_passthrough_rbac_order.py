@@ -84,11 +84,15 @@ def _rbac(sql, allowed):
     import duckdb
     from fastapi import HTTPException
 
-    from app.api.query import _enforce_non_admin_sql_rbac
+    from app.api.query import _enforce_non_admin_sql_rbac, _relation_names_test
+    from src.sql_gate import Refusal, parse_sql, refusal_to_http
 
     analytics = duckdb.connect()
     try:
-        _enforce_non_admin_sql_rbac(analytics, sql.lower(), allowed)
+        parsed = parse_sql(sql, max_bytes=1 << 20)
+        if isinstance(parsed, Refusal):
+            raise refusal_to_http(parsed)
+        _enforce_non_admin_sql_rbac(analytics, sql.lower(), allowed, _relation_names_test(parsed))
     except HTTPException as exc:
         return exc
     finally:
