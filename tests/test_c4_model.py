@@ -11,6 +11,19 @@ from scripts.c4 import file_reader, load_workspace
 REPO = Path(__file__).resolve().parents[1]
 TOOL = REPO / "scripts" / "c4.py"
 DIAGRAMS = REPO / "docs" / "diagrams"
+REQUIRED_CODE_ROOTS = {"src", "app", "cli", "connectors", "services", "web"}
+APPROVED_CODE_EXCLUDES = {
+    "**/tests/**",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.spec.ts",
+    "**/*.stories.tsx",
+    "web/gates/**",
+    "web/.storybook/**",
+    "web/playwright.config.ts",
+    "web/src/test-setup.ts",
+    "web/design-system-baseline.json",
+}
 
 TOY_MODEL = """workspace "Toy" "toy" {
     properties {
@@ -112,6 +125,16 @@ def assert_check_fails(repo: Path, *needles: str) -> None:
 def test_the_repository_model_is_clean() -> None:
     result = run_c4(REPO, "check")
     assert result.returncode == 0, f"scripts/c4.py check failed:\n{result.stdout}{result.stderr}"
+
+
+def test_the_coverage_perimeter_is_not_weakened() -> None:
+    workspace = load_workspace("docs/c4/workspace.dsl", file_reader(REPO))
+    roots = set(workspace.properties.get("codeRoots", "").split())
+    excludes = set(workspace.properties.get("codeExclude", "").split())
+    assert REQUIRED_CODE_ROOTS <= roots, f"codeRoots lost {sorted(REQUIRED_CODE_ROOTS - roots)}"
+    assert excludes <= APPROVED_CODE_EXCLUDES, (
+        f"codeExclude gained {sorted(excludes - APPROVED_CODE_EXCLUDES)}; only tests and test tooling may be excluded"
+    )
 
 
 def test_where_names_the_owner_of_a_real_file() -> None:

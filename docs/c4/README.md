@@ -50,7 +50,9 @@ changes: `scripts/dev/render_c4.sh` (needs Docker or Podman).
 **Code ownership.** The workspace declares what must be covered:
 `codeRoots` (directories) and `codeExclude` (tests and test tooling). Every file
 under a root that no exclude matches — tracked, or untracked and not ignored —
-must be owned by exactly one element:
+must be owned by exactly one element. `tests/test_c4_model.py` pins the six
+roots and the approved excludes, so narrowing the perimeter is a visible change
+to that test, never a silent edit of the workspace:
 
 - A component's `code` property lists its globs, separated by spaces. A
   container with no components may carry `code` itself; people and software
