@@ -583,6 +583,26 @@ def _ungranted_passthrough_view_names(registry_rows, allowed_ids: set) -> set[st
     }
 
 
+def _ungranted_bigquery_names_read_unqualified(sql_lower: str, registry_rows, allowed_ids: set) -> list[str]:
+    from src.source_access.modes import is_bigquery_row
+    from src.sql_gate.parse import parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+
+    ungranted = {
+        view_name_for_registry_row(r).lower(): view_name_for_registry_row(r)
+        for r in registry_rows
+        if r.get("name")
+        and r.get("id") not in allowed_ids
+        and is_bigquery_row(r)
+        and (r.get("query_mode") or "") == "remote"
+    }
+    if not ungranted:
+        return []
+    parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
+    relations = getattr(parsed, "relations", ())
+    return sorted({ungranted[r.name] for r in relations if not r.catalog and not r.schema and r.name in ungranted})
+
+
 def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
@@ -640,6 +660,13 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
                 raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
 
     _extra_deny("view_names", sql_lower, view_names)
+
+    def bigquery_rows() -> None:
+        unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
+        for table in sorted(set(unqualified) - allowed_view_names):
+            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+
+    _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
     # (c) internal extract metadata tables (audit M1) — see
     # _assert_no_ungranted_catalog_ref for why base tables slip the view denylist.

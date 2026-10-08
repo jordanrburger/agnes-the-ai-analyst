@@ -617,7 +617,7 @@ def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, sta
     detail = r.json()["detail"]
     assert detail["reason"] == "passthrough_path_unsupported"
     assert detail["connection"] == "bigquery"
-    assert ("bigquery_error" in detail) == (kind == "bq_bad_request")
+    assert ("bigquery_error" in detail) == (kind in ("bq_bad_request", "bq_forbidden"))
 
 
 def test_materialize_refuses_admin_sql_over_a_passthrough_table(mixed, monkeypatch, tmp_path):
@@ -1175,3 +1175,35 @@ def test_dataset_metadata_tables_reported_by_the_dry_run_are_refused_when_strict
             object_type=_types(),
             refuse_information_schema=True,
         )
+
+
+def test_query_refuses_a_service_table_outside_the_stack_before_any_dry_run(mixed, analyst_with_svc, monkeypatch):
+    from src.rbac import table_not_in_stack_message
+
+    _register(
+        "bq.ops.vendor", name="vendor_master", bucket="ops", source_table="vendor_src", connection_id="bq-service"
+    )
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "ops", "vendor_src")])
+
+    r = mixed.client.post(
+        "/api/query", json={"sql": "SELECT COUNT(*) FROM vendor_master"}, headers=_auth(analyst_with_svc)
+    )
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == table_not_in_stack_message("vendor_master")
+    assert seen == []
+    _no_service_bigquery(mixed)
+
+
+def test_a_forbidden_dry_run_names_the_service_account_and_carries_the_bigquery_error():
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import DRY_RUN_FAILED_HINT, SERVICE_ACCOUNT_FORBIDDEN_HINT, _dry_run_refusal
+
+    refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", "Access Denied: Table p:ops.vendor_src"))
+
+    assert refusal.reason == "passthrough_path_unsupported"
+    assert refusal.status_code == 403
+    detail = refusal.to_detail()
+    assert detail["hint"] == SERVICE_ACCOUNT_FORBIDDEN_HINT
+    assert detail["hint"] != DRY_RUN_FAILED_HINT
+    assert detail["bigquery_error"] == "Access Denied: Table p:ops.vendor_src"
