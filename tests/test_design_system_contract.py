@@ -65,20 +65,7 @@ DEPRECATED_CLASSES = {
 # mind — the #1207 bug: a `nav {}` rule written for the header's primary nav
 # silently turned `.sl-cat-nav` (the semantic-layer category sidebar) into a
 # horizontal row, clipped by its overflow:hidden parent, reading as blank.
-# `html`/`body`/`*` are foundational. `header`/`footer`/`code` are pre-#367
-# legacy resets and are allowlisted as DEBT, not as innocents: they are the
-# same bug class as the `nav {}` rule this guard was written for, and they are
-# live, not dead. `header {}` (flex + border-bottom + padding) applies to eight
-# bare `<header>` elements across admin_server_config.html,
-# _admin_prompts_repo_pane.html (they were admin_initial_workspace.html's
-# until that page merged into /admin/prompts — the elements moved file, not
-# away) and home_not_onboarded.html; `footer {}`
-# (margin + border-top) applies to base_ds.html's bare `<footer>`, i.e. every
-# design-system page. Unpicking them means auditing each call site for a visual
-# change and is out of scope for #1207 — but a future `<header>`/`<footer>`
-# that does not declare its own layout WILL inherit these silently. Narrow the
-# allowlist, don't grow it.
-_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "header", "footer", "code"}
+_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "footer", "code"}
 # Keyframe stop names, not element selectors — `@keyframes … { from { … } to { … } }`.
 _KEYFRAME_STOPS = {"from", "to"}
 _BARE_ELEMENT_SELECTOR_RE = re.compile(r"(?m)^[ \t]*([a-z][a-zA-Z0-9]*)(?:[ \t]*,[ \t]*[a-z][a-zA-Z0-9]*)*[ \t]*\{")
@@ -1438,7 +1425,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_chat.html",
     "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was

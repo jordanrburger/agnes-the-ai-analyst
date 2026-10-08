@@ -178,6 +178,38 @@ describe('FormPage — sections', () => {
   })
 })
 
+describe('FormPage — field actions', () => {
+  function withAction(run: () => Promise<string | null>): FormSection {
+    const base = section(vi.fn().mockResolvedValue(undefined))
+    return {
+      ...base,
+      fields: base.fields.map((f) =>
+        f.kind === 'multiline' ? { ...f, minRows: 8, action: { label: 'Fill notes', run } } : f,
+      ),
+    }
+  }
+
+  it('sets the field to what the action returns and marks it unsaved', async () => {
+    const user = userEvent.setup()
+    renderPage(props({ sections: () => [withAction(() => Promise.resolve('from action'))] }))
+    await user.click(await screen.findByRole('button', { name: 'Fill notes' }))
+    await waitFor(() => expect(screen.getByLabelText('Notes')).toHaveValue('from action'))
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(
+      await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' }),
+    ).toBeInTheDocument()
+  })
+
+  it('leaves the field untouched when the action returns null', async () => {
+    const user = userEvent.setup()
+    const run = vi.fn(() => Promise.resolve(null))
+    renderPage(props({ sections: () => [withAction(run)] }))
+    await user.click(await screen.findByRole('button', { name: 'Fill notes' }))
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+    expect(screen.getByLabelText('Notes')).toHaveValue('hello')
+  })
+})
+
 describe('FormPage — leave guard', () => {
   it('asks before leaving with unsaved changes and stays on cancel', async () => {
     const user = userEvent.setup()

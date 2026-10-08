@@ -1908,3 +1908,26 @@ def test_query_names_the_artifact_on_stderr_and_keeps_stdout_tsv(runner, api):
     assert "Artifact: Infra cost" in result.stderr
     assert "Link: https://a.example.com/p/shr_1" in result.stderr
     assert "as of 2026-09-28T10:00:00Z" in result.stderr
+
+
+@pytest.mark.parametrize("limit", ["1", "200000"])
+def test_read_limit_accepts_both_bounds(runner, api, limit):
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json=dict(_READ_PAGE)))
+    result = runner.invoke(app, ["artifact", "read", "p1", "--raw", "--limit", limit])
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["params"]["limit"] == int(limit)
+
+
+@pytest.mark.parametrize("limit", ["0", "-5", "200001", "300000"])
+def test_read_limit_out_of_range_is_rejected_locally(runner, api, limit):
+    result = runner.invoke(app, ["artifact", "read", "p1", "--json", "--limit", limit])
+    assert result.exit_code == 2
+    assert "200000" in result.output
+    assert api.calls == []
+    assert result.stdout == ""
+
+
+def test_read_help_names_the_limit_cap(runner):
+    result = runner.invoke(app, ["artifact", "read", "--help"])
+    assert result.exit_code == 0
+    assert "1-200000" in result.output

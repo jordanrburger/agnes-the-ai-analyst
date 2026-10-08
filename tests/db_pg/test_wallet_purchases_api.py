@@ -184,6 +184,29 @@ def test_quote_returns_terms_without_paying_or_purchase_audit(env):
     assert params["amount_usd"] == "0.25" and params["merchant"] == MERCHANT_ORIGIN
 
 
+@pytest.mark.parametrize("cap", [{"max_amount_usd": "0"}, {"max_amount_usd": ""}, {}])
+def test_quote_needs_no_positive_maximum(env, cap):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    body = {k: v for k, v in _body(quote_only=True).items() if k != "max_amount_usd"}
+    body.update(cap)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["quoted"] is True and r.json()["amount_usd"] == "0.25"
+
+
+@pytest.mark.parametrize("cap", [{"max_amount_usd": "0"}, {}])
+def test_paid_call_without_a_positive_maximum_is_invalid(env, cap):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    body = {k: v for k, v in _body().items() if k != "max_amount_usd"}
+    body.update(cap)
+    r = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert r.status_code == 422
+    assert r.json()["error"] == "invalid_request"
+    assert env["merchant"].paid == []
+
+
 def test_agent_principal_spends_its_own_mandate(env):
     session_id = _session("ag_narrow")
     _mandate("ag_narrow", session_id)
@@ -299,6 +322,24 @@ def test_chain_unavailable_is_503_without_detail(env):
     assert r.json() == {"error": "chain_unavailable"}
 
 
+def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    env["chain"].unavailable = True
+    body = _body()
+    first = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert first.status_code == 503
+    assert first.json() == {"error": "chain_unavailable"}
+    env["chain"].unavailable = False
+    again = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert again.status_code == 402
+    assert again.json() == {
+        "error": "purchase_released",
+        "detail": "this purchase was released before payment (chain_unavailable); retry with a new idempotency key",
+    }
+    assert env["merchant"].paid == []
+
+
 def test_undelivered_purchase_is_signed_but_not_delivered(env):
     session_id = _session()
     _mandate("ag_buyer", session_id)
@@ -344,7 +385,7 @@ def test_headless_run_can_purchase(env, monkeypatch, tmp_path):
         async def attach(self, chat_id, sink, is_primary=True):
             self.sink = sink
 
-        async def send_user_message(self, chat_id, prompt, sender_email=None):
+        async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
             gate = runner.ApprovalGate(self.frames.append, hook)
             for name in PAID_TOOLS:
                 assert await gate.check({"tool_name": name, "tool_input": {}}, "t1", {}) == {}

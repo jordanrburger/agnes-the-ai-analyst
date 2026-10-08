@@ -187,3 +187,100 @@ class TestCatalogTableDetailApi:
         token = _stack_surface_pat("admin1", "admin@test.com")
         resp = seeded_app["client"].get(f"/api/catalog/tables/{table_id}", headers=_auth(token))
         assert resp.status_code == 200, resp.text
+
+    def test_bulk_member_lookup_failure_degrades_not_500(self, seeded_app, monkeypatch):
+        from src.repositories.data_packages import DataPackagesRepository
+
+        def _boom(self, *args, **kwargs):
+            raise RuntimeError("bulk membership query exploded")
+
+        monkeypatch.setattr(DataPackagesRepository, "list_member_ids_bulk", _boom)
+
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(table_id, "Degrade Table")
+        pkg_id = _make_pkg(f"degrade-pkg-{uuid.uuid4().hex[:8]}", "Degrade Pkg")
+        _add_table_to_pkg(pkg_id, table_id)
+        _grant_pkg("Everyone", pkg_id, requirement="available", users=["analyst1"])
+        c = seeded_app["client"]
+
+        resp = c.get(f"/api/catalog/tables/{table_id}", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 200
+        resp = c.get(f"/api/catalog/tables/{table_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200
+
+        ungranted_table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(ungranted_table_id, "Ungranted Table")
+        resp = c.get(f"/api/catalog/tables/{ungranted_table_id}", headers=_auth(seeded_app["analyst_token"]))
+        assert resp.status_code == 403
+
+
+def _seed_profile(table_id: str, columns: list[dict]) -> None:
+    from src.db import get_system_db
+    from src.repositories.profiles import ProfileRepository
+
+    conn = get_system_db()
+    try:
+        ProfileRepository(conn).save(table_id, {"columns": columns, "row_count": 999})
+    finally:
+        conn.close()
+
+
+from tests.test_access_policy_effective_schema import policied_invoices  # noqa: E402,F401
+
+
+def _column_names(resp) -> dict[str, dict]:
+    assert resp.status_code == 200, resp.text
+    return {c["name"]: c for c in resp.json()["columns"]}
+
+
+class TestCatalogTableDetailApiAccessPolicy:
+    def test_non_admin_hides_excluded_column_from_profile_derived_list(self, policied_invoices):  # noqa: F811
+        _seed_profile(
+            "invoices",
+            [
+                {"name": "id", "type": "VARCHAR", "nullable": True, "sample_values": ["1", "2"]},
+                {"name": "national_id", "type": "VARCHAR", "nullable": True, "sample_values": ["N-1", "N-2"]},
+                {"name": "cost_center", "type": "VARCHAR", "nullable": True, "sample_values": ["Finance"]},
+                {"name": "amount", "type": "VARCHAR", "nullable": True, "sample_values": ["100"]},
+            ],
+        )
+        c = policied_invoices["client"]
+        resp = c.get("/api/catalog/tables/invoices", headers=_auth(policied_invoices["finance_token"]))
+        columns = _column_names(resp)
+        assert "national_id" not in columns
+        assert "N-1" not in resp.text
+        assert "cost_center" in columns
+
+    def test_admin_still_sees_the_excluded_column(self, policied_invoices):  # noqa: F811
+        _seed_profile(
+            "invoices",
+            [
+                {"name": "id", "type": "VARCHAR", "nullable": True},
+                {"name": "national_id", "type": "VARCHAR", "nullable": True},
+                {"name": "cost_center", "type": "VARCHAR", "nullable": True},
+            ],
+        )
+        c = policied_invoices["client"]
+        resp = c.get("/api/catalog/tables/invoices", headers=_auth(policied_invoices["admin_token"]))
+        assert "national_id" in _column_names(resp)
+
+    def test_masked_column_is_flagged(self, policied_invoices):  # noqa: F811
+        _seed_profile(
+            "invoices",
+            [
+                {"name": "id", "type": "VARCHAR", "nullable": True},
+                {"name": "email", "type": "VARCHAR", "nullable": True},
+                {"name": "cost_center", "type": "VARCHAR", "nullable": True},
+            ],
+        )
+        c = policied_invoices["client"]
+        resp = c.get("/api/catalog/tables/invoices", headers=_auth(policied_invoices["finance_token"]))
+        assert _column_names(resp)["email"].get("masked") is True
+
+    def test_non_policied_sibling_is_unaffected(self, policied_invoices):  # noqa: F811
+        _seed_profile("products", [{"name": "id", "type": "VARCHAR"}, {"name": "sku", "type": "VARCHAR"}])
+        c = policied_invoices["client"]
+        resp = c.get("/api/catalog/tables/products", headers=_auth(policied_invoices["finance_token"]))
+        columns = _column_names(resp)
+        assert "sku" in columns
+        assert not any(col.get("masked") for col in columns.values())

@@ -7,8 +7,10 @@ export function templateToRouterPath(template: string): string {
 }
 
 const TRAILING_SPLAT = /\/\$$/
+const TRAILING_PATH_PARAM = /\/\{[a-z_][a-z0-9_]*:path\}$/
 
-export function matchesTemplate(template: string, pathname: string): boolean {
+export function matchesTemplate(serverOrRouterTemplate: string, pathname: string): boolean {
+  const template = serverOrRouterTemplate.replace(TRAILING_PATH_PARAM, '/$')
   const hasSplat = TRAILING_SPLAT.test(template)
   const prefix = hasSplat ? template.slice(0, -2) : template
   const parts = prefix.split(PARAM)

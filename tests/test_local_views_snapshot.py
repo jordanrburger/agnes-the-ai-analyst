@@ -45,7 +45,8 @@ def test_readonly_open_snapshots_views_before_remote_catalogs_attach(analytics_f
     seen_at_attach: list[set[str]] = []
 
     def fake_reattach(conn, extracts_dir, **kwargs):
-        seen_at_attach.append({r[0] for r in conn.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT}").fetchall()})
+        rows = conn.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT} WHERE table_type = 'VIEW'").fetchall()
+        seen_at_attach.append({r[0] for r in rows})
         return False
 
     monkeypatch.setattr(db_module, "_reattach_remote_extensions", fake_reattach)
@@ -97,14 +98,19 @@ def test_discard_removes_the_snapshot_and_tolerates_its_absence():
 @pytest.fixture
 def guard(analytics_file, monkeypatch):
     from app.api import query as query_module
+    from src.sql_gate import parse_sql
 
-    monkeypatch.setattr(query_module, "_oracle_answers_as_expected", lambda: False)
     monkeypatch.setattr(
         query_module,
         "table_registry_repo",
         lambda: type("Repo", (), {"list_all": staticmethod(lambda: [{"id": "granted_v", "name": "granted_v"}])})(),
     )
-    return query_module._enforce_non_admin_sql_rbac
+
+    def enforce(analytics, sql, allowed):
+        references = query_module._relation_names_test(parse_sql(sql, max_bytes=1 << 20))
+        query_module._enforce_non_admin_sql_rbac(analytics, sql, allowed, references)
+
+    return enforce
 
 
 def test_non_admin_guard_denies_an_ungranted_view_through_the_snapshot(guard):
@@ -152,3 +158,72 @@ def test_select_only_guard_accepts_a_table_whose_name_contains_the_snapshot_name
 
     _assert_select_only("select * from report_agnes_local_views")
     _assert_select_only("select _agnes_local_views_count from granted_v")
+
+
+def test_local_relations_reads_the_snapshot_without_a_catalog_scan(analytics_file):
+    from src.db import local_relations
+
+    conn = get_analytics_db_readonly()
+    try:
+        guarded = _RefusesCatalogScans(conn)
+        relations = local_relations(guarded)
+        assert guarded.scans == 0
+        assert {("server", "main", "granted_v", "view"), ("server", "main", "base_t", "table")} <= relations
+    finally:
+        conn.close()
+
+
+def _ducklake_extension_available() -> bool:
+    probe = duckdb.connect(":memory:")
+    try:
+        probe.execute("INSTALL ducklake")
+        probe.execute("LOAD ducklake")
+        return True
+    except duckdb.Error:
+        return False
+    finally:
+        probe.close()
+
+
+@pytest.fixture
+def ducklake_reader_env(tmp_path, monkeypatch):
+    if not _ducklake_extension_available():
+        pytest.skip("DuckDB 'ducklake' extension cannot be loaded in this environment")
+    import src.analytics_backend as ab
+    import src.ducklake_session as ds
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    for var in ("AGNES_DUCKLAKE_CATALOG_DSN", "AGNES_DUCKLAKE_DATA_PATH"):
+        monkeypatch.delenv(var, raising=False)
+    ab.reset_analytics_backend_cache()
+    ds.close_ducklake_sessions()
+    writer = ds.get_ducklake_write()
+    writer.execute("CREATE OR REPLACE VIEW lake.main.lake_v AS SELECT 1 AS a")
+    writer.close()
+    yield ds
+    ds.close_ducklake_sessions()
+    ab.reset_analytics_backend_cache()
+
+
+def test_ducklake_reader_cursor_carries_a_snapshot_taken_before_remote_catalogs_attach(
+    ducklake_reader_env, monkeypatch
+):
+    ds = ducklake_reader_env
+
+    def attach_late_catalog(conn, **kwargs):
+        conn.execute("ATTACH ':memory:' AS late_remote")
+        conn.execute("CREATE VIEW late_remote.main.remote_v AS SELECT 1 AS a")
+        return False
+
+    monkeypatch.setattr(ds, "_attach_remote_read_sources", attach_late_catalog)
+    for _ in range(2):
+        cursor = ds.get_ducklake_read()
+        try:
+            names = {row[0] for row in cursor.execute(f"SELECT table_name FROM {LOCAL_VIEWS_SNAPSHOT}").fetchall()}
+            assert "lake_v" in names
+            assert "remote_v" not in names
+            guarded = _RefusesCatalogScans(cursor)
+            assert "lake_v" in local_view_names(guarded)
+            assert guarded.scans == 0
+        finally:
+            cursor.close()

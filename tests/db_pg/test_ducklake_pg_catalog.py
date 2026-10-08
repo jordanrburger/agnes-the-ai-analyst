@@ -349,3 +349,26 @@ def test_pg_dsn_to_libpq_round_trips_against_real_pgserver_dsn(ducklake_pg_env):
         conn.execute("SELECT 1 FROM pg_direct.information_schema.tables LIMIT 1")
     finally:
         conn.close()
+
+
+def test_reader_inventory_lists_lake_relations_on_its_single_connection(isolated_ducklake_pg_env):
+    from src.db import local_relations
+    from src.ducklake_session import close_ducklake_sessions, get_ducklake_read, get_ducklake_write
+
+    w = get_ducklake_write()
+    w.execute("CREATE SCHEMA IF NOT EXISTS lake.src1")
+    w.execute("CREATE TABLE lake.src1.t1 AS SELECT 1 AS x")
+    w.execute("CREATE VIEW lake.main.Orders AS SELECT * FROM lake.src1.t1")
+    w.close()
+    close_ducklake_sessions()
+
+    engine = sa.create_engine(isolated_ducklake_pg_env.replace("postgresql://", "postgresql+psycopg://", 1))
+    try:
+        r = get_ducklake_read()
+        relations = local_relations(r)
+        assert ("lake", "main", "orders", "view") in relations
+        assert ("lake", "src1", "t1", "table") in relations
+        assert len(_client_backend_pids(engine)) == 1
+        r.close()
+    finally:
+        engine.dispose()

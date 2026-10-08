@@ -46,7 +46,16 @@ function PackageSettingsPage({
           description: 'How the package appears in the catalog.',
           fields: [
             { kind: 'text', name: 'name', label: 'Name', required: true },
-            { kind: 'multiline', name: 'description', label: 'Description' },
+            {
+              kind: 'multiline',
+              name: 'description',
+              label: 'Description',
+              minRows: 4,
+              action: {
+                label: 'Use template',
+                run: () => Promise.resolve('Shared dashboards for the analytics team.'),
+              },
+            },
             {
               kind: 'text',
               name: 'contact',
