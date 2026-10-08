@@ -192,6 +192,27 @@ class TestServerConfigRestartEffectIsPerKey:
         assert data["restart_required"] is True, data
         assert data["sections_effect"] == {"chat": "restart"}
 
+    def test_a_key_newly_written_to_the_overlay_counts_even_when_static_config_already_holds_it(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        from pathlib import Path
+
+        import config.loader as loader_mod
+        from app.instance_config import reset_cache
+
+        self._isolate(tmp_path, monkeypatch)
+        static_dir = tmp_path / "static"
+        static_dir.mkdir()
+        (static_dir / "instance.yaml").write_text(
+            yaml.safe_dump({"instance": {"name": "Static"}, "chat": {"enabled": True}})
+        )
+        monkeypatch.setenv("CONFIG_DIR", str(static_dir))
+        monkeypatch.setattr(loader_mod, "CONFIG_DIR", Path(static_dir))
+        reset_cache()
+        data = self._save(seeded_app, {"chat": {"enabled": True}})
+        assert data["restart_required"] is True, data
+        assert data["sections_effect"] == {"chat": "restart"}
+
     def test_a_save_that_changes_nothing_needs_no_restart(self, seeded_app, tmp_path, monkeypatch):
         self._isolate(tmp_path, monkeypatch)
         self._save(seeded_app, {"chat": {"enabled": True}})

@@ -2726,6 +2726,14 @@ def _changed_leaf_paths(before: Any, after: Any, path: tuple[str, ...] = ()) -> 
     return [] if before == after else [path]
 
 
+def _section_changes(
+    merged_before: Any, merged_after: Any, overlay_before: Any, overlay_after: Any
+) -> list[tuple[str, ...]]:
+    merged = _changed_leaf_paths(merged_before, merged_after)
+    overlay = _changed_leaf_paths(overlay_before, overlay_after)
+    return list(dict.fromkeys([*merged, *overlay]))
+
+
 def _paths_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     shorter = min(len(a), len(b))
     return a[:shorter] == b[:shorter]
@@ -7002,6 +7010,7 @@ def update_server_config(
         reset_cache()
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
+        overlay_before = _read_overlay_leniently(config_path)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -7065,6 +7074,7 @@ def update_server_config(
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
         after = _load_current_instance_yaml()
+        overlay_after = _read_overlay_leniently(config_path)
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
@@ -7100,7 +7110,13 @@ def update_server_config(
     # the hardcoded `restart_required=True` this endpoint used to return
     # unconditionally.
     sections_effect = {
-        section: _effect_for_section(section, patch, _changed_leaf_paths(before.get(section), after.get(section)))
+        section: _effect_for_section(
+            section,
+            patch,
+            _section_changes(
+                before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
+            ),
+        )
         for section, patch in request.sections.items()
     }
     restart_required = any(effect != "live" for effect in sections_effect.values())
