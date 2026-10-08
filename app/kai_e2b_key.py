@@ -66,3 +66,27 @@ def displayed_domain() -> str:
     if value is None:
         return ""
     return value.strip() if isinstance(value, str) else str(value)
+
+
+def read_domain_strict() -> str:
+    import yaml
+
+    from app.secrets import _state_dir
+
+    path = _state_dir() / "instance.yaml"
+    if not path.exists():
+        return ""
+    try:
+        overlay = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise InvalidE2bDomain("the instance config overlay cannot be read") from exc
+    if overlay is None:
+        return ""
+    if not isinstance(overlay, dict):
+        raise InvalidE2bDomain("the instance config overlay is not a mapping")
+    section = overlay.get("kai")
+    if section is None:
+        return ""
+    if not isinstance(section, dict):
+        raise InvalidE2bDomain("the kai section of the instance config overlay is not a mapping")
+    return validate_domain(section.get("e2b_domain"))

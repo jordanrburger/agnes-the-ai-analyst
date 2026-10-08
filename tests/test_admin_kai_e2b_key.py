@@ -212,3 +212,24 @@ def test_cli_domain_treats_a_non_string_value_as_malformed(seeded_app, overlay_d
     capsys.readouterr()
     assert cli.main(["domain"]) == 1
     assert capsys.readouterr().out == ""
+
+
+def test_cli_domain_fails_on_a_corrupt_overlay(seeded_app, overlay_dir, capsys):
+    (overlay_dir / "instance.yaml").write_text("kai: [unclosed\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_domain_is_unset_without_an_overlay_file(seeded_app, overlay_dir, capsys):
+    assert not (overlay_dir / "instance.yaml").exists()
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 3
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_domain_reads_a_valid_overlay(seeded_app, overlay_dir, capsys):
+    (overlay_dir / "instance.yaml").write_text("kai:\n  e2b_domain: e2b.dev\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 0
+    assert capsys.readouterr().out == "e2b.dev"

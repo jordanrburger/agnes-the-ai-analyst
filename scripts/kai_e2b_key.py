@@ -40,9 +40,9 @@ def _set() -> int:
 
 def _domain() -> int:
     try:
-        value = kai_e2b_key.read_domain()
-    except kai_e2b_key.InvalidE2bDomain:
-        print("kai_e2b_key: the configured E2B domain is malformed", file=sys.stderr)
+        value = kai_e2b_key.read_domain_strict()
+    except kai_e2b_key.InvalidE2bDomain as exc:
+        print(f"kai_e2b_key: {exc}", file=sys.stderr)
         return 1
     except Exception:
         print("kai_e2b_key: could not read the instance config", file=sys.stderr)
