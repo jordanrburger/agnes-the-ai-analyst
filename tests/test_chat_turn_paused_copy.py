@@ -41,6 +41,16 @@ def test_the_chat_offers_continue_for_a_paused_turn():
     assert "turn_paused" in can_resume.group(1)
 
 
-def test_a_reloaded_paused_turn_keeps_its_own_notice():
+def test_a_reloaded_paused_turn_keeps_its_own_notice_under_the_answer():
     js = CHAT_JS.read_text()
-    assert re.search(r"_NOTICE_REASONS = new Set\(\[[^\]]*\"turn_paused\"", js)
+    start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
+    body = js[start : js.index("nodes.push(note);", start)]
+    assert '_interruptedReason(m) === "turn_paused"' in body
+    assert 'chatErrorCopy("", "turn_paused")' in body
+
+
+def test_a_reloaded_timeout_with_no_parts_does_not_repeat_its_notice_but_a_paused_answer_keeps_its_text():
+    js = CHAT_JS.read_text()
+    branch = js[js.index("  } else if (!parts) {") :]
+    first_line = branch.splitlines()[1]
+    assert first_line.strip() == 'pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);'

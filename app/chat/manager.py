@@ -2064,7 +2064,7 @@ class ChatManager:
         if self._agent_job_turns.get(live.chat_id, turn_id) is None:
             return agent_job_turns.BoundWrite.UNBOUND
         content = frame.get("content", "")
-        if live.turn_error_kind and not content:
+        if live.turn_error_kind and not content and not frame.get("interrupted_reason"):
             self._capture_bound_turn_end(live, turn_id)
             return agent_job_turns.BoundWrite.REJECTED
         repo = agent_job_turns.protocol_repo()
@@ -5586,8 +5586,6 @@ class ChatManager:
                     )
                     if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
-                elif live.turn_error_kind == "turn_paused":
-                    self._persist_interrupted_message(live, reason="turn_paused", content=live.turn_error_message)
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -5637,6 +5635,14 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype == "assistant_message":
+                interrupted_reason = frame.get("interrupted_reason")
+                if isinstance(interrupted_reason, str) and interrupted_reason:
+                    live.turn_error_kind = interrupted_reason
+                    live.turn_error_message = str(frame.get("interrupted_message") or interrupted_reason)
+                    frame["tool_calls"] = [
+                        {"interrupted": True, "reason": interrupted_reason},
+                        *(frame.get("tool_calls") or []),
+                    ]
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
