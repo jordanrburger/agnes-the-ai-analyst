@@ -161,6 +161,11 @@
   }
 
   function introHtml() {
+    if (!isOwner(S.agent)) {
+      return '<div class="ag-note">This is USD spending on paid services, separate from the model token budget. ' +
+        'This is your own budget for your runs of this agent. It is a standing budget: one-off, or resetting every ' +
+        'month, until it expires or you revoke it.</div>';
+    }
     return '<div class="ag-note">This is USD spending on paid services, separate from the model token budget. ' +
       'This agent\'s agent tokens (PATs) can spend this budget. It is a standing budget: one-off, or resetting every ' +
       'month, until it expires or you revoke it.</div>';
@@ -309,7 +314,7 @@
     else S.agent = a;
     return window.BuilderShell.section({
       key: KEY, no: no, title: 'Spending', note: 'what it may buy',
-      sub: 'A USD budget for paid services, paid from your own spending allowance.',
+      sub: isOwner(a) ? 'A USD budget for paid services, paid from your own spending allowance.' : 'Your own USD budget for your runs of this agent, paid from your own spending allowance.',
       summary: summary(),
       body: '<div data-sp-body>' + bodyHtml() + '</div>',
       collapsed: !!hostCollapsed(KEY)
