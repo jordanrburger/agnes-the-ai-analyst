@@ -517,7 +517,7 @@ Response (`200`):
   "blocked_by": "people_outside_group",
   "people_outside_group": 3,
   "non_people_inside_group": 0,
-  "withheld_types": ["memory_domain", "memory_item", "slack_channel", "table"],
+  "withheld_types": ["memory_domain", "memory_domain_curation", "memory_item", "slack_channel", "table"],
   "dry_run": false
 }
 ```
