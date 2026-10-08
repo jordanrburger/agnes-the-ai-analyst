@@ -20909,7 +20909,7 @@ export interface paths {
         };
         /**
          * Get Semantic Object
-         * @description One semantic-layer object, the same computation the Jinja route renders, as JSON.
+         * @description One semantic-layer object as JSON — the read model of the `/semantic-layer/{slug}/{object_id}` page.
          */
         get: operations["get_semantic_object_api_semantic_models__slug__objects__object_id__get"];
         put?: never;
@@ -28221,47 +28221,6 @@ export interface paths {
          *     tab is active, not a new search endpoint.
          */
         get: operations["semantic_layer_detail_semantic_layer__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/semantic-layer/{slug}/{object_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Semantic Layer Object
-         * @description Level 3 — one object, rendering everything the flat projection drops:
-         *     a dataset's ``fields[]`` as a Name/Type/Role/Description table, the
-         *     ``ai_context`` block in five groups (keywords, synonyms, anti_keywords,
-         *     hints, warnings), a metric's SQL fragment(s) with their dialect, a
-         *     relationship with both sides linked.
-         *
-         *     ``object_id`` is ``"<type>:<name>"`` — a ``:path`` parameter, not a single
-         *     segment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like
-         *     "ARR/MRR") is captured whole instead of 404ing; ``partition(":")`` splits
-         *     on the FIRST colon, so a colon in the name survives too. ``type`` one of
-         *     dataset/metric/relationship/constraint/ glossary, ``name`` the object's
-         *     ``name`` (``term`` for glossary),
-         *     case-insensitively matched.
-         *
-         *     ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
-         *     accepts, via the same ``_readable_model_for_link`` resolver. That page's
-         *     own object links now carry it forward whenever the row they resolved
-         *     was not simply "the newest for this slug" — without it, a model reached
-         *     by pinning an OLDER same-slug row (two sources sharing a slug, one
-         *     narrowed via `source_ref`) would have every one of its object links
-         *     silently resolve back to the NEWEST row instead, opening a different
-         *     source's document or 404ing.
-         */
-        get: operations["semantic_layer_object_semantic_layer__slug___object_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -97359,42 +97318,6 @@ export interface operations {
             };
             path: {
                 slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    semantic_layer_object_semantic_layer__slug___object_id__get: {
-        parameters: {
-            query?: {
-                model_id?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-                object_id: string;
             };
             cookie?: never;
         };

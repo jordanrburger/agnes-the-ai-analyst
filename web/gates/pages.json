@@ -678,6 +678,12 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "mcp-connection"
+    },
+    {
+      "path": "/semantic-layer/{slug}/{_splat:path}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "semantic-object"
     }
   ]
 }

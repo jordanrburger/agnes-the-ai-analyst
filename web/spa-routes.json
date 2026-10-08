@@ -468,11 +468,13 @@
     },
     {
       "path": "/semantic-layer/{slug}/$",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Semantic object",
       "chrome": "app",
       "admin": false,
-      "entity": "semantic_model"
+      "entity": "semantic_model",
+      "sheet": true
     },
     {
       "path": "/apps/detail/{slug}",
