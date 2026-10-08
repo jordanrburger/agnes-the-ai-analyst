@@ -29241,7 +29241,7 @@ export interface components {
              * Scope
              * @enum {string}
              */
-            scope: "turn" | "session" | "unavailable";
+            scope: "turn" | "unavailable";
             /** Session Id */
             session_id?: string | null;
             /** Status */

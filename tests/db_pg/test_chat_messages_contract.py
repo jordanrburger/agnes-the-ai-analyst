@@ -74,6 +74,9 @@ class _PgChatFacade:
     def list_messages_for_turn(self, session_id, turn_id, *, after_id=None, limit=500):
         return self._messages.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
 
+    def turn_has_message(self, session_id, turn_id, message_id):
+        return self._messages.turn_has_message(session_id, turn_id, message_id)
+
 
 def _make_pg_repo(pg_engine):
     from alembic.config import Config
@@ -306,3 +309,13 @@ def test_list_messages_for_turn_reads_one_turn_and_resumes(repo, request):
     assert [m.content for m in repo.list_messages_for_turn(s.id, "t1", after_id=first.id)] == ["two"]
     assert [m.content for m in repo.list_messages_for_turn(s.id, "t1", limit=1)] == ["one"]
     assert repo.list_messages_for_turn(s.id, "t-none") == []
+
+
+def test_turn_has_message_vouches_only_for_the_turns_own_messages(repo, request):
+    s = repo.create_session(user_email="u@x.com", surface=Surface.API)
+    mine = repo.append_message(session_id=s.id, role="user", content="one", turn_id="t1")
+    other = repo.append_message(session_id=s.id, role="user", content="two", turn_id="t2")
+    on_postgres = request.node.callspec.params["repo"] == "pg"
+    assert repo.turn_has_message(s.id, "t1", mine.id) is on_postgres
+    assert repo.turn_has_message(s.id, "t1", other.id) is False
+    assert repo.turn_has_message("", "t1", mine.id) is False

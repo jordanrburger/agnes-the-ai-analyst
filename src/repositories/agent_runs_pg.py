@@ -631,14 +631,6 @@ class AgentRunsPgRepository:
             row = conn.execute(sa.text(f"SELECT {_COLS} FROM agent_runs WHERE id = :id"), {"id": id}).mappings().first()
         return _decode(row)
 
-    def count_for_session(self, session_id: str) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text("SELECT count(*) FROM agent_runs WHERE session_id = :s"), {"s": session_id}
-                ).scalar_one()
-            )
-
     def get_by_job_id(self, job_id: str) -> dict[str, Any] | None:
         """Newest run bound to this job id.
 

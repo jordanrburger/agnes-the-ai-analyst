@@ -234,6 +234,16 @@ class ChatMessagePgRepository:
     ) -> list[ChatMessage]:
         return self._select_page(session_id, turn_id=turn_id, after_id=after_id, limit=limit)
 
+    def turn_has_message(self, session_id: str, turn_id: str, message_id: str) -> bool:
+        if not session_id or not turn_id or not message_id:
+            return False
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :s AND turn_id = :t"),
+                {"id": message_id, "s": session_id, "t": turn_id},
+            ).first()
+        return row is not None
+
     def _select_page(
         self, session_id: str, *, turn_id: str | None, after_id: str | None, limit: int
     ) -> list[ChatMessage]:

@@ -3,10 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from src.repositories import agent_runs_repo, chat_session_repo, users_repo
+from src.repositories import chat_session_repo, users_repo
 
 STARTERLESS_KINDS = frozenset({"schedule", "webhook"})
-ONE_SHOT_KINDS = frozenset({"manual", "schedule", "webhook"})
 
 BASIS_STARTER = "starter"
 BASIS_OWNER = "owner"
@@ -74,18 +73,8 @@ def started_and_ran_as(
     return run_provenance(run, agent, cache).principal_id == caller_id
 
 
-def transcript_scope(run: dict[str, Any], session: Any | None) -> str:
-    if run.get("turn_id"):
-        return "turn"
-    surface = getattr(getattr(session, "surface", None), "value", getattr(session, "surface", None))
-    if (
-        session is not None
-        and run.get("trigger_kind") in ONE_SHOT_KINDS
-        and surface == "api"
-        and agent_runs_repo().count_for_session(run["session_id"]) == 1
-    ):
-        return "session"
-    return "unavailable"
+def transcript_scope(run: dict[str, Any]) -> str:
+    return "turn" if run.get("turn_id") else "unavailable"
 
 
 def transcript_history(provenance: RunProvenance, scope: str) -> str:

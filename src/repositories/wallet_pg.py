@@ -1080,16 +1080,7 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
-    def purchases_for_scope(
-        self, session_id: str, turn_id: str | None, *, include_null_turn: bool, limit: int
-    ) -> list[dict[str, Any]]:
-        clauses = ["p.session_id = :s"]
-        params: dict[str, Any] = {"s": session_id, "limit": limit}
-        if turn_id is not None:
-            clauses.append("(p.turn_id = :t OR p.turn_id IS NULL)" if include_null_turn else "p.turn_id = :t")
-            params["t"] = turn_id
-        elif not include_null_turn:
-            clauses.append("p.turn_id IS NOT NULL")
+    def purchases_for_turn(self, session_id: str, turn_id: str, *, limit: int) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
@@ -1097,9 +1088,9 @@ class WalletPgRepository:
                     " p.reserved_at, p.resolved_at, p.refusal"
                     " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
                     " JOIN wallets w ON w.id = p.wallet_id"
-                    f" WHERE {' AND '.join(clauses)} ORDER BY p.reserved_at, p.id LIMIT :limit"
+                    " WHERE p.session_id = :s AND p.turn_id = :t ORDER BY p.reserved_at, p.id LIMIT :limit"
                 ),
-                params,
+                {"s": session_id, "t": turn_id, "limit": limit},
             ).all()
         return [dict(r._mapping) for r in rows]
 

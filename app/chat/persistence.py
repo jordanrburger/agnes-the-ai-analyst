@@ -1135,6 +1135,11 @@ class ChatRepository:
             raise RequiresPostgresBackend("agent run transcripts")
         return self._messages_pg.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
 
+    def turn_has_message(self, session_id: str, turn_id: str, message_id: str) -> bool:
+        if self._messages_pg is not None:
+            return self._messages_pg.turn_has_message(session_id, turn_id, message_id)
+        return False
+
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
         same bulk-by-session-id shape (the conversation-corpus export's

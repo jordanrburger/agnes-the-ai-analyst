@@ -149,3 +149,22 @@ def test_a_refused_transcript_explains_who_may_read_it():
         "Only the agent owner (for runs under the owner's own permissions), the person who started the run, "
         "or an Admin can read its transcript." in result.output
     )
+
+
+def test_a_withheld_run_says_withheld_instead_of_zero_usage():
+    body = {
+        "id": "run_1",
+        "status": "succeeded",
+        "trigger_kind": "manual",
+        "started_at": "2026-10-08T10:00:00+00:00",
+        "usage": {"input": None, "output": None, "cache_read": None, "cache_creation": None},
+        "cost_usd": None,
+        "content_withheld": True,
+    }
+    with patch("cli.commands.agent.api_get", return_value=_resp(200, body)):
+        result = runner.invoke(app, ["agent", "run", "show", AGENT, "run_1"])
+        as_json = runner.invoke(app, ["agent", "run", "show", AGENT, "run_1", "--json"])
+    assert result.exit_code == 0, result.output
+    assert "tokens:      withheld" in result.output
+    assert "in 0" not in result.output
+    assert json.loads(as_json.output)["usage"]["input"] is None

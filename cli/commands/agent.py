@@ -751,6 +751,8 @@ def _run_row_text(row: dict) -> str:
     """The row's text column. A `needs_attention` run has an answer AND a
     reason it was flagged; the reason (which names the denied tool) leads,
     since it is why the `~` row is worth looking at."""
+    if row.get("content_withheld"):
+        return "(started by someone else — content withheld)"
     summary = row.get("summary") or ""
     reason = row.get("attention_reason") or ""
     if row.get("status") == "needs_attention" and reason:
@@ -884,13 +886,18 @@ def agent_run_show(
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
-    typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
-    usage = body.get("usage") or {}
-    typer.echo(
-        "tokens:      in "
-        f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
-        f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
-    )
+    if body.get("content_withheld"):
+        typer.echo("cost:        withheld")
+        typer.echo("tokens:      withheld")
+        typer.echo("content:     withheld — someone else started this run")
+    else:
+        typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
+        usage = body.get("usage") or {}
+        typer.echo(
+            "tokens:      in "
+            f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
+            f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
+        )
     if body.get("session_id"):
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):

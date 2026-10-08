@@ -355,17 +355,19 @@ class TestScoping:
             [],
         )
 
-    def test_a_legacy_one_shot_on_its_own_api_session_reads_the_whole_session(self, world, wallet):
+    def test_a_legacy_one_shot_whose_session_was_continued_shows_nothing_of_the_continuation(self, world, wallet):
         session_id = _session(world.emails["owner1"])
         _msg(session_id, "user", "q", turn_id=None)
         _msg(session_id, "assistant", "a", turn_id=None)
-        buy = _buy(wallet, world, session_id, None)
         run_id = _run(world, session_id=session_id, turn_id=None)
+        _msg(session_id, "user", "a later follow-up", turn_id="t-later")
+        _buy(wallet, world, session_id, "t-later")
+        _buy(wallet, world, session_id, None)
         body = _get(world, run_id, "owner1").json()
-        assert body["scope"] == "session"
-        assert body["history"] == "exact"
-        assert _texts(body) == ["q", "a"]
-        assert [p["id"] for p in body["purchases"]] == [buy]
+        assert (body["scope"], body["history"]) == ("unavailable", "ambiguous")
+        assert body["messages"] == []
+        assert body["purchases"] == []
+        assert "a later follow-up" not in json.dumps(body)
 
     def test_a_shared_session_without_a_turn_is_unavailable(self, world):
         session_id = _session(world.emails["owner1"])
@@ -510,6 +512,17 @@ class TestPaging:
         body = _get(world, run_id, "owner1").json()
         assert len(body["purchases"]) == 2
         assert body["purchases_truncated"] is True
+
+    def test_a_cursor_naming_a_message_of_another_turn_is_refused(self, world):
+        from app.cursor import encode_id_cursor
+
+        session_id = _session(world.emails["owner1"], surface="web", agent_id=world.agent_id)
+        _msg(session_id, "user", "first", turn_id="ta")
+        other_turn = _msg(session_id, "user", "second", turn_id="tb")
+        run_id = _run(world, kind="chat", session_id=session_id, turn_id="ta")
+        resp = _get(world, run_id, "owner1", cursor=encode_id_cursor(other_turn.id, scope=run_id))
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"]["error"] == "invalid_cursor"
 
     def test_a_limit_over_the_ceiling_and_a_foreign_cursor_are_typed_400s(self, world):
         run_id, _ = _owner_run(world)

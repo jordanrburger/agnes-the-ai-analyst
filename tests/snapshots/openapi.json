@@ -2441,7 +2441,6 @@
           "scope": {
             "enum": [
               "turn",
-              "session",
               "unavailable"
             ],
             "title": "Scope",

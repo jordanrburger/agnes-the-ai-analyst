@@ -1634,7 +1634,7 @@ class AgentRunTranscriptOut(BaseModel):
     session_id: str | None = None
     turn_id: str | None = None
     complete: bool
-    scope: Literal["turn", "session", "unavailable"]
+    scope: Literal["turn", "unavailable"]
     history: Literal["exact", "ambiguous", "missing"]
     messages: list[RunTranscriptMessageOut]
     messages_truncated: bool = False
@@ -1655,12 +1655,9 @@ def _transcript_messages(
     if scope == "unavailable" or not session_id:
         return [], False, None
     repo = chat_message_repo()
-    if after_id is not None and not repo.has_message(session_id, after_id):
+    if after_id is not None and not repo.turn_has_message(session_id, run["turn_id"], after_id):
         raise_invalid_cursor()
-    if scope == "turn":
-        rows = repo.list_messages_for_turn(session_id, run["turn_id"], after_id=after_id, limit=page_size + 1)
-    else:
-        rows = repo.list_messages(session_id, after_id=after_id, limit=page_size + 1)
+    rows = repo.list_messages_for_turn(session_id, run["turn_id"], after_id=after_id, limit=page_size + 1)
     more = len(rows) > page_size
     budget = transcript_parts.PAGE_CHAR_BUDGET
     out: list[dict[str, Any]] = []
@@ -1696,12 +1693,8 @@ def _transcript_purchases(run: dict[str, Any], scope: str) -> tuple[list[dict[st
         return [], False, 0
     cap = transcript_parts.MAX_PURCHASES
     repo = wallet_repo()
-    if scope == "turn":
-        rows = repo.purchases_for_scope(session_id, run["turn_id"], include_null_turn=False, limit=cap + 1)
-        unattributed = repo.count_unattributed_purchases(session_id)
-    else:
-        rows = repo.purchases_for_scope(session_id, None, include_null_turn=True, limit=cap + 1)
-        unattributed = 0
+    rows = repo.purchases_for_turn(session_id, run["turn_id"], limit=cap + 1)
+    unattributed = repo.count_unattributed_purchases(session_id)
     purchases = [
         {
             "id": r["id"],
@@ -1765,7 +1758,7 @@ async def get_agent_run_transcript(
         after_id = decode_id_cursor(cursor, scope=run_id)
     except ValueError:
         raise_invalid_cursor()
-    scope = transcript_scope(run, provenance.session)
+    scope = transcript_scope(run)
     messages, messages_truncated, next_cursor = _transcript_messages(
         run, scope, after_id, limit or TRANSCRIPT_DEFAULT_PAGE_SIZE
     )
