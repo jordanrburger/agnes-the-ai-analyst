@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activityAt, dayGroup, itemsLabel, shortTime } from './format'
+import { activityAt, cappedCount, dayGroup, itemsLabel, shortTime } from './format'
 import { kindLabel } from './kinds'
 
 const wednesday = new Date(2026, 9, 7, 15, 0)
@@ -66,5 +66,13 @@ describe('kindLabel', () => {
     expect(kindLabel({ kind: 'admin_queue', target_type: 'admin_queue' })).toBe('Admin queue')
     expect(kindLabel({ kind: 'admin_queue', target_type: null })).toBe('Admin queue')
     expect(kindLabel({ kind: 'artifact_mention', target_type: 'memory_items' })).toBe('Mention')
+  })
+})
+
+describe('cappedCount', () => {
+  it('shows the number up to 99 and 99+ beyond', () => {
+    expect(cappedCount(7)).toBe('7')
+    expect(cappedCount(99)).toBe('99')
+    expect(cappedCount(140)).toBe('99+')
   })
 })

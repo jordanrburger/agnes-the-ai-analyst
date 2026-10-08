@@ -4,11 +4,14 @@ import {
   Bell,
   BookOpen,
   Bot,
+  Bug,
   Clock,
   Eye,
   KeyRound,
   LayoutList,
   LifeBuoy,
+  Lightbulb,
+  Package,
   Share2,
   ShieldAlert,
   Wallet,
@@ -36,13 +39,13 @@ const KINDS: Record<string, KindStyle> = {
   issue_support_reply: { label: 'Support reply', Icon: LifeBuoy },
 }
 
-const ADMIN_QUEUE_LABELS: Record<string, string> = {
-  store_submissions: 'Store submission',
-  store_verification: 'Verification request',
-  agent_share_requests: 'Agent share',
-  memory_items: 'Corporate Memory',
-  studio_suggestions: 'Studio suggestion',
-  issue_reports: 'Issue report',
+const ADMIN_QUEUES: Record<string, KindStyle> = {
+  store_submissions: { label: 'Store submission', Icon: Package },
+  store_verification: { label: 'Verification request', Icon: BadgeCheck },
+  agent_share_requests: { label: 'Agent share', Icon: Share2 },
+  memory_items: { label: 'Corporate Memory', Icon: BookOpen },
+  studio_suggestions: { label: 'Studio suggestion', Icon: Lightbulb },
+  issue_reports: { label: 'Issue report', Icon: Bug },
 }
 
 const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet }
@@ -50,10 +53,9 @@ const FALLBACK: KindStyle = { label: 'Notification', Icon: Bell }
 const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merchant.']
 
 export function kindStyle(kind: string, targetType?: string | null): KindStyle {
+  const queue = kind === 'admin_queue' && targetType ? ADMIN_QUEUES[targetType] : undefined
+  if (queue) return queue
   const known = KINDS[kind]
-  const queueLabel =
-    kind === 'admin_queue' && targetType ? ADMIN_QUEUE_LABELS[targetType] : undefined
-  if (known && queueLabel) return { ...known, label: queueLabel }
   if (known) return known
   if (WALLET_PREFIXES.some((prefix) => kind.startsWith(prefix))) return WALLET
   return FALLBACK

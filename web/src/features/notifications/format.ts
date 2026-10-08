@@ -31,6 +31,10 @@ export function shortTime(iso: string, now: Date = new Date()): string {
 
 export const COUNT_CAP = 99
 
+export function cappedCount(count: number): string {
+  return count > COUNT_CAP ? `${COUNT_CAP}+` : String(count)
+}
+
 export function itemsLabel(count: number, hasMore: boolean): string {
   if (count > COUNT_CAP) return `${COUNT_CAP}+ items`
   if (hasMore) return `${count}+ items`

@@ -34,6 +34,7 @@ import { isUnread, type CellState } from './state'
 import { InboxList } from './InboxList'
 import { InboxToolbar } from './InboxToolbar'
 import { groupRows, useInboxDisplay } from './display'
+import { cappedCount } from './format'
 import { InboxPane } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
@@ -451,19 +452,20 @@ export function InboxPage({ api, routes, search, onSearch, onLeave }: InboxPageP
     <div ref={split} style={{ display: 'flex', height: splitHeight || undefined }}>
       {list}
       <div className="tw:border-l tw:border-border" style={PANE_STYLE}>
-        {pane ?? (
-          <EmptyPane
-            text={
-              tab === 'updates'
-                ? updatesUnread > 0
-                  ? plural(updatesUnread, 'unread update', 'unread updates')
-                  : 'You are all caught up'
-                : needsYouCount > 0
-                  ? `${plural(needsYouCount, 'item needs', 'items need')} you`
-                  : 'Nothing needs you right now'
-            }
-          />
-        )}
+        {pane ??
+          (counts.data ? (
+            <EmptyPane
+              text={
+                tab === 'updates'
+                  ? updatesUnread > 0
+                    ? `${cappedCount(updatesUnread)} unread ${updatesUnread === 1 ? 'update' : 'updates'}`
+                    : 'You are all caught up'
+                  : needsYouCount > 0
+                    ? `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'item needs' : 'items need'} you`
+                    : 'Nothing needs you right now'
+              }
+            />
+          ) : null)}
       </div>
     </div>
   )

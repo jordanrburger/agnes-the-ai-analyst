@@ -18,6 +18,7 @@ import {
   ORDERINGS,
   type InboxDisplay,
 } from './display'
+import { cappedCount } from './format'
 import type { InboxTab } from './inboxSearch'
 
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
@@ -134,7 +135,7 @@ function tabLabel(label: string, count: number) {
   return (
     <>
       {label}
-      {count > 0 && <span className="tw:text-muted-foreground">{count}</span>}
+      {count > 0 && <span className="tw:text-muted-foreground">{cappedCount(count)}</span>}
     </>
   )
 }
