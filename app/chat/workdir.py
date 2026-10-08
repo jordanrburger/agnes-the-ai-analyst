@@ -48,12 +48,8 @@ UPLOAD_STORAGE_FLAT = "flat"
 UPLOAD_STORAGE_BY_ID = "by_id"
 
 #: Workspace entries ``prepare_session_dir`` symlinks into a session dir
-#: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
-#: carries the data-apps starter templates the agnes-data-apps-extras skill
-#: copies from (wave 3C) — without it the sandbox's /work has no scaffolds/
-#: and the skill's very first ``cp -R scaffolds/...`` step fails. Co-sessions
-#: deliberately get no workspace symlinks (see prepare_ephemeral_session_dir),
-#: so app scaffolding is a solo-session capability.
+#: (``CLAUDE.local.md`` only when ``include_personal_override``). Co-sessions
+#: deliberately get no workspace symlinks (see prepare_ephemeral_session_dir).
 #:
 #: ``uploads`` is what the user hands IN — a pasted screenshot, a CSV from the
 #: "+" menu. Without the link the endpoint's own hint ("available in your next
@@ -101,6 +97,7 @@ _FEATURE_GATED_SKILLS = {
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "agent-wallet": ("wallet", "enabled", "", False),
+    "dataapp-development": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
 }
 
 

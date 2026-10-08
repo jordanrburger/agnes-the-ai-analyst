@@ -77,13 +77,12 @@ stalls, having tried the hostname, then the IP, then the sandbox bypass.
 
 ## 1. Scaffold-first, custom-code-second
 
-Never start from a blank repo. `cp -R` the baked scaffold at
-**`/work/scaffolds/nodejs-dashboard/`** — an absolute path, at the session
-workspace root. It is **not** inside this skill's own directory: watched
-live, "sibling of this skill's session workspace" was read as a path
-relative to the skill, and three `ls`/`cp` attempts against
-`.claude/skills/agnes-data-apps-extras/scaffolds/` all failed with "No such
-file or directory" before the run stalled. Copy it into the app's managed
+Never start from a blank repo. `cp -R` the baked scaffold, which lives in
+this skill's own directory at **`scaffolds/nodejs-dashboard/`** — the
+directory that holds this `SKILL.md`, whose location the harness reports
+when the skill loads. Resolve it from there rather than from a guessed
+absolute path: the skill lands in a different place in each sandbox.
+Copy it into the app's managed
 repo **before** writing a single line of real code,
 then immediately call `data_app_deploy(draft_slug, mode="dev")`. This boots
 the container and warms `npm install` while you write the real

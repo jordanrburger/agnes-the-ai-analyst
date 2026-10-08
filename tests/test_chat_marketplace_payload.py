@@ -547,3 +547,122 @@ class TestPluginPathHooks:
         )
 
         assert result.returncode == 0
+def _skill_plugin(root: Path, plugin: str, skill: str, marker: str) -> Path:
+    plugin_dir = root / plugin
+    skill_dir = plugin_dir / "skills" / skill
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"---\nname: {skill}\ndescription: d\n---\n{marker}\n", encoding="utf-8"
+    )
+    (skill_dir / "extra.md").write_text(marker, encoding="utf-8")
+    return plugin_dir
+
+
+def _resolved(marketplace_id: str, name: str, plugin_dir: Path) -> dict:
+    return {
+        "marketplace_id": marketplace_id,
+        "original_name": name,
+        "prefixed_name": f"{marketplace_id}-{name}",
+        "manifest_name": name,
+        "plugin_dir": plugin_dir,
+        "raw": {"name": name},
+        "version": "1.0.0",
+    }
+
+
+def _builtin_and_foreign(tmp_path: Path) -> list[dict]:
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG
+
+    builtin = _skill_plugin(
+        tmp_path / "builtin", "data-app-builder", "dataapp-development", "builtin"
+    )
+    foreign = _skill_plugin(
+        tmp_path / "foreign", "dataapp-developer", "dataapp-development", "foreign"
+    )
+    other = _skill_plugin(tmp_path / "foreign", "other", "unrelated", "other")
+    return [
+        _resolved("ai-kit", "dataapp-developer", foreign),
+        _resolved(BUILTIN_MARKETPLACE_SLUG, "data-app-builder", builtin),
+        _resolved("ai-kit", "other", other),
+    ]
+
+
+def test_flattened_skill_of_the_same_name_is_owned_by_the_builtin_plugin(
+    db_conn, tmp_path
+):
+    plugins = _builtin_and_foreign(tmp_path)
+
+    files, _hooks, _mcp = materialize_plugin_components(
+        db_conn, {"id": "u"}, plugins=plugins
+    )
+
+    assert (
+        files[".claude/skills/dataapp-development/SKILL.md"]
+        .read_text(encoding="utf-8")
+        .strip()
+        .endswith("builtin")
+    )
+    assert (
+        files[".claude/skills/dataapp-development/extra.md"].read_text(encoding="utf-8")
+        == "builtin"
+    )
+    assert ".claude/skills/unrelated/SKILL.md" in files
+
+
+def test_flattened_result_does_not_depend_on_plugin_order(db_conn, tmp_path):
+    plugins = _builtin_and_foreign(tmp_path)
+
+    forward, _h, _m = materialize_plugin_components(
+        db_conn, {"id": "u"}, plugins=plugins
+    )
+    backward, _h, _m = materialize_plugin_components(
+        db_conn, {"id": "u"}, plugins=list(reversed(plugins))
+    )
+
+    assert forward == backward
+
+
+def test_installed_tree_drops_the_duplicate_skill_of_the_foreign_plugin(
+    db_conn, tmp_path
+):
+    plugins = _builtin_and_foreign(tmp_path)
+    dest = tmp_path / "tree"
+
+    export_marketplace_tree(db_conn, {"id": "u"}, dest, plugins=plugins)
+
+    assert (
+        dest
+        / "plugins"
+        / "agnes-builtin-data-app-builder"
+        / "skills"
+        / "dataapp-development"
+        / "SKILL.md"
+    ).is_file()
+    assert not (
+        dest / "plugins" / "ai-kit-dataapp-developer" / "skills" / "dataapp-development"
+    ).exists()
+    assert (
+        dest / "plugins" / "ai-kit-other" / "skills" / "unrelated" / "SKILL.md"
+    ).is_file()
+
+
+def test_the_skipped_duplicate_is_logged_once(db_conn, tmp_path, caplog):
+    from app.chat import marketplace_payload
+
+    marketplace_payload._LOGGED_SHADOWED_SKILLS.clear()
+    plugins = _builtin_and_foreign(tmp_path)
+
+    with caplog.at_level("WARNING", logger="app.chat.marketplace_payload"):
+        materialize_plugin_components(db_conn, {"id": "u"}, plugins=plugins)
+        materialize_plugin_components(db_conn, {"id": "u"}, plugins=plugins)
+
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if "built-in skill of that name wins" in r.getMessage()
+            ]
+        )
+        == 1
+    )

@@ -163,7 +163,7 @@ def test_the_skill_sends_the_agent_through_the_relay():
     """A transport nobody is told about is not a transport. The skill has to
     name the relay URL AND warn off `data_app_git_credential`'s URL, which is
     the one an agent reaches for and the one that cannot work from a sandbox."""
-    skill = Path("app/initial_workspace_default/.claude/skills/agnes-data-apps-extras/SKILL.md")
+    skill = Path("src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/SKILL.md")
     body = skill.read_text(encoding="utf-8")
     assert "/data-apps.git/<slug>" in body
     assert "127.0.0.1" in body, "the loopback relay is the reachable origin"

@@ -122,10 +122,29 @@ def export_marketplace_tree(
         if executable:
             target.chmod(0o755)
 
+    _remove_shadowed_skills(staging, plugins)
+
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
     staging.replace(dest)
     return [p["manifest_name"] for p in plugins]
+
+
+def _remove_shadowed_skills(staging: Path, plugins: list[dict]) -> None:
+    from app.chat.skills_catalog import plugin_skill_entries
+
+    shadowed = shadowed_skill_names(plugins)
+    for plugin in plugins:
+        names = shadowed.get(plugin["prefixed_name"])
+        plugin_dir = plugin.get("plugin_dir")
+        if not names or plugin_dir is None:
+            continue
+        for name, _description, skill_md in plugin_skill_entries(plugin_dir):
+            if name not in names or skill_md.parent.resolve() == plugin_dir.resolve():
+                continue
+            target = staging / "plugins" / plugin["prefixed_name"] / skill_md.parent.relative_to(plugin_dir)
+            if _within(target, staging):
+                shutil.rmtree(target, ignore_errors=True)
 
 
 def _within(path: Path, base: Path) -> bool:
@@ -170,6 +189,46 @@ _SKILLS_DEST = ".claude/skills"
 RESERVED_MCP_SERVER_NAMES = frozenset({"agnes", "agnes-delegation", "agnes-foundation", "agnes-wallet", "host"})
 
 
+_LOGGED_SHADOWED_SKILLS: set[tuple[str, str]] = set()
+
+
+def shadowed_skill_names(plugins: list[dict]) -> dict[str, frozenset[str]]:
+    from app.chat.skills_catalog import plugin_skill_entries
+    from src.marketplace import BUILTIN_MARKETPLACE_SLUG
+
+    builtin_names: set[str] = set()
+    for plugin in plugins:
+        if plugin.get("marketplace_id") != BUILTIN_MARKETPLACE_SLUG:
+            continue
+        for root in _plugin_roots(plugin):
+            if root is not None and root.is_dir():
+                builtin_names.update(name for name, _d, _p in plugin_skill_entries(root))
+    if not builtin_names:
+        return {}
+
+    shadowed: dict[str, frozenset[str]] = {}
+    for plugin in plugins:
+        if plugin.get("marketplace_id") == BUILTIN_MARKETPLACE_SLUG:
+            continue
+        names: set[str] = set()
+        for root in _plugin_roots(plugin):
+            if root is not None and root.is_dir():
+                names.update(name for name, _d, _p in plugin_skill_entries(root) if name in builtin_names)
+        if not names:
+            continue
+        shadowed[plugin["prefixed_name"]] = frozenset(names)
+        for name in sorted(names):
+            key = (plugin["prefixed_name"], name)
+            if key not in _LOGGED_SHADOWED_SKILLS:
+                _LOGGED_SHADOWED_SKILLS.add(key)
+                logger.warning(
+                    "marketplace payload: skill %r of plugin %s is skipped; the built-in skill of that name wins",
+                    name,
+                    plugin.get("manifest_name"),
+                )
+    return shadowed
+
+
 def materialize_plugin_components(
     conn: duckdb.DuckDBPyConnection,
     user: dict,
@@ -206,12 +265,14 @@ def materialize_plugin_components(
     files: dict[str, Path] = {}
     hooks: dict = {}
     mcp_servers: dict = {}
+    shadowed = shadowed_skill_names(plugins)
 
     for plugin in plugins:
+        skipped = shadowed.get(plugin["prefixed_name"], frozenset())
         for root in _plugin_roots(plugin):
             if root is None or not root.is_dir():
                 continue
-            files.update(_root_files(root))
+            files.update(_root_files(root, skipped))
             _merge_hooks(root / "hooks" / "hooks.json", hooks, plugin)
             _merge_json_block(
                 root / ".mcp.json",
@@ -224,7 +285,7 @@ def materialize_plugin_components(
     return files, hooks, mcp_servers
 
 
-def _root_files(root: Path) -> dict[str, Path]:
+def _root_files(root: Path, skipped_skills: frozenset[str] = frozenset()) -> dict[str, Path]:
     from app.chat.skills_catalog import plugin_skill_entries
     from src.marketplace_filter import escapes_base, is_unserved_path
 
@@ -242,6 +303,8 @@ def _root_files(root: Path) -> dict[str, Path]:
                 continue
             files[f"{dest_dir}/{rel.as_posix()}"] = path
     for name, _description, skill_md in plugin_skill_entries(root):
+        if name in skipped_skills:
+            continue
         files.update(_skill_files(name, skill_md, root, bases))
     return files
 
