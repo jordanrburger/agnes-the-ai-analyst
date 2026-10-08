@@ -8,6 +8,7 @@ import { isHandled } from './state'
 import { activityAt, relativeTime } from './format'
 import type { PaneContent } from './paneContent'
 import { KindTile } from './KindTile'
+import { displayTitle } from './kinds'
 import { NativePage } from './NativePage'
 import { FramedPage } from './FramedPage'
 import { PaneSkeleton } from './skeletons'
@@ -190,7 +191,7 @@ export function InboxPane({
     <section
       id={PANE_ID}
       tabIndex={-1}
-      aria-label={item ? item.title : 'Notification'}
+      aria-label={item ? displayTitle(item) : 'Notification'}
       data-pane="detail"
       className="tw:flex tw:flex-col"
       style={PANE_STYLE}
@@ -229,7 +230,7 @@ export function InboxPane({
         )}
         {item && (
           <span
-            title={item.title}
+            title={displayTitle(item)}
             style={{
               flex: '1 1 auto',
               minWidth: 0,
@@ -241,7 +242,7 @@ export function InboxPane({
               whiteSpace: 'nowrap',
             }}
           >
-            {item.title}
+            {displayTitle(item)}
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>

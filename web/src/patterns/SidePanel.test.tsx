@@ -180,15 +180,22 @@ describe('SidePanel hosted in a pane', () => {
     expect(screen.getByTestId('host').children).toHaveLength(1)
   })
 
-  it('stays open when something outside it is pressed, and closes on its own close button', async () => {
+  it('stays open when something outside it is pressed, and closes on its own back control, with no second close button', async () => {
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
     render(<Hosted onOpenChange={onOpenChange} />)
     await screen.findByRole('dialog', { name: 'Record alpha' })
     await user.click(screen.getByRole('button', { name: 'Outside' }))
     expect(onOpenChange).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: /close/i }))
+    await user.click(screen.getByRole('button', { name: 'Back to the list' }))
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('shows a back control instead of the X', async () => {
+    render(<Hosted />)
+    await screen.findByRole('dialog', { name: 'Record alpha' })
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Back to the list' })).toHaveTextContent('Back')
   })
 
   it('closes on Escape', async () => {
