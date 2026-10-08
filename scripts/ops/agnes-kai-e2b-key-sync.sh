@@ -7,7 +7,6 @@ AGNES_DIR="${AGNES_DIR:-/opt/agnes}"
 KAI_ENV_FILE="${KAI_ENV_FILE:-$AGNES_DIR/kai-agent/.env}"
 BEGIN_MARK="# BEGIN agnes-vault-e2b-key"
 END_MARK="# END agnes-vault-e2b-key"
-DOMAIN_SHAPE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 
 say() { echo "agnes-kai-e2b-key-sync: $*" >&2; }
 env_get() { grep -m1 -E "^$1=" "$AGNES_DIR/.env" 2>/dev/null | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true; }
@@ -37,11 +36,13 @@ read_domain() {
     out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key domain) || rc=$?
     if [ "$rc" -eq 3 ]; then DOMAIN=""; return 0; fi
     if [ "$rc" -ne 0 ]; then return 1; fi
-    if [ "${#out}" -gt 253 ] || ! [[ "$out" =~ $DOMAIN_SHAPE ]]; then
-        say "the instance config holds a malformed E2B domain; ignoring it"
-        return 1
-    fi
-    DOMAIN="$out"
+    case "$out" in
+        e2b.dev|e2b-juliett.dev) DOMAIN="$out" ;;
+        *)
+            say "the instance config holds an E2B domain that is not an E2B endpoint; ignoring it"
+            return 1
+            ;;
+    esac
 }
 
 write_block() {
@@ -85,7 +86,7 @@ case "$MODE" in
         fi
         if ! read_domain "$@"; then
             DOMAIN=""
-            say "WARN: could not read the E2B domain; the engine starts with the deployment's E2B domain"
+            say "WARN: could not read the E2B domain; the engine starts with the deployment's E2B_DOMAIN, if any"
         fi
         write_block
         ;;

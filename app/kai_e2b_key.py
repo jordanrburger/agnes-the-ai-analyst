@@ -6,7 +6,7 @@ from src.repositories import system_secrets_repo
 
 SECRET_NAME = "kai/e2b_api_key"
 _KEY_SHAPE = re.compile(r"^e2b_[A-Za-z0-9]+$")
-_DOMAIN_SHAPE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+ALLOWED_DOMAINS = ("e2b.dev", "e2b-juliett.dev")
 
 
 class InvalidE2bKey(ValueError):
@@ -40,15 +40,29 @@ def clear() -> None:
     system_secrets_repo().delete(SECRET_NAME)
 
 
-def validate_domain(value: str) -> str:
-    candidate = (value or "").strip().lower()
-    if candidate and not _DOMAIN_SHAPE.fullmatch(candidate):
-        raise InvalidE2bDomain("an E2B domain is a hostname such as e2b.dev or e2b-juliett.dev")
+def validate_domain(value: object) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise InvalidE2bDomain("the E2B domain must be a string")
+    candidate = value.strip().lower()
+    if candidate and candidate not in ALLOWED_DOMAINS:
+        raise InvalidE2bDomain("the E2B domain must be one of: " + ", ".join(ALLOWED_DOMAINS))
     return candidate
 
 
-def read_domain() -> str:
+def stored_domain() -> object:
     from app.instance_config import get_value
 
-    value = get_value("kai", "e2b_domain", default="")
-    return value.strip() if isinstance(value, str) else ""
+    return get_value("kai", "e2b_domain", default=None)
+
+
+def read_domain() -> str:
+    return validate_domain(stored_domain())
+
+
+def displayed_domain() -> str:
+    value = stored_domain()
+    if value is None:
+        return ""
+    return value.strip() if isinstance(value, str) else str(value)

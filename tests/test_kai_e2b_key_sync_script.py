@@ -187,6 +187,7 @@ def test_failed_write_leaves_no_temp_file(host):
 def test_apply_with_key_and_domain_writes_both_lines(host):
     r = host("apply", FAKE_DOMAIN="e2b-juliett.dev", FAKE_DOMAIN_RC="0")
     assert r.returncode == 0
+    assert host.env_file.read_text().count("E2B_DOMAIN=") == 1
     assert host.env_file.read_text().endswith(
         "# BEGIN agnes-vault-e2b-key\nE2B_API_KEY=e2b_abc\nE2B_DOMAIN=e2b-juliett.dev\n# END agnes-vault-e2b-key\n"
     )
@@ -208,9 +209,10 @@ def test_apply_domain_read_error_changes_nothing(host):
     assert _mutating(host.calls()) == []
 
 
-def test_apply_malformed_domain_is_rejected(host):
+@pytest.mark.parametrize("domain", ["e2b.dev\nFOO=1", "evil.example.com"])
+def test_apply_domain_outside_the_allowlist_is_rejected(host, domain):
     before = host.env_file.read_bytes()
-    r = host("apply", FAKE_DOMAIN="e2b.dev\nFOO=1", FAKE_DOMAIN_RC="0")
+    r = host("apply", FAKE_DOMAIN=domain, FAKE_DOMAIN_RC="0")
     assert r.returncode == 1
     assert host.env_file.read_bytes() == before
     assert "FOO=" not in host.env_file.read_text()

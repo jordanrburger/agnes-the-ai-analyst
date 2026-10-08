@@ -27,7 +27,7 @@ class E2bDomainBody(BaseModel):
 @router.get("/e2b-key", response_model=E2bKeyStatus)
 def get_e2b_key_status(user: dict = Depends(require_admin)) -> dict:
     log_safe(user_id=user.get("id"), action="kai.e2b_key.read", resource=kai_e2b_key.SECRET_NAME)
-    return {"has_value": kai_e2b_key.has_value(), "domain": kai_e2b_key.read_domain()}
+    return {"has_value": kai_e2b_key.has_value(), "domain": kai_e2b_key.displayed_domain()}
 
 
 @router.put("/e2b-key", status_code=204)

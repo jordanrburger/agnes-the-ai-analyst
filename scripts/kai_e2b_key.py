@@ -40,7 +40,7 @@ def _set() -> int:
 
 def _domain() -> int:
     try:
-        value = kai_e2b_key.validate_domain(kai_e2b_key.read_domain())
+        value = kai_e2b_key.read_domain()
     except kai_e2b_key.InvalidE2bDomain:
         print("kai_e2b_key: the configured E2B domain is malformed", file=sys.stderr)
         return 1

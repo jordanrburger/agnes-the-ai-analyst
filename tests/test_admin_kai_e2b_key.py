@@ -161,7 +161,9 @@ def test_domain_round_trip_and_clear(seeded_app, overlay_dir):
     assert client.get(PATH, headers=admin).json()["domain"] == ""
 
 
-@pytest.mark.parametrize("value", ["e2b.dev\nFOO=1", "a=b", "http://e2b.dev", "-bad.dev"])
+@pytest.mark.parametrize(
+    "value", ["e2b.dev\nFOO=1", "a=b", "http://e2b.dev", "-bad.dev", "evil.example.com", "api.e2b.dev"]
+)
 def test_a_malformed_domain_is_refused_and_changes_nothing(seeded_app, overlay_dir, value):
     admin = _auth(seeded_app["admin_token"])
     client = seeded_app["client"]
@@ -190,3 +192,23 @@ def test_cli_domain(seeded_app, overlay_dir, capsys):
     capsys.readouterr()
     assert cli.main(["domain"]) == 0
     assert capsys.readouterr().out == "e2b-juliett.dev"
+
+
+def test_cli_domain_refuses_a_stored_domain_outside_the_allowlist(seeded_app, overlay_dir, capsys):
+    from app.instance_config import reset_cache
+
+    (overlay_dir / "instance.yaml").write_text("kai:\n  e2b_domain: evil.example.com\n")
+    reset_cache()
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_domain_treats_a_non_string_value_as_malformed(seeded_app, overlay_dir, capsys):
+    from app.instance_config import reset_cache
+
+    (overlay_dir / "instance.yaml").write_text("kai:\n  e2b_domain: 42\n")
+    reset_cache()
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 1
+    assert capsys.readouterr().out == ""

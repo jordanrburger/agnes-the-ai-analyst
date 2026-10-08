@@ -8,9 +8,10 @@
   operator applies it with `agnes-kai-e2b-key-sync.sh apply`, which restarts only the Kai engine.
   An existing instance must have its key entered in Server config before its next boot on this
   module, otherwise the engine starts with a placeholder key and its E2B sandbox turns fail.
-  The same panel has an **E2B domain** field (`PUT /api/admin/kai/e2b-domain`, stored in the
-  instance config overlay as `kai.e2b_domain`); the sync helper writes it as `E2B_DOMAIN` next to
-  the key, where it wins over the deployment's `kai_agent_env`. Empty keeps the deployment's value.
+  The same panel has an **E2B domain** choice, one of the two E2B endpoints `e2b.dev` or
+  `e2b-juliett.dev` (`PUT /api/admin/kai/e2b-domain`, stored in the instance config overlay as
+  `kai.e2b_domain`); the sync helper writes it as `E2B_DOMAIN` next to the key, where it wins over
+  the deployment's `kai_agent_env`. "Not set here" keeps the deployment's value.
 
 ### Removed
 

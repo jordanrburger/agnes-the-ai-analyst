@@ -1433,8 +1433,9 @@ variable "kai_agent_env" {
     HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL. E2B_API_KEY (or,
     without a key, the placeholder not-configured) comes from the Agnes vault
     in a managed block the boot appends AFTER this map, so it wins over any
-    entry here; the same block carries E2B_DOMAIN when an admin sets one in
-    Server config, which then wins over an E2B_DOMAIN entry here. The engine additionally requires from this map at minimum:
+    entry here; the same block carries E2B_DOMAIN (e2b.dev or e2b-juliett.dev)
+    when an admin picks one in Server config, which then wins over an
+    E2B_DOMAIN entry here. The engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)
       CLOUD_LLM_PROVIDER   — "anthropic" for a broker-fronted engine, plus its
       ANTHROPIC_UPSTREAM_URL / ANTHROPIC_UPSTREAM_API_KEY — required by the
