@@ -241,6 +241,10 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Cover image**:
+The picture that stands for an Artifact in link previews on other services and in Library tiles. It is an author cover an Editor uploaded, else one extracted from the head version's own document, else a card Agnes generates from the title and summary, and it is shown at 1200 by 630 pixels. Only a public link without a password shows a preview.
+_Avoid_: Thumbnail (that is the live preview of the page, not an image), preview image (alone), banner
+
 **Artifact Object Store**:
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
