@@ -113,3 +113,20 @@ def test_flea_plugin_detail_offers_no_cowork_name_before_it_is_served(web_client
 
     assert d["prefixed_name"] is None
     assert web_client.get(f"/marketplace/cowork/{f'store-{entity_id}'}.zip", cookies=cookies).status_code == 404
+
+
+def test_flea_plugin_detail_names_a_required_plugin_before_any_install(web_client: TestClient):
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    _, owner_cookies = _create_user(web_client, "owner@x.com")
+    entity_id = _upload_plugin(web_client, owner_cookies, "required-plugin")
+    _set_visibility(entity_id, "approved")
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    resource_grants_repo().create(everyone["id"], "store_entity", entity_id, requirement="required")
+    reader_id, cookies = _create_user(web_client, "reader@x.com")
+    user_group_members_repo().add_member(reader_id, everyone["id"], source="system_seed")
+
+    d = web_client.get(f"/api/marketplace/flea/{entity_id}/detail", cookies=cookies).json()
+
+    assert d["prefixed_name"] == f"store-{entity_id}"

@@ -328,7 +328,11 @@ def store_prefixed_name(entity_id: str) -> str:
 
 
 def served_store_installs(conn: duckdb.DuckDBPyConnection | None, user_id: str) -> List[dict]:
-    return user_store_installs_repo().list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
+    installs_repo = user_store_installs_repo()
+    required_entity_ids = required_store_entity_keys(conn, user_id)
+    if required_entity_ids:
+        installs_repo.install_required_for_user(user_id, sorted(required_entity_ids))
+    return installs_repo.list_for_user(user_id, sorted(granted_store_entity_keys(conn, user_id)))
 
 
 def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
@@ -759,18 +763,6 @@ def resolve_user_marketplace(
         p["source"] = "marketplace"
 
     store_root = get_store_dir()
-    installs_repo = user_store_installs_repo()
-    # Required-tier store entities are always in the served set. Curated plugins
-    # get this from the `in_stack` union above (presence semantics in
-    # user_plugin_optouts); an authored entity is served per-person out of
-    # user_store_installs, so the union has to be materialized as install rows.
-    # Doing it here — at the serve chokepoint — is what picks up someone who
-    # joined the group after the grant was written.
-    required_entity_ids = required_store_entity_keys(conn, user_id)
-    if required_entity_ids:
-        installs_repo.install_required_for_user(user_id, sorted(required_entity_ids))
-    # A granted hidden entity is served to the group it was granted to; the
-    # repo does not read grants, so the set is resolved here.
     installs = served_store_installs(conn, user_id)
     if store_install_filter is not None:
         installs = [row for row in installs if store_install_filter(row)]
