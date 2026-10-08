@@ -62,7 +62,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
@@ -226,6 +226,8 @@ agnes agent update <slug> --prompt-file prompt.txt --status ready
 agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+printf 'Line one\nLine two' | agnes chat --session <id>   # piped input is sent as one message
+agnes chat --session <id> --jsonl         # machine mode for scripts: JSON lines on stdin and stdout
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
@@ -284,6 +286,17 @@ only as that agent. Tokens can be issued only for an agent whose scope is
 fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
+
+The call waits up to `timeout_s` seconds for the answer. If the agent is still
+working by then, the response is `202` with a `job_id` (and usually a `run_id`)
+instead of the answer. The run keeps going: do not resend the prompt, fetch the
+answer later with `GET {{ server_url }}/api/v1/jobs/<job_id>` and the same token.
+This also happens when the answer was still being written at the deadline, so
+you never get part of an answer. Send `"background": true` to get the `202` at
+once.
+
+If {{ brand }} cannot record the run, the call answers `503` with
+`run_record_unavailable` and nothing runs; retry it.
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated

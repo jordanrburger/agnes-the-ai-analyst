@@ -2469,8 +2469,14 @@ fi
 # repair.
 if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
-    if ! docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg \
-        || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
+    KAI_AGENT_PULLED=1
+    docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg || KAI_AGENT_PULLED=0
+%{ if kai_sandbox_backend == "e2b" ~}
+    docker compose $COMPOSE_PROFILES_ARG run --rm --no-deps -T -w /app/apps/kai-agent kai-agent \
+        sh -c 'case "$E2B_API_KEY" in e2b_*) exec npm run e2b:build:prod ;; *) echo "WARN: the kai-agent E2B key is not an e2b_ key; skipping the sandbox template build" >&2 ;; esac' \
+        || echo "WARN: kai-agent could not build its E2B sandbox template; a sandbox turn answers 404 template not found until a boot builds it or an operator runs npm run e2b:build:prod in the engine container" >&2
+%{ endif ~}
+    if [ "$KAI_AGENT_PULLED" = "0" ] || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
         echo "WARN: kai-agent engine sidecar failed to pull or start; base stack is up — fix the engine image/migration and re-run docker compose up -d (or wait for the auto-upgrade tick)" >&2
     fi
 fi

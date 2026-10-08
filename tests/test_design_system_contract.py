@@ -1438,7 +1438,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_chat.html",
     "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was

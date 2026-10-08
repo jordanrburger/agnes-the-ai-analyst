@@ -207,8 +207,25 @@
     },
     {
       "path": "/documentation",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/marketplace/guide/curated",
+      "spa": true,
+      "legacy": false,
+      "title": "Submit a skill or plugin to Curated Marketplace",
+      "chrome": "app",
+      "admin": false
+    },
+    {
+      "path": "/marketplace/guide/flea",
+      "spa": true,
+      "legacy": false,
+      "title": "Upload to Flea Market",
       "chrome": "app",
       "admin": false
     },
@@ -321,7 +338,8 @@
     },
     {
       "path": "/catalog/p/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Data package",
       "chrome": "app",
       "admin": false,
@@ -474,7 +492,8 @@
     },
     {
       "path": "/admin/chat",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Chat runners",
       "chrome": "admin",
       "admin": true

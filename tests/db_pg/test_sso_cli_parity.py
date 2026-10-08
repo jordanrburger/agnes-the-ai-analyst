@@ -16,9 +16,11 @@ from cryptography.fernet import Fernet
 from cli.main import app as cli_app
 from tests._cli import CliRunner
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.db_pg._sso_dns import install_fake_dns
 from tests.test_cli_api_parity import _patch_cli_to_testclient
 
 TENANT_GUID = "11111111-2222-3333-4444-555555555555"
+OKTA_ISSUER = "https://example.okta.com"
 _SSO_CLI_MODULES = ["cli.commands.admin_sso"]
 
 runner = CliRunner()
@@ -29,6 +31,7 @@ def sso_cli(tmp_path, monkeypatch, pg_engine):
     monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    install_fake_dns(monkeypatch)
     _patch_cli_to_testclient(monkeypatch, _SSO_CLI_MODULES, client, admin_token)
     return client, admin_token
 
@@ -42,7 +45,7 @@ def _config_state(pg_engine):
         row = (
             conn.execute(
                 sa.text(
-                    "SELECT provider_type, tenant_id, client_id, display_name, "
+                    "SELECT provider_type, tenant_id, issuer, client_id, display_name, "
                     "allowed_email_domains, enabled, (client_secret_enc IS NOT NULL) AS has_secret "
                     "FROM sso_config"
                 )
@@ -106,6 +109,85 @@ def test_set_and_set_secret_parity(sso_cli, pg_engine):
 
     # Fernet ciphertexts differ per encryption — compare presence, not bytes.
     assert api_state == cli_state
+
+
+def test_set_okta_preset_parity(sso_cli, pg_engine):
+    client, admin_token = sso_cli
+
+    r = client.put(
+        "/api/admin/sso/config",
+        json={
+            "preset": "okta",
+            "issuer": OKTA_ISSUER,
+            "client_id": "okta-client",
+            "display_name": "Example Okta",
+            "allowed_email_domains": ["example.com"],
+            "enabled": False,
+        },
+        headers=_h(admin_token),
+    )
+    assert r.status_code == 200
+    api_state = _config_state(pg_engine)
+    assert api_state["provider_type"] == "okta_oidc"
+    assert api_state["issuer"] == OKTA_ISSUER
+    assert api_state["tenant_id"] is None
+
+    _reset(pg_engine)
+
+    result = runner.invoke(
+        cli_app,
+        [
+            "admin",
+            "sso",
+            "set",
+            "--preset",
+            "okta",
+            "--issuer",
+            OKTA_ISSUER,
+            "--client-id",
+            "okta-client",
+            "--display-name",
+            "Example Okta",
+            "--domains",
+            "example.com",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert _config_state(pg_engine) == api_state
+
+
+def test_first_set_for_okta_needs_the_issuer_not_the_tenant(sso_cli, pg_engine):
+    result = runner.invoke(
+        cli_app,
+        ["admin", "sso", "set", "--preset", "okta", "--client-id", "c", "--display-name", "X", "--domains", "x.com"],
+    )
+    assert result.exit_code == 1
+    assert "--issuer" in result.output
+    assert _config_state(pg_engine) is None
+
+    result = runner.invoke(cli_app, ["admin", "sso", "set", "--preset", "saml", "--issuer", OKTA_ISSUER])
+    assert result.exit_code == 1
+    assert "--preset" in result.output
+
+
+def test_set_switches_preset_in_place(sso_cli, pg_engine):
+    client, admin_token = sso_cli
+    client.put(
+        "/api/admin/sso/config",
+        json={
+            "tenant_id": TENANT_GUID,
+            "client_id": "app-client",
+            "display_name": "Fabrikam",
+            "allowed_email_domains": ["fabrikam.com"],
+            "enabled": False,
+        },
+        headers=_h(admin_token),
+    )
+    result = runner.invoke(cli_app, ["admin", "sso", "set", "--preset", "okta", "--issuer", OKTA_ISSUER])
+    assert result.exit_code == 0, result.output
+    state = _config_state(pg_engine)
+    assert (state["provider_type"], state["issuer"], state["tenant_id"]) == ("okta_oidc", OKTA_ISSUER, None)
+    assert state["client_id"] == "app-client"
 
 
 def test_enable_disable_parity(sso_cli, pg_engine):
@@ -271,3 +353,34 @@ def test_status_and_identities_read_commands(sso_cli, pg_engine):
     body = _json.loads(result.output)
     assert body["total"] == 0
     assert body["identities"] == []
+
+
+def test_status_shows_preset_and_what_the_idp_admin_registers(sso_cli, pg_engine):
+    client, admin_token = sso_cli
+    client.put(
+        "/api/admin/sso/config",
+        json={
+            "preset": "okta",
+            "issuer": OKTA_ISSUER,
+            "client_id": "okta-client",
+            "display_name": "Example Okta",
+            "allowed_email_domains": ["example.com"],
+            "enabled": False,
+        },
+        headers=_h(admin_token),
+    )
+    result = runner.invoke(cli_app, ["admin", "sso", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Preset:          okta (Okta)" in result.output
+    assert f"Issuer:          {OKTA_ISSUER}" in result.output
+    assert "Tenant:" not in result.output
+    assert "/auth/sso/callback" in result.output
+    assert "openid email profile" in result.output
+    assert "sub" in result.output
+
+    result = runner.invoke(cli_app, ["admin", "sso", "status", "--json"])
+    import json as _json
+
+    body = _json.loads(result.output)
+    assert body["preset"] == "okta"
+    assert body["idp_registration"]["okta"]["redirect_uri"].endswith("/auth/sso/callback")

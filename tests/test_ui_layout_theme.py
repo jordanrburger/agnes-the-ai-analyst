@@ -3030,33 +3030,6 @@ class TestSharedDetailLayout:
     class used to guard against leaking onto a default instance — there is
     only this layout now.)"""
 
-    @staticmethod
-    def _package(slug: str = "detail-layout-pkg") -> str:
-        from src.repositories import data_packages_repo
-
-        return data_packages_repo().create(
-            name="Detail Layout Package",
-            slug=slug,
-            description="A package used to assert the shared detail layout.",
-            icon=None,
-            color=None,
-            created_by="admin1",
-        )
-
-    def test_redesign_renders_the_two_column_shell_and_type_badge(self, web_client, admin_cookie, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        self._package("paper-detail-pkg")
-        text = web_client.get("/catalog/p/paper-detail-pkg", cookies=admin_cookie).text
-        assert "detail-cols" in text, "the editorial layout must open the two-column shell"
-        assert "detail-main" in text
-        assert "detail-aside" in text, "the sticky right rail must render"
-        # The resource-type badge names the type in words, next to the title.
-        assert 'class="detail-type"' in text
-        assert ">Data package<" in text
-        # The rail answers "is this on my laptop?".
-        assert "Availability" in text
-        assert 'class="detail-side__rows"' in text
-
     def test_default_instance_renders_no_ds_trust_marker(self, web_client, admin_cookie, monkeypatch):
         """A default instance shows its OWN trust spelling, never `.ds-trust`.
 
@@ -3075,35 +3048,6 @@ class TestSharedDetailLayout:
             assert 'class="ds-trust' not in resp.text, (
                 f"{path} leaked the paper-only trust marker into the default theme"
             )
-
-    def test_the_admin_errand_lives_in_the_rail_not_the_header(self, web_client, admin_cookie, monkeypatch):
-        """One prominent action per header, and the admin errand offered ONCE.
-
-        This used to pin the errand inside the reader's overflow menu, which
-        made "manage this package" a menu item that navigated to
-        `/admin/tables?edit_package=` — the Tables lens, a page about something
-        else. Managing the thing you are standing on now has its own labelled
-        home in the rail (`detail.manage`), whose one door opens the admin
-        page. The overflow menu keeps only what it always promised: the actions
-        a READER has that are not what they came to do.
-
-        The invariant the old test was really protecting is unchanged and still
-        asserted here — the action is offered in exactly one place, and the
-        header is not it.
-        """
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        self._package("menu-detail-pkg")
-        text = web_client.get("/catalog/p/menu-detail-pkg", cookies=admin_cookie).text
-        assert "data-manage" in text, "the rail must carry the governance cluster"
-        assert "detail-manage__door" in text, "and its one way out to Admin"
-        # Not an editor: a reading page that also writes is how the package
-        # ended up with three of them.
-        assert 'id="pkg-edit-btn"' not in text
-        # Neither of the two older spellings survives, so it is offered once.
-        assert 'class="detail-edit-icon"' not in text
-        assert "Edit package metadata" not in text
-        # And it no longer answers "edit this" by leaving for the Tables lens.
-        assert "/admin/tables?edit_package=" not in text
 
 
 class TestResourceColourTokens:
@@ -3195,35 +3139,20 @@ class TestDetailPageTemplateIsShared:
 
     # (path-builder key, the type badge the header must print)
     PAPER_PAGES = (
-        ("/catalog/p/{pkg}", "Data package"),
         ("/marketplace/curated/agnes-builtin/agnes-analyst", "Plugin"),
     )
-
-    @staticmethod
-    def _package(slug: str) -> str:
-        from src.repositories import data_packages_repo
-
-        return data_packages_repo().create(
-            name="Shared Template Package",
-            slug=slug,
-            description="A package used to assert the shared detail template.",
-            icon=None,
-            color=None,
-            created_by="admin1",
-        )
 
     def test_every_detail_page_speaks_the_panels_language(self, web_client, admin_cookie, monkeypatch):
         """`detail--panels` is the scaffold's shared default, not a per-page
         opt-in — a default each page has to remember to ask for is a default
         that drifts."""
         monkeypatch.setenv("AGNES_INSTANCE_THEME", "paper")
-        self._package("panels-detail-pkg")
-        for path in ("/catalog/p/panels-detail-pkg", "/marketplace/curated/agnes-builtin/agnes-analyst"):
-            resp = web_client.get(path, cookies=admin_cookie)
-            assert resp.status_code == 200, path
-            assert "detail--panels" in resp.text, f"{path} is not on the shared container language"
-            assert "detail-cols" in resp.text, f"{path} is missing the two-column shell"
-            assert "detail-aside" in resp.text, f"{path} is missing the rail"
+        path = "/marketplace/curated/agnes-builtin/agnes-analyst"
+        resp = web_client.get(path, cookies=admin_cookie)
+        assert resp.status_code == 200, path
+        assert "detail--panels" in resp.text, f"{path} is not on the shared container language"
+        assert "detail-cols" in resp.text, f"{path} is missing the two-column shell"
+        assert "detail-aside" in resp.text, f"{path} is missing the rail"
 
     def test_the_marketplace_pages_render_through_the_shared_hero(self, web_client, admin_cookie, monkeypatch):
         """They used to hand-write the header. The tell is the type badge and

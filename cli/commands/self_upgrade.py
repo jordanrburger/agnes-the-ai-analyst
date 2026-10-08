@@ -440,9 +440,20 @@ def _classify_install_method() -> tuple[str, dict]:
     return "system", {}
 
 
+def _running_base_python() -> str:
+    base = getattr(sys, "_base_executable", "") or ""
+    if base and Path(base).is_file() and not _path_is_within(Path(base), Path(sys.prefix)):
+        return base
+    return f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _uv_tool_install(target: str) -> list[str]:
+    return ["uv", "tool", "install", "--force", "--python", _running_base_python(), target]
+
+
 def _install_with_uv(download_url: str, *, quiet: bool) -> int:
     out = subprocess.DEVNULL if quiet else None
-    return subprocess.run(["uv", "tool", "install", "--force", download_url], stdout=out).returncode
+    return subprocess.run(_uv_tool_install(download_url), stdout=out).returncode
 
 
 def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> int:
@@ -487,7 +498,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     artifact, so a rollback works even after the server has rotated its wheel."""
     out = subprocess.DEVNULL if quiet else None
     if method == "uv":
-        return subprocess.run(["uv", "tool", "install", "--force", str(wheel)], stdout=out).returncode
+        return subprocess.run(_uv_tool_install(str(wheel)), stdout=out).returncode
     cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
     if user:
         cmd.append("--user")

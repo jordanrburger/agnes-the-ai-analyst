@@ -295,7 +295,8 @@ pin only if you ask. If a comment cannot be opened (for example, it was
 withdrawn meanwhile), the chat simply opens with its usual starter question.
 
 When the document is agreed, set its lifecycle to **Final**: readers see a
-Final badge and new comments are no longer accepted. **Draft** is for work
+Final badge and its content and versions are frozen; comments stay open
+unless you limit who can comment. **Draft** is for work
 in progress.
 
 ## Decisions
@@ -548,8 +549,8 @@ is kept, and you can still clear it.
   artifact, so bookmarks and shared links keep working.
 - **Say which version you mean.** When you ask for feedback, point people at
   the version number, and close the loop by marking comments addressed.
-- **Mark it Final** once agreed, so nobody keeps commenting on a closed
-  discussion.
+- **Mark it Final** once agreed to freeze the content. To stop comments too,
+  limit who can comment in the sharing settings.
 - **Prefer live data over pasted numbers** for anything people will check
   again next week, and say in the document when the data was refreshed.
 

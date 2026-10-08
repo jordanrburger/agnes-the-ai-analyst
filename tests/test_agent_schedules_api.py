@@ -68,9 +68,7 @@ def env(tmp_path, monkeypatch, shared_app):
     # dispatched at all (`_dispatch_if_due`) — so an agent made the short way
     # here would be testing the wrong shape. The draft case has its own test.
     agent_id = str(uuid.uuid4())
-    agents_repo().create(
-        id=agent_id, owner_user_id="owner1", name="Briefing Bot", slug="briefing-bot", status="ready"
-    )
+    agents_repo().create(id=agent_id, owner_user_id="owner1", name="Briefing Bot", slug="briefing-bot", status="ready")
     other_agent_id = str(uuid.uuid4())
     agents_repo().create(
         id=other_agent_id, owner_user_id="other1", name="Other's Bot", slug="others-bot", status="ready"
@@ -213,7 +211,8 @@ def test_create_schedule_rejects_invalid_name(owner_client, name):
 
 
 @pytest.mark.parametrize(
-    "name", ["Morning delivery check", "每日营收", "morning-briefing", "Q3 review / finance", "a" * 64, "👩\u200d💻 standup"]
+    "name",
+    ["Morning delivery check", "每日营收", "morning-briefing", "Q3 review / finance", "a" * 64, "👩\u200d💻 standup"],
 )
 def test_a_schedule_is_named_the_way_a_person_calls_it(owner_client, name):
     """Human names are the row's title everywhere; every old slug stays valid."""
@@ -602,15 +601,15 @@ def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client
     from src.repositories import agent_schedules_repo
 
     opened: list[dict] = []
+    sent: list[dict] = []
 
-    class _FakeAgentRunsRepo:
-        def open_run(self, **kw):
-            opened.append(kw)
+    def _create_legacy_job(payload, *, run, **_kw):
+        opened.append(run)
+        sent.append(payload)
+        return {"id": "job_1", "run_id": run["id"], "deduped": False}
 
-    monkeypatch.setattr(schedules_module, "agent_runs_repo", lambda: _FakeAgentRunsRepo())
-    # `open_run` succeeding hands off to the reconcile step, which reaches for
-    # the (Postgres-only) real repo -- not what this test is about.
-    monkeypatch.setattr("app.chat.agent_run_close.reconcile_run_with_job", lambda job_id: None)
+    monkeypatch.setattr(schedules_module, "use_pg", lambda: True)
+    monkeypatch.setattr(schedules_module.agent_jobs, "create_legacy_job", _create_legacy_job)
 
     created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
     _backdate(created["id"])
@@ -622,6 +621,7 @@ def test_run_due_records_the_authored_prompt_not_the_directive(env, owner_client
     assert len(opened) == 1
     assert opened[0]["prompt"] == _VALID_PAYLOAD["prompt"]
     assert "JSON Schema" not in opened[0]["prompt"]
+    assert "JSON Schema" in sent[0]["prompt"]
 
 
 def test_run_due_skips_disabled_schedule(admin_client, owner_client):
@@ -903,9 +903,7 @@ class TestTheOwnerWideListing:
 
         resp = env["client"].get("/api/v1/agent-schedules", headers={"Authorization": f"Bearer {token}"})
 
-        assert resp.status_code in (401, 403), (
-            "an agent PAT reached its owner's whole schedule listing"
-        )
+        assert resp.status_code in (401, 403), "an agent PAT reached its owner's whole schedule listing"
 
 
 # ---------------------------------------------------------------------------
@@ -950,9 +948,7 @@ def test_a_cadence_edit_does_not_fire_a_catch_up_run(owner_client):
 
     assert is_table_due(new_cadence, (now - timedelta(hours=2)).isoformat(), now=now) is True
 
-    resp = owner_client.patch(
-        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": new_cadence}
-    )
+    resp = owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": new_cadence})
 
     assert resp.status_code == 200, resp.text
     assert _is_due_now(created["id"]) is False, "the edit fired a run nobody asked for"
@@ -1016,7 +1012,6 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "response_format": None,
         "origin": "schedule",
     }
-
 
 
 def test_the_per_agent_list_says_whether_runs_are_recorded(owner_client):
