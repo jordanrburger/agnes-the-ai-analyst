@@ -340,7 +340,7 @@ def test_a_cached_conversation_with_a_pending_capture_is_retried_without_re_extr
     assert out["signals_recaptured"] == 1
     assert out["processed"] == 0
     assert "c0" not in facets.rows
-    assert marks.values["session_facets:v2"] == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
+    assert marks.values[f"session_facets:v{SIGNALS_PROMPT_VERSION}"] == (datetime.fromisoformat("2026-09-01T11:00:00+00:00"), "c0")
     assert marks.value is None
 
 
@@ -363,7 +363,7 @@ def test_with_memory_on_a_base_version_row_is_re_extracted_with_signals(monkeypa
     assert flags == [True]
     assert out["processed"] == 1
     assert facets.rows["c0"]["prompt_version"] == SIGNALS_PROMPT_VERSION
-    assert "session_facets:v2" in marks.values
+    assert f"session_facets:v{SIGNALS_PROMPT_VERSION}" in marks.values
 
 
 def test_with_memory_off_a_signals_version_row_is_not_re_extracted(monkeypatch):
@@ -375,7 +375,7 @@ def test_with_memory_off_a_signals_version_row_is_not_re_extracted(monkeypatch):
     out = run_session_facets({})
     assert out["processed"] == 0
     assert out["skipped_cached"] == 1
-    assert "session_facets:v2" not in marks.values
+    assert f"session_facets:v{SIGNALS_PROMPT_VERSION}" not in marks.values
     assert marks.value is not None
 
 

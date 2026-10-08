@@ -79,9 +79,13 @@ PR rather than letting it land ungated.
    chunks instead of the shared `patterns-*.js` chunk every flipped page loads
    (see *Bundle budget* below). `FormPage`
    covers text, number, multiline, toggle, select, write-only secret
-   (stored / not stored, or pinned read-only by an environment variable) and
-   read-only fields, per-section badges and intro, and a "Test connection"
-   action; `/admin/datasource-credentials` is the reference consumer.
+   (stored / not stored, or pinned read-only by an environment variable),
+   single-file upload (accepted types, size cap, current file) and read-only
+   fields; a length limit with a live counter and a format pattern on text
+   fields, `visibleWhen` to show a field only for some values of another,
+   help and read-only values computed from the current form values,
+   per-section badges and intro, and a "Test connection" action;
+   `/admin/datasource-credentials` is the reference consumer.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
@@ -438,6 +442,21 @@ before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
 the 150 KB guard is exceeded independently of `FormPage` and the figures above
 are out of date.
 
+**`CollapsibleList` — what `<details>` would have done (2026-10-08, #3131).**
+`ProseView` cannot fold anything away, so a list that should (release notes,
+a long history, a plugin's command list) is `CollapsibleList` inside a section
+body. It takes `label` (the list's accessible name), `items` (`id`,
+`summary`, optional `detail`) and `initialCount` (default 5). Only the first
+`initialCount` items render; a "Show N more" button, with `aria-expanded` and
+`aria-controls` on the list, reveals the rest and moves focus to the first
+revealed item, and "Show fewer" folds them again. An item with `detail` has a
+disclosure button built on the DS `Collapsible`, which carries `aria-expanded`
+and `aria-controls` itself; the summary stays on one line and ends in an
+ellipsis. An item without `detail` is plain text, indented to line up with
+the expandable ones. A hidden item is not in the DOM, so the browser's
+find-in-page does not see it — a list a reader must search belongs on an
+`IndexPage`.
+
 **`ProseView` stays out of the barrel (2026-10-07, #3131).** Same reason: it
 carries `react-markdown` and `remark-gfm` through the DS `Markdown`, which a
 page without a document must not download. The archetype guard accepts
@@ -452,6 +471,21 @@ its document therefore cannot use the pattern; that is a pattern decision, not
 a reason to add a second sanitizer. Headings get their ids from the ATX lines
 of the source (`patterns/prose.ts`, the same slugging as the server's
 `app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
+
+**`ProseBlock` — the same renderer without the page (2026-10-08, #3131).** A
+Markdown block that is one part of a page rather than the whole of it (a
+plugin README in a `DetailPage` section, a description in a card) renders
+through `ProseBlock` from `patterns/ProseView`: the component `ProseView`
+renders its body with, so headings, callouts, steps, code blocks and the
+untrusted-Markdown guarantees above are identical, and there is still one
+sanitiser. It takes `source`, and optionally `layout` and `toc` (off by
+default); it draws no header, nav or footer. Inside a section card its first
+and last blocks lose their outer margin so the text lines up with the card
+header. Headings render exactly as in `ProseView`: a Markdown `#` becomes an
+`h2` (the page title is the only `h1`), `##`–`###` keep their level and
+`####`–`######` become `h4`. Ids come from the heading text, so two blocks on
+one page that share a heading text share its id; give each block distinct
+headings, or none.
 
 ## Spacing and frames
 

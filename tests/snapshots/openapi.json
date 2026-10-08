@@ -2114,6 +2114,17 @@
             ],
             "title": "Triggered By User Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -2357,6 +2368,17 @@
               }
             ],
             "title": "Triggered By User Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -9672,40 +9694,6 @@
           "git_path"
         ],
         "title": "BindGitRequest",
-        "type": "object"
-      },
-      "Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post": {
-        "properties": {
-          "csrf_token": {
-            "default": "",
-            "title": "Csrf Token",
-            "type": "string"
-          }
-        },
-        "title": "Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post",
-        "type": "object"
-      },
-      "Body_admin_contribute_skill_submit_admin_contribute_skill_post": {
-        "properties": {
-          "csrf_token": {
-            "default": "",
-            "title": "Csrf Token",
-            "type": "string"
-          },
-          "grant_group": {
-            "default": "Admin",
-            "title": "Grant Group",
-            "type": "string"
-          },
-          "skill_md": {
-            "title": "Skill Md",
-            "type": "string"
-          }
-        },
-        "required": [
-          "skill_md"
-        ],
-        "title": "Body_admin_contribute_skill_submit_admin_contribute_skill_post",
         "type": "object"
       },
       "Body_chat_upload_api_chat_uploads_post": {
@@ -20500,6 +20488,30 @@
             "title": "Amount Usd",
             "type": "string"
           },
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -26402,6 +26414,30 @@
             "title": "Amount Usd",
             "type": "string"
           },
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -31889,6 +31925,17 @@
             "title": "Plugin Name",
             "type": "string"
           },
+          "prefixed_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefixed Name"
+          },
           "publisher_kind": {
             "default": "user",
             "title": "Publisher Kind",
@@ -35412,6 +35459,17 @@
           "turn_id": {
             "title": "Turn Id",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -46194,6 +46252,30 @@
       },
       "WalletStatusView": {
         "properties": {
+          "authorization_ceiling_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+            "title": "Authorization Ceiling Error"
+          },
+          "authorization_ceiling_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
+            "title": "Authorization Ceiling Seconds"
+          },
           "funds": {
             "anyOf": [
               {
@@ -47687,7 +47769,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -48490,182 +48572,6 @@
         "summary": "Tail Ticket",
         "tags": [
           "admin-chat"
-        ]
-      }
-    },
-    "/admin/contribute-skill": {
-      "get": {
-        "description": "Paste a generated SKILL.md and publish it into the contributed\nmarketplace. This is the landing target for an external \"Load skill to\nAgnes\" button: the external tool copies the skill to the clipboard and\nopens this page (optionally with ?prefill=1 to auto-read the clipboard).",
-        "operationId": "admin_contribute_skill_page_admin_contribute_skill_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Contribute Skill Page",
-        "tags": [
-          "web"
-        ]
-      },
-      "post": {
-        "description": "Publish the pasted SKILL.md, then re-render the page with a deep link\nto the new plugin (the \"open it in Agnes\" advert loop).\n\nDeclared ``def`` (not ``async def``) so FastAPI dispatches it to the thread\npool: ``contribute_skill()`` acquires the process-wide marketplace ``_lock``,\nwhich the nightly bulk sync can hold for minutes across git clones. Blocking\non it from the event-loop thread would freeze every concurrent request, so\nthe blocking work must run off-loop \u2014 same rationale as ``trigger_sync_all``\n(app/api/marketplaces.py).",
-        "operationId": "admin_contribute_skill_submit_admin_contribute_skill_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_admin_contribute_skill_submit_admin_contribute_skill_post"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Contribute Skill Submit",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/contribute-skill/{name}/delete": {
-      "post": {
-        "description": "Delete a contributed skill plugin and redirect back to the list page.",
-        "operationId": "admin_contribute_skill_delete_admin_contribute_skill__name__delete_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "name",
-            "required": true,
-            "schema": {
-              "title": "Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Contribute Skill Delete",
-        "tags": [
-          "web"
         ]
       }
     },
@@ -91702,7 +91608,7 @@
     },
     "/api/data-apps/{slug}/git-credential": {
       "post": {
-        "description": "Mint the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
+        "description": "Mint the app owner's 24-hour `data-app-git:<slug>` push credential.\n\nA chat-session caller gets the credential-free relay URL\n(`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no\npush token reaches the conversation transcript.\n\nDeliberately gated by `get_current_user`, NOT `require_session_token`:\n`agnes app git-credential` authenticates with the PAT `agnes login` wrote\n(`cli/config.py::get_token`), and the same is true of this route's MCP\ntool over the PAT-authenticated SSE transport. Refusing a PAT here would\nbreak a shipped command while changing nothing an attacker can do \u2014 the\ngit surface admits a plain PAT for a push directly\n(`app/api/data_apps_git.py`: `allowed = is_owner or admin`, pinned by\n`tests/test_data_apps_git.py::test_push_allowed_for_owner`), so a PAT\nholder reaches the same repo one `git push` away with no mint call at all.\nThe mint is a convenience wrapper over authority the caller already holds,\nnot the gate that grants it.\n\nWhat the mint DID add was persistence: the credential is its own\n`personal_access_tokens` row, so revoking the PAT that produced it left it\npushing for the rest of its 24 hours. `revocable_credential_id` closes\nthat \u2014 when the caller holds a PAT, the successor is stamped with its id\nand dies with it.",
         "operationId": "mint_git_credential_api_data_apps__slug__git_credential_post",
         "parameters": [
           {
@@ -102986,7 +102892,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -123284,65 +123190,6 @@
         ]
       }
     },
-    "/catalog/r/{slug}": {
-      "get": {
-        "description": "Per-recipe drill-down \u2014 title, description, SQL template, related\ntables. Admins see every recipe (incl. drafts); non-admins see only\n``prod`` recipes their groups have a ``resource_grants`` row for.\nReturns 404 (not 403) so unprivileged callers can't probe for the\nexistence of a recipe they aren't allowed to know about.",
-        "operationId": "catalog_recipe_detail_catalog_r__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Recipe Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/catalog/semantics": {
       "get": {
         "description": "Retired page \u2014 a 308 onto the model list's \"All metrics\" tab (#1707 N5).\n\nAgnes shipped two pages over one semantic layer: this flat\n``metric_definitions`` / ``glossary_terms`` projection, and\n``/semantic-layer``'s stored documents. The split was never a distinction\na reader could make BEFORE arriving \u2014 \"metrics\" lived here, \"the model\nthose metrics came from\" lived there, and each page's way to the other\nwas one line of prose. The projection is now two tabs of the model list\n(``?tab=all_metrics`` / ``?tab=all_glossary``), rendered from the same two\ntables this page read.\n\nA 308 rather than a deletion, and a 308 rather than a 302: the method and\nbody must not be rewritten, and every bookmark, chat citation, skill\nreference and #1850 back link keeps landing. The redirect PRESERVES the\nquery string, which is what makes the old deep links survive \u2014 they carry\nthe filter term as ``?q=<name>`` and the tab as a ``#metrics`` fragment,\nand a fragment never reaches the server. So the tab is supplied here (the\nmetrics one, which is where every `q`-carrying link meant to go) and the\ncaller's own ``tab`` wins when they named one. The stale fragment rides\nalong untouched \u2014 the browser re-appends it \u2014 and the destination page\nreads it only to correct ``#glossary`` onto the glossary tab.\n\nStill behind ``get_current_user``: the destination is authenticated, and\nan anonymous 308 into it would only move the login bounce one hop later.",
@@ -126871,56 +126718,6 @@
           }
         },
         "summary": "My Stack Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/store/examples": {
-      "get": {
-        "description": "Examples of well-formed flea-market submissions.\n\nLinked from the content-guardrail rejection banner so a submitter\nwhose bundle failed review can see what 'good' looks like\nside-by-side with the rule that bit them.",
-        "operationId": "store_examples_store_examples_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store Examples",
         "tags": [
           "web"
         ]

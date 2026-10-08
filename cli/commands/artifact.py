@@ -20,7 +20,7 @@ from __future__ import annotations
 import html
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 import typer
@@ -856,6 +856,129 @@ def _echo_artifact_header(body: dict, *, version: int | None = None, err: bool =
 
 
 _READ_LIMIT_MAX = 200_000
+_READ_LIMIT_DEFAULT = 40_000
+_READ_ALL_MAX_CHARS = 5_000_000
+_READ_ALL_IDENTITY = ("version", "representation", "sha256", "total_chars")
+
+
+def _read_all_refuse(code: str, message: str, *, exit_code: int = 1) -> NoReturn:
+    typer.echo(f"Error: {code}: {message}", err=True)
+    raise typer.Exit(exit_code)
+
+
+def _read_all_pages(
+    artifact_id: str,
+    *,
+    version: int | None,
+    representation: str,
+    start: int,
+    page_size: int,
+    max_chars: int,
+    raw: bool,
+    as_json: bool,
+) -> None:
+    import hashlib
+
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+    pinned = version
+    first: dict = {}
+    pages: list[str] = []
+    received = 0
+    expected = start
+    while True:
+        params: dict = {"representation": representation, "offset": expected, "limit": page_size}
+        if pinned is not None:
+            params["version"] = pinned
+        resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        body = resp.json()
+        content = body.get("content") or ""
+        if body.get("offset", expected) != expected:
+            _read_all_refuse(
+                "offset_mismatch",
+                f"asked for the page at offset {expected}, the server returned offset {body.get('offset')}",
+            )
+        if not pages:
+            first = body
+            if pinned is None and isinstance(body.get("version"), int):
+                pinned = body["version"]
+            total = body.get("total_chars")
+            if isinstance(total, int) and total - start > max_chars:
+                _read_all_refuse(
+                    "too_large",
+                    f"the text has {total} characters, {total - start} of them from offset {start}, "
+                    f"over --max-chars {max_chars}; raise --max-chars or start later with --offset",
+                    exit_code=2,
+                )
+        else:
+            changed = [key for key in _READ_ALL_IDENTITY if body.get(key) != first.get(key)]
+            if changed:
+                _read_all_refuse(
+                    "content_changed",
+                    f"the text changed while it was being read ({', '.join(changed)} differ between pages); "
+                    "run the command again",
+                )
+        pages.append(content)
+        received += len(content)
+        if received > max_chars:
+            _read_all_refuse(
+                "too_large",
+                f"more than --max-chars {max_chars} characters arrived; raise --max-chars or start later with --offset",
+                exit_code=2,
+            )
+        if not body.get("truncated"):
+            break
+        next_offset = body.get("next_offset")
+        if next_offset is None:
+            next_offset = expected + len(content)
+        if not content or not isinstance(next_offset, int) or next_offset <= expected:
+            _read_all_refuse(
+                "no_progress",
+                f"the page at offset {expected} did not move the read forward (next offset {next_offset})",
+            )
+        if next_offset != expected + len(content):
+            _read_all_refuse(
+                "cursor_mismatch",
+                f"the page at offset {expected} holds {len(content)} characters "
+                f"but the server says the next page starts at {next_offset}",
+            )
+        expected = next_offset
+    joined = "".join(pages)
+    total = first.get("total_chars")
+    if isinstance(total, int) and len(joined) != max(0, total - start):
+        _read_all_refuse(
+            "incomplete",
+            f"received {len(joined)} characters from offset {start}, the text has {max(0, total - start)}",
+        )
+    expected_hash = first.get("sha256")
+    if (
+        start == 0
+        and isinstance(expected_hash, str)
+        and expected_hash
+        and hashlib.sha256(joined.encode("utf-8")).hexdigest() != expected_hash
+    ):
+        _read_all_refuse("hash_mismatch", "the joined text does not match the checksum the server reported")
+    if as_json:
+        payload = {
+            **first,
+            "content": joined,
+            "offset": start,
+            "truncated": False,
+            "next_offset": None,
+            "untrusted": True,
+            "notice": UNTRUSTED_CONTENT_NOTICE,
+            "pages": len(pages),
+        }
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    if raw:
+        typer.echo(joined, nl=False)
+        return
+    _echo_artifact_header(first, version=first.get("version"))
+    typer.echo(UNTRUSTED_CONTENT_NOTICE)
+    typer.echo(fence_untrusted(joined))
 
 
 @artifact_app.command("read")
@@ -864,12 +987,12 @@ def read(
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
     source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
     offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
-    limit: int = typer.Option(
-        40000,
+    limit: int | None = typer.Option(
+        None,
         "--limit",
         min=1,
         max=_READ_LIMIT_MAX,
-        help=f"Max characters per page (1-{_READ_LIMIT_MAX})",
+        help=f"Max characters per page (1-{_READ_LIMIT_MAX}; default {_READ_LIMIT_DEFAULT}, or {_READ_LIMIT_MAX} with --all)",
     ),
     raw: bool = typer.Option(
         False,
@@ -877,6 +1000,20 @@ def read(
         help="Print the content byte-exact, with no untrusted-content notice or fence (for `> file`)",
     ),
     as_json: bool = typer.Option(False, "--json"),
+    read_all: bool = typer.Option(
+        False,
+        "--all",
+        help=(
+            "Read every page from --offset to the end and print the whole text once it is complete and verified. "
+            "The export limit counts one read per version per UTC hour, so a read crossing the hour counts twice."
+        ),
+    ),
+    max_chars: int = typer.Option(
+        _READ_ALL_MAX_CHARS,
+        "--max-chars",
+        min=1,
+        help="With --all: refuse a text longer than this many characters",
+    ),
 ):
     """Read one version's text, paged — the same read an agent answers a question from.
 
@@ -888,14 +1025,29 @@ def read(
     body (raw ``content``) plus ``untrusted``, ``notice`` and
     ``next_offset``. ``--source`` needs at least Editor access. When the
     result is truncated, re-run with ``--offset <printed next offset>``
-    to keep reading.
+    to keep reading, or pass ``--all`` to read every page in one go: the
+    pages are joined only after each one is checked to continue the same
+    version of the same text, and nothing is printed unless the whole text
+    arrives (``--max-chars`` caps it, default 5,000,000).
     """
     from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
+    if read_all:
+        _read_all_pages(
+            artifact_id,
+            version=version,
+            representation="source" if source else "agent",
+            start=offset,
+            page_size=limit or _READ_LIMIT_MAX,
+            max_chars=max_chars,
+            raw=raw,
+            as_json=as_json,
+        )
+        return
     params: dict = {
         "representation": "source" if source else "agent",
         "offset": offset,
-        "limit": limit,
+        "limit": limit or _READ_LIMIT_DEFAULT,
     }
     if version is not None:
         params["version"] = version

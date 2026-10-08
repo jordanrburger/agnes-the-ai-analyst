@@ -34,6 +34,7 @@ from src.wallet.mandates import (
     parse_usd,
     update_mandate_for,
 )
+from src.wallet.settings import authorization_ceiling_view
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-mandates"])
@@ -116,6 +117,18 @@ class MandateView(BaseModel):
     revoked_by: str | None
     created_at: datetime
     revision: int
+    authorization_ceiling_seconds: int | None = Field(
+        None,
+        description=(
+            "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment"
+            " the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to"
+            " this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid."
+        ),
+    )
+    authorization_ceiling_error: str | None = Field(
+        None,
+        description="Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+    )
 
 
 class UsageWindow(BaseModel):
@@ -155,6 +168,18 @@ class FinanceMandateView(BaseModel):
     revoked_at: datetime | None
     revoke_reason: str | None
     created_at: datetime
+    authorization_ceiling_seconds: int | None = Field(
+        None,
+        description=(
+            "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment"
+            " the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to"
+            " this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid."
+        ),
+    )
+    authorization_ceiling_error: str | None = Field(
+        None,
+        description="Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+    )
 
 
 class FinanceMandatePage(BaseModel):
@@ -610,6 +635,7 @@ def _finance_mandate_view(row: dict, limits: EffectiveLimits) -> FinanceMandateV
         revoked_at=row.get("revoked_at"),
         revoke_reason=row.get("revoke_reason"),
         created_at=row["created_at"],
+        **authorization_ceiling_view(),
     )
 
 

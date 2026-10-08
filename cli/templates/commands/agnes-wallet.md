@@ -44,3 +44,8 @@ The summary prints an idempotency key. If the call fails or the answer is
 lost, rerun with the same `--idempotency-key` — never buy again with a
 new one. A `refused: <code>` answer means nothing was paid: tell me the
 code and pick another path instead of retrying.
+
+`agnes wallet status` shows the payment window for new payments: how long
+a merchant can collect what the wallet signs. A `202` (or any `2xx`) is the
+delivered answer; when it gives a status URL, fetch the result from that
+URL instead of buying again.
