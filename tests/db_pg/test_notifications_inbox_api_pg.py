@@ -75,6 +75,7 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "title",
         "body",
         "url",
+        "frame_url",
         "reason",
         "target_type",
         "target_id",
