@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CopyValue } from './CopyValue'
@@ -11,70 +11,73 @@ function stubClipboard(writeText: (value: string) => Promise<void>) {
   vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
 }
 
+function announcement(container: HTMLElement) {
+  return container.querySelector('[aria-live="polite"]')
+}
+
 describe('CopyValue', () => {
-  it('renders without a TooltipProvider and labels the read-only value', () => {
-    render(<CopyValue id="cv" label="Redirect URL" value="https://example.com/cb" />)
-    const input = screen.getByLabelText('Redirect URL')
-    expect(input).toHaveValue('https://example.com/cb')
-    expect(input).toHaveAttribute('readonly')
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+  it('renders without a TooltipProvider and labels the value it shows', () => {
+    render(<CopyValue label="Redirect URL" value="https://example.com/cb" />)
+    const box = screen.getByRole('button', { name: 'Redirect URL' })
+    expect(box).toHaveTextContent('https://example.com/cb')
   })
 
-  it('copies the value and confirms it', async () => {
+  it('copies the value and announces it', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubClipboard(writeText)
-    render(<CopyValue id="cv" label="Redirect URL" value="https://example.com/cb" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    const { container } = render(<CopyValue label="Redirect URL" value="https://example.com/cb" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Redirect URL' }))
     expect(writeText).toHaveBeenCalledWith('https://example.com/cb')
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    await waitFor(() => expect(announcement(container)).toHaveTextContent('Copied'))
   })
 
-  it('drops the confirmation once the value changes', async () => {
+  it('drops the announcement once the value changes', async () => {
     stubClipboard(vi.fn().mockResolvedValue(undefined))
-    const { rerender } = render(
-      <CopyValue id="cv" label="Redirect URL" value="https://a.example/cb" />,
+    const { container, rerender } = render(
+      <CopyValue label="Redirect URL" value="https://a.example/cb" />,
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-    rerender(<CopyValue id="cv" label="Redirect URL" value="https://b.example/cb" />)
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Redirect URL' }))
+    await waitFor(() => expect(announcement(container)).toHaveTextContent('Copied'))
+    rerender(<CopyValue label="Redirect URL" value="https://b.example/cb" />)
+    expect(announcement(container)).toHaveTextContent('')
   })
 
-  it('does not let a late copy of an older value confirm a newer one', async () => {
+  it('does not let a late copy of an older value announce a newer one', async () => {
     const pending: Array<() => void> = []
     stubClipboard(() => new Promise<void>((resolve) => pending.push(resolve)))
-    const { rerender } = render(
-      <CopyValue id="cv" label="Redirect URL" value="https://a.example/cb" />,
+    const { container, rerender } = render(
+      <CopyValue label="Redirect URL" value="https://a.example/cb" />,
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    rerender(<CopyValue id="cv" label="Redirect URL" value="https://b.example/cb" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Redirect URL' }))
+    rerender(<CopyValue label="Redirect URL" value="https://b.example/cb" />)
     await act(async () => pending[0]?.())
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+    expect(announcement(container)).toHaveTextContent('')
   })
 
-  it('says so when the browser refuses to copy', async () => {
+  it('announces nothing when the browser refuses to copy', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     stubClipboard(vi.fn().mockRejectedValue(new Error('denied')))
-    render(<CopyValue id="cv" label="Token" value="abc" failedLabel="Copy failed" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    expect(await screen.findByRole('button', { name: 'Copy failed' })).toBeInTheDocument()
-  })
-
-  it('reports a failure when no clipboard API exists', async () => {
-    vi.stubGlobal('navigator', { ...window.navigator, clipboard: undefined })
-    render(<CopyValue id="cv" label="Token" value="abc" />)
-    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    expect(
-      screen.getByRole('button', { name: 'Copy failed, select the value and copy it' }),
-    ).toBeInTheDocument()
+    const { container } = render(<CopyValue label="Token" value="abc" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Token' }))
+    await waitFor(() => expect(error).toHaveBeenCalled())
+    expect(announcement(container)).toHaveTextContent('')
+    error.mockRestore()
   })
 
   it('masks a secret value but still copies the real one', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     stubClipboard(writeText)
-    render(<CopyValue id="cv" label="Token" value="s3cret" secret />)
-    expect(screen.getByLabelText('Token')).toHaveAttribute('type', 'password')
-    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    render(<CopyValue label="Token" value="s3cret" secret />)
+    const box = screen.getByRole('button', { name: 'Token' })
+    expect(box).not.toHaveTextContent('s3cret')
+    await userEvent.click(box)
     expect(writeText).toHaveBeenCalledWith('s3cret')
+  })
+
+  it('reveals a secret value on request', async () => {
+    render(<CopyValue label="Token" value="s3cret" secret />)
+    await userEvent.click(screen.getByRole('button', { name: 'Show value' }))
+    expect(screen.getByRole('button', { name: 'Token' })).toHaveTextContent('s3cret')
   })
 })
 
@@ -210,7 +213,9 @@ describe('CopyValue obtaining its value on click', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show it once' }))
     const dialog = screen.getByRole('dialog', { name: 'Copy it now' })
     expect(dialog).toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: 'Copy login command' })).toHaveValue(SECRET)
+    expect(within(dialog).getByRole('button', { name: 'Copy login command' })).toHaveTextContent(
+      SECRET,
+    )
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(document.body.innerHTML).not.toContain(SECRET)
     expect(screen.queryByRole('button', { name: 'Show it once' })).not.toBeInTheDocument()

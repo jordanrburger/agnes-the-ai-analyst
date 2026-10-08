@@ -360,12 +360,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
         </a>
       </p>
       {detail.redirectUri && (
-        <CopyValue
-          id="oauth-redirect-url"
-          label="Redirect URL to give the app"
-          value={detail.redirectUri}
-          failedLabel="Copy failed, select the URL and copy it"
-        />
+        <CopyValue label="Redirect URL to give the app" value={detail.redirectUri} />
       )}
       {found && (
         <p style={NOTE}>The authorization and token endpoints were found and are filled in.</p>

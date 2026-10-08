@@ -1,14 +1,13 @@
-import { Button, Label, PasswordInput, TextInput } from '@keboola/design'
-import { useEffect, useId, useRef, useState } from 'react'
+import { Button, CopyField, TooltipProvider } from '@keboola/design'
+import { useEffect, useRef, useState } from 'react'
 import { ResultDialog } from './ResultDialog'
 import { StateView } from './StateView'
 
 export interface CopyShownValueProps {
-  id: string
   label: string
   value: string
   secret?: boolean
-  failedLabel?: string
+  copiedLabel?: string
   obtain?: never
 }
 
@@ -32,47 +31,29 @@ export function CopyValue(props: CopyValueProps) {
   return <CopyShownValue {...props} />
 }
 
-type CopyState = { kind: 'idle' } | { kind: 'copied' | 'failed'; value: string }
-
 function CopyShownValue({
-  id,
   label,
   value,
   secret = false,
-  failedLabel = 'Copy failed, select the value and copy it',
+  copiedLabel = 'Copied',
 }: CopyShownValueProps) {
-  const [copy, setCopy] = useState<CopyState>({ kind: 'idle' })
-  const attempt = useRef(0)
-  const copyValue = () => {
-    const run = ++attempt.current
-    const settle = (kind: 'copied' | 'failed') => {
-      if (run === attempt.current) setCopy({ kind, value })
-    }
-    if (!navigator.clipboard) {
-      settle('failed')
-      return
-    }
-    navigator.clipboard.writeText(value).then(
-      () => settle('copied'),
-      () => settle('failed'),
-    )
-  }
-  const shown = copy.kind !== 'idle' && copy.value === value ? copy.kind : 'idle'
-  const buttonLabel = shown === 'copied' ? 'Copied' : shown === 'failed' ? failedLabel : 'Copy'
+  const [copiedValue, setCopiedValue] = useState<string | null>(null)
   return (
-    <div className="tw:flex tw:flex-col tw:gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="tw:flex tw:items-center tw:gap-2">
-        {secret ? (
-          <PasswordInput id={id} value={value} readOnly passwordToggleLabel={label} />
-        ) : (
-          <TextInput id={id} value={value} readOnly />
-        )}
-        <Button type="button" variant="outline" onClick={copyValue}>
-          {buttonLabel}
-        </Button>
-      </div>
-    </div>
+    <TooltipProvider>
+      <CopyField.Root value={value} hiddenByDefault={secret} onCopy={() => setCopiedValue(value)}>
+        <CopyField.Label>{label}</CopyField.Label>
+        <CopyField.Box>
+          <CopyField.Children>
+            {secret ? <CopyField.Hidden>{value}</CopyField.Hidden> : value}
+          </CopyField.Children>
+          {secret && <CopyField.Reveal />}
+          <CopyField.Button />
+        </CopyField.Box>
+      </CopyField.Root>
+      <span className="tw:sr-only" aria-live="polite">
+        {copiedValue === value ? copiedLabel : ''}
+      </span>
+    </TooltipProvider>
   )
 }
 
@@ -108,7 +89,7 @@ function CopyObtainedValue({
   copyFailedText = 'Your browser blocked the clipboard. Copy again, or show it once and copy it yourself.',
   revealLabel = 'Show it once',
   revealTitle = 'Copy it now',
-  revealHint = 'Select it and copy it. It will not be shown again.',
+  revealHint = 'Click it to copy it. It will not be shown again.',
 }: CopyObtainedValueProps) {
   const [state, setState] = useState<ObtainState>('idle')
   const [revealing, setRevealing] = useState<string | null>(null)
@@ -116,7 +97,6 @@ function CopyObtainedValue({
   const held = useRef<string | null>(null)
   const busy = useRef(false)
   const mounted = useRef(true)
-  const fieldId = useId()
 
   useEffect(() => {
     mounted.current = true
@@ -211,15 +191,15 @@ function CopyObtainedValue({
       {revealing !== null && (
         <ResultDialog title={revealTitle} onClose={closeReveal}>
           <p className="tw:m-0">{revealHint}</p>
-          <TextInput
-            id={fieldId}
-            aria-label={label}
-            value={revealing}
-            readOnly
-            autoComplete="off"
-            spellCheck={false}
-            onFocus={(event) => event.currentTarget.select()}
-          />
+          <TooltipProvider>
+            <CopyField.Root value={revealing} mono>
+              <CopyField.Label>{label}</CopyField.Label>
+              <CopyField.Box>
+                <CopyField.Children>{revealing}</CopyField.Children>
+                <CopyField.Button />
+              </CopyField.Box>
+            </CopyField.Root>
+          </TooltipProvider>
         </ResultDialog>
       )}
     </div>
