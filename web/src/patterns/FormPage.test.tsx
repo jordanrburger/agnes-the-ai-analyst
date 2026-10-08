@@ -8,9 +8,17 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/errors'
-import { FormPage, type DangerAction, type FormPageProps, type FormSection } from './FormPage'
+import { DetailPage } from './DetailPage'
+import {
+  FormPage,
+  useFormSections,
+  type DangerAction,
+  type FormPageProps,
+  type FormSection,
+} from './FormPage'
 import type { QueryLike } from './IndexPage'
 
 interface Settings {
@@ -53,6 +61,10 @@ function props(
 }
 
 function renderPage(pageProps: FormPageProps<Settings>) {
+  return renderRoute(() => <FormPage {...pageProps} />)
+}
+
+function renderRoute(page: () => ReactNode) {
   const history = createMemoryHistory({ initialEntries: ['/'] })
   const rootRoute = createRootRoute({
     component: () => (
@@ -67,7 +79,7 @@ function renderPage(pageProps: FormPageProps<Settings>) {
   const pageRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/',
-    component: () => <FormPage {...pageProps} />,
+    component: page,
   })
   const elsewhereRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -697,5 +709,53 @@ describe('FormPage — file field', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Icon looks fine')
     await user.upload(input, new File(['bb'], 'second.png', { type: 'image/png' }))
     await waitFor(() => expect(screen.queryByText('Icon looks fine')).toBeNull())
+  })
+})
+
+function DetailWithForm({ onSubmit }: { onSubmit: FormSection['onSubmit'] }) {
+  const forms = useFormSections()
+  const general = section(onSubmit)
+  return (
+    <DetailPage
+      query={{ isPending: false, isError: false, data: SETTINGS }}
+      header={() => ({ title: 'Acme' })}
+      sections={() => [
+        {
+          id: general.id,
+          title: general.title,
+          meta: general.description,
+          body: forms.body(general),
+        },
+        { id: 'about', title: 'About', body: <p>Read-only facts</p> },
+      ]}
+      loading={<p>Loading…</p>}
+      notFound={<p>Not found</p>}
+    >
+      {forms.guard}
+    </DetailPage>
+  )
+}
+
+describe('useFormSections — a form inside another archetype', () => {
+  it('renders the section form in a detail section body and saves it', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    renderRoute(() => <DetailWithForm onSubmit={onSubmit} />)
+    expect(await screen.findByText('Read-only facts')).toBeInTheDocument()
+    await user.click(screen.getByRole('switch', { name: /Enabled/ }))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ ...SETTINGS, enabled: true }))
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByText('Somewhere else')).toBeInTheDocument()
+  })
+
+  it('asks before leaving while the section form has unsaved changes', async () => {
+    const user = userEvent.setup()
+    renderRoute(() => <DetailWithForm onSubmit={vi.fn().mockResolvedValue(undefined)} />)
+    await user.click(await screen.findByRole('switch', { name: /Enabled/ }))
+    await user.click(screen.getByRole('button', { name: 'Go elsewhere' }))
+    expect(await screen.findByRole('dialog', { name: 'Leave with unsaved changes?' })).toHaveClass(
+      'is-open',
+    )
   })
 })

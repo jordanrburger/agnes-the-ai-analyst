@@ -37,7 +37,15 @@ reaches it from an author or an API is never a second sanitizer's job; it
 cannot express raw HTML or images from a trusted source. A list that shows
 only its first few items behind "Show N more", or whose items open from a
 one-line summary to their detail (what `<details>` would do in HTML), is
-`CollapsibleList` from the barrel, placed in a section body. Import
+`CollapsibleList` from the barrel, placed in a section body. A table whose
+rows are edited in place and saved together (a mode per row, a name, a
+schedule only some rows use) is `EditableRows` from the barrel: `choice` and
+`text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
+a clash between rows is caught before `onSubmit`. A `FormPage` section inside
+another archetype (a settings form in a `DetailPage` section body) comes from
+`useFormSections()` in `patterns/FormPage`: `body(section)` renders the form
+and `guard`, passed once as the archetype's children, keeps the leave warning.
+Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
 a Markdown block inside another archetype (a README in a `DetailPage`
