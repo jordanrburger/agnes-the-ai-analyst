@@ -5,7 +5,7 @@ import binascii
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
@@ -55,11 +55,6 @@ class MarkedRead(BaseModel):
 
 class MarkedAllRead(BaseModel):
     marked: int
-
-
-class Deleted(BaseModel):
-    id: str
-    deleted: bool
 
 
 class DeletedCount(BaseModel):
@@ -194,8 +189,8 @@ def mark_unread(notification_id: str, user: dict = Depends(_caller), repo: Any =
     return MarkedRead(id=notification_id, read=False)
 
 
-@router.delete("/{notification_id}", response_model=Deleted)
-def delete_notification(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> Deleted:
+@router.delete("/{notification_id}", status_code=204, response_class=Response)
+def delete_notification(notification_id: str, user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> Response:
     """Delete one of your notifications.
 
     Work that still waits on you cannot be deleted: it answers ``409`` until
@@ -206,7 +201,7 @@ def delete_notification(notification_id: str, user: dict = Depends(_caller), rep
         raise HTTPException(status_code=404, detail="notification_not_found")
     if outcome == "needs_you":
         raise HTTPException(status_code=409, detail="This still needs you, so it cannot be deleted until it is handled.")
-    return Deleted(id=notification_id, deleted=True)
+    return Response(status_code=204)
 
 
 @router.delete("", response_model=DeletedCount)

@@ -6819,7 +6819,7 @@ Response: `{signals: [...], counts: {kind: n}}`. Postgres-only: the typed
   false}`; idempotent; `404 notification_not_found` for an id that is not the
   caller's. Audited as `notification.unread`.
 
-  `DELETE /api/notifications/{notification_id}` — `200 {id, deleted: true}`;
+  `DELETE /api/notifications/{notification_id}` — `204` with no body;
   `404 notification_not_found` for an id that is not the caller's; `409` with
   a plain sentence when the item still waits on the caller (work that needs
   them cannot be deleted until it is handled). Audited as

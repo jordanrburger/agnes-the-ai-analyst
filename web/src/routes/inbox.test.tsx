@@ -1052,7 +1052,7 @@ describe('Inbox row actions', () => {
     it('hides the row at once, offers Undo, and calls the API only after the window', async () => {
       const appToast = vi.fn()
       vi.stubGlobal('appToast', appToast)
-      handlers.set('DELETE /api/notifications/m1', () => json({ id: 'm1', deleted: true }))
+      handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
       mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
       await userEvent.keyboard('{ArrowDown}')
@@ -1108,7 +1108,7 @@ describe('Inbox row actions', () => {
     it('commits the delete when the page is left, and takes the dead Undo off the screen', async () => {
       const dismissToast = vi.fn()
       vi.stubGlobal('appToast', vi.fn().mockReturnValue({ remove: dismissToast }))
-      handlers.set('DELETE /api/notifications/m1', () => json({ id: 'm1', deleted: true }))
+      handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
       mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
       await userEvent.keyboard('{ArrowDown}')
@@ -1127,7 +1127,7 @@ describe('Inbox row actions', () => {
       const keepalive: boolean[] = []
       handlers.set('DELETE /api/notifications/m1', (req) => {
         keepalive.push(req.keepalive)
-        return json({ id: 'm1', deleted: true })
+        return new Response(null, { status: 204 })
       })
       mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
