@@ -19,6 +19,7 @@
 - **A long conversation can no longer mint the same facts over and over.**
   When the transcript detector runs out of its time budget, it stores the
   remaining facts without the slow duplicate and contradiction checks,
-  finishes the session and records how many it stored that way. Previously
+  finishes the session and records the overrun, including how many facts it
+  stored that way. Previously
   it gave up and retried every 15 minutes, re-extracting the transcript each
   time, and the reworded copies landed as new items.
