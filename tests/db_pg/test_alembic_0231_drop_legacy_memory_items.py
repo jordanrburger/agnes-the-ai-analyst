@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0229_agent_run_end_facts"
-_THIS = "0230_drop_legacy_memory_items"
+_PREV = "0230_ingest_runs_corpus_gin"
+_THIS = "0231_drop_legacy_memory_items"
 
 
 def _alembic_config(db_url: str):
@@ -33,7 +33,7 @@ def _item(conn, item_id: str, provenance: str) -> None:
     )
 
 
-def test_0230_removes_imported_legacy_items_and_keeps_reviewed_ones(pg_engine):
+def test_0231_removes_imported_legacy_items_and_keeps_reviewed_ones(pg_engine):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))
@@ -51,7 +51,7 @@ def test_0230_removes_imported_legacy_items_and_keeps_reviewed_ones(pg_engine):
     assert revisions == {"mem_reviewed"}
 
 
-def test_0230_keeps_an_imported_item_a_reviewer_has_since_revised(pg_engine):
+def test_0231_keeps_an_imported_item_a_reviewer_has_since_revised(pg_engine):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))

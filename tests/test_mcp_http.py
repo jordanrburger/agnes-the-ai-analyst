@@ -671,6 +671,7 @@ class TestToolRegistration:
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "agent_run_cancel",
             "wallet_overview",
             "wallet_purchases",
             "wallet_purchase",

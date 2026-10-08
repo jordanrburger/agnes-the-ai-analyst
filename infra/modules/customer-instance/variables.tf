@@ -199,8 +199,7 @@ variable "prod_instance" {
     # module-level kai_agent_image. Lets one VM run a newer engine build than
     # the rest — e.g. a build that has the sandbox-backend selector — without
     # moving every VM in the deployment at once.
-    kai_agent_image          = optional(string, "")
-    kai_agent_e2b_key_secret = optional(string, "")
+    kai_agent_image = optional(string, "")
     # Engine container resource ceilings, written to /opt/agnes/.env like
     # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
     # the startup script rewrites .env from scratch on every boot and a
@@ -562,7 +561,6 @@ variable "dev_instances" {
     kai_sandbox_gateway_enabled = optional(bool)
     kai_sandbox_warm_pool       = optional(number, 0)
     kai_agent_image             = optional(string, "")
-    kai_agent_e2b_key_secret    = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")
@@ -1396,15 +1394,13 @@ variable "kai_agent_jwt_secret" {
 }
 
 variable "kai_agent_e2b_key_secret" {
-  description = <<-EOT
-    Secret Manager secret name holding the E2B API key the engine spawns its
-    sandboxes with (the engine's E2B_API_KEY — may name the same secret the
-    app's own cloud chat uses via runtime_secret_env). Module grants the VM SA
-    secretAccessor; fetch fails loudly at boot when the engine is enabled.
-    Required when any instance enables the engine.
-  EOT
+  description = "RETIRED — the kai-agent E2B key is entered in Agnes server config and stored in the app's secrets vault. Must stay empty."
   type        = string
   default     = ""
+  validation {
+    condition     = var.kai_agent_e2b_key_secret == ""
+    error_message = "kai_agent_e2b_key_secret is retired: enter the E2B key in Agnes server config (Chat sandbox E2B key) and stop passing this input."
+  }
 }
 
 variable "kai_sandbox_image" {
@@ -1434,8 +1430,12 @@ variable "kai_agent_env" {
     state and on the VM in plaintext.
 
     The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
-    HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL/E2B_API_KEY; the
-    engine additionally requires from this map at minimum:
+    HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL. E2B_API_KEY (or,
+    without a key, the placeholder not-configured) comes from the Agnes vault
+    in a managed block the boot appends AFTER this map, so it wins over any
+    entry here; the same block carries E2B_DOMAIN (e2b.dev or e2b-juliett.dev)
+    when an admin picks one in Server config, which then wins over an
+    E2B_DOMAIN entry here. The engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)
       CLOUD_LLM_PROVIDER   — "anthropic" for a broker-fronted engine, plus its
       ANTHROPIC_UPSTREAM_URL / ANTHROPIC_UPSTREAM_API_KEY — required by the

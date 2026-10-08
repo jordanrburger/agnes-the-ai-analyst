@@ -1904,6 +1904,77 @@
         "title": "AgentResponseRequest",
         "type": "object"
       },
+      "AgentRunCancelOut": {
+        "description": "Body of `POST /api/v1/agent-runs/{run_id}/cancel`.",
+        "properties": {
+          "payments": {
+            "$ref": "#/components/schemas/AgentRunPaymentsOut"
+          },
+          "run": {
+            "$ref": "#/components/schemas/AgentRunCancelRunOut"
+          },
+          "state": {
+            "enum": [
+              "stopped",
+              "requested",
+              "already_cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "run",
+          "payments"
+        ],
+        "title": "AgentRunCancelOut",
+        "type": "object"
+      },
+      "AgentRunCancelRunOut": {
+        "properties": {
+          "completion_verified": {
+            "title": "Completion Verified",
+            "type": "boolean"
+          },
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "dispatched": {
+            "title": "Dispatched",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "dispatched",
+          "confirmed",
+          "completion_verified"
+        ],
+        "title": "AgentRunCancelRunOut",
+        "type": "object"
+      },
       "AgentRunDetailOut": {
         "description": "Body of `GET /api/v1/agents/{slug}/runs/{run_id}` \u2014 adds the prompt the\nrun was given and its recorded external outcome, neither shown on the list.",
         "properties": {
@@ -2313,6 +2384,30 @@
         "title": "AgentRunEndDetailOut",
         "type": "object"
       },
+      "AgentRunExposureOut": {
+        "properties": {
+          "amount_usd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount Usd"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "AgentRunExposureOut",
+        "type": "object"
+      },
       "AgentRunListOut": {
         "description": "Body of `GET /api/v1/agents/{slug}/runs` \u2014 one page of this agent's runs.",
         "properties": {
@@ -2619,6 +2714,36 @@
           "usage"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentRunPaymentsOut": {
+        "properties": {
+          "amounts_visible": {
+            "title": "Amounts Visible",
+            "type": "boolean"
+          },
+          "paid": {
+            "$ref": "#/components/schemas/AgentRunExposureOut"
+          },
+          "refused": {
+            "title": "Refused",
+            "type": "integer"
+          },
+          "remaining_exposure": {
+            "$ref": "#/components/schemas/AgentRunExposureOut"
+          },
+          "reserved": {
+            "$ref": "#/components/schemas/AgentRunExposureOut"
+          }
+        },
+        "required": [
+          "paid",
+          "remaining_exposure",
+          "reserved",
+          "refused",
+          "amounts_visible"
+        ],
+        "title": "AgentRunPaymentsOut",
         "type": "object"
       },
       "AgentRunTranscriptOut": {
@@ -19512,6 +19637,50 @@
           "would_publish"
         ],
         "title": "DryRunResponse",
+        "type": "object"
+      },
+      "E2bDomainBody": {
+        "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain"
+        ],
+        "title": "E2bDomainBody",
+        "type": "object"
+      },
+      "E2bKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "E2bKeyBody",
+        "type": "object"
+      },
+      "E2bKeyStatus": {
+        "properties": {
+          "domain": {
+            "title": "Domain",
+            "type": "string"
+          },
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value",
+          "domain"
+        ],
+        "title": "E2bKeyStatus",
         "type": "object"
       },
       "EditRequest": {
@@ -61438,6 +61607,221 @@
         "summary": "Set Jira Secret",
         "tags": [
           "admin-jira-secrets"
+        ]
+      }
+    },
+    "/api/admin/kai/e2b-domain": {
+      "put": {
+        "operationId": "set_e2b_domain_api_admin_kai_e2b_domain_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/E2bDomainBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set E2B Domain",
+        "tags": [
+          "admin-kai"
+        ]
+      }
+    },
+    "/api/admin/kai/e2b-key": {
+      "delete": {
+        "operationId": "clear_e2b_key_api_admin_kai_e2b_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear E2B Key",
+        "tags": [
+          "admin-kai"
+        ]
+      },
+      "get": {
+        "operationId": "get_e2b_key_status_api_admin_kai_e2b_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/E2bKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get E2B Key Status",
+        "tags": [
+          "admin-kai"
+        ]
+      },
+      "put": {
+        "operationId": "set_e2b_key_api_admin_kai_e2b_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/E2bKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set E2B Key",
+        "tags": [
+          "admin-kai"
         ]
       }
     },
@@ -116379,6 +116763,81 @@
           }
         },
         "summary": "Acknowledge Agent Run Attention",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
+    "/api/v1/agent-runs/{run_id}/cancel": {
+      "post": {
+        "description": "Request a stop of one agent run, by its id.\n\nAllowed for the person who started the run, the agent's owner for runs\nunder the owner's own permissions, and an Admin. Anyone else, and any\nagent credential, gets a uniform `404 run_not_found`. `200 stopped` means\nthe run was never handed to a runner and is closed; `202 requested` means\nit was dispatched and a stop was signalled, confirmed only on evidence (it\nmay stay `requested` on a provider that cannot verify termination);\n`200 already_cancelled` is a repeat after confirmation. A run that already\nfinished on its own verified end of turn answers `409 run_already_finished`;\na chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).\n`payments` lists what the run's turn bought: `paid` (settled),\n`remaining_exposure` (signed, not yet settled), `reserved` and `refused`;\namounts are shown to the person who funded them and to an Admin, counts\nto everyone else. `409 feature_disabled` while the `agent_run_cancel`\nswitch is off; `501` on a DuckDB app-state instance.",
+        "operationId": "cancel_agent_run_api_v1_agent_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunCancelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunCancelOut"
+                }
+              }
+            },
+            "description": "Stop requested, not yet confirmed"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Agent Run",
         "tags": [
           "agent-runtime"
         ]

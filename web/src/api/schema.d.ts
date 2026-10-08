@@ -3836,6 +3836,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/kai/e2b-domain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set E2B Domain */
+        put: operations["set_e2b_domain_api_admin_kai_e2b_domain_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/kai/e2b-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get E2B Key Status */
+        get: operations["get_e2b_key_status_api_admin_kai_e2b_key_get"];
+        /** Set E2B Key */
+        put: operations["set_e2b_key_api_admin_kai_e2b_key_put"];
+        post?: never;
+        /** Clear E2B Key */
+        delete: operations["clear_e2b_key_api_admin_kai_e2b_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/keboola/test-connection": {
         parameters: {
             query?: never;
@@ -23375,6 +23411,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Agent Run
+         * @description Request a stop of one agent run, by its id.
+         *
+         *     Allowed for the person who started the run, the agent's owner for runs
+         *     under the owner's own permissions, and an Admin. Anyone else, and any
+         *     agent credential, gets a uniform `404 run_not_found`. `200 stopped` means
+         *     the run was never handed to a runner and is closed; `202 requested` means
+         *     it was dispatched and a stop was signalled, confirmed only on evidence (it
+         *     may stay `requested` on a provider that cannot verify termination);
+         *     `200 already_cancelled` is a repeat after confirmation. A run that already
+         *     finished on its own verified end of turn answers `409 run_already_finished`;
+         *     a chat turn answers `409 run_is_chat_turn` (use Stop in the conversation).
+         *     `payments` lists what the run's turn bought: `paid` (settled),
+         *     `remaining_exposure` (signed, not yet settled), `reserved` and `refused`;
+         *     amounts are shown to the person who funded them and to an Admin, counts
+         *     to everyone else. `409 feature_disabled` while the `agent_run_cancel`
+         *     switch is off; `501` on a DuckDB app-state instance.
+         */
+        post: operations["cancel_agent_run_api_v1_agent_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-schedules": {
         parameters: {
             query?: never;
@@ -29621,6 +29692,34 @@ export interface components {
             timeout_s: number;
         };
         /**
+         * AgentRunCancelOut
+         * @description Body of `POST /api/v1/agent-runs/{run_id}/cancel`.
+         */
+        AgentRunCancelOut: {
+            payments: components["schemas"]["AgentRunPaymentsOut"];
+            run: components["schemas"]["AgentRunCancelRunOut"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "stopped" | "requested" | "already_cancelled";
+        };
+        /** AgentRunCancelRunOut */
+        AgentRunCancelRunOut: {
+            /** Completion Verified */
+            completion_verified: boolean;
+            /** Confirmed */
+            confirmed: boolean;
+            /** Dispatched */
+            dispatched: boolean;
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
          * AgentRunDetailOut
          * @description Body of `GET /api/v1/agents/{slug}/runs/{run_id}` — adds the prompt the
          *     run was given and its recorded external outcome, neither shown on the list.
@@ -29723,6 +29822,13 @@ export interface components {
             /** Terminal Reason */
             terminal_reason?: string | null;
         };
+        /** AgentRunExposureOut */
+        AgentRunExposureOut: {
+            /** Amount Usd */
+            amount_usd?: string | null;
+            /** Count */
+            count: number;
+        };
         /**
          * AgentRunListOut
          * @description Body of `GET /api/v1/agents/{slug}/runs` — one page of this agent's runs.
@@ -29797,6 +29903,16 @@ export interface components {
             /** Url */
             url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
+        };
+        /** AgentRunPaymentsOut */
+        AgentRunPaymentsOut: {
+            /** Amounts Visible */
+            amounts_visible: boolean;
+            paid: components["schemas"]["AgentRunExposureOut"];
+            /** Refused */
+            refused: number;
+            remaining_exposure: components["schemas"]["AgentRunExposureOut"];
+            reserved: components["schemas"]["AgentRunExposureOut"];
         };
         /**
          * AgentRunTranscriptOut
@@ -35090,6 +35206,23 @@ export interface components {
             llm_safe?: boolean | null;
             /** Would Publish */
             would_publish: boolean;
+        };
+        /** E2bDomainBody */
+        E2bDomainBody: {
+            /** Domain */
+            domain: string;
+        };
+        /** E2bKeyBody */
+        E2bKeyBody: {
+            /** Value */
+            value: string;
+        };
+        /** E2bKeyStatus */
+        E2bKeyStatus: {
+            /** Domain */
+            domain: string;
+            /** Has Value */
+            has_value: boolean;
         };
         /** EditRequest */
         EditRequest: {
@@ -53042,6 +53175,188 @@ export interface operations {
             path: {
                 name: string;
             };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_e2b_domain_api_admin_kai_e2b_domain_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["E2bDomainBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_e2b_key_status_api_admin_kai_e2b_key_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["E2bKeyStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_e2b_key_api_admin_kai_e2b_key_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["E2bKeyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_e2b_key_api_admin_kai_e2b_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -90688,6 +91003,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttentionAcknowledgeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_agent_run_api_v1_agent_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunCancelOut"];
+                };
+            };
+            /** @description Stop requested, not yet confirmed */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunCancelOut"];
                 };
             };
             /** @description Not authenticated */
