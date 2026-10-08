@@ -164,7 +164,7 @@ bootstrap() {
   fi
   local pat everyone agent
   pat=$(cat "$STATE/pat")
-  everyone=$(api GET /api/admin/groups "$pat" | jq -r '(.groups // .)[] | select(.name=="Everyone") | .id')
+  everyone=$(api GET /api/admin/groups "$pat" | jq -r '(if type == "array" then . else .groups end)[] | select(.name == "Everyone") | .id')
   api POST /api/admin/grants "$pat" "{\"group_id\":\"$everyone\",\"resource_type\":\"chat\",\"resource_id\":\"chat\"}" >/dev/null
   api POST /api/chat/sessions "$pat" '{}' >/dev/null
   agent=$(api GET "/api/v1/agents?include_default=true" "$pat" | jq -r '.data[] | select(.is_default) | .id')
