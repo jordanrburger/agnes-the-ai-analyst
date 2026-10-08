@@ -6789,6 +6789,7 @@ class TestSemanticLayerSmoke:
         "GET /api/semantic-models/search",
         "GET /api/semantic-models/{slug}.yaml",
         "GET /api/semantic-models/{slug}/objects/{object_id}",
+        "GET /api/semantic-models/{slug}/overview",
         "POST /api/semantic-models/validate-query",
         "GET /api/semantic-models/context",
         "GET /api/semantic-models/schema",
@@ -6878,6 +6879,11 @@ class TestSemanticLayerSmoke:
         assert exported.text == _SEMANTIC_DOC
 
         assert c.get("/api/semantic-models/search?q=smoke", headers=h).status_code == 200
+
+        overview = c.get("/api/semantic-models/smoke_model/overview", headers=h)
+        assert overview.status_code == 200, overview.text
+        assert overview.json()["slug"] == "smoke_model"
+        assert overview.json()["counts"]["datasets"] >= 1
 
         obj = c.get("/api/semantic-models/smoke_model/objects/dataset:orders", headers=h)
         assert obj.status_code == 200, obj.text
