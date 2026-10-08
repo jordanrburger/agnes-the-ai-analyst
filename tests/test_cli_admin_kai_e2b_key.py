@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 from unittest.mock import MagicMock
 
 import typer
@@ -98,7 +99,8 @@ def test_status_prints_presence_and_domain_only(monkeypatch):
 
 def test_status_help_states_it_is_server_only():
     result = runner.invoke(app, ["e2b-key", "status", "--help"])
-    assert "Server-only" in result.output and "--scope" in result.output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+    assert "Server-only" in plain and "--scope" in plain
 
 
 def test_status_when_nothing_is_set(monkeypatch):
