@@ -1,4 +1,3 @@
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -39,20 +38,20 @@ def test_data_app_create_seeds_through_the_relay_not_a_minted_url(surface):
     assert RELAY in text
 
 
-def test_data_app_create_draft_tells_a_sandbox_to_ignore_the_returned_url(surface):
+def test_data_app_create_draft_says_a_chat_sandbox_gets_the_relay_url(surface):
     _mcp, docs = surface
     text = _flat(docs["data_app_create_draft"])
-    assert "chat sandbox ignore that URL" in text
+    assert "ignore that URL" not in text
+    assert "From a chat sandbox the URL is the credential-free relay" in text
+    assert "no push credential is minted" in text
     assert RELAY in text
 
 
-def test_data_app_git_credential_warns_off_chat_sandboxes_in_its_first_paragraph(surface):
-    mcp, docs = surface
-    listed = {t.name: t.description for t in asyncio.run(mcp.list_tools())}
-    summary = _flat(listed["data_app_git_credential"])
-    assert "outside the chat sandbox only" in summary
+def test_data_app_git_credential_says_a_chat_sandbox_gets_the_relay_url(surface):
+    _mcp, docs = surface
     body = _flat(docs["data_app_git_credential"])
-    assert "so a chat agent uses the relay instead" in body
+    assert "From a chat sandbox this mints nothing" in body
+    assert "never lands in the conversation" in body
     assert "prefer the CLI" not in body
     assert "Not gated to an interactive session" not in body
     assert RELAY in _flat(docs["data_app_git_credential"])

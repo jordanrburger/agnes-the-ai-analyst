@@ -1215,9 +1215,9 @@ def data_app_create_draft(slug: str, branch: str = "init") -> dict:
         branch: Iteration branch name (default ``"init"``).
 
     Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's slug and
-    a git push credential embedded in the clone URL. In a chat sandbox ignore
-    that URL and use the relay (``$AGNES_SERVER_BASE/data-apps.git/<slug>``).
-    Mirrors ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+    the clone URL. From a chat sandbox the URL is the credential-free relay
+    (``$AGNES_SERVER_BASE/data-apps.git/<slug>``) and no push credential is
+    minted; from any other client it embeds a 24-hour push credential. Mirrors ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/drafts", {"branch": branch})
@@ -1250,12 +1250,11 @@ def data_app_delete_draft(slug: str, draft_slug: str) -> dict:
 
 @tool(read_only=False)
 def data_app_git_credential(slug: str) -> dict:
-    """Mint a git push credential URL for a data app — outside the chat sandbox only; owner or Admin.
+    """Mint a fresh git push credential for a data app — app owner or Admin only.
 
-    In a chat sandbox never call this: the URL carries a 24h push token that
-    would land in the conversation, and the sandbox cannot reach its host.
-    Clone and push through the relay instead
-    (``git clone "$AGNES_SERVER_BASE/data-apps.git/<slug>"``, no credential).
+    From a chat sandbox this mints nothing and returns the credential-free
+    relay URL (``$AGNES_SERVER_BASE/data-apps.git/<slug>``), so a push token
+    never lands in the conversation; clone and push through that URL.
 
     Args:
         slug: The app's slug (a prod app; drafts push through the same
@@ -1266,16 +1265,9 @@ def data_app_git_credential(slug: str) -> dict:
     ``agnes app git-credential``.
 
     For clients outside the chat sandbox (an analyst's own machine, an
-    external MCP client). The mint is deliberately not refused for a
-    chat-session token: it is not what grants push authority, since the git
-    surface admits a plain PAT for a push directly (``allowed = is_owner or
-    admin`` in ``app/api/data_apps_git.py``), and refusing would break
-    ``agnes app git-credential`` for a boundary that does not exist. The
-    credential is pinned to the app's slug, usable for git only, and dies
-    with the token that minted it. The returned URL embeds a live 24-hour
-    push credential and a tool result is archived in the conversation
-    transcript, so a chat agent uses the relay instead; revoke the parent
-    PAT if a transcript leaks.
+    external MCP client) the URL embeds a live 24-hour push credential,
+    pinned to the app's slug, usable for git only, and dead with the token
+    that minted it. Revoke the parent PAT if a transcript leaks.
     """
     try:
         return api_post_json(f"/api/data-apps/{slug}/git-credential", {})

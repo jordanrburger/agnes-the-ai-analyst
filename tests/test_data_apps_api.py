@@ -2779,3 +2779,65 @@ class TestStateLabel:
         r = client_as_user.post("/api/data-apps/sapp/deploy", json={})
         assert r.status_code == 200
         assert r.json()["state_label"] == "running"
+
+
+def _chat_headers(extra_claims: dict, typ: str = "session") -> dict:
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("owner1", "owner@test.local", typ=typ, extra_claims=extra_claims)
+    return {"Authorization": f"Bearer {token}"}
+
+
+CHAT_CLAIMS = [
+    pytest.param({"scope": "chat", "chat_session_id": "s1"}, id="native-sandbox"),
+    pytest.param({"scope": "mcp-oauth", "chat_session_id": "s1"}, id="kai-engine"),
+]
+
+
+class TestChatSessionGetsRelayUrlNotCredential:
+    @pytest.mark.parametrize("claims", CHAT_CLAIMS)
+    def test_create_draft_mints_nothing_and_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch, claims
+    ):
+        import app.api.data_apps as data_apps
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        r = api_env["client"].post("/api/data-apps/sapp/drafts", json={"branch": "init"}, headers=_chat_headers(claims))
+        assert r.status_code == 201, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+        assert "agnes:" not in r.text and "@" not in r.json()["git_clone_url"]
+
+    @pytest.mark.parametrize("claims", CHAT_CLAIMS)
+    def test_git_credential_mints_nothing_and_returns_relay_url(
+        self, api_env, seeded_repo_with_commit, monkeypatch, claims
+    ):
+        import app.api.data_apps as data_apps
+
+        def _forbidden(*a, **kw):
+            raise AssertionError("a chat-session caller must not mint a git credential")
+
+        monkeypatch.setattr(data_apps, "mint_git_token", _forbidden)
+        r = api_env["client"].post("/api/data-apps/sapp/git-credential", headers=_chat_headers(claims))
+        assert r.status_code == 200, r.text
+        assert r.json()["git_clone_url"] == "$AGNES_SERVER_BASE/data-apps.git/sapp"
+
+    def test_chat_caller_still_needs_ownership(self, api_env, seeded_repo_with_commit):
+        from app.auth.jwt import create_access_token
+
+        token = create_access_token(
+            "other1", "other@test.local", typ="session", extra_claims={"scope": "chat", "chat_session_id": "s1"}
+        )
+        r = api_env["client"].post(
+            "/api/data-apps/sapp/git-credential", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert r.status_code == 403
+
+    def test_pat_caller_still_gets_the_credential_url(self, client_as_user, seeded_repo_with_commit):
+        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
+        assert d.status_code == 201, d.text
+        assert d.json()["git_clone_url"].startswith("http://agnes:")
+        g = client_as_user.post("/api/data-apps/sapp/git-credential")
+        assert g.json()["git_clone_url"].startswith("http://agnes:")
