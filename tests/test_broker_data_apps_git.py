@@ -160,8 +160,6 @@ def test_the_minter_is_reusable_and_returns_the_token_id():
 
 
 def test_the_skill_sends_the_agent_through_the_relay():
-    """A transport nobody is told about is not a transport. The skill has to
-    name the relay URL."""
     skill = Path("src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/SKILL.md")
     body = skill.read_text(encoding="utf-8")
     assert "/data-apps.git/<slug>" in body
