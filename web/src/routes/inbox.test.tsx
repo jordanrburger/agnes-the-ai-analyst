@@ -495,7 +495,7 @@ describe('Inbox', () => {
     handlers.set(`POST ${READ_ALL}`, () => json({ marked: 3 }))
     mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
-    await userEvent.click(screen.getByRole('button', { name: 'Mark all as read' }))
+    await chooseAction('Mark all as read')
     await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=updates`))
     await waitFor(() =>
       expect(appToast).toHaveBeenCalledWith({ msg: 'Marked 3 updates as read', kind: 'success' }),
@@ -506,9 +506,11 @@ describe('Inbox', () => {
     mount([request('r1', 'Lucie wants access')], [[item('m1', 'First')]])
     await screen.findByText('Lucie wants access')
     await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
-    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Inbox actions' })).not.toBeInTheDocument()
     await userEvent.click(tab(/Updates/))
-    expect(await screen.findByRole('button', { name: 'Mark all as read' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Inbox actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Mark all as read' })).toBeEnabled()
+    expect(screen.queryByRole('menuitem', { name: 'Delete all read' })).not.toBeInTheDocument()
     expect(document.querySelector('[data-unread-dot]')).not.toBeNull()
   })
 
@@ -519,11 +521,13 @@ describe('Inbox', () => {
     })
     await screen.findByText('First')
     await waitFor(() => expect(tab(/Updates/)).toHaveAttribute('aria-selected', 'true'))
-    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Inbox actions' }))
+    expect(screen.queryByRole('menuitem', { name: 'Mark all as read' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Delete all read' })).toBeInTheDocument()
     expect(document.querySelector('[data-unread-dot]')).toBeNull()
   })
 
-  it('has no actions menu any more', async () => {
+  it('has no actions menu on Needs you, where nothing is available', async () => {
     mount([request('r1', 'Lucie wants access')], [[]])
     await screen.findByText('Lucie wants access')
     expect(screen.queryByRole('button', { name: 'Inbox actions' })).not.toBeInTheDocument()
@@ -1069,168 +1073,89 @@ describe('Inbox status marks', () => {
   })
 })
 
-describe('Inbox header fit', () => {
-  afterEach(() => vi.restoreAllMocks())
-
-  const box = (width: number) => ({
-    width,
-    height: 48,
-    top: 0,
-    left: 0,
-    right: width,
-    bottom: 48,
-    x: 0,
-    y: 0,
-    toJSON: () => ({}),
-  })
-
-  function measure(rowWidth: number) {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (this.hasAttribute('data-inbox-header')) return box(rowWidth)
-      if (this.tagName === 'H1') return box(40)
-      if (this.getAttribute('role') === 'tablist') return box((this.textContent ?? '').length * 10)
-      if (this.hasAttribute('data-header-actions')) {
-        const buttons = this.querySelectorAll('button').length
-        return box(buttons * 28 + Math.max(0, buttons - 1) * 2)
-      }
-      return box(0)
-    })
-  }
-
-  const mountUpdates = (updatesUnread = 2) =>
+describe('Inbox header', () => {
+  const mountUpdates = () =>
     mount([], [[item('m1', 'First', { read_at: read }), item('m2', 'Second')]], {
       at: `${PAGE}?tab=updates`,
-      updatesUnread,
     })
 
-  const titleHidden = () =>
-    screen.getByRole('heading', { level: 1, name: 'Inbox' }).style.clip === 'rect(0px)'
-
-  it('hides only the title text when the content needs more room than the box has', async () => {
-    measure(340)
+  it('shows the title with the actions menu right after it', async () => {
     mountUpdates()
     await screen.findByText('First')
-    expect(titleHidden()).toBe(true)
-    const tablist = screen.getByRole('tablist')
-    expect(tablist.style.whiteSpace).toBe('nowrap')
-    expect(within(tablist).getAllByRole('tab')).toHaveLength(2)
-    ;['Mark all as read', 'Delete all read', 'Filter', 'Display'].forEach((name) =>
-      expect(screen.getByRole('button', { name: new RegExp(`^${name}`) })).toBeInTheDocument(),
-    )
+    const first = document.querySelector<HTMLElement>('[data-inbox-header]')!
+    const title = within(first).getByRole('heading', { level: 1, name: 'Inbox' })
+    expect(title.style.clip).toBe('')
+    const actions = within(first).getByRole('button', { name: 'Inbox actions' })
+    expect(title.nextElementSibling).toBe(actions)
+    expect(actions).toHaveStyle({ width: '28px', height: '28px' })
+    expect(first).toHaveStyle({ height: '44px', paddingLeft: '18px', paddingRight: '18px' })
   })
 
-  it('keeps the title when the content exactly fits, inside the same padding on both sides', async () => {
-    measure(380)
+  it('keeps only Filter and Display on the right, 28px and 2px apart', async () => {
     mountUpdates()
     await screen.findByText('First')
-    expect(titleHidden()).toBe(false)
-    const row = document.querySelector<HTMLElement>('[data-inbox-header]')!
-    expect(row.style.paddingLeft).toBe('18px')
-    expect(row.style.paddingRight).toBe('18px')
-  })
-
-  it('flips when a count change crosses the line', async () => {
-    measure(380)
-    mountUpdates(2)
-    await screen.findByText('First')
-    expect(titleHidden()).toBe(false)
-    handlers.set(`GET ${COUNT}`, () =>
-      json({ count: 0, needs_you: 0, needs_you_new: 0, updates_unread: 150 }),
-    )
-    document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(tab(/Updates/).textContent).toContain('99+'))
-    await waitFor(() => expect(titleHidden()).toBe(true))
-  })
-
-  it('decides from the widest state, so switching tabs never flips the title', async () => {
-    measure(343)
-    mount(
-      [request('r1', 'Lucie wants access', { read_at: read })],
-      [[item('m1', 'First', { read_at: read })]],
-      {
-        updatesUnread: 2,
-      },
-    )
-    await screen.findByText('Lucie wants access')
-    expect(titleHidden()).toBe(true)
-    await userEvent.click(tab(/Updates/))
-    await screen.findByText('First')
-    expect(titleHidden()).toBe(true)
-    await userEvent.click(tab(/Needs you/))
-    await screen.findByText('Lucie wants access')
-    expect(titleHidden()).toBe(true)
-  })
-
-  it('keeps the title on both tabs when the widest state fits', async () => {
-    measure(390)
-    mount(
-      [request('r1', 'Lucie wants access', { read_at: read })],
-      [[item('m1', 'First', { read_at: read })]],
-      {
-        updatesUnread: 2,
-      },
-    )
-    await screen.findByText('Lucie wants access')
-    expect(titleHidden()).toBe(false)
-    await userEvent.click(tab(/Updates/))
-    await screen.findByText('First')
-    expect(titleHidden()).toBe(false)
-  })
-
-  it('does not change when the bulk buttons appear or disappear', async () => {
-    measure(380)
-    mount([], [[item('m1', 'First'), item('m2', 'Second')]], {
-      at: `${PAGE}?tab=updates`,
-      updatesUnread: 2,
-    })
-    await screen.findByText('First')
+    const right = document.querySelector<HTMLElement>('[data-header-actions]')!
+    expect(
+      within(right)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual(['Filter', 'Display'])
+    expect(right).toHaveStyle({ gap: '2px' })
+    expect(within(right).getByRole('button', { name: 'Display' })).toHaveStyle({ width: '28px' })
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Delete all read' })).not.toBeInTheDocument()
-    expect(titleHidden()).toBe(false)
-    cleanup()
-    handlers.delete(`GET ${LIST}`)
-    mount([], [[item('m1', 'First', { read_at: read }), item('m2', 'Second')]], {
-      at: `${PAGE}?tab=updates`,
-      updatesUnread: 2,
-    })
-    await screen.findByText('First')
-    expect(screen.getByRole('button', { name: 'Delete all read' })).toBeInTheDocument()
-    expect(titleHidden()).toBe(false)
   })
 
-  it('re-checks on resize', async () => {
-    let resized: () => void = () => undefined
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(callback: () => void) {
-          resized = callback
-        }
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    )
-    measure(380)
+  it('puts the tabs in their own row, 4px apart, with 8px under them', async () => {
     mountUpdates()
     await screen.findByText('First')
-    expect(titleHidden()).toBe(false)
-    vi.restoreAllMocks()
-    measure(340)
-    act(() => resized())
-    await waitFor(() => expect(titleHidden()).toBe(true))
+    const first = document.querySelector<HTMLElement>('[data-inbox-header]')!
+    const second = document.querySelector<HTMLElement>('[data-inbox-tabs]')!
+    expect(first).not.toContainElement(second)
+    expect(first.nextElementSibling).toBe(second)
+    expect(within(second).getAllByRole('tab')).toHaveLength(2)
+    expect(second).toHaveStyle({ paddingLeft: '18px', paddingBottom: '8px' })
+    expect(screen.getByRole('tablist')).toHaveStyle({ gap: '4px', whiteSpace: 'nowrap' })
+    expect(tab(/Needs you/)).toHaveStyle({ height: '28px' })
   })
 
-  it('draws the icon buttons 28px wide, 2px apart', async () => {
-    measure(500)
+  it('opens the menu with the actions that apply, a separator between, and keyboard access', async () => {
     mountUpdates()
     await screen.findByText('First')
-    const markAll = screen.getByRole('button', { name: 'Mark all as read' })
-    expect(markAll).toHaveStyle({ width: '28px', height: '28px' })
-    expect(markAll.parentElement).toHaveStyle({ gap: '2px' })
+    const trigger = screen.getByRole('button', { name: 'Inbox actions' })
+    trigger.focus()
+    await userEvent.keyboard('{Enter}')
+    const items = await screen.findAllByRole('menuitem')
+    expect(items.map((entry) => entry.textContent)).toEqual(['Mark all as read', 'Delete all read'])
+    expect(screen.getByRole('separator')).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+  })
+
+  it('renders the menu inside the themed portal when there is one', async () => {
+    const portal = document.createElement('div')
+    portal.setAttribute('data-agnes-spa-portal', '')
+    document.body.appendChild(portal)
+    mountUpdates()
+    await screen.findByText('First')
+    await userEvent.click(screen.getByRole('button', { name: 'Inbox actions' }))
+    expect((await screen.findByRole('menu')).closest('[data-agnes-spa-portal]')).toBe(portal)
+  })
+
+  it('uses the same two rows on a phone, with 44px targets', async () => {
+    phoneMedia()
+    mountUpdates()
+    await screen.findByText('First')
+    expect(document.querySelector('[data-inbox-header]')).toHaveStyle({ height: '52px' })
+    expect(screen.getByRole('button', { name: 'Inbox actions' })).toHaveStyle({ width: '44px' })
+    expect(tab(/Needs you/)).toHaveStyle({ height: '36px' })
   })
 })
+
+async function chooseAction(name: string) {
+  await userEvent.click(await screen.findByRole('button', { name: 'Inbox actions' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name }))
+}
 
 describe('Inbox status tooltip', () => {
   it('explains a mark in a tooltip on hover', async () => {
@@ -1512,7 +1437,7 @@ describe('Inbox row actions', () => {
         { at: `${PAGE}?tab=updates` },
       )
       await screen.findByText('One')
-      await userEvent.click(screen.getByRole('button', { name: 'Delete all read' }))
+      await chooseAction('Delete all read')
       const dialog = await screen.findByRole('dialog')
       expect(dialog).toHaveTextContent('2 read updates')
       await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
@@ -1531,7 +1456,9 @@ describe('Inbox row actions', () => {
     it('is hidden when no update has been read', async () => {
       mount([], [[item('m1', 'One')]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('One')
-      expect(screen.queryByRole('button', { name: 'Delete all read' })).not.toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Inbox actions' }))
+      await screen.findByRole('menuitem', { name: 'Mark all as read' })
+      expect(screen.queryByRole('menuitem', { name: 'Delete all read' })).not.toBeInTheDocument()
     })
   })
 })

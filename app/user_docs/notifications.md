@@ -13,10 +13,10 @@ Your [Inbox](/inbox) holds your notifications in two tabs:
 
 Each tab shows its count: how many things need you, and how many updates you have not read. Both tabs are one list, newest first.
 
-The Inbox fills the page and never scrolls as a whole: the list and the open item scroll on their own. One header row carries the title, the two tabs and the icon buttons. A small dot beside **Updates** means there are unread updates.
+The Inbox fills the page and never scrolls as a whole: the list and the open item scroll on their own. The header has two rows: the title with an actions menu (**···**) next to it and the **Filter** and **Display** buttons, and under it the two tabs. A small dot beside **Updates** means there are unread updates.
 
-- **Mark all as read** (the double check mark) appears only on Updates, and only while something there is unread. It marks every update you have so far as read and never touches Needs you.
-- **Delete all read** (the bin icon) appears only on Updates, and only while some update has been read. It asks you to confirm, naming how many updates it will delete, and keeps unread updates and work that needs you.
+- **Mark all as read**, in the **···** menu, is offered only on Updates, and only while something there is unread. It marks every update you have so far as read and never touches Needs you.
+- **Delete all read**, in the same menu, is offered only on Updates, and only while some update has been read. It asks you to confirm, naming how many updates it will delete, and keeps unread updates and work that needs you.
 - **Filter** (the funnel icon) narrows a tab to one kind of notification, such as access requests, mentions or store submissions. The filter stays in the page address, so a reload or a shared link keeps it.
 - **Display** (the sliders icon) changes the order (newest or oldest first), groups the list, and can show unread items first. Needs you and Updates each remember their own choice in this browser, and a dot on the icon reminds you that the current tab differs from its default. Needs you is grouped as **Sections** by default, and Updates by day (Today, Yesterday, This week, Last week, Earlier). Both can also be grouped by type or not at all.
 

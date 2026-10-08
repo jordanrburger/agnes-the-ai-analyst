@@ -65,3 +65,8 @@
   click on the scrim or Esc, instead of covering the whole panel. The Inbox
   header fits narrow lists: icon buttons are tighter and the title text gives
   way before the tabs do. Group headers no longer repeat the queue icon.
+- The Inbox header is two rows, like the phone's: the title with an actions menu
+  (**···**: Mark all as read, Delete all read, only where they apply) and the
+  Filter and Display buttons, then the Needs you and Updates tabs underneath.
+  The title is always visible, and this supersedes the earlier header notes in
+  this entry (one row, standalone bulk buttons, the title hiding on narrow lists).

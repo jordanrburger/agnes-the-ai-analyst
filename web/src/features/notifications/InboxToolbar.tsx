@@ -1,6 +1,15 @@
-import { Button, Label, Popover, Select, Switch, Tooltip, type SelectItem } from '@keboola/design'
-import { CheckCheck, SlidersHorizontal, Trash2 } from '@keboola/design/icons'
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  Button,
+  DropdownMenu,
+  Label,
+  Popover,
+  Select,
+  Switch,
+  Tooltip,
+  type SelectItem,
+} from '@keboola/design'
+import { CheckCheck, MoreHorizontal, SlidersHorizontal, Trash2 } from '@keboola/design/icons'
+import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   defaultInboxDisplay,
   groupingsFor,
@@ -9,23 +18,10 @@ import {
   type InboxDisplay,
 } from './display'
 import { spaPortalContainer } from '../../patterns/spaPortalContainer'
-import { useElementWidth } from '../../patterns/useElementWidth'
 import { cappedCount } from './format'
 import type { InboxTab } from './inboxSearch'
 
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
-
-const HEADER_GAP = 8
-const ICON_SLOT = 30
-
-const VISUALLY_HIDDEN: CSSProperties = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-}
 
 export function iconButtonStyle(phone: boolean): CSSProperties {
   return { width: phone ? 44 : 28, height: phone ? 44 : 28, color: 'var(--ds-text-muted)' }
@@ -164,12 +160,14 @@ function Tab({
   label,
   count,
   unread,
+  phone,
   onSelect,
 }: {
   active: boolean
   label: string
   count: number
   unread: boolean
+  phone: boolean
   onSelect: () => void
 }) {
   const [hover, setHover] = useState(false)
@@ -184,7 +182,7 @@ function Tab({
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
-        height: 28,
+        height: phone ? 36 : 28,
         padding: '0 10px',
         borderRadius: 999,
         fontSize: 13,
@@ -242,47 +240,20 @@ export function InboxToolbar({
   onDeleteRead,
   phone,
 }: InboxToolbarProps) {
-  const [row, setRow] = useState<HTMLElement | null>(null)
-  const rowWidth = useElementWidth(row)
   const markAllShown = tab === 'updates' && updatesCount > 0
   const deleteReadShown = tab === 'updates' && showDeleteRead
-  const titleEl = useRef<HTMLHeadingElement>(null)
-  const tabsEl = useRef<HTMLDivElement>(null)
-  const actionsEl = useRef<HTMLDivElement>(null)
-  const titleWidth = useRef(0)
-  const [hideTitle, setHideTitle] = useState(false)
-  useLayoutEffect(() => {
-    if (phone || !row || rowWidth === 0 || !tabsEl.current || !actionsEl.current) {
-      setHideTitle(false)
-      return
-    }
-    if (titleWidth.current === 0 && titleEl.current && !hideTitle)
-      titleWidth.current = titleEl.current.getBoundingClientRect().width
-    const style = getComputedStyle(row)
-    const inner =
-      rowWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
-    const absentBulkButtons = (markAllShown ? 0 : 1) + (deleteReadShown ? 0 : 1)
-    const needed =
-      titleWidth.current +
-      HEADER_GAP +
-      tabsEl.current.getBoundingClientRect().width +
-      HEADER_GAP +
-      actionsEl.current.getBoundingClientRect().width +
-      absentBulkButtons * ICON_SLOT
-    setHideTitle(needed > inner)
-  }, [phone, row, rowWidth, hideTitle, needsYouCount, updatesCount, markAllShown, deleteReadShown])
   const tabs = (
     <div
-      ref={tabsEl}
       role="tablist"
       aria-label="Inbox sections"
-      style={{ display: 'flex', gap: 2, flex: '0 0 auto', whiteSpace: 'nowrap' }}
+      style={{ display: 'flex', gap: 4, flex: '0 0 auto', whiteSpace: 'nowrap' }}
     >
       <Tab
         active={tab === 'needs_you'}
         label="Needs you"
         count={needsYouCount}
         unread={false}
+        phone={phone}
         onSelect={() => onTab('needs_you')}
       />
       <Tab
@@ -290,6 +261,7 @@ export function InboxToolbar({
         label="Updates"
         count={updatesCount}
         unread={updatesCount > 0}
+        phone={phone}
         onSelect={() => onTab('updates')}
       />
     </div>
@@ -297,33 +269,60 @@ export function InboxToolbar({
   return (
     <div style={{ borderBottom: '1px solid var(--ds-border)' }}>
       <div
-        ref={setRow}
         data-inbox-header
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          height: phone ? 52 : 48,
+          height: phone ? 52 : 44,
           padding: '0 18px',
           boxSizing: 'border-box',
         }}
       >
         <h1
-          ref={titleEl}
           className="tw:m-0"
           style={{
             fontSize: 15,
             fontWeight: 600,
             color: 'var(--ds-text-primary)',
             flex: '0 0 auto',
-            ...(hideTitle && !phone ? VISUALLY_HIDDEN : {}),
           }}
         >
           Inbox
         </h1>
-        {!phone && tabs}
+        {(markAllShown || deleteReadShown) && (
+          <DropdownMenu>
+            <Tooltip tooltip="Inbox actions" triggerAsChild>
+              <DropdownMenu.Trigger asChild>
+                <Button
+                  type="button"
+                  variant="invisible"
+                  size="icon-sm"
+                  aria-label="Inbox actions"
+                  style={iconButtonStyle(phone)}
+                >
+                  <MoreHorizontal aria-hidden size={16} />
+                </Button>
+              </DropdownMenu.Trigger>
+            </Tooltip>
+            <DropdownMenu.Content align="start" container={spaPortalContainer()}>
+              {markAllShown && (
+                <DropdownMenu.Item disabled={markUpdatesBusy} onSelect={onMarkUpdates}>
+                  <CheckCheck aria-hidden size={14} />
+                  Mark all as read
+                </DropdownMenu.Item>
+              )}
+              {markAllShown && deleteReadShown && <DropdownMenu.Separator />}
+              {deleteReadShown && (
+                <DropdownMenu.Item onSelect={onDeleteRead}>
+                  <Trash2 aria-hidden size={14} />
+                  Delete all read
+                </DropdownMenu.Item>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu>
+        )}
         <div
-          ref={actionsEl}
           data-header-actions
           style={{
             marginLeft: 'auto',
@@ -333,44 +332,21 @@ export function InboxToolbar({
             flex: '0 0 auto',
           }}
         >
-          {markAllShown && (
-            <Tooltip tooltip="Mark all as read" triggerAsChild>
-              <Button
-                type="button"
-                variant="invisible"
-                size="icon-sm"
-                aria-label="Mark all as read"
-                disabled={markUpdatesBusy}
-                style={iconButtonStyle(phone)}
-                onClick={onMarkUpdates}
-              >
-                <CheckCheck aria-hidden size={16} />
-              </Button>
-            </Tooltip>
-          )}
-          {deleteReadShown && (
-            <Tooltip tooltip="Delete all read" triggerAsChild>
-              <Button
-                type="button"
-                variant="invisible"
-                size="icon-sm"
-                aria-label="Delete all read"
-                style={iconButtonStyle(phone)}
-                onClick={onDeleteRead}
-              >
-                <Trash2 aria-hidden size={16} />
-              </Button>
-            </Tooltip>
-          )}
           {filter}
           <DisplayMenu tab={tab} display={display} onChange={onDisplay} phone={phone} />
         </div>
       </div>
-      {phone && (
-        <div style={{ display: 'flex', alignItems: 'center', height: 40, padding: '0 12px' }}>
-          {tabs}
-        </div>
-      )}
+      <div
+        data-inbox-tabs
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          padding: '0 18px 8px',
+          boxSizing: 'border-box',
+        }}
+      >
+        {tabs}
+      </div>
     </div>
   )
 }
