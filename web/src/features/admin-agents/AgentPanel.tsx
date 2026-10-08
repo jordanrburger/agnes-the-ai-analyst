@@ -25,7 +25,16 @@ export function reachSummary(row: AdminAgentRow): ReactNode {
     parts.push(counted(reach.knowledge, 'knowledge source', 'knowledge sources'))
   if (reach.plugin_names.length > 0) parts.push(`Tools: ${reach.plugin_names.join(', ')}`)
   else if (reach.plugins > 0) parts.push(counted(reach.plugins, 'tool', 'tools'))
-  if (parts.length === 0) return 'Nothing attached yet, so it reaches nothing.'
+  if (parts.length === 0) {
+    const anyAll = [
+      reach.tables_mode,
+      reach.plugins_mode,
+      reach.connections_mode,
+      reach.memory_mode,
+    ].includes('all')
+    // With an area open to everything the owner has, "reaches nothing" would be false.
+    return anyAll ? 'Nothing attached.' : 'Nothing attached yet, so it reaches nothing.'
+  }
   return (
     <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
       {parts.map((p) => (
