@@ -566,7 +566,7 @@ describe('Inbox', () => {
       expect(header.textContent).toBe('Store submissions5')
       expect(screen.queryByText('3 store submissions were already waiting')).not.toBeInTheDocument()
       expect(screen.queryByText(/from before the Inbox/)).not.toBeInTheDocument()
-      const more = screen.getByRole('link', { name: /3 more in Store submissions/ })
+      const more = screen.getByRole('link', { name: /3 older store submissions/ })
       expect(more.closest('section')).toHaveAccessibleName('Store submissions')
       await userEvent.click(more)
       expect(
@@ -580,9 +580,53 @@ describe('Inbox', () => {
       })
       const header = await screen.findByRole('heading', { level: 2, name: /^Issue reports/ })
       expect(header.textContent).toBe('Issue reports2')
-      const link = screen.getByRole('link', { name: /2 in Issue reports/ })
+      const link = screen.getByRole('link', { name: /2 older issue reports/ })
       expect(link.closest('section')).toHaveAccessibleName('Issue reports')
       expect(rowTitles()).toEqual([])
+    })
+
+    it('lays the older-items row out like an item row', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const more = screen.getByRole('link', { name: /3 older store submissions/ })
+      expect(more).toHaveTextContent('Waiting since before the Inbox')
+      expect(more.querySelector('[data-tile-badge]')).toHaveTextContent('+3')
+      expect(more.querySelector('time')).not.toBeNull()
+      expect(more).toHaveStyle({ minHeight: '54px' })
+    })
+
+    it('folds a group from its header, remembers it, and skips it with the arrow keys', async () => {
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      const header = screen.getByRole('button', { name: /^Store submissions/ })
+      expect(header).toHaveAttribute('aria-expanded', 'true')
+      await userEvent.click(header)
+      expect(header).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByText('Pack A was blocked')).not.toBeInTheDocument()
+      expect(JSON.parse(window.localStorage.getItem('agnes.inbox.folded') ?? '[]')).toEqual([
+        'store_submissions',
+      ])
+      header.blur()
+      await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
+      expect(row('#4 Chart is broken')).toHaveFocus()
+      await userEvent.keyboard('{ArrowDown}')
+      expect(row('#4 Chart is broken')).toHaveFocus()
+      await userEvent.keyboard('{Enter}')
+      header.focus()
+      await userEvent.keyboard('{Enter}')
+      expect(header).toHaveAttribute('aria-expanded', 'true')
+      expect(await screen.findByText('Pack A was blocked')).toBeInTheDocument()
+    })
+
+    it('starts with the groups folded that were folded before', async () => {
+      window.localStorage.setItem('agnes.inbox.folded', JSON.stringify(['issue_reports']))
+      mount(adminQueues(), [[]], { admin: true })
+      await screen.findByText('Lucie wants access')
+      expect(screen.queryByText('#4 Chart is broken')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^Issue reports/ })).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      )
     })
 
     it('shows a non-admin a flat list without headers', async () => {

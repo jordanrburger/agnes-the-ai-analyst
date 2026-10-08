@@ -1,5 +1,12 @@
 import { Button, Tooltip } from '@keboola/design'
-import { CircleAlert, CircleCheck, MoreHorizontal, TriangleAlert } from '@keboola/design/icons'
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  MoreHorizontal,
+  TriangleAlert,
+} from '@keboola/design/icons'
 import { Link } from '@tanstack/react-router'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import type { NotificationItem } from './api'
@@ -7,7 +14,7 @@ import { isHandled, rowStatus, rowStatusLabel, type CellState, type RowStatus } 
 import { activityAt, cappedCount, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { KindTile } from './KindTile'
-import { queueArea } from './kinds'
+import { isQueueKey, olderLabel, queueArea } from './kinds'
 import { readToggleLabel, type RowActions } from './rowActions'
 import { useRowGestures } from './useRowGestures'
 
@@ -26,6 +33,8 @@ export interface InboxListProps {
   state: CellState
   now: Date
   actions: RowActions
+  folded: ReadonlySet<string>
+  onToggleGroup: (key: string) => void
   onOpen: (item: NotificationItem) => void
   onMenu: (item: NotificationItem, x: number, y: number) => void
   onLongPress: (item: NotificationItem) => void
@@ -308,20 +317,13 @@ function groupTotal(group: InboxGroup): number {
   return group.rows.length + (group.backlog ? (backlogCount(group.backlog) ?? 0) : 0)
 }
 
-function backlogText(group: InboxGroup, backlog: NotificationItem): string {
-  const before = backlogCount(backlog)
-  if (before === null) return `More in ${group.label}`
-  return group.rows.length > 0
-    ? `${cappedCount(before)} more in ${group.label}`
-    : `${cappedCount(before)} in ${group.label}`
-}
-
 function BacklogRow({
   group,
   backlog,
   open,
   search,
   state,
+  now,
   onOpen,
   rowRef,
 }: {
@@ -330,10 +332,13 @@ function BacklogRow({
   open: boolean
   search: InboxSearch
   state: CellState
+  now: Date
   onOpen: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLAnchorElement | null) => void
 }) {
   const [hover, setHover] = useState(false)
+  const count = backlogCount(backlog)
+  const at = activityAt(backlog)
   return (
     <div style={{ margin: '0 6px 2px' }}>
       <Link
@@ -347,12 +352,10 @@ function BacklogRow({
         style={{
           display: 'grid',
           gridTemplateColumns: '12px 28px minmax(0, 1fr)',
-          alignItems: 'center',
-          minHeight: 40,
+          minHeight: 54,
           padding: state.phone ? 12 : '8px 12px 8px 6px',
           borderRadius: 8,
-          fontSize: 12,
-          color: 'var(--ds-text-muted)',
+          color: 'var(--ds-text-primary)',
           background: rowBackground(open, hover),
           boxShadow: open ? SELECTED_BAR : undefined,
           transition: 'background-color 120ms',
@@ -366,37 +369,117 @@ function BacklogRow({
         }}
       >
         <span aria-hidden />
-        <span aria-hidden />
-        <span style={{ paddingLeft: 12 }}>
-          {backlogText(group, backlog)} <span aria-hidden>→</span>
+        <KindTile
+          kind="admin_queue"
+          targetType={group.key}
+          size={28}
+          glyph={16}
+          radius={8}
+          badge={count === null ? undefined : `+${cappedCount(count)}`}
+        />
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+          <span
+            style={{
+              fontSize: 13,
+              lineHeight: '18px',
+              fontWeight: 400,
+              color: 'var(--ds-text-secondary)',
+              ...ONE_LINE,
+            }}
+          >
+            {olderLabel(group.key, count)}
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: 12,
+                lineHeight: '16px',
+                color: 'var(--ds-text-muted)',
+                ...ONE_LINE,
+              }}
+            >
+              Waiting since before the Inbox
+            </span>
+            <time
+              dateTime={at}
+              style={{
+                flex: '0 0 auto',
+                fontSize: 12,
+                lineHeight: '16px',
+                color: 'var(--ds-text-muted)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              <span aria-hidden>{shortTime(at, now)}</span>
+              <span className="tw:sr-only">{relativeTime(at, now)}</span>
+            </time>
+          </span>
         </span>
       </Link>
     </div>
   )
 }
 
-function GroupHeader({ group }: { group: InboxGroup }) {
+function GroupHeader({
+  group,
+  first,
+  folded,
+  onToggle,
+}: {
+  group: InboxGroup
+  first: boolean
+  folded: boolean
+  onToggle: (key: string) => void
+}) {
   const total = groupTotal(group)
   return (
     <h2
       className="tw:m-0"
       style={{
-        display: 'flex',
-        alignItems: 'baseline',
-        gap: 6,
-        padding: '14px 18px 6px 36px',
-        fontSize: 12,
-        lineHeight: '16px',
-        fontWeight: 500,
-        color: 'var(--ds-text-muted)',
+        position: 'sticky',
+        top: 0,
+        zIndex: 1,
+        background: 'var(--ds-surface)',
+        borderTop: first ? undefined : '1px solid var(--ds-border)',
       }}
     >
-      <span>{group.label}</span>
-      {total > 0 && (
-        <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 400 }}>
-          {cappedCount(total)}
-        </span>
-      )}
+      <Button
+        type="button"
+        variant="invisible"
+        aria-expanded={!folded}
+        onClick={() => onToggle(group.key)}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-start',
+          gap: 6,
+          width: '100%',
+          height: 'auto',
+          padding: '12px 18px 4px 14px',
+          borderRadius: 0,
+          fontSize: 12,
+          lineHeight: '16px',
+          fontWeight: 500,
+          color: 'var(--ds-text-muted)',
+        }}
+      >
+        {folded ? (
+          <ChevronRight aria-hidden size={14} data-chevron="folded" />
+        ) : (
+          <ChevronDown aria-hidden size={14} data-chevron="open" />
+        )}
+        {isQueueKey(group.key) && (
+          <KindTile kind="admin_queue" targetType={group.key} size={16} glyph={10} radius={4} />
+        )}
+        <span>{group.label}</span>
+        {total > 0 && (
+          <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 400 }}>
+            {cappedCount(total)}
+          </span>
+        )}
+      </Button>
     </h2>
   )
 }
@@ -409,6 +492,8 @@ export function InboxList({
   state,
   now,
   actions,
+  folded,
+  onToggleGroup,
   onOpen,
   onMenu,
   onLongPress,
@@ -417,43 +502,56 @@ export function InboxList({
 }: InboxListProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {groups.map((group) => (
-        <section key={group.key} aria-label={group.label ?? undefined}>
-          {group.label && <GroupHeader group={group} />}
-          <ul className="tw:m-0 tw:list-none tw:p-0">
-            {group.rows.map((item) => (
-              <li key={item.id}>
-                <InboxRow
-                  item={item}
-                  open={item.id === openId}
-                  menuOpen={item.id === menuId}
-                  state={state}
-                  now={now}
-                  search={search}
-                  actions={actions}
-                  onOpen={onOpen}
-                  onMenu={onMenu}
-                  onLongPress={onLongPress}
-                  rowRef={rowRef}
-                />
-              </li>
-            ))}
-            {group.backlog && (
-              <li>
-                <BacklogRow
-                  group={group}
-                  backlog={group.backlog}
-                  open={group.backlog.id === openId}
-                  search={search}
-                  state={state}
-                  onOpen={onOpen}
-                  rowRef={rowRef}
-                />
-              </li>
+      {groups.map((group, index) => {
+        const isFolded = group.label !== null && folded.has(group.key)
+        return (
+          <section key={group.key} aria-label={group.label ?? undefined}>
+            {group.label && (
+              <GroupHeader
+                group={group}
+                first={index === 0}
+                folded={isFolded}
+                onToggle={onToggleGroup}
+              />
             )}
-          </ul>
-        </section>
-      ))}
+            {!isFolded && (
+              <ul className="tw:m-0 tw:list-none tw:p-0">
+                {group.rows.map((item) => (
+                  <li key={item.id}>
+                    <InboxRow
+                      item={item}
+                      open={item.id === openId}
+                      menuOpen={item.id === menuId}
+                      state={state}
+                      now={now}
+                      search={search}
+                      actions={actions}
+                      onOpen={onOpen}
+                      onMenu={onMenu}
+                      onLongPress={onLongPress}
+                      rowRef={rowRef}
+                    />
+                  </li>
+                ))}
+                {group.backlog && (
+                  <li>
+                    <BacklogRow
+                      group={group}
+                      backlog={group.backlog}
+                      open={group.backlog.id === openId}
+                      search={search}
+                      state={state}
+                      now={now}
+                      onOpen={onOpen}
+                      rowRef={rowRef}
+                    />
+                  </li>
+                )}
+              </ul>
+            )}
+          </section>
+        )
+      })}
       {footer}
     </div>
   )

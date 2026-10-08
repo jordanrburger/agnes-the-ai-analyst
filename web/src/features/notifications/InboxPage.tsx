@@ -45,6 +45,7 @@ import { kindLabel } from './kinds'
 import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
+import { useFoldedGroups } from './useFoldedGroups'
 import { PHONE_QUERY, useNarrow } from './useNarrow'
 
 const SPLIT_QUERY = '(max-width: 1023px)'
@@ -434,9 +435,17 @@ export function InboxPage({
     [shown, display, isNew, now, sections],
   )
 
+  const [folded, toggleGroup] = useFoldedGroups()
   const order = useMemo(
-    () => groups.flatMap((group) => (group.backlog ? [...group.rows, group.backlog] : group.rows)),
-    [groups],
+    () =>
+      groups.flatMap((group) =>
+        group.label !== null && folded.has(group.key)
+          ? []
+          : group.backlog
+            ? [...group.rows, group.backlog]
+            : group.rows,
+      ),
+    [groups, folded],
   )
   const selected = openId
     ? (needsRows.find((item) => item.id === openId) ??
@@ -685,6 +694,8 @@ export function InboxPage({
       state={cellState}
       now={now}
       actions={actions}
+      folded={folded}
+      onToggleGroup={toggleGroup}
       menuId={rowMenu?.item.id}
       onMenu={(item, x, y) => setRowMenu({ item, x, y })}
       onLongPress={setSheetItem}
