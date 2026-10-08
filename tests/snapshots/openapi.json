@@ -21751,6 +21751,10 @@
       },
       "GroupBrief": {
         "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -21772,7 +21776,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "display_name"
         ],
         "title": "GroupBrief",
         "type": "object"
@@ -45113,6 +45118,32 @@
           "pagination"
         ],
         "title": "UserSessionsResponse",
+        "type": "object"
+      },
+      "UsersSummaryResponse": {
+        "properties": {
+          "allowed_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Domains",
+            "type": "array"
+          },
+          "google_synced_group_count": {
+            "title": "Google Synced Group Count",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "allowed_domains",
+          "google_synced_group_count"
+        ],
+        "title": "UsersSummaryResponse",
         "type": "object"
       },
       "ValidateGwsBody": {
@@ -111149,6 +111180,62 @@
           }
         },
         "summary": "Create User",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/summary": {
+      "get": {
+        "description": "Headline numbers for the /admin/users page: total accounts, the\nsign-in domains the instance allows, and how many groups the Google\nWorkspace sync owns.",
+        "operationId": "users_summary_api_users_summary_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersSummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Users Summary",
         "tags": [
           "users"
         ]

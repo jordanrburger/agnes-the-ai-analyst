@@ -10742,21 +10742,11 @@ async def profile_page(
     # plus a display_name that shortens raw Workspace emails for
     # google_sync rows (`grp_acme_legal@workspace.example.com` → `Legal`). The
     # Jinja template just renders these without env lookups.
-    from app.api.access import _derive_origin
+    from app.api.access import _derive_origin, google_group_display_name
 
-    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
     for m in memberships:
         m["origin"] = _derive_origin(m)
-        if m["origin"] == "google_sync" and m["name"] and m["name"] not in ("Admin", "Everyone"):
-            local = m["name"].split("@", 1)[0]
-            if prefix and local.lower().startswith(prefix):
-                local = local[len(prefix) :]
-            local = local.lstrip("_- \t")
-            if not local:
-                local = m["name"].split("@", 1)[0]
-            m["display_name"] = local[:1].upper() + local[1:]
-        else:
-            m["display_name"] = m["name"]
+        m["display_name"] = google_group_display_name(m["name"], m["origin"])
 
     # Session-diagnostics context (formerly the /me/debug page). The
     # troubleshooting section renders the caller's OWN decoded JWT +
