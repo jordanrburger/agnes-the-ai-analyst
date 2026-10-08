@@ -649,6 +649,30 @@ async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, re
     return False
 
 
+def _legacy_agent_core(job: dict) -> bool:
+    from app.chat.agent_run_cancel import legacy_core_applies
+
+    return legacy_core_applies(job)
+
+
+def _finalize_legacy_agent_response(job: dict, lease_token: str, status: str, **kwargs) -> str:
+    from app.chat.agent_run_cancel import finalize_legacy
+    from app.chat.agent_run_close import notify_after_run_close
+    from src.repositories.agent_runs_pg import LEGACY_FINALIZED
+
+    decided = finalize_legacy(job, lease_token, status, **kwargs)
+    if decided["outcome"] == LEGACY_FINALIZED:
+        _notify_agent_response_webhooks(job, "completed" if status == "done" else "failed")
+        notify_after_run_close(job["id"], decided.get("run_status"))
+    return str(decided["outcome"])
+
+
+def _legacy_outcome_metric(outcome: str, status: str) -> str:
+    from src.repositories.agent_runs_pg import LEGACY_FINALIZED_CANCELLED
+
+    return "failed" if outcome == LEGACY_FINALIZED_CANCELLED else status
+
+
 async def _fail_durable_agent_run(job_id: str, worker_id: str, lease_token: str, error: str) -> None:
     from app.chat.agent_jobs import fail_agent_run
 
@@ -762,6 +786,20 @@ async def _run_one(
                     type(exc).__name__,
                     retry_in_seconds,
                 )
+            if _legacy_agent_core(job):
+                await to_thread_drain_on_cancel(
+                    _finalize_legacy_agent_response,
+                    job,
+                    lease_token,
+                    "failed",
+                    error=str(exc),
+                    answer=getattr(exc, "answer", None),
+                    completion=getattr(exc, "completion", None),
+                    retry_in_seconds=retry_in_seconds,
+                )
+                obs_metrics.record_job_duration(job["kind"], "failed", time.monotonic() - started_at)
+                obs_metrics.record_job_failure(job["kind"], type(exc).__name__)
+                return
             # Persist the outcome before recording it in metrics — if `.fail()`
             # itself raises, this propagates without ever having reported an
             # outcome that was never actually persisted.
@@ -801,6 +839,19 @@ async def _run_one(
                 record_webhook_delivery_failed(job)
         else:
             if await _settle_typed_result(job["id"], job["kind"], lease_token, handler_result):
+                return
+            if _legacy_agent_core(job):
+                outcome = await to_thread_drain_on_cancel(
+                    _finalize_legacy_agent_response,
+                    job,
+                    lease_token,
+                    "done",
+                    result=handler_result,
+                    completion=getattr(handler_result, "completion", None),
+                )
+                obs_metrics.record_job_duration(
+                    job["kind"], _legacy_outcome_metric(outcome, "done"), time.monotonic() - started_at
+                )
                 return
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for
@@ -944,12 +995,21 @@ async def _reap_loop(poll_interval_s: float) -> None:
     """
     while True:
         try:
-            reaped = await to_thread_drain_on_cancel(_jobs_repo().reap_exhausted)
+            in_txn = _reap_hook_enabled()
+            if in_txn:
+                from app.chat.agent_run_cancel import close_reaped_runs_hook
+
+                reaped = await to_thread_drain_on_cancel(_jobs_repo().reap_exhausted, on_reaped=close_reaped_runs_hook)
+            else:
+                reaped = await to_thread_drain_on_cancel(_jobs_repo().reap_exhausted)
             if reaped:
                 logger.info("worker: reaped %d stuck job(s) (lease expired at max attempts)", len(reaped))
                 for job in reaped:
                     if job.get("kind") == _DURABLE_AGENT_KIND:
                         await _reconcile_reaped_agent_run(job["id"])
+                        continue
+                    if in_txn and job.get("kind") == "agent_response" and not job.get("run_close_failed"):
+                        _after_reaped_agent_response(job)
                         continue
                     _notify_agent_response_webhooks(job, "failed")
                     _close_agent_run_for_job(job, "failed")
@@ -961,6 +1021,25 @@ async def _reap_loop(poll_interval_s: float) -> None:
         await asyncio.sleep(poll_interval_s)
 
 
+def _reap_hook_enabled() -> bool:
+    try:
+        from src.repositories import use_pg
+
+        return bool(use_pg())
+    except Exception:
+        logger.warning("worker: could not tell the app-state backend for the reap hook", exc_info=True)
+        return False
+
+
+def _after_reaped_agent_response(job: dict) -> None:
+    if job.get("cancel_won"):
+        return
+    from app.chat.agent_run_close import notify_after_run_close
+
+    _notify_agent_response_webhooks(job, "failed")
+    notify_after_run_close(job["id"], job.get("run_status"))
+
+
 async def _reconcile_reaped_agent_run(job_id: str) -> None:
     try:
         from app.chat.agent_jobs import reconcile_job
@@ -968,6 +1047,13 @@ async def _reconcile_reaped_agent_run(job_id: str) -> None:
         await to_thread_drain_on_cancel(reconcile_job, job_id)
     except Exception:
         logger.warning("worker: reconciling reaped agent_run job %s failed (non-fatal)", job_id, exc_info=True)
+
+
+async def _in_flight_legacy_job(job_id: str) -> dict | None:
+    job_row = await to_thread_drain_on_cancel(_jobs_repo().get, job_id)
+    if job_row is None or not _legacy_agent_core(job_row):
+        return None
+    return job_row
 
 
 async def _notify_in_flight_agent_response(job_id: str, status: str) -> None:
@@ -1088,6 +1174,44 @@ async def _drain_in_flight(
                     await _fail_durable_agent_run(job_id, entry.worker_id, entry.lease_token, str(exc))
                     obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
                     obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
+                elif (
+                    entry.kind_name == "agent_response"
+                    and (job_row := await _in_flight_legacy_job(job_id)) is not None
+                    and (exc is not None or not isinstance(fut.result(), (HandedOff, Deferred)))
+                ):
+                    if exc is not None:
+                        logger.exception(
+                            "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",
+                            worker_id,
+                            job_id,
+                            entry.kind_name,
+                            exc_info=exc,
+                        )
+                        await to_thread_drain_on_cancel(
+                            _finalize_legacy_agent_response,
+                            job_row,
+                            entry.lease_token,
+                            "failed",
+                            error=str(exc),
+                            answer=getattr(exc, "answer", None),
+                            completion=getattr(exc, "completion", None),
+                            retry_in_seconds=entry.retry_in_seconds,
+                        )
+                        obs_metrics.record_job_duration(entry.kind_name, "failed", duration)
+                        obs_metrics.record_job_failure(entry.kind_name, type(exc).__name__)
+                    else:
+                        handler_result = fut.result()
+                        outcome = await to_thread_drain_on_cancel(
+                            _finalize_legacy_agent_response,
+                            job_row,
+                            entry.lease_token,
+                            "done",
+                            result=handler_result,
+                            completion=getattr(handler_result, "completion", None),
+                        )
+                        obs_metrics.record_job_duration(
+                            entry.kind_name, _legacy_outcome_metric(outcome, "done"), duration
+                        )
                 elif exc is not None:
                     logger.exception(
                         "worker %s: job %s (kind=%s) failed (finished during shutdown drain)",

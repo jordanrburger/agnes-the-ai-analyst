@@ -6317,7 +6317,7 @@ async def corporate_memory_admin(
             }
 
     # Duplicate-candidate badge count (issue #62) — unresolved relations only.
-    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False)
+    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
 
     # Mandate-form audience picker needs RBAC user_groups, not the
     # `corporate_memory.groups` YAML section — those are unrelated.

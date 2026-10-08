@@ -354,6 +354,7 @@ class AgentRun(Base):
     cancel_signalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancel_signal_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     cancel_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completion_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_agent_runs_agent_started", "agent_id", "started_at"),
