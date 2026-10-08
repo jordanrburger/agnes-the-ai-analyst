@@ -12,8 +12,15 @@ from scripts.bench_memory import answer as answerer
 from scripts.bench_memory import cost, locomo, scoring
 from scripts.bench_memory.agnes import AgnesInstance, read_notebook
 
-ARMS = ("a1", "b1")
-ARM_NAMES = {"a1": "A1 full context", "b1": "B1 Memory Notes"}
+ARMS = ("a0", "a1", "b1", "b1i")
+NOTEBOOK_ARMS = ("b1", "b1i")
+ARM_NAMES = {
+    "a0": "A0 no memory",
+    "a1": "A1 full context",
+    "b1": "B1 Memory Notes (neutral relay)",
+    "b1i": "B1 Memory Notes (instructed relay, diagnostic)",
+}
+INSTRUCTED_SUFFIX = "\n\nKeep anything worth remembering about me."
 
 
 @dataclass
@@ -27,6 +34,7 @@ class Settings:
     judge_model: str
     workers: int
     relay_timeout_s: float
+    reset_notebook: bool = False
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -55,20 +63,28 @@ def _extractor(model: str) -> Any:
     return create_extractor_from_env_or_config(None, model=model)
 
 
-def ingest(settings: Settings) -> dict[str, Any]:
+def ingest(settings: Settings, arm: str) -> dict[str, Any]:
     conversation = _conversation(settings)
     instance = AgnesInstance(settings.base_url, settings.token)
     agent = instance.default_agent()
     if agent.get("memory_write_mode") != "auto":
         raise SystemExit("the bench user's default agent must have memory_write_mode=auto")
-    log = settings.run_dir / "b1" / "ingest.jsonl"
+    log = settings.run_dir / arm / "ingest.jsonl"
     done = {row["session_index"] for row in _read_jsonl(log) if row.get("status") == "ok"}
+    if not done and read_notebook(agent["id"]).active_notes:
+        if not settings.reset_notebook:
+            raise SystemExit("the bench notebook is not empty; pass --reset-notebook to clear it before this ingest")
+        from src.repositories import agent_memories_repo
+
+        agent_memories_repo().delete_for_agent(agent["id"])
     for session in conversation.sessions:
         if session.index in done:
             continue
         before_cost = cost.instance_cost(settings.base_url, settings.token)
         before_notes = read_notebook(agent["id"]).active_notes
         prompt = locomo.render_relay(conversation, session)
+        if arm == "b1i":
+            prompt += INSTRUCTED_SUFFIX
         try:
             result = instance.relay(prompt, timeout_s=settings.relay_timeout_s)
             status, error = "ok", None
@@ -97,19 +113,25 @@ def ingest(settings: Settings) -> dict[str, Any]:
         if status != "ok":
             raise SystemExit(f"relay of session {session.index} failed: {error}")
     notebook = read_notebook(agent["id"])
-    (settings.run_dir / "b1" / "notebook.md").write_text(notebook.text)
+    (settings.run_dir / arm / "notebook.md").write_text(notebook.text)
+    (settings.run_dir / arm / "notebook.json").write_text(
+        json.dumps({k: v for k, v in notebook.__dict__.items() if k != "text"})
+    )
     return {"agent_id": agent["id"], "notebook": notebook.__dict__ | {"text": None}}
 
 
 def _context(arm: str, conversation: locomo.Conversation, settings: Settings) -> dict[str, Any]:
+    if arm == "a0":
+        return {"text": "", "chars": 0}
     if arm == "a1":
         text = locomo.render_full_history(conversation)
         return {"text": text, "chars": len(text)}
-    instance = AgnesInstance(settings.base_url, settings.token)
-    notebook = read_notebook(instance.default_agent()["id"])
-    return {"text": notebook.text, "chars": len(notebook.text)} | {
-        k: v for k, v in notebook.__dict__.items() if k != "text"
-    }
+    frozen = settings.run_dir / arm / "notebook.md"
+    if not frozen.exists():
+        raise SystemExit(f"{arm}: no frozen notebook at {frozen}; run its ingest first")
+    text = frozen.read_text()
+    diagnostics = json.loads((settings.run_dir / arm / "notebook.json").read_text())
+    return {"text": text, "chars": len(text)} | diagnostics
 
 
 def answer(settings: Settings, arm: str) -> None:
@@ -211,9 +233,12 @@ def report(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str
         result["arms"][arm] = _summary(rows) | {
             "context": json.loads(context_path.read_text()) if context_path.exists() else None
         }
-    ingest_rows = _read_jsonl(settings.run_dir / "b1" / "ingest.jsonl")
-    if ingest_rows:
-        result["b1_ingest"] = {
+    result["ingest"] = {}
+    for arm in NOTEBOOK_ARMS:
+        ingest_rows = _read_jsonl(settings.run_dir / arm / "ingest.jsonl")
+        if not ingest_rows:
+            continue
+        result["ingest"][arm] = {
             "sessions": len(ingest_rows),
             "seconds": round(sum(r["seconds"] or 0 for r in ingest_rows), 1),
             "cost_usd": round(sum(r["cost"]["cost_usd"] for r in ingest_rows), 4),
@@ -259,12 +284,11 @@ def _markdown(result: dict[str, Any]) -> str:
             + " | ".join(cells)
             + f" | {context} |"
         )
-    if "b1_ingest" in result:
-        i = result["b1_ingest"]
+    for arm, i in result.get("ingest", {}).items():
         lines += [
             "",
             (
-                f"B1 ingest: {i['sessions']} relayed sessions, {i['notes_written']} notes written, "
+                f"{ARM_NAMES[arm]} ingest: {i['sessions']} relayed sessions, {i['notes_written']} notes written, "
                 f"{i['llm_calls']} instance LLM calls, ${i['cost_usd']}, {i['seconds']} s."
             ),
         ]
