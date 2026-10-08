@@ -46,6 +46,9 @@ jobs:
         # code path CI never takes.
         run: scripts/ci/install-from-lock.sh dev server extraction
 
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+
       - name: Measure the shards' suite (tests/ + connectors/, no db_pg)
         # `-n logical` is not a detail — it is the whole point of the file.
         # `scripts/ci/shard_files.py` balances the `test-shard` jobs on these numbers,
