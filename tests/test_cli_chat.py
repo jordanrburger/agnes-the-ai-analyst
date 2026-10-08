@@ -558,7 +558,7 @@ class TestTransportErrorSurvival:
         assert mock_post.call_args_list[0].args[0] == "/api/v1/agents/myagent/sessions"
         assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
 
-    def test_once_transport_error_exits_nonzero(self):
+    def test_once_transport_error_exits_nonzero_and_keeps_the_session(self):
         def fake_sse(path, json=None, **_kwargs):
             raise AgnesTransportError("Can't reach the agnes server.")
             yield  # pragma: no cover - unreachable, makes this a generator
@@ -572,7 +572,7 @@ class TestTransportErrorSurvival:
 
         assert result.exit_code != 0
         assert "Can't reach the agnes server" in result.output
-        assert mock_delete.call_args.args[0] == "/api/v1/sessions/sess-1"
+        mock_delete.assert_not_called()
 
 
 class TestDoubleCtrlC:
@@ -3516,3 +3516,163 @@ class TestPipedStdin:
         out = " ".join(_clean(result.output).replace("│", " ").split())
         assert "--jsonl" in out
         assert "ONE message" in out
+
+
+_LOG_PATH = Path("/tmp/agnes-test/last-error.log")
+
+
+def _mid_stream_cut(path, json=None, on_headers=None, **_kwargs):
+    if on_headers is not None:
+        on_headers()
+    yield {"type": "RUN_STARTED"}
+    yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "working"}
+    raise AgnesTransportError(
+        f"Connection broke mid-flight on POST {path} (stream).",
+        hint=(
+            "Usually a transient network blip. Re-run the command. If it keeps happening, "
+            f"check `agnes status`.\nFull traceback: {_LOG_PATH}"
+        ),
+        logfile_path=_LOG_PATH,
+    )
+
+
+def _connect_failure(path, json=None, on_headers=None, **_kwargs):
+    raise AgnesTransportError(
+        f"Can't reach the agnes server for POST {path} (stream).",
+        hint=f"Check the server URL with `agnes status`.\nFull traceback: {_LOG_PATH}",
+        logfile_path=_LOG_PATH,
+    )
+    yield
+
+
+def _events(*events):
+    def _fake(path, json=None, on_headers=None, **_kwargs):
+        if on_headers is not None:
+            on_headers()
+        yield from events
+
+    return _fake
+
+
+def _rejected(path, json=None, on_headers=None, **_kwargs):
+    from cli.client import ApiSseError
+
+    raise ApiSseError(403, {"detail": "forbidden"})
+    yield
+
+
+def _interrupted(path, json=None, on_headers=None, **_kwargs):
+    if on_headers is not None:
+        on_headers()
+    yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"}
+    raise KeyboardInterrupt()
+
+
+_TRUNCATED = _events({"type": "RUN_STARTED"}, {"type": "TEXT_MESSAGE_CONTENT", "delta": "partial"})
+_IDLE_TIMEOUT = _events(
+    {"type": "RUN_STARTED"},
+    {"type": "RUN_ERROR", "message": "stream idle timeout", "code": "idle_timeout"},
+)
+_SUCCESS = _events(*EVENTS_HI)
+_RUNNER_ERROR = _events(*EVENTS_ERROR)
+_RUNNER_WATCHDOG = _events(*EVENTS_ERROR_THEN_PARTIAL)
+
+_UNKNOWN_SENTENCE = (
+    "Turn completion could not be confirmed for session sess-1. It may still be running. "
+    "Check saved output with `agnes chat transcript sess-1` before resubmitting."
+)
+
+
+class TestSingleTurnKeepsSessionWhenCompletionUnknown:
+    _RESUMED: ClassVar[dict] = {"session_id": "sess-1", "agent_id": "a1", "state": "active", "messages": []}
+
+    def _run(self, monkeypatch, mode, fake_sse, *, stdin="hello\n", extra=()):
+        if mode == "piped":
+            monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+            args = ["chat", "myagent", *extra]
+        elif mode == "resumed":
+            monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+            args = ["chat", "--session", "sess-1", *extra]
+        else:
+            args = ["chat", "myagent", "--once", "hi", *extra]
+        with (
+            patch("cli.commands.chat.api_get", return_value=_resp(200, self._RESUMED)),
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "sess-1"})),
+            patch("cli.commands.chat.api_post_sse", side_effect=fake_sse),
+            patch("cli.commands.chat._best_effort_cancel"),
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
+        ):
+            result = runner.invoke(app, args, input=stdin)
+        deleted = [c.args[0] for c in mock_delete.call_args_list]
+        return result, deleted
+
+    @pytest.mark.parametrize("mode", ["once", "piped"])
+    @pytest.mark.parametrize(
+        "fake_sse",
+        [_mid_stream_cut, _connect_failure, _TRUNCATED, _IDLE_TIMEOUT],
+        ids=["transport-mid-stream", "transport-before-stream", "truncated-eof", "idle-timeout"],
+    )
+    def test_unknown_completion_keeps_the_owned_session(self, monkeypatch, mode, fake_sse):
+        result, deleted = self._run(monkeypatch, mode, fake_sse)
+        assert result.exit_code == 1, result.output
+        assert deleted == []
+        stderr = " ".join(_clean(result.stderr).split())
+        assert _UNKNOWN_SENTENCE in stderr
+        assert "network blip" not in stderr
+        assert "agnes status" not in stderr
+
+    @pytest.mark.parametrize("mode", ["once", "piped"])
+    @pytest.mark.parametrize(
+        ("fake_sse", "exit_code"),
+        [(_SUCCESS, 0), (_RUNNER_ERROR, 1), (_RUNNER_WATCHDOG, 1), (_interrupted, 130), (_rejected, 1)],
+        ids=["success", "runner-error", "runner-watchdog", "ctrl-c", "rejection"],
+    )
+    def test_known_outcome_still_frees_the_owned_session(self, monkeypatch, mode, fake_sse, exit_code):
+        result, deleted = self._run(monkeypatch, mode, fake_sse)
+        assert result.exit_code == exit_code, result.output
+        assert deleted == ["/api/v1/sessions/sess-1"]
+        assert "could not be confirmed" not in result.output
+
+    def test_empty_piped_stdin_still_frees_the_owned_session(self, monkeypatch):
+        result, deleted = self._run(monkeypatch, "piped", _SUCCESS, stdin="  \n")
+        assert result.exit_code == 2
+        assert deleted == ["/api/v1/sessions/sess-1"]
+
+    @pytest.mark.parametrize(
+        "fake_sse",
+        [
+            _mid_stream_cut,
+            _connect_failure,
+            _TRUNCATED,
+            _IDLE_TIMEOUT,
+            _SUCCESS,
+            _RUNNER_ERROR,
+            _rejected,
+            _interrupted,
+        ],
+    )
+    def test_a_resumed_session_is_never_deleted(self, monkeypatch, fake_sse):
+        _result, deleted = self._run(monkeypatch, "resumed", fake_sse)
+        assert deleted == []
+
+    def test_stream_interruption_names_itself_and_the_traceback(self, monkeypatch):
+        result, _deleted = self._run(monkeypatch, "once", _mid_stream_cut)
+        stderr = _clean(result.stderr)
+        assert "stream was interrupted" in stderr
+        assert "could not connect" not in stderr
+        assert f"Full traceback: {_LOG_PATH}" in stderr
+
+    def test_connect_failure_names_itself_and_the_traceback(self, monkeypatch):
+        result, _deleted = self._run(monkeypatch, "once", _connect_failure)
+        stderr = _clean(result.stderr)
+        assert "could not connect" in stderr
+        assert "stream was interrupted" not in stderr
+        assert f"Full traceback: {_LOG_PATH}" in stderr
+
+    @pytest.mark.parametrize("fake_sse", [_mid_stream_cut, _TRUNCATED, _IDLE_TIMEOUT])
+    def test_json_stdout_stays_parseable_with_diagnostics_on_stderr(self, monkeypatch, fake_sse):
+        result, deleted = self._run(monkeypatch, "once", fake_sse, extra=("--json",))
+        assert result.exit_code == 1
+        assert deleted == []
+        assert isinstance(json.loads(result.stdout), list)
+        assert _UNKNOWN_SENTENCE in " ".join(_clean(result.stderr).split())

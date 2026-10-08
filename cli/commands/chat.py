@@ -47,6 +47,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
@@ -1235,6 +1236,32 @@ class TurnResult:
     http_error: tuple[int, Any] | None = None
     cancelled: bool = False
     transport_error: AgnesTransportError | None = None
+    admitted: bool = False
+    terminal_seen: bool = False
+    finished: bool = False
+    error_code: str | None = None
+
+
+class _TurnOutcome(Enum):
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
+_STREAM_ONLY_ERROR_CODES = frozenset({"idle_timeout"})
+
+
+def _turn_outcome(result: TurnResult) -> _TurnOutcome:
+    if result.cancelled:
+        return _TurnOutcome.CANCELLED
+    if result.http_error is not None:
+        return _TurnOutcome.REJECTED
+    if result.finished:
+        return _TurnOutcome.COMPLETED
+    if result.terminal_seen and result.error_code not in _STREAM_ONLY_ERROR_CODES:
+        return _TurnOutcome.COMPLETED
+    return _TurnOutcome.UNKNOWN
 
 
 def _best_effort_cancel(session_id: str) -> None:
@@ -1511,7 +1538,26 @@ def _send_turn(
             return streamed
         return final_content or streamed
 
-    gen = _iter_turn_events(session_id, text, interactive=interactive)
+    admitted = False
+    finished = False
+    error_code: str | None = None
+
+    def _on_headers() -> None:
+        nonlocal admitted
+        admitted = True
+
+    def _result(**outcome: Any) -> TurnResult:
+        return TurnResult(
+            events=events,
+            answer=_answer(),
+            admitted=admitted,
+            terminal_seen=terminal_seen,
+            finished=finished,
+            error_code=error_code,
+            **outcome,
+        )
+
+    gen = _iter_turn_events(session_id, text, interactive=interactive, on_headers=_on_headers)
     try:
         for event in gen:
             events.append(event)
@@ -1726,10 +1772,12 @@ def _send_turn(
                     owner, owner_request_id, owner_decline, owner_submitted = None, None, None, None
             elif etype == "RUN_FINISHED":
                 terminal_seen = True
+                finished = True
                 break
             elif etype == "RUN_ERROR":
                 terminal_seen = True
                 error_message = event.get("message") or "run error"
+                error_code = event.get("code")
                 # Do NOT break, even though `RUN_ERROR` is terminal in the
                 # AG-UI vocabulary and every machine consumer (the `--jsonl`
                 # client, `app.api.agent_sse`) stops there.
@@ -1746,12 +1794,12 @@ def _send_turn(
                 # exhaust the generator (Devin review round 9, on the comment
                 # rather than the code).
     except ApiSseError as exc:
-        return TurnResult(events=events, answer=_answer(), http_error=(exc.status_code, exc.body))
+        return _result(http_error=(exc.status_code, exc.body))
     except AgnesTransportError as exc:
-        return TurnResult(events=events, answer=_answer(), transport_error=exc)
+        return _result(transport_error=exc)
     except KeyboardInterrupt:
         _best_effort_cancel(session_id)
-        return TurnResult(events=events, answer=_answer(), cancelled=True)
+        return _result(cancelled=True)
     finally:
         # Runs on every exit — clean finish, Ctrl-C, transport error — so
         # text the gate was still holding is never lost: a completed trailer
@@ -1767,11 +1815,32 @@ def _send_turn(
             close()
     if not terminal_seen:
         error_message = TRUNCATED_STREAM_MESSAGE
-    return TurnResult(events=events, answer=_answer(), error=error_message)
+    return _result(error=error_message)
 
 
-def _render_turn_error(result: TurnResult) -> None:
-    if result.http_error is not None:
+_UNKNOWN_COMPLETION_MESSAGE = (
+    "Turn completion could not be confirmed for session {session_id}. It may still be running. "
+    "Check saved output with `agnes chat transcript {session_id}` before resubmitting."
+)
+
+
+def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
+    exc = result.transport_error
+    if exc is not None and not result.admitted:
+        typer.echo(f"Error: could not connect to the server to stream the turn: {exc.user_message}", err=True)
+    elif exc is not None:
+        typer.echo(f"Error: the stream was interrupted: {exc.user_message}", err=True)
+    else:
+        typer.echo(f"Error: the stream was interrupted: {result.error}", err=True)
+    typer.echo(_UNKNOWN_COMPLETION_MESSAGE.format(session_id=session_id), err=True)
+    if exc is not None and exc.logfile_path is not None:
+        typer.echo(f"Full traceback: {exc.logfile_path}", err=True)
+
+
+def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> None:
+    if session_id is not None and _turn_outcome(result) is _TurnOutcome.UNKNOWN:
+        _render_unknown_completion(result, session_id)
+    elif result.http_error is not None:
         status, body = result.http_error
         msg = render_error(status, body)
         if status == 409:
@@ -1903,7 +1972,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
                 or result.error is not None
                 or result.transport_error is not None
             ):
-                _render_turn_error(result)
+                _render_turn_error(result, session_id=session_id)
             elif not result.answer:
                 typer.echo("(no answer)")
     finally:
@@ -1977,6 +2046,9 @@ def _repl(
     freeing the sandbox immediately; a bare disconnect instead leaves it
     for the server's own idle/paused reaper to reclaim later. A resumed
     session (`--session`) is never deleted on exit — you did not open it.
+    `--once` and piped input also delete their own session, except when the
+    turn's completion could not be confirmed (connection lost, stream cut):
+    the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
     if (slug is None) == (session is None):
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
@@ -2030,10 +2102,13 @@ def _repl(
         _run_interactive(session_id, slug, owned=True)
         return
 
+    result: TurnResult | None = None
     try:
-        exit_code = _single_turn_exit_code(_send_turn(session_id, once, live_render=not as_json), as_json=as_json)
+        result = _send_turn(session_id, once, live_render=not as_json)
+        exit_code = _single_turn_exit_code(result, as_json=as_json, session_id=session_id)
     finally:
-        _best_effort_delete_session(session_id)
+        if result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN:
+            _best_effort_delete_session(session_id)
 
     if exit_code:
         raise typer.Exit(exit_code)
@@ -2043,7 +2118,7 @@ def _stdin_is_piped() -> bool:
     return not sys.stdin.isatty()
 
 
-def _single_turn_exit_code(result: TurnResult, *, as_json: bool) -> int:
+def _single_turn_exit_code(result: TurnResult, *, as_json: bool, session_id: str) -> int:
     if as_json:
         typer.echo(json.dumps(result.events, indent=2))
     else:
@@ -2055,8 +2130,8 @@ def _single_turn_exit_code(result: TurnResult, *, as_json: bool) -> int:
         _render_turn_error(result)
         return 130
     if result.transport_error is not None or result.error is not None:
-        if not as_json:
-            _render_turn_error(result)
+        if not as_json or _turn_outcome(result) is _TurnOutcome.UNKNOWN:
+            _render_turn_error(result, session_id=session_id)
         return 1
     if not as_json and not result.answer:
         typer.echo("(no answer)")
@@ -2071,15 +2146,17 @@ def _without_one_trailing_newline(text: str) -> str:
 
 
 def _send_piped(session_id: str, *, owned: bool) -> None:
+    result: TurnResult | None = None
     try:
         text = _without_one_trailing_newline(sys.stdin.read())
         if text.strip():
-            exit_code = _single_turn_exit_code(_send_turn(session_id, text, live_render=True), as_json=False)
+            result = _send_turn(session_id, text, live_render=True)
+            exit_code = _single_turn_exit_code(result, as_json=False, session_id=session_id)
         else:
             typer.echo("Nothing to send: stdin was empty.", err=True)
             exit_code = 2
     finally:
-        if owned:
+        if owned and (result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN):
             _best_effort_delete_session(session_id)
     if exit_code:
         raise typer.Exit(exit_code)
