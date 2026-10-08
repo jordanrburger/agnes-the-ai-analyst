@@ -6807,6 +6807,34 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
 
+Before a statement runs, Agnes parses it with DuckDB and checks every table and
+function it uses. Refusals:
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `sql_not_parseable` | DuckDB cannot parse the statement; `message` carries DuckDB's error. |
+| 400 | `sql_not_inspectable` | The statement cannot be checked (a `PIVOT`/`UNPIVOT` statement); rewrite it with `CASE WHEN` and `GROUP BY`. |
+| 400 | `sql_not_select`, `sql_multi_statement` | Not a single read-only `SELECT`. |
+| 413 | `sql_too_long_to_inspect` | Longer than `query.max_inspected_sql_bytes` (default 256 KiB). |
+| 400 | `sql_function_not_allowed` | `function` is not on the allowlist. |
+| 400 | `sql_file_reference` | `path` is read by DuckDB as a file, including database files such as `.duckdb`, `.db`, `.ddb` and `.sqlite`. |
+| 400 | `sql_reference_not_found` | Admins only: `table` does not exist. |
+| 400 | `sql_catalog_metadata` | Catalog listings (`information_schema`, `duckdb_*`, every `SHOW TABLES`/`SHOW SCHEMAS`/`SHOW DATABASES` form, also inside a subquery), for every caller; `detail` is a plain string. Use `agnes catalog` or the `catalog` MCP tool instead. |
+| 503 | `catalog_gate_unavailable` | `detail` is `{reason, hint}`; the catalog inventory could not be read, retry later. |
+
+A table outside your stack, or one that does not exist, answers a non-admin
+`403` with the same text. Direct paths into the `bq`, `sf`, `kbc` and `dbx`
+catalogs keep their per-engine refusals above; named Keboola connection
+catalogs `kbc_<id>` are refused for non-admins. A statement that runs whole on
+BigQuery or the Databricks warehouse is not inspected by this check; the
+BigQuery and Databricks guards above apply to it.
+
+`POST /api/query/hybrid` (admin-only) applies the same check to its statement:
+literal file paths, functions off the allowlist and unparseable SQL are
+refused `400`, a statement over the inspection limit `413`
+(`sql_too_long_to_inspect`), and an unreadable catalog inventory `503`
+(`catalog_gate_unavailable`).
+
 A statement that runs on BigQuery is refused `400` with
 `detail.reason: "bq_sql_read_differently"` when BigQuery would read one of its
 strings or comments differently than Agnes's checks, which read it as DuckDB

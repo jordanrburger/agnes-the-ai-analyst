@@ -3,8 +3,10 @@ from __future__ import annotations
 import contextlib
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 
+from src.db import snapshot_local_views
 from src.source_access.bq_references import (
     DryRun,
     RegistryTargets,
@@ -267,6 +269,12 @@ def _service_bq():
             raise AssertionError("the service BigQuery client executed a statement")
 
     return BqAccess(BqProjects(billing=PROJECT, data=PROJECT), client_factory=lambda p: _NoClient())
+
+
+def _snapshotted_connection():
+    conn = duckdb.connect()
+    snapshot_local_views(conn)
+    return conn
 
 
 @pytest.fixture
@@ -589,8 +597,6 @@ def test_hybrid_registration_refuses_a_statement_layer_one_cannot_read(mixed, mo
     [("bq_bad_request", 400), ("bq_forbidden", 403), ("bq_upstream_error", 403)],
 )
 def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, status):
-    import duckdb
-
     from connectors.bigquery.access import BqAccessError
     from src.source_access import bq_references
 
@@ -599,7 +605,7 @@ def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, sta
 
     monkeypatch.setattr(bq_references, "service_dry_run", _failing_dry_run)
     monkeypatch.setattr("connectors.bigquery.access.get_bq_access", lambda: mixed.service)
-    monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda: duckdb.connect())
+    monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", _snapshotted_connection)
 
     r = mixed.client.post(
         "/api/query/hybrid",
