@@ -9,6 +9,11 @@ export const ARCHETYPES = [
   'SettingsArea',
 ] as const
 
+export {
+  CollapsibleList,
+  type CollapsibleListItem,
+  type CollapsibleListProps,
+} from './CollapsibleList'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
@@ -58,7 +63,7 @@ export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { Note, type NoteProps } from './Note'
-export { PageHeader, type PageHeaderProps } from './PageHeader'
+export { PageHeader, type PageHeaderMedia, type PageHeaderProps } from './PageHeader'
 export { PanelSteps, type PanelStepsProps } from './PanelSteps'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'

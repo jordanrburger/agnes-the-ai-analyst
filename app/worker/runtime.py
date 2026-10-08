@@ -135,6 +135,7 @@ from app.worker.registry import (
     AGENT_LANE,
     EXTRACTION_LANE,
     HEAVY_LANE,
+    INTERACTIVE_LANE,
     JOB_KINDS,
     LIGHT_LANE,
     Deferred,
@@ -217,6 +218,13 @@ _LANE_CONCURRENCY: dict[str, int] = {
     EXTRACTION_LANE: _EXTRACTION_CONCURRENCY,
     AGENT_LANE: _AGENT_CONCURRENCY,
 }
+
+_INTERACTIVE_CONCURRENCY = 2
+_IMPLICIT_LANES: dict[str, str] = {EXTRACTION_LANE: INTERACTIVE_LANE}
+
+
+def spawned_lanes(lanes: tuple[str, ...]) -> tuple[str, ...]:
+    return lanes + tuple(_IMPLICIT_LANES[lane] for lane in lanes if lane in _IMPLICIT_LANES)
 
 #: Floor on the heartbeat cadence so a misconfigured/very short
 #: ``lease_seconds`` (e.g. in a test) can't spin the heartbeat loop.
@@ -1156,11 +1164,15 @@ async def worker_loop(*, worker_id: str, poll_interval_s: float = 5.0) -> None:
     anything if ``AGNES_WORKER_LANES`` names an unknown lane.
     """
     install_log_containment()
-    lanes = selected_lanes()
+    lanes = spawned_lanes(selected_lanes())
     # EXTRACTION_LANE resolved fresh, not the static _EXTRACTION_CONCURRENCY
     # placeholder — see _extraction_concurrency()'s docstring. HEAVY/LIGHT
     # are untouched (Stage 1 scope — see module docstring).
-    lane_concurrency = {**_LANE_CONCURRENCY, EXTRACTION_LANE: _extraction_concurrency()}
+    lane_concurrency = {
+        **_LANE_CONCURRENCY,
+        EXTRACTION_LANE: _extraction_concurrency(),
+        INTERACTIVE_LANE: _INTERACTIVE_CONCURRENCY,
+    }
     in_flight: dict[str, _InFlightJob] = {}
     worker_executor = ThreadPoolExecutor(
         max_workers=sum(lane_concurrency[lane] for lane in lanes), thread_name_prefix="agnes-worker"

@@ -3868,6 +3868,10 @@ def get_memory_config() -> dict | None:
     return {"enabled": True}
 
 
+def legacy_corporate_memory_enabled() -> bool:
+    return get_memory_config() is None
+
+
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS
 #: above; the commented block in config/instance.yaml.example documents the
 #: same numbers.

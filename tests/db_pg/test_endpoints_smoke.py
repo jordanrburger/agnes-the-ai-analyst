@@ -130,6 +130,25 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestCollectionFolderReindexSmoke:
+    COVERED_ROUTES = {
+        "POST /api/collections/{collection_id}/folder-reindex",
+        "GET /api/collections/{collection_id}/folder-reindex/{job_id}",
+    }
+
+    def test_a_collection_without_a_sharepoint_source_refuses_and_an_unknown_job_is_404(self, seeded_app_both):
+        client, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        collection_id = client.post("/api/collections", json={"name": "Folder Reindex Smoke"}, headers=h).json()["id"]
+
+        r = client.post(f"/api/collections/{collection_id}/folder-reindex", json={"path": "Projects"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+        else:
+            assert r.status_code == 404 and r.json() == {"error": "folder_not_reindexable"}
+        r = client.get(f"/api/collections/{collection_id}/folder-reindex/job_unknown", headers=h)
+        assert r.status_code == 404, r.text
+
+
 class TestSourceCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/source-credentials",
@@ -791,6 +810,7 @@ class TestMeStatsSmoke:
 class TestUsersSmoke:
     COVERED_ROUTES = {
         "GET /api/users",
+        "GET /api/users/summary",
         "GET /api/users/{user_id}",
         "POST /api/users",
         "PATCH /api/users/{user_id}",
@@ -805,6 +825,11 @@ class TestUsersSmoke:
         r = seeded_app_both["client"].get("/api/users", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
         assert isinstance(r.json(), list)
+
+    def test_users_summary(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/users/summary", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert set(r.json()) == {"total", "allowed_domains", "google_synced_group_count"}
 
     def test_get_user(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/users/admin1", headers=_admin_headers(seeded_app_both))
@@ -3965,6 +3990,81 @@ class TestWalletPurchases:
         body = r.json()
         assert body["catalog_synced_at"] == at.isoformat()
         assert [s["resource"] for s in body["services"]] == ["https://weather.example/now"]
+        assert body["catalog_stale"] is True
+        assert body["catalog_refresh_interval_seconds"] == 3600
+        fresh = datetime.now(UTC)
+        repo.upsert_x402_services([], fresh)
+        repo.finish_x402_sync(fresh, fresh)
+        assert c.get("/api/v1/wallet/services", headers=h).json()["catalog_stale"] is False
+
+
+class TestAdminWalletCatalog:
+    COVERED_ROUTES: ClassVar[set[str]] = {
+        "GET /api/admin/wallet/catalog",
+        "POST /api/admin/wallet/catalog/refreshes",
+    }
+
+    def test_non_admin_is_refused_on_both(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/admin/wallet/catalog", headers=h).status_code == 403
+        assert c.post("/api/admin/wallet/catalog/refreshes", headers=h).status_code == 403
+
+    def test_refresh_on_duckdb_is_a_typed_501_even_with_the_switch_off(self, seeded_app_both, monkeypatch):
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        status = c.get("/api/admin/wallet/catalog", headers=h)
+        refresh = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            for r in (status, refresh):
+                assert r.status_code == 501, r.text
+                assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert status.status_code == 200, status.text
+        assert status.json() == {
+            "wallet_enabled": False,
+            "last_success_at": None,
+            "last_failure_at": None,
+            "last_error": None,
+            "item_count": 0,
+            "stale": True,
+            "refresh_interval_seconds": 3600,
+        }
+        assert refresh.status_code == 409, refresh.text
+        assert refresh.json()["detail"]["code"] == "wallet_disabled"
+
+    def test_refresh_enqueues_once_and_dedupes(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("wallet catalog is Postgres-only")
+        monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        first = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
+        second = c.post("/api/admin/wallet/catalog/refreshes", headers=h)
+        assert first.status_code == 202, first.text
+        assert second.status_code == 202, second.text
+        assert first.json()["deduped"] is False
+        assert second.json() == {"job_id": first.json()["job_id"], "deduped": True}
+        from src.repositories import jobs_repo
+
+        job = jobs_repo().get(first.json()["job_id"])
+        assert job["kind"] == "wallet-catalog-sync"
+        assert job["idempotency_key"] == "wallet-catalog-sync"
+
+    def test_status_reports_the_last_failure(self, seeded_app_both, monkeypatch):
+        if seeded_app_both["backend"] == "duckdb":
+            pytest.skip("wallet catalog is Postgres-only")
+        monkeypatch.setattr("app.switches.switch_value", lambda name: name == "wallet")
+        from src.repositories import wallet_repo
+
+        failed = datetime(2026, 10, 3, tzinfo=UTC)
+        wallet_repo().fail_x402_sync(failed, "catalog answered 502")
+        body = (
+            seeded_app_both["client"].get("/api/admin/wallet/catalog", headers=_admin_headers(seeded_app_both)).json()
+        )
+        assert body["wallet_enabled"] is True
+        assert body["last_failure_at"] == failed.isoformat()
+        assert body["last_error"] == "catalog answered 502"
+        assert body["stale"] is True
+
 
 
 class TestWalletFinance:
@@ -4720,7 +4820,6 @@ KNOWN_UNTESTED = {
     # Unified My Stack page (rail-layout IA, #896) — rendering covered by
     # tests/test_ui_layout_theme.py::TestRailOptIn.
     "GET /stack",
-    "GET /store/examples",
     "GET /store/new",
     "GET /webhooks/jira/health",
     # Auth flows — web form endpoints

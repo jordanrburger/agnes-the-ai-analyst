@@ -83,6 +83,10 @@ async def set_consent(body: ConsentBody, user: dict = Depends(get_current_user))
 @admin_router.post("/run", response_model=MiningRunResult)
 async def run_mining(_admin: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Mine opted-in users into corporate-memory suggestions (privacy-gated)."""
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if not legacy_corporate_memory_enabled():
+        return {"created": [], "skipped_pii": 0, "skipped_existing": 0, "authors": 0}
     consent = memory_mining_consent_repo()
     sugg = authoring_suggestions_repo()
     # Dedup: skip authors who already have a PENDING corporate-memory proposal,

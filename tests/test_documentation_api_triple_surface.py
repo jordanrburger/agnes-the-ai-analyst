@@ -74,6 +74,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
@@ -138,6 +139,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/folder-reindex": ("collections reindex-folder", "collection_folder_reindex"),
     # Config-surface introspection (built-in marketplace spec Phase 1).
     "/api/admin/config-surface": ("admin config-surface", "admin_config_surface"),
     # Multi-project Keboola: named source-connections (#731).
@@ -1189,6 +1191,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": (
+        "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
+        "an agent starts the reindex and hands the person back to the Library instead of polling it"
+    ),
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
@@ -1669,6 +1675,12 @@ _EXEMPT: dict[str, str] = {
         "`agnes admin wallet access test`, never MCP-exposed: it spends prepaid "
         "credit under the finance person's own human credential; agents call "
         "the same executor through the `apify_*` tools"
+    ),
+    "/api/admin/wallet/catalog/refreshes": (
+        "x402 discovery catalog refresh — CLI-reachable via `agnes admin "
+        "wallet catalog refresh`, never MCP-exposed: an Agent Wallet admin "
+        "write, and the wallet's MCP inventory holds no control tool "
+        "(tests/test_mcp_wallet_finance_tools.py::test_no_finance_control_tool_exists)"
     ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
@@ -3406,6 +3418,14 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
+    "/api/users/summary": (
+        "browser-only admin UI support for the /admin/users page's headline strip "
+        "(total accounts, allowed sign-in domains, Google-synced group count): the "
+        "same three numbers the page used to render server-side. Each is already "
+        "reachable on the other surfaces through `agnes admin list-users`, the "
+        "instance config and the group listing, so a CLI or MCP wrapper would only "
+        "restate them"
+    ),
     "/api/chat/sessions/{chat_id}/open-in-full-chat": (
         "legacy-only UI helper: copies an `artifact-companion` conversation (the retired "
         "Ask Agnes page's chat; no new one is created) into a new full-policy chat "

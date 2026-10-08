@@ -134,12 +134,10 @@ function aiSettings(over: Record<string, unknown> = {}): SettingsResponse {
 
 describe('AreaConnections', () => {
   it('never calls a saved AI key working until a test passes', async () => {
-    const testAiKey = vi
-      .fn()
-      .mockResolvedValue({
-        ok: false,
-        text: 'The provider rejected the credentials in the AI settings.',
-      })
+    const testAiKey = vi.fn().mockResolvedValue({
+      ok: false,
+      text: 'The provider rejected the credentials in the AI settings.',
+    })
     renderIn(<AreaConnections data={aiSettings()} area="ai" client={client({ testAiKey })} />)
     expect(await screen.findByText('Key saved, not tested')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Test the key' }))

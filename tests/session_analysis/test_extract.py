@@ -235,10 +235,10 @@ def test_a_reply_without_knowledge_signals_stores_an_empty_list():
 
 def test_rows_carry_the_prompt_version_of_the_prompt_that_ran():
     assert PROMPT_VERSION == 1
-    assert SIGNALS_PROMPT_VERSION == 2
+    assert SIGNALS_PROMPT_VERSION == 3
     assert extract_facets(_record(), FakeExtractor(), model="m1").to_row()["prompt_version"] == 1
     signals = extract_facets(_record(), FakeExtractor(), model="m1", knowledge_signals=True)
-    assert signals.to_row()["prompt_version"] == 2
+    assert signals.to_row()["prompt_version"] == SIGNALS_PROMPT_VERSION
 
 
 def test_extractor_model_reads_the_resolved_model():

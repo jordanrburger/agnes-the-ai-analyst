@@ -118,10 +118,7 @@ function FieldRow({ field, disabled }: { field: ConnectionField; disabled: boole
         </Button>
       </div>
       {field.hint && <p className="settings__hint">{field.hint}</p>}
-      <p
-        className={result?.ok === false ? 'settings__error' : 'connection__result'}
-        role="status"
-      >
+      <p className={result?.ok === false ? 'settings__error' : 'connection__result'} role="status">
         {result?.text}
       </p>
     </div>
@@ -247,7 +244,9 @@ export function ConnectionCard({
             ))}
           </dl>
         )}
-        {fields?.map((f) => <FieldRow key={f.label} field={f} disabled={busy !== null} />)}
+        {fields?.map((f) => (
+          <FieldRow key={f.label} field={f} disabled={busy !== null} />
+        ))}
         {keyField && (
           <div className="connection__key">
             <div className="connection__title">
