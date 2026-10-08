@@ -26,3 +26,11 @@
 
 - `POST /api/admin/server-config` now declares a typed response
   (`ServerConfigUpdateResponse`); the response itself is unchanged.
+- `GET`/`POST /api/admin/server-config/connection-tests` read and record the
+  latest test result of each connection card (audited as `connection.test`).
+  `DELETE /admin/chat/secrets/anthropic_api_key` removes a chat key saved from
+  the admin page (a key set in the server environment answers 409), and chat
+  readiness now says where the key comes from. History entries list each change
+  with its area and setting.
+- `GET /api/admin/slack-secrets` and the company sign-on `config` /
+  `test-config` endpoints now declare typed responses; payloads are unchanged.

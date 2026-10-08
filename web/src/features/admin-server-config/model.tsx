@@ -270,9 +270,17 @@ export function historyEntries(
   return history?.entries.map((h) => ({
     id: h.id,
     at: when(h.at),
+    when: h.at,
     who: h.who,
     areaName: areaName(data, h.area),
+    areas: [...new Set((h.changes ?? []).map((c) => c.area).filter((a): a is string => !!a))],
     items: h.items,
+    lines: h.changes?.length
+      ? h.changes.map((c) => ({
+          text: c.text,
+          href: c.key && c.area ? areaHref(c.area, c.key) : undefined,
+        }))
+      : undefined,
   }))
 }
 

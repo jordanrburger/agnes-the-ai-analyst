@@ -1,0 +1,235 @@
+// Keboola and BigQuery: address, key and a connection test for each.
+
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ConnectionTone } from '../../../patterns/ConnectionCard'
+import { SettingsConfirmationRequired } from '../../../patterns/settingsParts'
+import {
+  DATASOURCE_SECRETS_QUERY_KEY,
+  type DatasourceSecrets,
+  type ServerConfigApi,
+  type SettingsResponse,
+} from '../api'
+import { Loading, text, TrackedConnectionCard, valueOf, type ConnectionModule } from './shared'
+
+interface SourceSpec {
+  id: 'keboola' | 'bigquery'
+  title: string
+  about: string
+  secret: string
+  keyLabel: string
+  multiline?: boolean
+  placeholder?: string
+  /** The address-like setting the connection needs, saved from the card. */
+  where: { label: string; key: string; path: [string, string]; placeholder: string }
+  optionalKey?: string
+  validate: (value: string) => string | undefined
+}
+
+const SOURCES: SourceSpec[] = [
+  {
+    id: 'keboola',
+    title: 'Keboola',
+    about: "Agnes reads your tables from a Keboola project's storage.",
+    secret: 'KEBOOLA_STORAGE_TOKEN',
+    keyLabel: 'Storage token',
+    placeholder: 'Paste a Keboola storage token',
+    where: {
+      label: 'Keboola address',
+      key: 'data_source.keboola.stack_url',
+      path: ['keboola', 'stack_url'],
+      placeholder: 'https://connection.keboola.com',
+    },
+    validate: (v) =>
+      v.startsWith('{')
+        ? 'That looks like a Google key file. It belongs in the BigQuery connection.'
+        : undefined,
+  },
+  {
+    id: 'bigquery',
+    title: 'BigQuery',
+    about: 'Agnes reads your tables from Google BigQuery.',
+    secret: 'BIGQUERY_SERVICE_ACCOUNT_JSON',
+    keyLabel: 'Service account key',
+    multiline: true,
+    placeholder: 'Paste the JSON key file from Google Cloud',
+    where: {
+      label: 'Google Cloud project',
+      key: 'data_source.bigquery.project',
+      path: ['bigquery', 'project'],
+      placeholder: 'my-project-id',
+    },
+    optionalKey:
+      'The key is optional. Without one, Agnes signs in with the Google identity of the server it runs on.',
+    validate: (v) => {
+      try {
+        const parsed = JSON.parse(v) as { type?: unknown }
+        return parsed && parsed.type === 'service_account'
+          ? undefined
+          : "That isn't a service account key. Paste the whole JSON file you downloaded from Google Cloud."
+      } catch {
+        return "That isn't a JSON key file. Paste the whole file you downloaded from Google Cloud."
+      }
+    },
+  },
+]
+
+function SourceConnection({
+  spec,
+  data,
+  secrets,
+  client,
+  main,
+}: {
+  spec: SourceSpec
+  data: SettingsResponse
+  secrets: DatasourceSecrets
+  client: ServerConfigApi
+  main: boolean
+}) {
+  const queryClient = useQueryClient()
+  const secret = secrets.secrets.find((s) => s.name === spec.secret)
+  const stored = !!secret?.has_value
+  const address = text(valueOf(data, spec.where.key))
+  // Keboola can read its token from another server variable named in the settings.
+  const tokenEnv = spec.id === 'keboola' ? text(valueOf(data, 'data_source.keboola.token_env')) : ''
+  const customEnv = !!tokenEnv && tokenEnv !== spec.secret
+  const fromServer = secret?.source === 'env' || customEnv
+  const hasKey = stored || customEnv || !!spec.optionalKey
+  // Only a passing test may say "working"; filled-in fields only say "not tested".
+  let status: { tone: ConnectionTone; text: string }
+  if (!address) status = { tone: main ? 'warn' : 'off', text: `${spec.where.label} missing` }
+  else if (!hasKey) status = { tone: main ? 'warn' : 'off', text: 'Key missing' }
+  else status = { tone: 'off', text: stored ? 'Key saved, not tested' : 'Not tested' }
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const nextStep = () => (address ? 'Testing it now…' : `Add the ${spec.where.label} to test it.`)
+  return (
+    <TrackedConnectionCard
+      id={`card-source-${spec.id}`}
+      ready={!!address && hasKey}
+      title={main ? `${spec.title} (main data source)` : spec.title}
+      about={
+        main ? spec.about : `${spec.about} Not your main data source, but tables can still use it.`
+      }
+      status={status}
+      defaultOpen={main && status.tone !== 'ok'}
+      note={spec.optionalKey ? <p>{spec.optionalKey}</p> : undefined}
+      fields={[
+        {
+          label: spec.where.label,
+          value: address,
+          placeholder: spec.where.placeholder,
+          hint: 'Syncing uses a new value after Agnes restarts. The test uses it right away.',
+          onSave: async (value) => {
+            try {
+              await client.save(
+                { data_source: { [spec.where.path[0]]: { [spec.where.path[1]]: value } } },
+                [],
+              )
+            } catch (err) {
+              const said = err instanceof Error ? err.message : ''
+              if (/resolve hostname|not reachable|invalid url|must be https/i.test(said))
+                throw new Error(
+                  `Agnes couldn't use that address. Check the spelling, e.g. ${spec.where.placeholder}.`,
+                  { cause: err },
+                )
+              if (err instanceof SettingsConfirmationRequired)
+                throw new Error(
+                  `${err.body} Change it under Advanced settings below, where you can confirm.`,
+                  { cause: err },
+                )
+              throw err
+            }
+            await refresh()
+            return 'Saved.'
+          },
+        },
+      ]}
+      keyField={{
+        label: spec.keyLabel,
+        stored: stored || customEnv,
+        validate: spec.validate,
+        removeNote: spec.optionalKey
+          ? "Agnes goes back to signing in with the server's own Google identity."
+          : undefined,
+        multiline: spec.multiline,
+        placeholder: spec.placeholder,
+        lockedReason: fromServer
+          ? `Set on the server (${customEnv ? tokenEnv : spec.secret}). Ask whoever runs it to change it.`
+          : !secrets.can_store_secrets
+            ? "This server can't store keys yet. Ask whoever runs it to set AGNES_VAULT_KEY."
+            : undefined,
+        onSave: async (value) => {
+          await client.setDatasourceSecret(spec.secret, value)
+          await refresh()
+          return `Saved. ${nextStep()}`
+        },
+        onRemove: async () => {
+          await client.removeDatasourceSecret(spec.secret)
+          await refresh()
+          return spec.optionalKey
+            ? `Removed. Agnes signs in to ${spec.title} with the server's Google identity again.`
+            : `Removed. Agnes can't read ${spec.title} until a new key is added.`
+        },
+      }}
+      test={{
+        blockedReason: !address
+          ? `Add the ${spec.where.label} first.`
+          : !hasKey
+            ? 'Add the key first.'
+            : undefined,
+        run: spec.id === 'keboola' ? client.testKeboola : client.testBigQuery,
+      }}
+    />
+  )
+}
+
+function DataSourceConnections({
+  data,
+  client,
+}: {
+  data: SettingsResponse
+  client: ServerConfigApi
+}) {
+  const secrets = useQuery({
+    queryKey: DATASOURCE_SECRETS_QUERY_KEY,
+    queryFn: client.datasourceSecrets,
+  })
+  if (!secrets.data) return <Loading failed={secrets.isError} what="the data source keys" />
+  const chosen = text(valueOf(data, 'data_source.type'))
+  const main = SOURCES.find((s) => s.id === chosen)
+  // Both sources always show, the main one first, so either can be set up before switching.
+  const ordered = main ? [main, ...SOURCES.filter((s) => s !== main)] : SOURCES
+  return (
+    // The wrapper keeps the overview's "Connect a data source" link landing here.
+    <div id="card-cfg-s-data_source">
+      {!main && (
+        <p className="settings__hint connection">
+          No main data source is chosen yet. Set one up below, then pick it as the main data source
+          above.
+        </p>
+      )}
+      {ordered.map((s) => (
+        <SourceConnection
+          key={s.id}
+          spec={s}
+          data={data}
+          secrets={secrets.data}
+          client={client}
+          main={s === main}
+        />
+      ))}
+      <p className="settings__hint connection">
+        Keys for Snowflake, Databricks and Google Workspace are on the{' '}
+        <a href="/admin/datasource-credentials">data source credentials page</a>.
+      </p>
+    </div>
+  )
+}
+
+export const dataSourceModules: ConnectionModule[] = [
+  {
+    area: 'data',
+    replaces: ['cfg-s-data_source'],
+    render: ({ data, client }) => <DataSourceConnections data={data} client={client} />,
+  },
+]

@@ -89,12 +89,10 @@ GET /api/admin/sharepoint/connections/{connection_id}/split-plan
 GET /api/admin/sharepoint/connections/{connection_id}/tree
 GET /api/admin/sharepoint/connections/{connection_id}/tree/search
 GET /api/admin/sharepoint/extraction/runs
-GET /api/admin/slack-secrets
 GET /api/admin/source-connections
 GET /api/admin/source-connections/{connection_id}
 GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
-GET /api/admin/sso/config
 GET /api/admin/sso/identities
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost
@@ -331,7 +329,6 @@ POST /api/admin/sharepoint/subscriptions/run-due
 POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
 POST /api/admin/source-connections/{connection_id}/test
-POST /api/admin/sso/test-config
 POST /api/admin/telemetry/ask
 POST /api/admin/telemetry/prune
 POST /api/admin/telemetry/reprocess
@@ -457,7 +454,6 @@ PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
 PUT /api/admin/sessions/{username}/{session_file}/annotation
 PUT /api/admin/source-connections/{connection_id}
-PUT /api/admin/sso/config
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
 PUT /api/chat/journey

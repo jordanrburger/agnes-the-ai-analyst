@@ -1564,7 +1564,7 @@ FIELDS: dict[str, _Field] = {
         "Applies to every BigQuery session Agnes opens.",
     },
     "data_source.keboola.stack_url": {
-        "label": "Keboola stack URL",
+        "label": "Keboola address",
         "area": "data",
         "group": "Keboola",
         "tier": "advanced",
@@ -1755,7 +1755,7 @@ FIELDS: dict[str, _Field] = {
         "control": "chips",
     },
     "auth.keboola.stack_url": {
-        "label": "Keboola stack URL",
+        "label": "Keboola address for sign-in",
         "area": "access",
         "group": "Keboola sign-in",
         "tier": "advanced",

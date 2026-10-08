@@ -58,7 +58,9 @@ restart show in a banner on both pages. Shared parts live in
 `patterns/ConnectionCard`) is a connection to another service inside an area:
 a status in words, the address and key it needs (keys are write-only and never
 shown again), saving that runs the test by itself, and a Test button with a
-plain result; only a passing test may read as working. Import each from its own file.
+plain result; only a passing test may read as working. It can hold several
+keys under one status (`keyFields`), starts compact unless something needs
+fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
 `/admin/server-config-next` is the reference consumer; reach for `FormPage`
 first and these only when the settings outgrow it. The other
 missing patterns and the pages they unlock are listed in #3131. A route file

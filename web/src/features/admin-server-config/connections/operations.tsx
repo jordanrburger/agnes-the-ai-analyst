@@ -1,0 +1,550 @@
+// Restarting processes, artifact security checks and artifact summaries.
+
+import { Button, Select, Switch, TextInput } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import type { ApiClient } from '../../../api/client'
+import { ApiError, unwrap } from '../../../api/errors'
+import type { components } from '../../../api/schema'
+import { ConfirmAction } from '../../../patterns/ConfirmAction'
+import { ConnectionCard, type ConnectionTone } from '../../../patterns/ConnectionCard'
+import { modelOption } from '../copy'
+import { messageOf, OVERVIEW_QUERY_KEY, type ServerConfigApi, type SettingsResponse } from '../api'
+import {
+  Loading,
+  text,
+  timeAgo,
+  TrackedConnectionCard,
+  valueOf,
+  type ConnectionModule,
+} from './shared'
+
+type Schemas = components['schemas']
+type RestartList = Schemas['RestartList']
+type RestartRequest = Schemas['RestartRequestOut']
+type ModelsResponse = Schemas['CodeReviewModelsResponse']
+type SummariesResponse = Schemas['SummariesSettingsResponse']
+
+const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
+
+function plainError(err: unknown): Error {
+  if (err instanceof ApiError) return new Error(messageOf(err.detail, err.message), { cause: err })
+  return err instanceof Error ? err : new Error(String(err))
+}
+
+// ---- Restart processes ----------------------------------------------------------------
+
+const PROCESS_QUERY_KEY = ['server-config', 'processes'] as const
+
+const PROCESS_NAMES: Record<string, { name: string; what: string }> = {
+  api: { name: 'Web server', what: 'Serves this page and the API.' },
+  worker: { name: 'Background worker', what: 'Runs syncs, summaries and other background jobs.' },
+  scheduler: { name: 'Scheduler', what: 'Starts jobs on their schedules.' },
+  gateway: { name: 'Live updates', what: 'Pushes live notifications to open pages.' },
+}
+
+const LANE_NAMES: Record<string, string> = {
+  heavy: 'Heavy jobs',
+  light: 'Quick jobs',
+  extraction: 'Data extraction',
+  agent: 'Agent jobs',
+}
+
+const ALL_LANES = '__all__'
+
+const nameOf = (target: string) => PROCESS_NAMES[target]?.name ?? target
+
+type ProcessData = { unavailable: true } | { unavailable: false; list: RestartList }
+
+async function loadProcesses(api: ApiClient): Promise<ProcessData> {
+  try {
+    const list = await unwrap(
+      api.GET('/api/admin/processes/restarts', { params: { query: { limit: 20 } } }),
+    )
+    return { unavailable: false, list }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 501) return { unavailable: true }
+    throw err
+  }
+}
+
+/** The one-line story of a target's most recent restart request. */
+function lastRestart(request: RestartRequest | undefined): string {
+  if (!request) return 'No restart requested yet.'
+  const when = request.requested_at ? timeAgo(request.requested_at) : 'earlier'
+  const lane = request.lane ? ` (${LANE_NAMES[request.lane] ?? request.lane})` : ''
+  if (!request.acks.length) return `Restart requested ${when}${lane}. Waiting for it to answer.`
+  const declined = request.acks.every((a) => a.outcome !== 'restarting')
+  return declined
+    ? `Restart requested ${when}${lane}, but it could not restart itself because nothing is set up to start it again.`
+    : `Last restarted ${when}${lane}.`
+}
+
+function confirmText(target: string, lane: string, serving: RestartList['this_process']): string {
+  const who =
+    target === 'scheduler'
+      ? 'The scheduler'
+      : `Every ${nameOf(target).toLowerCase()}${lane ? ` running ${(LANE_NAMES[lane] ?? lane).toLowerCase()}` : ''}`
+  const parts = [`${who} shuts down cleanly and starts again, usually within a minute.`]
+  if (target === 'scheduler')
+    parts.push(
+      'While it is down no scheduled job starts. It waits a minute after coming back, then picks up every schedule as saved.',
+    )
+  if (target === 'worker')
+    parts.push(
+      'Running jobs get up to 45 seconds to finish. A job still running after that is picked up again later, so cancel a stuck job first.',
+    )
+  const sameProcess =
+    target !== 'scheduler' &&
+    serving.roles.includes(target) &&
+    (!lane || (target === 'worker' && serving.lanes.includes(lane)))
+  if (sameProcess)
+    parts.push(
+      'This server runs that in the same process as this page, so the page is unavailable until it is back.',
+    )
+  return parts.join(' ')
+}
+
+function ProcessList({
+  list,
+  api,
+  restartPending,
+}: {
+  list: RestartList
+  api: ApiClient
+  restartPending: boolean
+}) {
+  const queryClient = useQueryClient()
+  const [lane, setLane] = useState(ALL_LANES)
+  const [asking, setAsking] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const serving = list.this_process
+  const canRestart = serving.supervised
+
+  // A restart takes a moment to show up in the history; look again shortly.
+  useEffect(() => {
+    if (!message?.ok) return
+    const timer = setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: PROCESS_QUERY_KEY }),
+      15_000,
+    )
+    return () => clearTimeout(timer)
+  }, [message, queryClient])
+
+  const restart = async (target: string) => {
+    const chosen = target === 'worker' && lane !== ALL_LANES ? lane : null
+    setBusy(true)
+    try {
+      const created = await unwrap(
+        api.POST('/api/admin/processes/restart', {
+          body: {
+            target: target as 'api',
+            lane: chosen as 'heavy' | null,
+          },
+        }),
+      )
+      setMessage({
+        ok: true,
+        text: created.affects_serving_process
+          ? `Restart of the ${nameOf(target).toLowerCase()} requested. This page restarts too: reload in about a minute.`
+          : `Restart of the ${nameOf(target).toLowerCase()} requested. It comes back within about a minute.`,
+      })
+      await queryClient.invalidateQueries({ queryKey: PROCESS_QUERY_KEY })
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        const d = (err.detail ?? {}) as { retry_after_seconds?: unknown }
+        const wait =
+          typeof d.retry_after_seconds === 'number'
+            ? ` Try again in ${d.retry_after_seconds} seconds.`
+            : ''
+        setMessage({
+          ok: false,
+          text: `The ${nameOf(target).toLowerCase()} was restarted a moment ago.${wait}`,
+        })
+      } else if (err instanceof ApiError && err.status === 501) {
+        setMessage({ ok: false, text: POSTGRES_ONLY })
+      } else {
+        setMessage({ ok: false, text: `Couldn't request the restart. ${plainError(err).message}` })
+      }
+    } finally {
+      setBusy(false)
+      setAsking(null)
+    }
+  }
+
+  const laneItems = [
+    { value: ALL_LANES, label: 'All kinds of jobs' },
+    ...list.worker_lanes.map((l) => ({ value: l, label: LANE_NAMES[l] ?? l })),
+  ]
+  return (
+    <>
+      <p>
+        Restart one part of Agnes without access to the server.
+        {restartPending &&
+          ' Saved changes are waiting for a restart: use the banner at the top of Overview.'}
+      </p>
+      {!canRestart && (
+        <p>
+          Restarting isn't possible from here: this server process isn't managed by a container, so
+          it declines restart requests. Restart it from wherever it runs.
+        </p>
+      )}
+      <div>
+        {list.targets.map((target) => {
+          const last = list.requests.find((r) => r.target === target)
+          const here = serving.roles.includes(target)
+          return (
+            <div
+              key={target}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 16,
+                padding: '8px 0',
+              }}
+            >
+              <div>
+                <strong>{nameOf(target)}</strong>
+                <p className="settings__hint">
+                  {PROCESS_NAMES[target]?.what}
+                  {here && ' Runs in the same process as this page.'} {lastRestart(last)}
+                </p>
+                {target === 'worker' && list.worker_lanes.length > 0 && (
+                  <Select
+                    aria-label="Which jobs to restart"
+                    items={laneItems}
+                    value={lane}
+                    disabled={!canRestart}
+                    onValueChange={(next: string) => setLane(next)}
+                  />
+                )}
+              </div>
+              <Button
+                size="small"
+                variant="outline"
+                disabled={busy || !canRestart}
+                aria-label={`Restart ${nameOf(target).toLowerCase()}`}
+                onClick={() => {
+                  setMessage(null)
+                  setAsking(target)
+                }}
+              >
+                Restart
+              </Button>
+            </div>
+          )
+        })}
+      </div>
+      <p
+        className={message?.ok === false ? 'settings__error' : 'connection__result'}
+        role="status"
+        aria-live="polite"
+      >
+        {message?.text}
+      </p>
+      <ConfirmAction
+        open={asking !== null}
+        tone="primary"
+        title={`Restart the ${asking ? nameOf(asking).toLowerCase() : ''}?`}
+        body={
+          asking
+            ? confirmText(asking, asking === 'worker' && lane !== ALL_LANES ? lane : '', serving)
+            : ''
+        }
+        confirmLabel="Restart"
+        busyLabel="Requesting…"
+        busy={busy}
+        onCancel={() => setAsking(null)}
+        onConfirm={() => asking && void restart(asking)}
+      />
+    </>
+  )
+}
+
+function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerConfigApi }) {
+  const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
+  const processes = useQuery({ queryKey: PROCESS_QUERY_KEY, queryFn: () => loadProcesses(api) })
+  const data = processes.data
+  if (!data) return <Loading failed={processes.isError} what="the running processes" />
+  let status: { tone: ConnectionTone; text: string }
+  if (data.unavailable) status = { tone: 'off', text: 'Not available on this server' }
+  else if (!data.list.this_process.supervised)
+    status = { tone: 'warn', text: "Can't restart from here" }
+  else status = { tone: 'ok', text: 'Ready' }
+  return (
+    <ConnectionCard
+      id="card-processes-section"
+      title="Restart processes"
+      about="See which parts of Agnes are running and restart one of them if it is stuck."
+      status={status}
+      note={
+        data.unavailable ? (
+          <p>{POSTGRES_ONLY}</p>
+        ) : (
+          <ProcessList
+            list={data.list}
+            api={api}
+            restartPending={!!overview.data?.restart.pending.length}
+          />
+        )
+      }
+    />
+  )
+}
+
+// ---- Security check model -------------------------------------------------------------
+
+const MODELS_QUERY_KEY = ['server-config', 'code-review-models'] as const
+const DEFAULT_MODEL = '__default__'
+const OTHER_MODEL = '__other__'
+const MODEL_SETTING = 'artifacts.code_review.model'
+
+function SecurityCheckConnection({
+  data,
+  client,
+  api,
+}: {
+  data: SettingsResponse
+  client: ServerConfigApi
+  api: ApiClient
+}) {
+  const queryClient = useQueryClient()
+  const models = useQuery({
+    queryKey: MODELS_QUERY_KEY,
+    queryFn: (): Promise<ModelsResponse> =>
+      unwrap(api.GET('/api/admin/artifacts/code-review/models')),
+  })
+  const saved = text(valueOf(data, MODEL_SETTING))
+  const [draft, setDraft] = useState(saved)
+  const [other, setOther] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const [saving, setSaving] = useState(false)
+  useEffect(() => setDraft(saved), [saved])
+  const m = models.data
+  if (!m) return <Loading failed={models.isError} what="the security check" />
+
+  const ids = new Set(m.models.map((o) => o.id))
+  const known = draft === '' || ids.has(draft)
+  const selected = other || !known ? OTHER_MODEL : draft === '' ? DEFAULT_MODEL : draft
+  const configured = !!m.provider
+  const items = [
+    {
+      value: DEFAULT_MODEL,
+      label: m.default_model
+        ? `Default: the main AI model (${m.default_model})`
+        : 'Default: the main AI model',
+    },
+    ...m.models.map((o) => {
+      const opt = modelOption(o.id)
+      const name = opt.label === o.id ? o.label || o.id : opt.label
+      return { value: o.id, label: opt.description ? `${name}: ${opt.description}` : name }
+    }),
+    { value: OTHER_MODEL, label: 'Other…' },
+  ]
+  const status: { tone: ConnectionTone; text: string } = configured
+    ? { tone: 'off', text: 'Not tested' }
+    : { tone: 'warn', text: 'AI not set up' }
+  const source = !configured
+    ? 'No AI provider is set up, so the security check cannot run yet. Add the AI key first.'
+    : m.source === 'provider'
+      ? 'These are the models your AI provider offers.'
+      : m.models.length
+        ? 'Your AI provider could not list its models, so these are suggestions. Test a model before saving it.'
+        : 'Your AI provider could not list its models. Choose Other and type the model name, then test it.'
+
+  const save = async () => {
+    setSaving(true)
+    setMessage(null)
+    try {
+      await client.save({ artifacts: { code_review: { model: draft } } }, [])
+      await queryClient.invalidateQueries({ queryKey: ['server-config'] })
+      setMessage({ ok: true, text: draft ? 'Saved.' : 'Saved. The check uses the main AI model.' })
+    } catch (err) {
+      setMessage({ ok: false, text: `Not saved. ${plainError(err).message}` })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <TrackedConnectionCard
+      id="card-cfg-s-artifacts"
+      ready={configured}
+      title="Artifact security check"
+      about="Before live data reaches an artifact's script, an AI model checks the code. Pick which model does it."
+      status={status}
+      note={
+        <>
+          <p>{source}</p>
+          <label className="settings__label" htmlFor="security-check-model">
+            Model for the security check
+          </label>
+          <Select
+            id="security-check-model"
+            aria-label="Model for the security check"
+            items={items}
+            value={selected}
+            onValueChange={(next: string) => {
+              setMessage(null)
+              if (next === OTHER_MODEL) {
+                setOther(true)
+                return
+              }
+              setOther(false)
+              setDraft(next === DEFAULT_MODEL ? '' : next)
+            }}
+          />
+          {selected === OTHER_MODEL && (
+            <TextInput
+              aria-label="Other model name"
+              value={draft}
+              placeholder="Model name, exactly as your AI provider writes it"
+              onValueChange={(next: string) => {
+                setMessage(null)
+                setDraft(next.trim())
+              }}
+            />
+          )}
+          <div>
+            <Button size="small" disabled={saving || draft === saved} onClick={() => void save()}>
+              {saving ? 'Saving…' : 'Save model'}
+            </Button>
+          </div>
+          <p className="settings__hint">A model that fails a test call is not saved.</p>
+          <p
+            className={message?.ok === false ? 'settings__error' : 'connection__result'}
+            role="status"
+            aria-live="polite"
+          >
+            {message?.text}
+          </p>
+        </>
+      }
+      test={{
+        label: 'Test model',
+        blockedReason: configured ? undefined : 'Add the AI key first.',
+        run: async () => {
+          try {
+            const r = await unwrap(
+              api.POST('/api/admin/artifacts/code-review/test', { body: { model: draft } }),
+            )
+            return r.ok
+              ? {
+                  ok: true,
+                  text: `Works${r.model ? ` with ${r.model}` : ''}${r.latency_ms ? ` (${r.latency_ms} ms)` : ''}.`,
+                }
+              : { ok: false, text: r.detail || 'The test call failed.' }
+          } catch (err) {
+            return { ok: false, text: `The test could not run. ${plainError(err).message}` }
+          }
+        },
+      }}
+    />
+  )
+}
+
+// ---- Artifact summaries ---------------------------------------------------------------
+
+const SUMMARIES_QUERY_KEY = ['server-config', 'artifact-summaries'] as const
+
+function SummariesConnection({ api }: { api: ApiClient }) {
+  const queryClient = useQueryClient()
+  const summaries = useQuery({
+    queryKey: SUMMARIES_QUERY_KEY,
+    queryFn: (): Promise<SummariesResponse> => unwrap(api.GET('/api/admin/artifacts/summaries')),
+  })
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
+  const s = summaries.data
+  if (!s) return <Loading failed={summaries.isError} what="artifact summaries" />
+
+  const model = s.model
+  const modelText = model.configured
+    ? `${model.model || 'The provider default'} from ${model.provider || 'the AI provider'}${model.endpoint ? ` at ${model.endpoint}` : ''}`
+    : 'No AI model is set up yet'
+  let status: { tone: ConnectionTone; text: string }
+  if (!s.llm_enabled) status = { tone: 'off', text: 'Off' }
+  else if (!model.configured) status = { tone: 'bad', text: 'On, but no AI model' }
+  else status = { tone: 'ok', text: 'On' }
+
+  const set = async (on: boolean) => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await unwrap(api.PUT('/api/admin/artifacts/summaries', { body: { llm_enabled: on } }))
+      await queryClient.invalidateQueries({ queryKey: SUMMARIES_QUERY_KEY })
+      setMessage({
+        ok: true,
+        text: on ? 'Automatic summaries are on.' : 'Automatic summaries are off.',
+      })
+    } catch (err) {
+      setMessage({ ok: false, text: `Not saved. ${plainError(err).message}` })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ConnectionCard
+      id="card-artifact-summaries-section"
+      title="Artifact summaries"
+      about="When someone publishes an artifact version without a summary, Agnes can write a short one with keywords. Summaries people wrote themselves are never replaced."
+      status={status}
+      facts={[{ label: 'Model used', value: modelText }]}
+      note={
+        <>
+          <Switch
+            size="small"
+            checked={s.llm_enabled}
+            disabled={busy || !!s.locked_by_env}
+            aria-label="Write missing summaries automatically"
+            onCheckedChange={(on: boolean) => void set(on)}
+          >
+            Write missing summaries automatically
+          </Switch>
+          {s.locked_by_env && (
+            <p className="settings__hint">
+              Set on the server ({s.locked_by_env}). Ask whoever runs it to change it.
+            </p>
+          )}
+          <p className="settings__hint">
+            The artifact's text is sent to the model shown here. People who can edit a summary can
+            always press "Generate with AI" in its editor, with this switch on or off.
+          </p>
+          {!model.configured && (
+            <p>Set up the AI key in the AI area first, or no summary can be written.</p>
+          )}
+          <p
+            className={message?.ok === false ? 'settings__error' : 'connection__result'}
+            role="status"
+            aria-live="polite"
+          >
+            {message?.text}
+          </p>
+        </>
+      }
+    />
+  )
+}
+
+export const operationsModules: ConnectionModule[] = [
+  {
+    area: 'server',
+    replaces: ['processes-section'],
+    render: ({ api, client }) => <ProcessesConnection api={api} client={client} />,
+  },
+  {
+    area: 'integrations',
+    replaces: ['cfg-s-artifacts'],
+    render: ({ data, client, api }) => (
+      <SecurityCheckConnection data={data} client={client} api={api} />
+    ),
+  },
+  {
+    area: 'integrations',
+    replaces: ['artifact-summaries-section'],
+    render: ({ api }) => <SummariesConnection api={api} />,
+  },
+]

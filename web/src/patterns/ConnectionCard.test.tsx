@@ -8,7 +8,7 @@ function props(over: Partial<ConnectionCardProps> = {}): ConnectionCardProps {
     id: 'card-x',
     title: 'Chat key',
     about: 'Chat uses its own key.',
-    status: { tone: 'off', text: 'Not set up' },
+    status: { tone: 'warn', text: 'Key missing' },
     keyField: {
       label: 'Anthropic key for chat',
       stored: false,
@@ -20,6 +20,12 @@ function props(over: Partial<ConnectionCardProps> = {}): ConnectionCardProps {
 }
 
 describe('ConnectionCard', () => {
+  it('starts compact when simply not set up', () => {
+    render(<ConnectionCard {...props({ status: { tone: 'off', text: 'Not set up' } })} />)
+    expect(screen.getByLabelText('Anthropic key for chat')).not.toBeVisible()
+    expect(screen.getByRole('button', { name: 'Set up' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('starts open while it needs something and compact once it works', () => {
     const { unmount } = render(<ConnectionCard {...props()} />)
     expect(screen.getByLabelText('Anthropic key for chat')).toBeVisible()
@@ -87,7 +93,7 @@ describe('ConnectionCard', () => {
     render(<ConnectionCard {...props()} />)
     await userEvent.type(screen.getByLabelText('Anthropic key for chat'), 'sk-ant-secret')
     await userEvent.click(screen.getByRole('button', { name: 'Hide' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Set up' }))
+    await userEvent.click(screen.getByRole('button', { name: /Set up|Manage|Fix/ }))
     expect(screen.getByLabelText('Anthropic key for chat')).toHaveValue('')
   })
 
@@ -95,7 +101,11 @@ describe('ConnectionCard', () => {
     const run = vi.fn().mockResolvedValue({ ok: false, text: 'Keboola turned the key down.' })
     render(
       <ConnectionCard
-        {...props({ status: { tone: 'off', text: 'Key saved, not tested' }, test: { run } })}
+        {...props({
+          status: { tone: 'off', text: 'Key saved, not tested' },
+          defaultOpen: true,
+          test: { run },
+        })}
       />,
     )
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
@@ -167,5 +177,30 @@ describe('ConnectionCard', () => {
     )
     expect(screen.getByText('Set on the server.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Save key|Replace key/ })).toBeNull()
+  })
+
+  it('holds several keys under one status, each saved and removed on its own', async () => {
+    const saveBot = vi.fn().mockResolvedValue('Saved.')
+    const removeSigning = vi.fn().mockResolvedValue('Removed.')
+    render(
+      <ConnectionCard
+        {...props({
+          title: 'Slack',
+          test: undefined,
+          keyField: undefined,
+          keyFields: [
+            { label: 'Bot token', stored: false, onSave: saveBot },
+            { label: 'Signing secret', stored: true, onSave: vi.fn(), onRemove: removeSigning },
+          ],
+        })}
+      />,
+    )
+    await userEvent.type(screen.getByLabelText('Bot token'), 'xoxb-1')
+    await userEvent.click(screen.getAllByRole('button', { name: 'Save key' })[0] as HTMLElement)
+    expect(saveBot).toHaveBeenCalledWith('xoxb-1')
+    await userEvent.click(screen.getByRole('button', { name: 'Remove the signing secret…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Remove the signing secret?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Remove key' }))
+    await waitFor(() => expect(removeSigning).toHaveBeenCalled())
   })
 })

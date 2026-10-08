@@ -1377,6 +1377,9 @@ tr.is-expired,
   padding-left: 12px;
   box-shadow: inset 3px 0 0 var(--ds-accent-warn-line);
 }
+.settings__attention li:has([data-tone='info']) {
+  box-shadow: inset 3px 0 0 var(--ds-border);
+}
 .settings__attention li[data-tone='bad'] {
   box-shadow: inset 3px 0 0 var(--ds-accent-danger-ink);
 }
@@ -1460,6 +1463,17 @@ tr.is-expired,
   padding-top: 6px;
   font-size: 12px;
   color: var(--ds-text-muted);
+}
+.settings__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.settings__filters > [role='combobox'],
+.settings__filters > div {
+  min-width: 160px;
 }
 .settings__history {
   list-style: none;

@@ -149,6 +149,11 @@ class ChatLlmRuntime(BaseModel):
 class ChatReadinessResponse(BaseModel):
     """Presence-only chat readiness; never carries a secret value."""
 
+    # Where the Anthropic key comes from: saved from the admin page (removable there),
+    # the server's own environment (only its operator can change it), or nowhere.
+    anthropic_api_key_source: Literal["page", "server", "unset"] = "unset"
+    # A page-saved key sits over a key the server has of its own: removing it falls back to that.
+    anthropic_api_key_server_fallback: bool = False
     enabled: bool
     provider: str
     llm_provider: str
@@ -186,7 +191,21 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     chat error (#884)."""
     status = secret_status(getattr(request.app.state, "chat_config", None))
     status["llm_runtime"] = get_llm_runtime_diagnostic(request.app.state)
+    from app.secrets import server_env_value
+
+    status["anthropic_api_key_source"] = _anthropic_key_source()
+    status["anthropic_api_key_server_fallback"] = server_env_value(ENV_ANTHROPIC) is not None
     return status
+
+
+def _anthropic_key_source() -> Literal["page", "server", "unset"]:
+    import os
+
+    from app.secrets import overlay_token_present
+
+    if overlay_token_present(ENV_ANTHROPIC):
+        return "page"
+    return "server" if os.environ.get(ENV_ANTHROPIC, "").strip() else "unset"
 
 
 @router.post("/secrets", response_model=ChatSecretsSaveResponse)
@@ -229,6 +248,45 @@ async def set_chat_secrets(
         "restart_required": True,
         "status": secret_status(getattr(request.app.state, "chat_config", None)),
     }
+
+
+@router.delete("/secrets/anthropic_api_key", status_code=204)
+async def remove_chat_key(admin: dict = Depends(require_admin)) -> None:
+    """Remove the chat key saved from the admin page. A key set in the server's own
+    environment can't be removed here (it would come back on restart): 409."""
+    from app.secrets import overlay_token_present, persist_overlay_token
+
+    if not overlay_token_present(ENV_ANTHROPIC):
+        raise HTTPException(
+            409,
+            detail={
+                "error": "set_on_server",
+                "hint": "The chat key is set on the server itself. Ask whoever runs it to remove it.",
+            },
+        )
+    from app.secrets_vault import VaultKeyInvalidError
+
+    try:
+        persist_overlay_token(ENV_ANTHROPIC, None)
+    except VaultKeyInvalidError as exc:
+        raise HTTPException(
+            409,
+            detail={
+                "error": "vault_key_invalid",
+                "hint": "The server's secrets key is misconfigured, so the chat key can't be removed. "
+                "Ask whoever runs the server to fix AGNES_VAULT_KEY.",
+            },
+        ) from exc
+    try:
+        audit_repo().log(
+            user_id=admin.get("id"),
+            action="chat.secrets.update",
+            resource="chat",
+            params={"removed": ["anthropic_api_key"]},  # names only — never the value
+            result="success",
+        )
+    except Exception:
+        logger.exception("failed to audit chat.secrets.update")
 
 
 @router.post("/secrets/test", response_model=ChatSecretsTestResponse, response_model_exclude_none=True)

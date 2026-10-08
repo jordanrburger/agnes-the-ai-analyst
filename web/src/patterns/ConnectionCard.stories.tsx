@@ -61,3 +61,9 @@ export const SetOnTheServer: Story = {
     },
   },
 }
+
+export const NotAvailable: Story = {
+  args: {
+    unavailable: 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.',
+  },
+}

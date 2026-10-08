@@ -3,7 +3,7 @@
 // every area and answers questions ("who can sign in") with a link to the right setting.
 // The same archetype renders the full change history (mode "history").
 
-import { Button, Card } from '@keboola/design'
+import { Button, Card, Select } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -16,6 +16,7 @@ import {
   RestartBanner,
   SearchBox,
   SearchResults,
+  useOpenTopResult,
   Tag,
   type AreaNavProps,
   type HistoryEntry,
@@ -93,25 +94,105 @@ function OverviewBody<T>({
   actions,
 }: BodyProps<T>) {
   const [query, setQuery] = useState('')
-  const [setupHidden, setSetupHidden] = useState(false)
+  const openTop = useOpenTopResult(data, query, search)
+  const [area, setArea] = useState('all')
+  const [person, setPerson] = useState('all')
+  const [period, setPeriod] = useState('all')
   const restartState = restart?.(data)
   const issues = attention(data)
   const steps = setup?.(data) ?? []
   const done = steps.filter((s) => s.done).length
+  const problemLinks = new Set(issues.map((a) => a.href))
+  const todo: (AttentionItem & { setup?: boolean })[] = [
+    ...[...issues].sort((x, y) => (x.tone === y.tone ? 0 : x.tone === 'bad' ? -1 : 1)),
+    ...steps
+      .filter((s) => !s.done && !problemLinks.has(s.href))
+      .map((s) => ({
+        id: `setup-${s.id}`,
+        tone: 'warn' as const,
+        text: s.label,
+        action: 'Set up',
+        href: s.href,
+        setup: true,
+      })),
+  ]
   const entries = history?.(data)
   const cards = areas(data)
   const searching = !!search && query.trim() !== ''
 
   let content: ReactNode
   if (mode === 'history') {
+    const people = [...new Set((entries ?? []).map((e) => e.who))].sort()
+    const since = period === 'all' ? 0 : Date.now() - Number(period) * 24 * 60 * 60 * 1000
+    const shown = (entries ?? []).filter(
+      (e) =>
+        (area === 'all' || (e.areas ?? []).includes(area)) &&
+        (person === 'all' || e.who === person) &&
+        (!since || !e.when || new Date(e.when).getTime() >= since),
+    )
+    const filtered = area !== 'all' || person !== 'all' || period !== 'all'
     content = (
-      <SectionCard id="history" title="All changes" meta="Newest first">
+      <SectionCard
+        id="history"
+        title="All changes"
+        meta={entries && filtered ? `${plural(shown.length, 'change')} match` : 'Newest first'}
+      >
+        <div className="settings__filters">
+          <Select
+            aria-label="Area"
+            items={[
+              { value: 'all', label: 'All areas' },
+              ...nav(data).areas.map((a) => ({ value: a.id, label: a.name })),
+            ]}
+            value={area}
+            onValueChange={(v: string) => setArea(v)}
+          />
+          <Select
+            aria-label="Person"
+            items={[
+              { value: 'all', label: 'Everyone' },
+              ...people.map((p) => ({ value: p, label: p })),
+            ]}
+            value={person}
+            onValueChange={(v: string) => setPerson(v)}
+          />
+          <Select
+            aria-label="Period"
+            items={[
+              { value: 'all', label: 'Any time' },
+              { value: '1', label: 'Last 24 hours' },
+              { value: '7', label: 'Last 7 days' },
+              { value: '30', label: 'Last 30 days' },
+            ]}
+            value={period}
+            onValueChange={(v: string) => setPeriod(v)}
+          />
+          {filtered && (
+            <Button
+              variant="inline"
+              size="small"
+              onClick={() => {
+                setArea('all')
+                setPerson('all')
+                setPeriod('all')
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
+        </div>
         {loadState.history === 'failed' ? (
           <p className="settings__error" role="alert">
             Couldn't load the history. Try again in a moment.
           </p>
         ) : entries ? (
-          <HistoryList entries={entries} />
+          shown.length || !filtered ? (
+            <HistoryList entries={shown} />
+          ) : (
+            <p className="settings__hint">
+              No changes match these filters in the latest {plural(entries.length, 'change')}.
+            </p>
+          )
         ) : (
           <p className="settings__hint">Loading…</p>
         )}
@@ -122,13 +203,22 @@ function OverviewBody<T>({
   } else {
     content = (
       <>
+        {/* One list: problems first, then setup steps not done yet. A step that is already a
+            problem above isn't repeated. */}
         <SectionCard
           id="attention"
           title="Needs attention"
           meta={
-            loadState.checks === 'ready' && issues.length
-              ? plural(issues.length, 'item')
-              : undefined
+            loadState.checks !== 'ready'
+              ? undefined
+              : [
+                  issues.length ? plural(issues.length, 'problem') : '',
+                  steps.length && done < steps.length
+                    ? `setup ${done} of ${steps.length} done`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || undefined
           }
         >
           {loadState.checks === 'loading' ? (
@@ -138,11 +228,18 @@ function OverviewBody<T>({
               Couldn't run the server checks, so problems may be missing here and the area statuses
               may be out of date.
             </p>
-          ) : issues.length ? (
+          ) : todo.length ? (
             <ul className="settings__attention">
-              {issues.map((a) => (
+              {todo.map((a) => (
                 <li key={a.id} data-tone={a.tone}>
-                  <span>{a.text}</span>
+                  <span>
+                    {a.setup && (
+                      <span className="settings__tag" data-tone="info">
+                        Setup
+                      </span>
+                    )}{' '}
+                    {a.text}
+                  </span>
                   <Button variant="outline" size="small" asChild>
                     <AppLink href={a.href}>{a.action}</AppLink>
                   </Button>
@@ -155,41 +252,6 @@ function OverviewBody<T>({
             </p>
           )}
         </SectionCard>
-        {steps.length > 0 && done < steps.length && !setupHidden && (
-          <SectionCard
-            id="setup"
-            title="Finish setting up"
-            meta={`${done} of ${steps.length} done`}
-            actions={
-              <Button variant="inline" size="small" onClick={() => setSetupHidden(true)}>
-                Hide for now
-              </Button>
-            }
-          >
-            <progress
-              className="settings__progress"
-              max={steps.length}
-              value={done}
-              aria-label="Setup progress"
-            />
-            <ol className="settings__steps">
-              {steps.map((s) => (
-                <li key={s.id} data-done={s.done || undefined}>
-                  <span className="settings__step-mark" aria-hidden="true">
-                    {s.done ? '✓' : ''}
-                  </span>
-                  {s.done ? (
-                    <span>
-                      {s.label} <span className="tw:sr-only">(done)</span>
-                    </span>
-                  ) : (
-                    <AppLink href={s.href}>{s.label}</AppLink>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </SectionCard>
-        )}
         <section className="settings__areas" aria-label="Areas">
           {cards.map((a) => (
             <Card
@@ -246,7 +308,7 @@ function OverviewBody<T>({
           {restartState && <RestartBanner state={restartState} />}
           {search && mode === 'overview' && (
             <div className="settings__toolbar">
-              <SearchBox value={query} onChange={setQuery} />
+              <SearchBox value={query} onChange={setQuery} onSubmit={openTop} />
             </div>
           )}
           {content}

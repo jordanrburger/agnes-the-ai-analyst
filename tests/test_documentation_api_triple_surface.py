@@ -2021,6 +2021,13 @@ _EXEMPT: dict[str, str] = {
         "is and is not configured is reconnaissance in a prompt-injected chat "
         "session); the underlying checks are covered by `agnes admin doctor`"
     ),
+    "/api/admin/server-config/connection-tests": (
+        "latest connection-test result per card on the redesigned "
+        "/admin/server-config-next page (read) and recording a result the page "
+        "just ran (write), both a formatted view of audit rows; a web-page "
+        "model for the admin screen, deliberately never MCP-exposed, same "
+        "reasoning as /api/admin/server-config/settings"
+    ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "
         "/admin/server-config-next page, a formatted view of audit rows the "

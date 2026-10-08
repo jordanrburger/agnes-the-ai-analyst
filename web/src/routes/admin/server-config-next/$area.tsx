@@ -1,11 +1,14 @@
+import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo } from 'react'
 import { BrandPreview } from '../../../features/admin-server-config/BrandPreview'
+import { ThemePreview } from '../../../features/admin-server-config/ThemePreview'
 import {
   answers,
   consequence,
   groupNote,
   inUse,
+  modelOption,
   SYNONYMS,
 } from '../../../features/admin-server-config/copy'
 import {
@@ -30,6 +33,11 @@ function ServerConfigAreaRoute() {
   const { area } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const { client, settings, overview, save, importValues, restart } = useServerConfig(api)
+  const models = useQuery({
+    queryKey: ['server-config', 'ai-models'],
+    queryFn: client.aiModels,
+    enabled: area === 'ai',
+  })
   const items = useMemo(() => (settings.data ? toItems(settings.data) : []), [settings.data])
   const saved = (key: string) => items.find((i) => i.key === key)?.value ?? null
   const known = !settings.data || settings.data.areas.some((a) => a.id === area)
@@ -54,13 +62,26 @@ function ServerConfigAreaRoute() {
           .map((i) => ({
             ...i,
             warning: i.warning ?? warningFor(overview.data, i.key),
+            options:
+              i.key === 'ai.model' && models.data
+                ? models.data.models.map((m) => modelOption(m.id))
+                : i.options,
             implicitValue:
               i.key === 'auth.providers' ? (overview.data?.signin_methods ?? null) : undefined,
           }))
       }
-      preview={area === 'look' ? (_, view) => <BrandPreview view={view} /> : undefined}
+      preview={
+        area === 'look'
+          ? (_, view) => (
+              <>
+                <ThemePreview view={view} saved={saved('instance.theme')} />
+                <BrandPreview view={view} />
+              </>
+            )
+          : undefined
+      }
       notices={() => areaNotices(overview.data, area)}
-      connections={(data) => <AreaConnections data={data} area={area} client={client} />}
+      connections={(data) => <AreaConnections data={data} area={area} client={client} api={api} />}
       restart={restart}
       history={async () => historyEntries(settings.data!, await client.history(area)) ?? []}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}

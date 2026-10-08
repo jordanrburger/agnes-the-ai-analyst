@@ -14,10 +14,17 @@
   Search covers every area and answers questions such as "who can sign in".
   A change history lists who changed what. Settings can be exported to a file
   and imported, with every imported value shown, and risky ones acknowledged,
-  before saving. The chat key and the Keboola / BigQuery connections are set up
-  on the page itself: each shows its status, takes a new key (never shown again
-  once saved), can remove a stored data source key, and has a Test button with
-  a plain result. Other connections still open the current page, which stays
+  before saving. Every connection is set up on the page itself: the AI key,
+  chat key, Keboola and BigQuery, Slack, Jira, the support mirror, company
+  single sign-on, Okta group sync, file storage, monitoring, usage reporting,
+  restarting processes, and the artifact security check and summaries. Each
+  shows its status in words, takes keys that are never shown again once saved,
+  and has a Test button where the service can be tested; only a passing test
+  reads as working, and the last result ("checked 2 days ago by …") is kept for
+  every admin. Picking a colour theme previews it on the page before saving,
+  the AI model is chosen from the provider's models, the change history can be
+  filtered by area, person and time with each line linking to its setting, and
+  pressing Enter in search opens the best match. The current page stays
   unchanged.
 
 ### Internal

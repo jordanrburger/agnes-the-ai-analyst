@@ -17,6 +17,9 @@ export type HistoryResponse = components['schemas']['ServerConfigHistoryResponse
 export type ChatReadiness = components['schemas']['ChatReadinessResponse']
 export type DatasourceSecrets = components['schemas']['DatasourceSecretsResponse']
 
+export type ConnectionTests = components['schemas']['ConnectionTestsResponse']
+export const CONNECTION_TESTS_QUERY_KEY = ['server-config', 'connection-tests'] as const
+
 export const CHAT_READINESS_QUERY_KEY = ['server-config', 'chat-readiness'] as const
 export const DATASOURCE_SECRETS_QUERY_KEY = ['server-config', 'datasource-secrets'] as const
 
@@ -152,13 +155,33 @@ export function serverConfigApi(api: ApiClient) {
   return {
     settings: (): Promise<SettingsResponse> => unwrap(api.GET('/api/admin/server-config/settings')),
     overview: (): Promise<OverviewResponse> => unwrap(api.GET('/api/admin/server-config/overview')),
-    history: (area?: string): Promise<HistoryResponse> =>
+    history: (area?: string, limit = 50): Promise<HistoryResponse> =>
       unwrap(
         api.GET('/api/admin/server-config/history', {
-          params: { query: area ? { area, limit: 50 } : { limit: 50 } },
+          params: { query: area ? { area, limit } : { limit } },
         }),
       ),
+    /** The models the AI company offers (live where it can list them, otherwise a curated list). */
+    aiModels: (): Promise<components['schemas']['CodeReviewModelsResponse']> =>
+      unwrap(api.GET('/api/admin/artifacts/code-review/models')),
+    connectionTests: (): Promise<ConnectionTests> =>
+      unwrap(api.GET('/api/admin/server-config/connection-tests')),
+    recordConnectionTest: async (
+      connection: string,
+      ok: boolean,
+      text: string,
+      fingerprint = '',
+    ): Promise<void> => {
+      await unwrap(
+        api.POST('/api/admin/server-config/connection-tests', {
+          body: { connection, ok, text: text.slice(0, 300), fingerprint },
+        }),
+      )
+    },
     chatReadiness: (): Promise<ChatReadiness> => unwrap(api.GET('/admin/chat/readiness')),
+    removeChatKey: async (): Promise<void> => {
+      await plain(api.DELETE('/admin/chat/secrets/anthropic_api_key'))
+    },
     saveChatKey: async (key: string): Promise<void> => {
       await plain(api.POST('/admin/chat/secrets', { body: { anthropic_api_key: key } }))
     },

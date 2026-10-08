@@ -455,3 +455,53 @@ def test_a_key_saved_on_the_page_counts_as_an_ai_key(seeded_app, quiet, monkeypa
 
     monkeypatch.setattr("app.instance_config.get_value", env_ref)
     assert "ai_key_missing" in _attention(_overview(seeded_app))
+
+
+# -- connection test results -------------------------------------------------
+
+TESTS_URL = "/api/admin/server-config/connection-tests"
+
+
+def test_connection_tests_are_admin_only(seeded_app):
+    client = seeded_app["client"]
+    analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    assert client.get(TESTS_URL).status_code == 401
+    assert client.get(TESTS_URL, headers=analyst).status_code == 403
+    body = {"connection": "card-chat-section", "ok": True, "text": "Chat can reach the AI company."}
+    assert client.post(TESTS_URL, json=body, headers=analyst).status_code == 403
+
+
+def test_a_recorded_test_is_read_back_and_the_newest_wins(seeded_app):
+    client, auth = seeded_app["client"], _auth(seeded_app)
+    first = {"connection": "card-source-keboola", "ok": False, "text": "Keboola turned the key down."}
+    second = {"connection": "card-source-keboola", "ok": True, "text": "Agnes reached Keboola."}
+    assert client.post(TESTS_URL, json=first, headers=auth).status_code == 200
+    saved = client.post(TESTS_URL, json=second, headers=auth)
+    assert saved.status_code == 200
+    assert saved.json()["ok"] is True
+    results = client.get(TESTS_URL, headers=auth).json()["results"]
+    assert results["card-source-keboola"]["ok"] is True
+    assert results["card-source-keboola"]["text"] == "Agnes reached Keboola."
+    assert results["card-source-keboola"]["at"]
+
+
+@pytest.mark.parametrize("connection", ["", "Card With Spaces", "x" * 80, "../etc"])
+def test_a_connection_id_must_be_a_card_id(seeded_app, connection):
+    body = {"connection": connection, "ok": True, "text": ""}
+    response = seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    assert response.status_code == 422
+
+
+def test_history_lines_carry_their_area_and_setting(seeded_app):
+    from src.repositories import audit_repo
+
+    audit_repo().log(
+        user_id="admin1",
+        action="instance_config.update",
+        resource="instance.yaml",
+        params={"diff": [{"path": "chat.enabled", "before": False, "after": True}]},
+    )
+    entry = _history(seeded_app)[0]
+    assert entry["changes"][0]["key"] == "chat.enabled"
+    assert entry["changes"][0]["area"] == "chat"
+    assert entry["changes"][0]["text"] == entry["items"][0]

@@ -10,11 +10,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.server_config_layout import AREAS, FIELDS
 
@@ -57,8 +58,8 @@ _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "observability.otlp_headers.clear": ("server", "Trace export headers: removed"),
     "artifact.usage_telemetry.headers.set": ("integrations", "Usage telemetry headers: updated"),
     "artifact.usage_telemetry.headers.clear": ("integrations", "Usage telemetry headers: removed"),
-    "datasource.secret.set": ("data", "Data source secret: updated"),
-    "datasource.secret.clear": ("data", "Data source secret: removed"),
+    "datasource.secret.set": ("data", "Data source key: updated"),
+    "datasource.secret.clear": ("data", "Data source key: removed"),
     "process.restart.request": ("server", "Restart requested"),
 }
 
@@ -111,12 +112,21 @@ class ServerConfigOverviewResponse(BaseModel):
     restart: RestartState
 
 
+class HistoryChange(BaseModel):
+    """One line of an entry: the sentence, its area, and the setting it changed (to link to)."""
+
+    text: str
+    area: str | None = None
+    key: str | None = None
+
+
 class HistoryEntry(BaseModel):
     id: str
     at: str
     who: str
     area: str | None = None
     items: list[str]
+    changes: list[HistoryChange] = []
 
 
 class ServerConfigHistoryResponse(BaseModel):
@@ -388,6 +398,14 @@ def _ai_key_saved() -> bool:
     return False
 
 
+def _model_name(model_id: str) -> str:
+    """"claude-haiku-4-5-20251001" -> "Claude Haiku 4.5", the way the AI page names it."""
+    m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$", model_id, re.IGNORECASE)
+    if not m:
+        return model_id
+    return f"Claude {m.group(1).capitalize()} {m.group(2)}{'.' + m.group(3) if m.group(3) else ''}"
+
+
 def _plural(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
@@ -474,6 +492,22 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="email.from_address",
             )
         )
+    for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
+        place = _CONNECTION_PLACES.get(connection)
+        if result.ok or place is None:
+            continue
+        area, label = place
+        attention.append(
+            AttentionItem(
+                id=f"test_failed:{connection}",
+                severity="warn",
+                text=f"{label}: the last test failed.",
+                action="Check it",
+                area=area,
+                target="ai.api_key" if connection == "setting-ai-api-key" else f"card:{connection.removeprefix('card-')}",
+            )
+        )
+
     chosen_source = str(get_value("data_source", "type", default="local") or "local")
     chosen_label = {"keboola": "Keboola", "bigquery": "BigQuery"}.get(chosen_source)
     if chosen_label and chosen_label not in sources:
@@ -530,7 +564,9 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     model = get_value("ai", "model", default="")
     provider_name = {"anthropic": "Anthropic", "vertex": "Google Cloud (Vertex AI)"}.get(provider, "Custom service")
     if ai_ready:
-        areas["ai"] = AreaStatus(status="ok", summary=f"{provider_name}, {model}" if model else provider_name)
+        areas["ai"] = AreaStatus(
+            status="ok", summary=f"{provider_name}, {_model_name(str(model))}" if model else provider_name
+        )
     else:
         areas["ai"] = AreaStatus(status="bad", summary="AI key missing")
 
@@ -604,7 +640,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             label="Connect a data source",
             done=bool(sources),
             area="data",
-            target="card:cfg-s-data_source",
+            target=f"card:source-{chosen_source}" if chosen_label else "card:cfg-s-data_source",
         ),
         SetupStep(
             id="signin_restricted",
@@ -682,6 +718,22 @@ def _diff_sentence(item: dict[str, Any]) -> str:
     return f"{label}: {_fmt_value(before, meta)} → {_fmt_value(after, meta)}"
 
 
+def _setting_key(path: str) -> str | None:
+    """The layout key a diff path belongs to, when there is one setting to link to."""
+    key, meta = _field_for_path(path)
+    return key if meta is not None and not key.endswith(".*") else None
+
+
+def _row_changes(row: dict[str, Any]) -> list[HistoryChange]:
+    """Each line of one audit row, with its area and (for settings) the key to link to."""
+    if row.get("action") == _CONFIG_UPDATE:
+        return [
+            HistoryChange(text=_diff_sentence(i), area=_area_for_path(i["path"]), key=_setting_key(i["path"]))
+            for i in _diff_items(row)
+        ]
+    return [HistoryChange(text=sentence, area=area) for area, sentence in _row_items(row)]
+
+
 def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
     """``(area, sentence)`` pairs for one audit row."""
     action = row.get("action")
@@ -725,7 +777,124 @@ def build_history_response(area: str | None = None, limit: int = 50) -> ServerCo
             who=_name(names, row.get("user_id")),
             area=pairs[0][0] if len({a for a, _ in pairs}) == 1 else (area or None),
             items=[sentence for a, sentence in pairs if not area or a == area],
+            changes=[c for c in _row_changes(row) if not area or c.area == area],
         )
         for row, at, pairs in built
     ]
     return ServerConfigHistoryResponse(entries=entries)
+
+
+# --------------------------------------------------------------------------
+# connection test results
+# --------------------------------------------------------------------------
+#
+# The page's connection cards test a connection (a key, an address) and the
+# result is recorded as an audit row, so "Working, checked 2 days ago" survives
+# a reload and is the same for every admin. No new table: the audit log is
+# already on both backends and already the record of who did what.
+
+_CONNECTION_TEST = "connection.test"
+
+# Where each connection card lives and what it's called, for a failed test on the overview.
+_CONNECTION_PLACES: dict[str, tuple[str, str]] = {
+    "setting-ai-api-key": ("ai", "AI key"),
+    "card-chat-section": ("chat", "Chat key"),
+    "card-source-keboola": ("data", "Keboola"),
+    "card-source-bigquery": ("data", "BigQuery"),
+    "card-slack-secrets-section": ("integrations", "Slack"),
+    "card-jira-secrets-section": ("integrations", "Jira"),
+    "card-support-secrets-section": ("integrations", "Support mirror"),
+    "card-artifacts-usage-telemetry-section": ("integrations", "Usage reporting"),
+    "card-cfg-s-artifacts": ("integrations", "Artifact security check"),
+    "card-sso-section": ("access", "Company sign-on"),
+    "card-group-sources-section": ("access", "Okta group sync"),
+    "card-artifacts-store-credentials-section": ("server", "File storage"),
+    "card-otlp-export-section": ("server", "Monitoring"),
+}
+_CONNECTION_TEST_WINDOW_DAYS = 365
+_CONNECTION_TEST_SCAN = 2000
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+
+
+def _scrub(text: str) -> str:
+    """Results are shown to every admin and kept in the audit log: no email addresses."""
+    return _EMAIL.sub("[email]", text)
+
+
+_CONNECTION_ID = r"^[a-z0-9][a-z0-9_.:-]{0,63}$"
+
+
+class ConnectionTestRecord(BaseModel):
+    connection: str = Field(pattern=_CONNECTION_ID, description="The connection card's id, e.g. card-chat-section")
+    ok: bool
+    text: str = Field(default="", max_length=300, description="The plain result shown to the admin")
+    fingerprint: str = Field(
+        default="",
+        pattern=r"^[a-z0-9]{0,32}$",
+        description="Short hash of the non-secret settings the test ran against; a later change makes the result stale",
+    )
+
+
+class ConnectionTestResult(BaseModel):
+    ok: bool
+    text: str
+    at: str
+    by: str
+    fingerprint: str = ""
+
+
+class ConnectionTestsResponse(BaseModel):
+    results: dict[str, ConnectionTestResult]
+
+
+def record_connection_test(record: ConnectionTestRecord, user: dict[str, Any]) -> ConnectionTestResult:
+    from src.audit_helpers import log_safe
+
+    at = datetime.now(UTC)
+    log_safe(
+        user_id=user.get("id"),
+        action=_CONNECTION_TEST,
+        resource=f"connection:{record.connection}",
+        params={
+            "connection": record.connection,
+            "ok": record.ok,
+            "text": _scrub(record.text),
+            "fingerprint": record.fingerprint,
+        },
+        result="success" if record.ok else "failure",
+    )
+    return ConnectionTestResult(
+        ok=record.ok,
+        text=_scrub(record.text),
+        at=at.isoformat(),
+        fingerprint=record.fingerprint,
+        by=str(user.get("name") or user.get("email") or "an admin"),
+    )
+
+
+def build_connection_tests_response() -> ConnectionTestsResponse:
+    """The latest recorded test per connection."""
+    from src.repositories import audit_repo
+
+    since = datetime.now(UTC) - timedelta(days=_CONNECTION_TEST_WINDOW_DAYS)
+    rows, _ = audit_repo().query(action=_CONNECTION_TEST, since=since, limit=_CONNECTION_TEST_SCAN)
+    latest: dict[str, tuple[dict[str, Any], datetime, Any]] = {}
+    for row in rows:  # newest first, so the first sighting of a connection is its latest test
+        params = _params(row)
+        connection = params.get("connection")
+        at = _aware(row.get("timestamp"))
+        if isinstance(connection, str) and at is not None and connection not in latest:
+            latest[connection] = (params, at, row.get("user_id"))
+    names = _who({str(uid) for _, _, uid in latest.values() if uid})
+    return ConnectionTestsResponse(
+        results={
+            connection: ConnectionTestResult(
+                ok=bool(params.get("ok")),
+                text=str(params.get("text") or ""),
+                at=at.isoformat(),
+                fingerprint=str(params.get("fingerprint") or ""),
+                by=_name(names, uid),
+            )
+            for connection, (params, at, uid) in latest.items()
+        }
+    )

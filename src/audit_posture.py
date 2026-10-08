@@ -100,6 +100,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/run-session-collector": "run_session_collector",
     "POST /api/admin/run-session-processor": "run_session_processor:dynamic",
     "POST /api/admin/server-config": "instance_config.update",
+    "POST /api/admin/server-config/connection-tests": "connection.test",
     "POST /api/admin/store/submissions/{submission_id}/override": "store.submission.overridden",
     "POST /api/admin/store/submissions/{submission_id}/rescan": "store.submission.rescan",
     "POST /api/admin/store/submissions/{submission_id}/retry": "store.submission.retry",
@@ -110,6 +111,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/bigquery/test-connection": "data_source.bigquery_connection_test",
     # -- app.api.admin_chat ----------------------------------------------------
     "DELETE /admin/chat/{chat_id}": "chat.session.admin_kill",
+    "DELETE /admin/chat/secrets/anthropic_api_key": "chat.secrets.update",
     "POST /admin/chat/secrets": "chat.secrets.update",
     "POST /admin/chat/secrets/test": "chat.secrets.test",
     "POST /admin/chat/{chat_id}/tail-ticket": "chat.session.tail_ticket_issue",
@@ -1145,6 +1147,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/registry/{table_id}/policy/revisions": "access_policy.revisions_view",
     "GET /api/admin/server-config": "server_config.read",
     "GET /api/admin/server-config/overlay": "server_config.read",
+    "GET /api/admin/server-config/connection-tests": "server_config.read",
     "GET /api/admin/server-config/history": "server_config.read",
     "GET /api/admin/server-config/overview": "server_config.read",
     "GET /api/admin/server-config/settings": "server_config.read",

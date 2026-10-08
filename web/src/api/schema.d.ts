@@ -366,6 +366,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/chat/secrets/anthropic_api_key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Chat Key
+         * @description Remove the chat key saved from the admin page. A key set in the server's own
+         *     environment can't be removed here (it would come back on restart): 409.
+         */
+        delete: operations["remove_chat_key_admin_chat_secrets_anthropic_api_key_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/chat/secrets/test": {
         parameters: {
             query?: never;
@@ -7145,6 +7166,32 @@ export interface paths {
          *     section forced it.
          */
         post: operations["update_server_config_api_admin_server_config_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/server-config/connection-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Connection Tests
+         * @description The latest recorded test of each connection on the redesigned page, so a
+         *     card can say "Working, checked 2 days ago" after a reload.
+         */
+        get: operations["get_connection_tests_api_admin_server_config_connection_tests_get"];
+        put?: never;
+        /**
+         * Post Connection Test
+         * @description Record the result of a connection test run from the page (audited as
+         *     ``connection.test``; the plain result only, never a key).
+         */
+        post: operations["post_connection_test_api_admin_server_config_connection_tests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -31922,6 +31969,17 @@ export interface components {
          * @description Presence-only chat readiness; never carries a secret value.
          */
         ChatReadinessResponse: {
+            /**
+             * Anthropic Api Key Server Fallback
+             * @default false
+             */
+            anthropic_api_key_server_fallback: boolean;
+            /**
+             * Anthropic Api Key Source
+             * @default unset
+             * @enum {string}
+             */
+            anthropic_api_key_source: "page" | "server" | "unset";
             /** Enabled */
             enabled: boolean;
             /** Llm Provider */
@@ -32347,6 +32405,51 @@ export interface components {
             kind: string;
             /** Name */
             name: string;
+        };
+        /** ConnectionTestRecord */
+        ConnectionTestRecord: {
+            /**
+             * Connection
+             * @description The connection card's id, e.g. card-chat-section
+             */
+            connection: string;
+            /**
+             * Fingerprint
+             * @description Short hash of the non-secret settings the test ran against; a later change makes the result stale
+             * @default
+             */
+            fingerprint: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Text
+             * @description The plain result shown to the admin
+             * @default
+             */
+            text: string;
+        };
+        /** ConnectionTestResult */
+        ConnectionTestResult: {
+            /** At */
+            at: string;
+            /** By */
+            by: string;
+            /**
+             * Fingerprint
+             * @default
+             */
+            fingerprint: string;
+            /** Ok */
+            ok: boolean;
+            /** Text */
+            text: string;
+        };
+        /** ConnectionTestsResponse */
+        ConnectionTestsResponse: {
+            /** Results */
+            results: {
+                [key: string]: components["schemas"]["ConnectionTestResult"];
+            };
         };
         /**
          * ConnectorMeta
@@ -35829,12 +35932,29 @@ export interface components {
             /** Number */
             number?: number | null;
         };
+        /**
+         * HistoryChange
+         * @description One line of an entry: the sentence, its area, and the setting it changed (to link to).
+         */
+        HistoryChange: {
+            /** Area */
+            area?: string | null;
+            /** Key */
+            key?: string | null;
+            /** Text */
+            text: string;
+        };
         /** HistoryEntry */
         HistoryEntry: {
             /** Area */
             area?: string | null;
             /** At */
             at: string;
+            /**
+             * Changes
+             * @default []
+             */
+            changes: components["schemas"]["HistoryChange"][];
             /** Id */
             id: string;
             /** Items */
@@ -42163,6 +42283,26 @@ export interface components {
             value: string;
         };
         /**
+         * SlackSecretStatus
+         * @description One Slack token's presence and source. Never its value.
+         */
+        SlackSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * SlackSecretsStatus
+         * @description What ``GET /api/admin/slack-secrets`` answers.
+         */
+        SlackSecretsStatus: {
+            /** Secrets */
+            secrets: components["schemas"]["SlackSecretStatus"][];
+        };
+        /**
          * SlidePreview
          * @description One slide of a ``.pptx`` preview — see ``src/office_preview.Slide``.
          */
@@ -42402,10 +42542,91 @@ export interface components {
             /** Tenant Id */
             tenant_id?: string | null;
         };
+        /**
+         * SsoConfigStatus
+         * @description Config status for the admin panel. Never carries the client secret.
+         */
+        SsoConfigStatus: {
+            /** Allowed Email Domains */
+            allowed_email_domains: string[];
+            /** Client Id */
+            client_id: string | null;
+            /** Configured */
+            configured: boolean;
+            /** Display Name */
+            display_name: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Has Client Secret */
+            has_client_secret: boolean;
+            /** Idp Registration */
+            idp_registration: {
+                [key: string]: components["schemas"]["SsoIdpRegistration"];
+            };
+            /** Issuer */
+            issuer: string | null;
+            /** Preset */
+            preset: string | null;
+            /** Provider Type */
+            provider_type: string | null;
+            /** Tenant Id */
+            tenant_id: string | null;
+            /** Updated At */
+            updated_at?: unknown;
+            /** Updated By */
+            updated_by: string | null;
+            /** Vault Key Configured */
+            vault_key_configured: boolean;
+        };
+        /**
+         * SsoIdpRegistration
+         * @description What the identity provider's admin registers for one preset.
+         */
+        SsoIdpRegistration: {
+            /** Admin Enters */
+            admin_enters: string;
+            /** App Type */
+            app_type: string;
+            /** Assignment */
+            assignment: string;
+            /** Label */
+            label: string;
+            /** Preset */
+            preset: string;
+            /** Realm Claim */
+            realm_claim: string;
+            /** Redirect Uri */
+            redirect_uri: string;
+            /** Required Claims */
+            required_claims: string[];
+            /** Scopes */
+            scopes: string;
+            /** Subject Claim */
+            subject_claim: string;
+        };
         /** SsoSecretBody */
         SsoSecretBody: {
             /** Value */
             value: string;
+        };
+        /**
+         * SsoTestConfigResult
+         * @description Outcome of the discovery probe: ``ok`` plus ``error`` on a failure, or the
+         *     provider's published endpoints on success. Keys a branch does not set are absent.
+         */
+        SsoTestConfigResult: {
+            /** Authorization Endpoint */
+            authorization_endpoint?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Issuer */
+            issuer?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Preset */
+            preset?: string | null;
+            /** Token Endpoint */
+            token_endpoint?: string | null;
         };
         /** StackItem */
         StackItem: {
@@ -45490,6 +45711,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ChatSecretsSaveResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_chat_key_admin_chat_secrets_anthropic_api_key_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -59727,6 +59977,100 @@ export interface operations {
             };
         };
     };
+    get_connection_tests_api_admin_server_config_connection_tests_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_connection_test_api_admin_server_config_connection_tests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionTestRecord"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_server_config_history_api_admin_server_config_history_get: {
         parameters: {
             query?: {
@@ -63683,7 +64027,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SlackSecretsStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -64481,7 +64825,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SsoConfigStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -64530,7 +64874,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SsoConfigStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -64711,7 +65055,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SsoTestConfigResult"];
                 };
             };
             /** @description Not authenticated */

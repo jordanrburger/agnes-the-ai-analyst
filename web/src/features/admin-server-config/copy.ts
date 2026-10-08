@@ -36,6 +36,15 @@ export const DOMAIN = {
 const QUESTIONS: [RegExp, string[]][] = [
   [/\b(who|what)\b.*\b(chang|edit|did)|\b(history|audit|changed)\b/i, ['history']],
   [
+    /\b(company|single|work)\b.*\b(login|sign)|\bsso\b|\bentra\b|\bokta\b|\bmicrosoft\b/i,
+    ['card:sso-section', 'card:group-sources-section', 'auth.providers'],
+  ],
+  [
+    /\b(cheap|cheaper|faster|smarter|better)\b.*\bmodel\b|\bmodel\b.*\b(cost|price|cheap)/i,
+    ['ai.model'],
+  ],
+  [/\b(file storage|storage|bucket|s3)\b/i, ['card:artifacts-store-credentials-section']],
+  [
     /\b(who|which people)\b.*\b(sign|log|access|get in|join)|\bsign.?in\b|\blog.?in\b|\b(our|my) (company|domain|team)\b|\b(only|restrict)\b.*\b(company|domain|people|us)\b/i,
     ['auth.allowed_domain', 'auth.providers'],
   ],
@@ -134,6 +143,31 @@ export const CARD_COPY: Record<string, { title?: string; about: string }> = {
   },
 }
 
+/** What each model family is like, in plain words; unknown families get no description. */
+const MODEL_FAMILIES: [RegExp, string][] = [
+  [/opus/i, '$$$ · Most capable. Best for hard questions; costs the most.'],
+  [/sonnet/i, '$$ · Balanced between quality and cost.'],
+  [/haiku/i, '$ · Fast and low cost. Good for everyday questions.'],
+]
+
+/** "claude-haiku-4-5-20251001" → "Claude Haiku 4.5"; anything else stays as it is. */
+export function modelName(id: string): string {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$/i.exec(id)
+  if (!m?.[1] || !m[2]) return id
+  const family = m[1].charAt(0).toUpperCase() + m[1].slice(1)
+  return `Claude ${family} ${m[2]}${m[3] ? `.${m[3]}` : ''}`
+}
+
+export function modelOption(id: string) {
+  return {
+    value: id,
+    label: modelName(id),
+    description:
+      MODEL_FAMILIES.find(([pattern]) => pattern.test(id))?.[1] ??
+      'Check its price with your AI company before switching.',
+  }
+}
+
 /** Options that are only old aliases of another one; hidden unless currently chosen. */
 export const ALIAS_OPTIONS: Record<string, string[]> = {
   'data_source.type': ['csv'], // same as "local"
@@ -147,7 +181,12 @@ export const SYNONYMS: Record<string, string[]> = {
   smtp: ['email'],
   mail: ['email'],
   sso: ['saml', 'oauth', 'entra', 'okta'],
-  login: ['sign'],
+  login: ['sign', 'sso'],
+  microsoft: ['entra', 'sso'],
+  entra: ['sso', 'microsoft'],
+  cheaper: ['model', 'cost'],
+  cheap: ['model', 'cost'],
+  storage: ['store', 'file'],
   signin: ['sign'],
   logo: ['branding'],
   brand: ['branding'],

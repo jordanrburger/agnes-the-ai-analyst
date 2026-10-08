@@ -1031,6 +1031,11 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.secrets.test": AuditEvent(
         "chat.secrets.test", "read", "An admin tested the configured chat-engine secrets' connectivity."
     ),
+    "connection.test": AuditEvent(
+        "connection.test",
+        "mutation",
+        "The server config page reported the result of a connection test an admin ran (a key or an address).",
+    ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",
         "mutation",

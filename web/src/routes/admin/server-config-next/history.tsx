@@ -13,7 +13,10 @@ export const Route = createFileRoute('/admin/server-config-next/history')({
 function ServerConfigHistoryRoute() {
   const { api } = Route.useRouteContext()
   const { client, settings, overview, restart } = useServerConfig(api)
-  const history = useQuery({ queryKey: HISTORY_QUERY_KEY, queryFn: () => client.history() })
+  const history = useQuery({
+    queryKey: HISTORY_QUERY_KEY,
+    queryFn: () => client.history(undefined, 200),
+  })
 
   return (
     <SettingsOverview
@@ -22,7 +25,8 @@ function ServerConfigHistoryRoute() {
       header={() => ({
         eyebrow: 'Server config',
         title: 'Change history',
-        subtitle: 'Every saved change, who made it and when. The latest 50 are shown.',
+        subtitle:
+          'Every saved change, who made it and when. Filters look through the latest 200 changes.',
       })}
       nav={(data) => navFor(data, overview.data, 'history')}
       attention={() => []}

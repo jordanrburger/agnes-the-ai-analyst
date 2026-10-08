@@ -133,6 +133,56 @@ def persist_overlay_token(env_name: str, value: Optional[str]) -> None:
     _persist_overlay_token_file(env_name, value)
 
 
+# The server's own environment, captured before any saved (overlay) value is applied, so that
+# removing a value saved from the page falls back to the server's own value instead of nothing.
+_SERVER_ENV: dict[str, str] = {}
+
+
+def remember_server_env() -> None:
+    """Capture the server's own environment. Call once at boot, before overlay values load."""
+    if not _SERVER_ENV:
+        _SERVER_ENV.update(os.environ)
+
+
+def server_env_value(env_name: str) -> Optional[str]:
+    """The value the server's own environment had for ``env_name`` at boot, if any."""
+    value = _SERVER_ENV.get(env_name, "")
+    return value if value.strip() else None
+
+
+def _unset_overlay_env(env_name: str) -> None:
+    """Drop a saved value from this process: back to the server's own value, or unset."""
+    fallback = server_env_value(env_name)
+    if fallback is not None:
+        os.environ[env_name] = fallback
+    else:
+        os.environ.pop(env_name, None)
+
+
+def overlay_token_present(env_name: str) -> bool:
+    """Whether ``env_name`` was saved through :func:`persist_overlay_token` (the page), as
+    opposed to set in the server's own environment. Only an overlay value can be removed
+    from the page; the server's own value comes back on every restart."""
+    from app.secrets_vault import VaultKeyState, vault_key_state
+
+    if vault_key_state() is VaultKeyState.VALID:
+        from src.repositories import system_secrets_repo
+
+        try:
+            if system_secrets_repo().has(_overlay_vault_key(env_name)):
+                return True
+        except Exception:  # presence probe; falls through to the legacy file
+            logger.debug("vault presence check for %s failed; checking the legacy file", env_name, exc_info=True)
+    # A value saved before the vault existed still lives in the legacy file (and loads at boot).
+    overlay_path = _state_dir() / ".env_overlay"
+    if not overlay_path.exists():
+        return False
+    for line in overlay_path.read_text().splitlines():
+        if "=" in line and not line.startswith("#") and line.split("=", 1)[0].strip() == env_name:
+            return bool(line.split("=", 1)[1].strip())
+    return False
+
+
 def _persist_overlay_token_file(env_name: str, value: Optional[str]) -> None:
     """Legacy file-backed path — see ``persist_overlay_token``."""
     overlay_path = _state_dir() / ".env_overlay"
@@ -152,7 +202,7 @@ def _persist_overlay_token_file(env_name: str, value: Optional[str]) -> None:
             os.environ[env_name] = value
         else:
             existing.pop(env_name, None)
-            os.environ.pop(env_name, None)
+            _unset_overlay_env(env_name)
 
         overlay_path.write_text("\n".join(f"{k}={v}" for k, v in existing.items()) + ("\n" if existing else ""))
         try:
@@ -174,7 +224,7 @@ def _persist_overlay_token_vault(env_name: str, value: Optional[str]) -> None:
             os.environ[env_name] = value
         else:
             repo.delete(key)
-            os.environ.pop(env_name, None)
+            _unset_overlay_env(env_name)
 
     try:
         from app.coordination.factory import coordination
@@ -205,7 +255,7 @@ def reapply_overlay_token_from_vault(env_name: str) -> None:
     if value:
         os.environ[env_name] = value
     else:
-        os.environ.pop(env_name, None)
+        _unset_overlay_env(env_name)
 
 
 def reapply_all_overlay_tokens_from_vault() -> None:

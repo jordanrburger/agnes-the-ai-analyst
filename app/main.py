@@ -3111,7 +3111,10 @@ def create_app() -> FastAPI:
             raise
 
     # Load .env_overlay (persisted by /api/admin/configure)
-    from app.secrets import _state_dir
+    from app.secrets import _state_dir, remember_server_env
+
+    # Before any saved value overrides it: lets "remove" fall back to the server's own value.
+    remember_server_env()
 
     _overlay = _state_dir() / ".env_overlay"
     if _overlay.exists():

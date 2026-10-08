@@ -72,7 +72,12 @@ describe('SettingsOverview', () => {
   })
 
   it('says so when nothing needs attention', async () => {
-    renderOverview(props({ attention: () => [] }))
+    renderOverview(
+      props({
+        attention: () => [],
+        setup: () => WORKSPACE_SETUP.map((s) => ({ ...s, done: true })),
+      }),
+    )
     expect(await screen.findByText('Nothing needs your attention.')).toBeInTheDocument()
   })
 
@@ -100,10 +105,31 @@ describe('SettingsOverview', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load the history")
   })
 
-  it('shows setup progress until every step is done', async () => {
+  it('lists unfinished setup steps after the problems, without repeating one', async () => {
     renderOverview(props())
-    expect(await screen.findByText('2 of 3 done')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Restrict sign-in' })).toBeInTheDocument()
+    expect(await screen.findByText(/setup 2 of 3 done/)).toBeInTheDocument()
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent ?? '')
+    const problem = items.findIndex((t) => t.includes('Anyone with a Google account'))
+    const step = items.findIndex((t) => t.includes('Restrict sign-in'))
+    expect(problem).toBeGreaterThanOrEqual(0)
+    expect(step).toBeGreaterThan(problem)
+  })
+
+  it('does not repeat a setup step that is already listed as a problem', async () => {
+    renderOverview(
+      props({
+        setup: () => [
+          {
+            id: 'signin',
+            label: 'Restrict sign-in',
+            done: false,
+            href: WORKSPACE_ATTENTION[0]!.href,
+          },
+        ],
+      }),
+    )
+    await screen.findByText('Anyone with a Google account can sign in.')
+    expect(screen.queryByText('Restrict sign-in')).toBeNull()
   })
 
   it('hides setup when every step is done', async () => {
@@ -120,6 +146,12 @@ describe('SettingsOverview', () => {
     await userEvent.click(link)
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/look'))
     expect(await screen.findByText('Area page')).toBeInTheDocument()
+  })
+
+  it('opens the best answer when Enter is pressed in search', async () => {
+    const router = renderOverview(props())
+    await userEvent.type(await screen.findByLabelText('Search settings'), 'who can sign in{Enter}')
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/access'))
   })
 
   it('answers a question first in search', async () => {

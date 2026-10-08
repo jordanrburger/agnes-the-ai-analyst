@@ -18,7 +18,14 @@ import {
   ToggleGroup,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useId,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { DialogShell } from './DialogShell'
 import { SectionCard } from './SectionCard'
@@ -1170,7 +1177,16 @@ export interface SettingsSearch<T> {
   answers?: (query: string) => string[]
 }
 
-export function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+export function SearchBox({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string
+  onChange: (q: string) => void
+  /** Enter: open the top result. */
+  onSubmit?: () => void
+}) {
   return (
     <SearchInput
       className="settings__search"
@@ -1180,19 +1196,33 @@ export function SearchBox({ value, onChange }: { value: string; onChange: (q: st
       disableDebounce
       allowClear
       onValueChange={onChange}
+      onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Enter' && onSubmit) {
+          e.preventDefault()
+          onSubmit()
+        }
+      }}
     />
   )
 }
 
-export function SearchResults<T>({
-  data,
-  query,
-  search,
-}: {
-  data: T
-  query: string
-  search: SettingsSearch<T>
-}) {
+/** Opens the top search result, for Enter in the search box. */
+export function useOpenTopResult<T>(data: T, query: string, search: SettingsSearch<T> | undefined) {
+  const router = useRouter()
+  return () => {
+    if (!search || !query.trim()) return
+    const { answers, strong } = rankSearch(data, query, search)
+    const top = answers[0] ?? strong[0]
+    if (top) router.history.push(top.href)
+  }
+}
+
+/** Search results: question answers first, then matches ranked by how well they fit. */
+export function rankSearch<T>(
+  data: T,
+  query: string,
+  search: SettingsSearch<T>,
+): { answers: SearchEntry[]; strong: SearchEntry[] } {
   const entries = search.index(data)
   const terms = searchTerms(query, search.synonyms)
   const answerIds = search.answers?.(query) ?? []
@@ -1233,6 +1263,19 @@ export function SearchResults<T>({
       .slice(0, 10)
       .map((x) => x.e)
   }
+  return { answers, strong }
+}
+
+export function SearchResults<T>({
+  data,
+  query,
+  search,
+}: {
+  data: T
+  query: string
+  search: SettingsSearch<T>
+}) {
+  const { answers, strong } = rankSearch(data, query, search)
   const block = (title: string, list: SearchEntry[]) =>
     list.length ? (
       <SectionCard id={`results-${slug(title)}`} title={title} meta={plural(list.length, 'result')}>
@@ -1268,10 +1311,17 @@ export function SearchResults<T>({
 
 export interface HistoryEntry {
   id: string
+  /** Shown as is, e.g. "8 Oct, 11:24". */
   at: string
+  /** The same moment as an ISO date, for filtering by period. */
+  when?: string
   who: string
   areaName?: string
+  /** Area ids the entry touched, for filtering by area. */
+  areas?: string[]
   items: string[]
+  /** The items with a link to the setting each one changed, when there is one. */
+  lines?: { text: string; href?: string }[]
 }
 
 export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
@@ -1285,8 +1335,10 @@ export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
             {h.areaName && ` · ${h.areaName}`}
           </p>
           <ul>
-            {h.items.map((i) => (
-              <li key={i}>{i}</li>
+            {(h.lines ?? h.items.map((text) => ({ text, href: undefined }))).map((line, i) => (
+              <li key={`${i}-${line.text}`}>
+                {line.href ? <AppLink href={line.href}>{line.text}</AppLink> : line.text}
+              </li>
             ))}
           </ul>
         </li>

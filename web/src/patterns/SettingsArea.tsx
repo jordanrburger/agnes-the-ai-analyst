@@ -29,6 +29,7 @@ import {
   Review,
   SearchBox,
   SearchResults,
+  useOpenTopResult,
   SettingRow,
   settingAnchor,
   SettingsConfirmationRequired,
@@ -99,6 +100,7 @@ function SettingsAreaBody<T>({
 
   const [draft, setDraft] = useState<Draft>({})
   const [query, setQuery] = useState('')
+  const openTop = useOpenTopResult(data, query, search)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [reviewing, setReviewing] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -283,7 +285,7 @@ function SettingsAreaBody<T>({
           ))}
           {search && (
             <div className="settings__toolbar">
-              <SearchBox value={query} onChange={setQuery} />
+              <SearchBox value={query} onChange={setQuery} onSubmit={openTop} />
             </div>
           )}
           {searching && search ? (

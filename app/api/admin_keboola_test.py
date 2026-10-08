@@ -106,7 +106,7 @@ def test_connection(_user: dict = Depends(require_admin)):
         )
 
     token_env = get_value("data_source", "keboola", "token_env", default="KEBOOLA_STORAGE_TOKEN")
-    from app.datasource_secrets import instance_token_env_allowed, keboola_instance_token  # noqa: PLC0415
+    from app.datasource_secrets import instance_token_env_allowed, keboola_instance_token
 
     # The ONE place this 3-step fallback (token_env -> KEBOOLA_STORAGE_TOKEN
     # -> vault) is implemented — this used to duplicate it inline, which is
