@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import posixpath
 import re
 import subprocess
@@ -1161,7 +1162,21 @@ def command_where(repo: Path, workspace_path: str, queries: list[str]) -> int:
     return 0
 
 
+def require_commit(repo: Path, ref: str) -> None:
+    result = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise DslError(f"'{ref}' is not a commit in {repo}")
+
+
 def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -> int:
+    require_commit(repo, base)
+    if head is not None:
+        require_commit(repo, head)
     base_ref = resolve_base(repo, base)
     before = load_side(repo, workspace_path, base_ref)
     after = load_side(repo, workspace_path, head)
@@ -1210,6 +1225,9 @@ def main(argv: list[str] | None = None) -> int:
     except DslError as error:
         print(f"c4: {error}", file=sys.stderr)
         return 2
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
 
 
 if __name__ == "__main__":
