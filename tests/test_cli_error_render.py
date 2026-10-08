@@ -93,6 +93,34 @@ def test_renders_bq_path_not_registered(render_error):
     assert "registered table" in out
 
 
+def test_concurrency_cap_says_how_many_and_what_frees_a_slot(render_error):
+    out = render_error(
+        429,
+        {
+            "detail": {
+                "code": "concurrency_cap",
+                "hint": "user a@example.com has 3 active sessions; cap = 3",
+                "open": 3,
+                "cap": 3,
+                "sessions": ["s1", "s2", "s3"],
+            }
+        },
+    )
+    assert out.startswith("Error: concurrency_cap (HTTP 429)")
+    assert "  open: 3" in out and "  cap: 3" in out
+    assert "  sessions: s1, s2, s3" in out
+    unwrapped = " ".join(out.split())
+    assert "3 of 3 conversations are running" in unwrapped
+    assert "agnes status" in unwrapped and "agnes chat sessions delete <id>" in unwrapped
+    assert "a@example.com" not in out
+
+
+def test_concurrency_cap_without_counts_still_explains_the_limit(render_error):
+    out = render_error(429, {"detail": {"kind": "concurrency_cap", "hint": "user x has 3 active sessions; cap = 3"}})
+    assert "per person" in out and "agnes status" in out
+    assert "conversations are running" not in out
+
+
 def test_falls_back_to_truncated_for_unrecognized_shape(render_error):
     """Body without recognizable typed shape falls back to truncated form."""
     body = "Internal Server Error: Something went wrong" * 20  # 800+ chars
@@ -287,7 +315,14 @@ def test_source_access_credential_missing_points_at_connect(render_error):
 def test_source_access_protected_in_source_suggests_except(render_error):
     out = render_error(
         403,
-        {"detail": {"reason": "protected_in_source", "connection": "bigquery", "object": "ds.t", "columns": ["c1", "c2"]}},
+        {
+            "detail": {
+                "reason": "protected_in_source",
+                "connection": "bigquery",
+                "object": "ds.t",
+                "columns": ["c1", "c2"],
+            }
+        },
     )
     assert "retry without: c1, c2 (e.g. SELECT * EXCEPT(c1, c2))" in out
 

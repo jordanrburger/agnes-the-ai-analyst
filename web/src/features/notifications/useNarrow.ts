@@ -1,0 +1,17 @@
+import { useEffect, useState } from 'react'
+
+export const PHONE_QUERY = '(max-width: 640px)'
+
+export function useNarrow(query: string = PHONE_QUERY): boolean {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia?.(query).matches === true,
+  )
+  useEffect(() => {
+    const media = window.matchMedia?.(query)
+    if (!media) return
+    const update = () => setNarrow(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [query])
+  return narrow
+}

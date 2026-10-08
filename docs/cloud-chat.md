@@ -182,8 +182,17 @@ settings:
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under
-"Chat access" in `/admin/server-config`; they are read once at startup, so a
-save applies after the app process restarts):
+"Chat access" in `/admin/server-config`; the spend cap and the message rate
+are read once at startup, so a save of those applies after the app process
+restarts, while `chat.concurrency_per_user` applies to the next new
+conversation — see below). A person sees their own standing against the
+concurrency limit as `conversations: {running, limit}` on `GET /api/me`, as
+the `Conversations: 2/5 running` line of `agnes status`, and in the structured
+`429 concurrency_cap` body (`open`, `cap`, `sessions`) every surface answers
+with — web chat, `POST /api/v1/agents/{slug}/sessions`, `/responses` and
+`POST /api/v1/sessions/{id}/messages` alike. The cap has no reset clock, so
+that 429 carries no `Retry-After`; a slot frees when one of the counted
+conversations finishes its turn or is deleted:
 
 | Setting | Default |
 |---|---|
@@ -1345,6 +1354,24 @@ sandbox image on the Agnes host. Two backends, one engine:
 |---|---|---|
 | `e2b` (engine default) | an E2B microVM, rented per chat | `E2B_API_KEY`, a public origin the sandbox can reach |
 | `docker` (this section) | a container of `KAI_SANDBOX_IMAGE` on this host, driven through `apps-runner` | `--profile apps`, the sandbox image, a shared gateway key |
+
+**The `e2b` backend needs the engine's sandbox template in the key's team.**
+E2B templates are private to a team, and the engine image names the one it was
+built against (`E2B_TEMPLATE_ALIAS`, `kai-agent:` plus a hash of its
+`template.ts`); a team without that tag answers the first sandbox turn with
+`404: template 'kai-agent' not found`. On a `customer-instance` VM whose
+`kai_sandbox_backend` is `e2b`, the startup script pulls the engine image and
+runs its own `npm run e2b:build:prod` in a one-off engine container, with the
+engine's env, before it starts the engine. Every boot -- a new engine image, a
+reboot after the key changed -- so builds the tag the image asks for against
+the team of the engine's `E2B_API_KEY` and `E2B_DOMAIN`; on a new VM that
+happens before the engine serves its first chat, while on a reboot Docker has
+already restarted the previous engine container, which serves until the script
+recreates it. The build skips a tag that already exists, delays the engine by
+a few minutes when it does build, and only warns on failure, as it does when
+the key is not an `e2b_` key yet: the engine starts either way. Keboola's
+Kubernetes chart runs the same script as a pre-upgrade hook. On a hand-run
+compose deployment, run it in the engine container whenever its image changes.
 
 Why bother: no third-party cloud in the loop (single-tenant deployments), no
 per-call internet hop between engine and sandbox, and a container start

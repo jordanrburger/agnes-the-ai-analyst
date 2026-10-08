@@ -40,9 +40,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-import nh3
 import yaml
-from markdown_it import MarkdownIt
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +283,7 @@ GATED_PATHS: dict[str, str] = {
     "/me/issues": "issue_reports",
     "/mcp-connect": "mcp_connector_ui",
     "/news": "news",
-    "/notifications": "notifications",
+    "/inbox": "notifications",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
@@ -319,47 +317,6 @@ def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
 
 def _anchor(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
-
-
-def _heading_ids(state) -> None:  # markdown-it core rule
-    seen: dict[str, int] = {}
-    tokens = state.tokens
-    for i, tok in enumerate(tokens):
-        if tok.type == "heading_open" and i + 1 < len(tokens):
-            base = _anchor(tokens[i + 1].content)
-            n = seen.get(base, 0)
-            seen[base] = n + 1
-            tok.attrSet("id", base if n == 0 else f"{base}-{n}")
-
-
-_md = MarkdownIt("commonmark", {"html": False, "linkify": False}).enable("table").enable("strikethrough")
-_md.core.ruler.push("heading_ids", _heading_ids)
-
-_ALLOWED_TAGS = {
-    "p", "br", "h2", "h3", "h4", "ul", "ol", "li", "strong", "em", "s", "code",
-    "pre", "blockquote", "a", "table", "thead", "tbody", "tr", "th", "td", "hr",
-}  # fmt: skip
-_ALLOWED_ATTRIBUTES = {
-    "a": {"href", "title"},
-    "h2": {"id"},
-    "h3": {"id"},
-    "h4": {"id"},
-    "th": {"align"},
-    "td": {"align"},
-}
-
-
-def render_html(markdown_text: str) -> str:
-    """Markdown → sanitized HTML. The pages are our own, shipped in the image,
-    but they are rendered with the same allowlist discipline as any other
-    Markdown so a careless edit cannot put markup on the page."""
-    return nh3.clean(
-        _md.render(markdown_text),
-        tags=_ALLOWED_TAGS,
-        attributes=_ALLOWED_ATTRIBUTES,
-        url_schemes={"http", "https", "mailto"},
-        link_rel="noopener noreferrer",
-    )
 
 
 # ── Search ───────────────────────────────────────────────────────────────

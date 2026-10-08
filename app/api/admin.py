@@ -1548,6 +1548,30 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
 
 
+def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("agents")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="agents must be an object")
+    unknown = sorted(k for k in patch if k != "run_start_deadline_seconds")
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"agents.{unknown[0]} cannot be changed here; only agents.run_start_deadline_seconds is. "
+                "The rest of agents is set in instance.yaml."
+            ),
+        )
+    value = patch.get("run_start_deadline_seconds")
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise HTTPException(
+            status_code=422, detail="agents.run_start_deadline_seconds must be a whole number of seconds, 0 or more"
+        )
+
+
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
     if not isinstance(patch, dict) or "network" not in patch:
@@ -2377,6 +2401,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "data_apps",
     "query",
     "knowledge",
+    "agents",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2404,7 +2429,13 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "only data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
+    "agents": (
+        "only agents.run_start_deadline_seconds; the agents.inbound_triggers switch stays locked "
+        "and _validate_agents_section refuses everything else"
+    ),
 }
+
+_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
@@ -2432,6 +2463,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
+    "agents": (("run_start_deadline_seconds",),),
 }
 
 
@@ -2592,6 +2624,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "access_policies": "live",  # matches its switch
     "wallet": "live",
     "data_apps": "live",
+    "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -2980,8 +3013,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How many chat conversations ONE person may have live at the "
                 "same time, across every surface (web, Slack, agent API). "
                 "Reaching it refuses the NEXT new conversation with a 429 "
-                "until one is closed or goes idle (chat.idle_ttl_seconds); "
-                "conversations already running are never cut short. Live "
+                "(code concurrency_cap, with open/cap counts) until one of them "
+                "finishes its turn or is deleted; conversations already running "
+                "are never cut short. People see their own count on GET /api/me "
+                "and in `agnes status`. Live "
                 "sessions of one person share one workspace directory, so "
                 "raising this also raises the chance two agents write the same "
                 "files. Takes effect on the next new conversation — no restart "
@@ -3208,6 +3243,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "agents": {
+        "run_start_deadline_seconds": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Seconds a queued agent run may wait to start. A fresh run still queued after "
+                "this long, counted from when it was accepted, is not started: its job fails "
+                "with start_deadline_passed and the run closes failed. 0 = no deadline. Read on "
+                "every run, so a save applies without a restart."
+            ),
+        },
+    },
     "query": {
         "max_sql_bytes": {
             "kind": "int",
@@ -3218,6 +3265,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with 413 sql_too_long before any parsing, so one oversized statement cannot tie up "
                 "the server. Default 1048576 (1 MiB). Read on every request; a save applies without "
                 "a restart."
+            ),
+        },
+        "max_inspected_sql_bytes": {
+            "kind": "int",
+            "default": 262_144,
+            "hint": (
+                "Largest SQL text, in bytes, that is checked against access rules by parsing it. "
+                "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
+                "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
+                "Read on every request; a save applies without a restart."
             ),
         },
     },
@@ -3631,6 +3688,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 30,
             "hint": "Timeout for the outbound purchase request.",
+        },
+        "manifest_refetch_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "When a price is above a Merchant's published maximum read earlier, its manifest is read again before the purchase is refused, at most once per this many seconds per Merchant. 0 turns the re-read off.",
         },
         "low_balance_usd": {
             "kind": "string",
@@ -4084,6 +4146,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "agent_job_durable_runs": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_job_durable_runs", False),
+            "hint": (
+                "Durable agent runs: every agent run — background, scheduled, triggered, "
+                "artifact-watch and every sync agent API call, including calls that answer "
+                "within their wait — is queued as a job, started by a short worker step and "
+                "completed by the turn itself, instead of a worker slot waiting for the answer. "
+                "A sync call still answers in-line when the turn finishes in time. OFF keeps the "
+                "previous path. Takes effect for runs created after the change; runs already "
+                "started finish on the path they began on."
+            ),
+        },
         "stack_auto_membership": {
             "kind": "bool",
             "default": _flag_default("features", "stack_auto_membership", False),
@@ -4195,8 +4270,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "row, curation is /admin/marketplaces, and verification has its own "
                 "store.verification_enabled — so the hub was a landing page for "
                 "links the column already carries. Hides UI only: the store APIs "
-                "and /api/admin/share-requests* keep serving, so a queued agent "
-                "share stays decidable by API."
+                "and /api/admin/share-requests* keep serving, and a queued agent "
+                "share is decided on /admin/agents either way."
             ),
         },
         "claude_http_mcp": {
@@ -5068,7 +5143,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
+            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
         },
         "sources": {
             "kind": "object",
@@ -6677,13 +6752,17 @@ def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
-def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown: list[str]) -> None:
+def _refuse_locked_switch_sections(
+    sections: dict[str, dict[str, Any]], unknown: list[str], *, touched_only: bool = False
+) -> None:
     for section in unknown:
         locked = [s for s in SWITCHES if not s.editable and s.config_keys and s.config_keys[0] == section]
         if not locked:
             continue
         patch = sections[section]
         touched = [s for s in locked if isinstance(patch, dict) and _switch_touched_by_patch(s, patch)]
+        if touched_only and not touched:
+            continue
         switch = (touched or locked)[0]
         field = ".".join(switch.config_keys)
         reason = f": {switch.lock_reason}" if switch.lock_reason else ""
@@ -6777,6 +6856,11 @@ def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
+    _refuse_locked_switch_sections(
+        request.sections,
+        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
+        touched_only=True,
+    )
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -6869,6 +6953,7 @@ def update_server_config(
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
+    _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
 
@@ -12135,7 +12220,7 @@ def _policy_preview_samples(
         tmp = quote_ident(f"__agnes_policy_base_{uuid.uuid4().hex}")
         created = False
         try:
-            analytics_conn.execute(f"CREATE TEMP TABLE {tmp} AS SELECT * FROM {quoted_table} LIMIT {limit}")
+            analytics_conn.execute(f"CREATE TEMP TABLE {tmp} AS SELECT * FROM {quoted_table} LIMIT {int(limit)}")
             created = True
         except Exception:
             created = False
@@ -12146,7 +12231,7 @@ def _policy_preview_samples(
                     analytics_conn.execute(
                         f"WITH {quoted_table} AS (SELECT * FROM {tmp})"
                         + "".join(f", {quote_ident(a)} AS (SELECT * FROM {tmp})" for a in alias_names)
-                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {int(limit)}",
                         params,
                     )
                 )
@@ -12160,11 +12245,11 @@ def _policy_preview_samples(
     fallback_prelude = _policy_preview_alias_prelude(alias_names, quoted_table)
     policied_sample = _rows(
         analytics_conn.execute(
-            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {int(limit)}",
             params,
         )
     )
-    base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {quoted_table} LIMIT {limit}"))
+    base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {quoted_table} LIMIT {int(limit)}"))
     return policied_sample, base_sample, len(base_sample) < limit
 
 
@@ -15047,7 +15132,7 @@ def run_session_processor(
 
             try:
                 since_day = (datetime.now(UTC) - timedelta(days=7)).date()
-                usage_repo().rebuild_rollups(since_day=since_day)
+                usage_repo().rebuild_rollups(since_day=since_day, upgrade_attribution=stats.get("capped", 0) == 0)
             except Exception as rollup_exc:
                 logger.warning("usage rollup rebuild failed: %s", rollup_exc)
     except Exception as e:

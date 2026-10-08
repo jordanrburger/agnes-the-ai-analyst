@@ -185,3 +185,217 @@ def test_deleting_the_user_removes_their_notifications(repo, pg_engine):
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
         assert conn.execute(sa.text("SELECT count(*) FROM notifications")).scalar() == 0
+
+
+def test_resolve_marks_the_event_handled_for_every_recipient(repo):
+    _add(repo, user_id="u1", key="access_request:r1:created")
+    _add(repo, user_id="u2", key="access_request:r1:created")
+    _add(repo, user_id="u1", key="other")
+    assert repo.resolve("access_request:r1:created") == 2
+    for uid in ("u1", "u2"):
+        handled = [r for r in repo.list_for_user(uid) if r["resolved_at"] is not None]
+        assert [r["title"] for r in handled] == ["T"]
+    assert repo.unread_count("u1") == 1
+    assert repo.unread_count("u2") == 0
+
+
+def test_a_handled_item_is_left_out_of_the_unread_list_but_kept_in_the_full_list(repo):
+    _add(repo, key="handled")
+    _add(repo, key="open")
+    repo.resolve("handled")
+    assert [r["read_at"] for r in repo.list_for_user("u1", unread_only=True)] == [None]
+    assert len(repo.list_for_user("u1", unread_only=True)) == 1
+    assert len(repo.list_for_user("u1")) == 2
+
+
+def test_resolve_twice_keeps_the_first_time_and_reports_nothing_new(repo):
+    _add(repo, key="k")
+    assert repo.resolve("k") == 1
+    [first] = repo.list_for_user("u1")
+    assert repo.resolve("k") == 0
+    [again] = repo.list_for_user("u1")
+    assert again["resolved_at"] == first["resolved_at"]
+
+
+def test_resolve_does_not_mark_the_item_read(repo):
+    _add(repo, key="k")
+    repo.resolve("k")
+    [row] = repo.list_for_user("u1")
+    assert row["read_at"] is None and row["resolved_at"] is not None
+
+
+def test_resolving_an_unknown_event_changes_nothing(repo):
+    _add(repo, key="k")
+    assert repo.resolve("missing") == 0
+    assert repo.unread_count("u1") == 1
+
+
+def test_mark_all_read_counts_only_items_that_were_still_unread(repo):
+    _add(repo, key="open")
+    _add(repo, key="handled")
+    repo.resolve("handled")
+    assert repo.mark_all_read("u1") == 1
+
+
+def _roll(repo, *, rearm, title="2 waiting", user_id="u1", key="admin_queue:q"):
+    return repo.upsert_rolling(user_id=user_id, kind="admin_queue", title=title, event_key=key, rearm=rearm)
+
+
+def test_upsert_rolling_inserts_once_then_updates_in_place(repo):
+    assert _roll(repo, rearm=True) is True
+    assert _roll(repo, rearm=False, title="1 waiting") is False
+    [row] = repo.list_for_user("u1")
+    assert row["title"] == "1 waiting"
+
+
+def test_a_quiet_update_keeps_read_and_handled_state(repo):
+    _roll(repo, rearm=True)
+    [row] = repo.list_for_user("u1")
+    repo.mark_read("u1", row["id"])
+    _roll(repo, rearm=False, title="1 waiting")
+    [again] = repo.list_for_user("u1")
+    assert again["read_at"] is not None and again["created_at"] == row["created_at"]
+
+
+def test_rearming_makes_the_item_unread_unhandled_and_newest(repo, pg_engine):
+    _roll(repo, rearm=True)
+    [row] = repo.list_for_user("u1")
+    _set_created(pg_engine, row["id"], datetime.now(UTC) - timedelta(days=2))
+    repo.mark_read("u1", row["id"])
+    repo.resolve("admin_queue:q")
+    _roll(repo, rearm=True, title="5 waiting")
+    [again] = repo.list_for_user("u1")
+    assert again["read_at"] is None and again["resolved_at"] is None
+    assert again["created_at"] > datetime.now(UTC) - timedelta(minutes=5)
+    assert repo.unread_count("u1") == 1
+
+
+def test_upsert_rolling_for_an_unknown_user_stores_nothing(repo):
+    assert _roll(repo, rearm=True, user_id="nobody") is False
+    assert repo.list_for_user("nobody") == []
+
+
+def test_resolve_except_handles_the_item_for_everyone_not_kept(repo):
+    _roll(repo, rearm=True, user_id="u1")
+    _roll(repo, rearm=True, user_id="u2")
+    assert repo.resolve_except("admin_queue:q", ["u1"]) == 1
+    assert repo.unread_count("u1") == 1
+    assert repo.unread_count("u2") == 0
+    assert repo.resolve_except("admin_queue:q", []) == 1
+    assert repo.unread_count("u1") == 0
+
+
+def test_a_quiet_update_of_a_handled_item_brings_it_back_unread(repo):
+    _roll(repo, rearm=True)
+    [row] = repo.list_for_user("u1")
+    repo.mark_read("u1", row["id"])
+    repo.resolve_except("admin_queue:q", [])
+    assert _roll(repo, rearm=False) is True
+    [again] = repo.list_for_user("u1")
+    assert again["resolved_at"] is None and again["read_at"] is None
+
+
+def test_resolve_target_closes_every_open_item_about_one_object_and_says_how(repo):
+    _add(repo, key="e1", kind="artifact_expiry", target_type="artifact", target_id="a1")
+    _add(repo, user_id="u2", key="e1", kind="artifact_expiry", target_type="artifact", target_id="a1")
+    _add(repo, key="e2", kind="artifact_expiry", target_type="artifact", target_id="a2")
+    _add(repo, key="m1", kind="artifact_mention", target_type="artifact", target_id="a1")
+    assert repo.resolve_target("artifact_expiry", "artifact", "a1", "Expiry removed") == 2
+    rows = {(r["event_key"], r["resolution"]) for r in repo.list_for_user("u1")}
+    assert rows == {("e1", "Expiry removed"), ("e2", None), ("m1", None)}
+
+
+def test_resolve_target_can_be_limited_to_one_person(repo):
+    _add(repo, key="s1", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_1")
+    _add(repo, user_id="u2", key="s2", kind="agent_schedule_attention", target_type="agent_schedule", target_id="sch_2")
+    assert repo.resolve_target("agent_schedule_attention", "agent_schedule", None, "Dismissed", "u1") == 1
+    assert repo.unread_count("u2") == 1
+
+
+def test_bringing_a_handled_item_back_clears_how_it_was_handled(repo):
+    _roll(repo, rearm=True)
+    repo.resolve("admin_queue:q", "Queue cleared")
+    _roll(repo, rearm=True, title="1 waiting")
+    [row] = repo.list_for_user("u1")
+    assert row["resolved_at"] is None and row["resolution"] is None
+
+
+def test_a_handled_item_sorts_by_when_it_was_handled(repo, pg_engine):
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    _add(repo, key="old")
+    _add(repo, key="new")
+    rows = {r["event_key"]: r["id"] for r in repo.list_for_user("u1")}
+    _set_created(pg_engine, rows["old"], base)
+    _set_created(pg_engine, rows["new"], base + timedelta(days=2))
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE notifications SET resolved_at = :t WHERE id = :id"),
+            {"t": base + timedelta(days=3), "id": rows["old"]},
+        )
+    assert [r["event_key"] for r in repo.list_for_user("u1")] == ["old", "new"]
+    [first] = repo.list_for_user("u1", limit=1)
+    [second] = repo.list_for_user("u1", limit=1, before=(first["resolved_at"], first["id"]))
+    assert second["event_key"] == "new"
+
+
+def _item(repo, user_id, item_id, queue="memory_items"):
+    return repo.add(
+        user_id=user_id,
+        kind="admin_queue",
+        title="T",
+        event_key=f"admin_queue:{queue}:{item_id}",
+        target_type=queue,
+        target_id=item_id,
+    )
+
+
+def test_open_target_pairs_lists_unresolved_per_item_rows_of_one_queue(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u1", "b")
+    _item(repo, "u1", "c", queue="issue_reports")
+    repo.add(user_id="u1", kind="admin_queue", title="R", event_key="admin_queue:memory_items")
+    repo.resolve_target("admin_queue", "memory_items", "b")
+    assert sorted(repo.open_target_pairs("admin_queue", "memory_items")) == [("u1", "a"), ("u2", "a")]
+
+
+def test_resolve_target_except_users_handles_rows_of_everyone_else(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u2", "b", queue="issue_reports")
+    assert repo.resolve_target_except_users("admin_queue", "memory_items", ["u1"], "You are no longer an admin") == 1
+    assert repo.open_target_pairs("admin_queue", "memory_items") == [("u1", "a")]
+    assert repo.open_target_pairs("admin_queue", "issue_reports") == [("u2", "b")]
+    [row] = [r for r in repo.list_for_user("u2") if r["target_type"] == "memory_items"]
+    assert row["resolution"] == "You are no longer an admin"
+
+
+def test_update_open_text_rewrites_every_open_row_of_one_item_and_keeps_read_state(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u1", "b")
+    repo.mark_read("u1", [r for r in repo.list_for_user("u1") if r["target_id"] == "a"][0]["id"])
+    assert repo.update_open_text("admin_queue", "memory_items", "a", title="New", body="B", url="/x") == 2
+    assert repo.update_open_text("admin_queue", "memory_items", "a", title="New", body="B", url="/x") == 0
+    rows = {r["target_id"]: r for r in repo.list_for_user("u1")}
+    assert rows["a"]["title"] == "New" and rows["a"]["read_at"] is not None
+    assert rows["b"]["title"] == "T"
+    open_rows = repo.open_target_rows("admin_queue", "memory_items")
+    assert ("u2", "a", "New") in {(r["user_id"], r["target_id"], r["title"]) for r in open_rows}
+
+
+def test_upsert_rolling_many_writes_every_user_at_once_and_rearms_a_handled_row(repo):
+    kw = {
+        "kind": "admin_queue",
+        "title": "T",
+        "event_key": "admin_queue:memory_items:a",
+        "target_type": "memory_items",
+        "target_id": "a",
+    }
+    assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2", "ghost"], **kw)) == ["u1", "u2"]
+    repo.resolve("admin_queue:memory_items:a", "Approved")
+    [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
+    repo.mark_read("u1", row["id"])
+    assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2"], **kw)) == ["u1", "u2"]
+    [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
+    assert row["resolved_at"] is None and row["read_at"] is None

@@ -28,6 +28,7 @@ from typing import Any
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
@@ -42,6 +43,54 @@ from src.repositories import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+class PageInfo(BaseModel):
+    limit: int
+    offset: int
+    total: int
+
+
+class UserSessionRow(BaseModel):
+    session_file: str
+    session_id: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    active_seconds: float | None = None
+    wall_seconds: float | None = None
+    tool_calls: int | None = 0
+    tool_errors: int | None = 0
+    mcp_calls: int | None = None
+    subagent_dispatches: int | None = None
+    primary_model: str | None = None
+    processed: bool
+
+
+class UserSessionsResponse(BaseModel):
+    rows: list[UserSessionRow]
+    pagination: PageInfo
+
+
+class UserActivityRow(BaseModel):
+    id: str
+    timestamp: str | None = None
+    user_id: str | None = None
+    action: str
+    resource: str | None = None
+    params: Any = None
+    result: str | None = None
+    duration_ms: int | None = None
+    params_before: Any = None
+    client_ip: str | None = None
+    client_kind: str | None = None
+    correlation_id: str | None = None
+    source: str | None = None
+
+
+class UserActivityResponse(BaseModel):
+    rows: list[UserActivityRow]
+    pagination: PageInfo
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -105,7 +154,7 @@ def _user_session_dirs(user_id: str, username: str) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/users/{user_id}/sessions")
+@router.get("/users/{user_id}/sessions", response_model=UserSessionsResponse, response_model_exclude_unset=True)
 def list_user_sessions(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
@@ -377,7 +426,7 @@ def download_session(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/users/{user_id}/activity")
+@router.get("/users/{user_id}/activity", response_model=UserActivityResponse)
 def list_user_activity(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),

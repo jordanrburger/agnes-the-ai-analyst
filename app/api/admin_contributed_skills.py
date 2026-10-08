@@ -33,7 +33,22 @@ class _ContributeRequest(BaseModel):
     grant_group: str = "Admin"
 
 
-@router.post("/api/admin/contributed-skills", status_code=201)
+class ContributedSkillResponse(BaseModel):
+    skill_name: str
+    plugin_name: str
+    description: str
+    marketplace_slug: str
+    granted_group: Optional[str] = None
+    detail_url: str
+    skill_url: str
+    plugin_count: int
+
+
+@router.post(
+    "/api/admin/contributed-skills",
+    status_code=201,
+    response_model=ContributedSkillResponse,
+)
 def post_contributed_skill(
     body: _ContributeRequest,
     user: dict = Depends(require_admin),

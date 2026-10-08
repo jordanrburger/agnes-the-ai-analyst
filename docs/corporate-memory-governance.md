@@ -653,7 +653,7 @@ corporate_memory:
   # Items past this date appear in "Needs re-review" queue
   review_period_months: 6
 
-  # Notify km_admins about new pending items (requires Telegram or email)
+  # Send every admin a Notifications item for each new item that waits for review
   notify_on_new_items: true
 
 # User groups for audience targeting

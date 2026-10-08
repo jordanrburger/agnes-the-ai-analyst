@@ -10,7 +10,12 @@ import {
   type ExclusiveFacet,
 } from '../../patterns'
 import { useCommentComposer } from '../../features/issues/useCommentComposer'
-import { issuesApi, type MirrorGap } from '../../features/issues/api'
+import {
+  DETAIL_REFRESH_MS,
+  issuesApi,
+  LIST_REFRESH_MS,
+  type MirrorGap,
+} from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import { IssueAdminPanel } from '../../features/issues/IssueAdminPanel'
 import {
@@ -34,10 +39,6 @@ const STATUS_FACET: ExclusiveFacet = {
 }
 
 const QUERY_BASE = ['admin-issues'] as const
-
-const LIST_REFRESH_MS = 30_000
-
-const DETAIL_REFRESH_MS = 10_000
 
 type AdminIssuesSearch = { report?: string }
 
@@ -139,6 +140,8 @@ function AdminIssuesRoute() {
     postComment: client.comment,
     onChanged: refresh,
     toast,
+    repliesClosed: Boolean(detail.data?.external_replies_closed),
+    maxUploadBytes: detail.data?.max_upload_bytes,
   })
 
   useEffect(() => {

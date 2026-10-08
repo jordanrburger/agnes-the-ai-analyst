@@ -158,6 +158,10 @@
     justify-content: flex-end; gap: 12px;
   }
   .item-detail .detail-hero__actions [hidden] { display: none !important; }
+  @media (max-width: 560px) {
+    .item-detail .detail-hero__actions { align-items: flex-start; }
+    .item-detail .detail-hero__actions .actions-row { justify-content: flex-start; flex-wrap: wrap; }
+  }
   .item-detail .detail-hero__actions .btn {
     appearance: none; cursor: pointer;
     padding: 9px 16px; border-radius: 8px;

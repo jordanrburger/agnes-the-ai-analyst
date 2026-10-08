@@ -100,6 +100,7 @@ const DETAIL = {
   context_json: { app_version: '1.2.3' },
   comment_count: 1,
   comments: [COMMENT],
+  max_upload_bytes: 50_000_000,
 }
 
 const DETAIL_HANDLERS: Record<string, Handler> = {
@@ -351,6 +352,99 @@ describe('MyIssuesPage', () => {
   })
 })
 
+const CLOSED = 'This report is closed. If you still need help, report a new problem.'
+const REFUSED = { detail: { error: 'replies_closed', message: CLOSED } }
+
+function mountClosed(closed: boolean) {
+  mount(
+    { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }) },
+    PILOT + '?report=i1',
+  )
+}
+
+describe('MyIssuesPage closed report', () => {
+  it('replaces the reply box with a link that closes the panel and opens Report a problem', async () => {
+    mountClosed(true)
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Post comment' })).toBeNull()
+    expect(document.getElementById('iss-attach-input')).toBeNull()
+    const notice = within(panel).getByText(/This report is closed\./)
+    expect(notice).toHaveTextContent(CLOSED)
+    await userEvent.click(within(notice).getByRole('link', { name: 'report a new problem' }))
+    expect(window.AgnesIssueReport?.open).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('keeps the sentence without a dead link when the dialog is absent', async () => {
+    delete window.AgnesIssueReport
+    mountClosed(true)
+    const panel = await screen.findByRole('dialog')
+    const notice = await within(panel).findByText(/This report is closed\./)
+    expect(notice).toHaveTextContent(CLOSED)
+    expect(within(notice).queryByRole('link')).toBeNull()
+  })
+
+  it('keeps the reply box on a report whose replies are open', async () => {
+    mountClosed(false)
+    const panel = await screen.findByRole('dialog')
+    expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
+    expect(within(panel).queryByText(/This report is closed\./)).toBeNull()
+  })
+
+  it('swaps the form for the notice and toasts the message when a comment is refused', async () => {
+    let closed = false
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'POST /api/issues/i1/comments': () => {
+          closed = true
+          return json(REFUSED, 409)
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await userEvent.type(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    await userEvent.upload(
+      document.getElementById('iss-attach-input') as HTMLInputElement,
+      new File(['d'], 'draft.txt', { type: 'text/plain' }),
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await within(panel).findByRole('link', { name: 'report a new problem' })
+    expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
+    expect(toasts.at(-1)).toEqual({ msg: 'Comment failed: ' + CLOSED, kind: 'error' })
+    expect(within(panel).queryByText('draft.txt')).toBeNull()
+  })
+
+  it('keeps a file refused as closed on screen with the reason and shows the notice', async () => {
+    let closed = false
+    mount(
+      {
+        'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: closed }),
+        'POST /api/issues/i1/comments': () => json({ ...COMMENT, id: 'c2' }, 201),
+        'POST /api/issues/i1/comments/c2/uploads': () => {
+          closed = true
+          return json(REFUSED, 409)
+        },
+      },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByLabelText('Add a comment')
+    await userEvent.upload(
+      document.getElementById('iss-attach-input') as HTMLInputElement,
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+    await within(panel).findByRole('link', { name: 'report a new problem' })
+    expect(within(panel).getByText('a.txt')).toBeInTheDocument()
+    expect(within(panel).getAllByText(CLOSED).length).toBeGreaterThan(0)
+    expect(within(panel).queryByRole('button', { name: 'Retry a.txt' })).toBeNull()
+  })
+})
+
 describe('MyIssuesPage attachments', () => {
   const COMMENT_FILE = {
     id: 'up1',
@@ -491,14 +585,32 @@ describe('MyIssuesPage attachments', () => {
     expect(postsAndUploads()).toEqual([])
   })
 
+  it('refuses a file over the limit the server reports for this instance', async () => {
+    await openPanel({
+      'GET /api/issues/i1': () => json({ ...DETAIL, max_upload_bytes: 3_500_000 }),
+    })
+    const big = new File(['x'], 'trace.zip')
+    Object.defineProperty(big, 'size', { value: 3_500_001 })
+    await userEvent.upload(picker(), big)
+    expect(toasts.at(-1)?.msg).toBe('"trace.zip" is over 3.5 MB, too large to attach.')
+  })
+
+  it('accepts a file at the 50 MB cap, past the old 3.5 MB one', async () => {
+    const panel = await openPanel()
+    const atCap = new File(['x'], 'capture.mp4')
+    Object.defineProperty(atCap, 'size', { value: 50_000_000 })
+    await userEvent.upload(picker(), atCap)
+    expect(await within(panel).findByText('capture.mp4')).toBeTruthy()
+  })
+
   it('refuses empty, oversized and surplus files with a toast', async () => {
     const panel = await openPanel()
     await userEvent.upload(picker(), new File([], 'empty.txt', { type: 'text/plain' }))
     expect(toasts.at(-1)?.msg).toContain('"empty.txt" is empty')
     const big = new File(['x'], 'big.bin')
-    Object.defineProperty(big, 'size', { value: 3_500_001 })
+    Object.defineProperty(big, 'size', { value: 50_000_001 })
     await userEvent.upload(picker(), big)
-    expect(toasts.at(-1)?.msg).toContain('"big.bin" is too large')
+    expect(toasts.at(-1)?.msg).toBe('"big.bin" is over 50 MB, too large to attach.')
     expect(within(panel).queryByText('empty.txt')).toBeNull()
     expect(within(panel).queryByText('big.bin')).toBeNull()
     await userEvent.upload(
@@ -666,5 +778,104 @@ describe('MyIssuesPage attachments', () => {
         'Support already has this file. Reply to ask them to disregard it.',
       ),
     )
+  })
+})
+
+const THREAD = [
+  { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },
+  { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
+  { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
+  { ...COMMENT, id: 't4', author_kind: 'constructor', author_display_name: 'Who', body: 'Odd' },
+]
+
+function cardOf(panel: HTMLElement, body: string) {
+  return within(panel).getByText(body).closest('li') as HTMLElement
+}
+
+describe('MyIssuesPage thread', () => {
+  it('puts the reporter left and every answer right, tinting only Support', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Mine')
+    const mine = cardOf(panel, 'Mine')
+    const ours = cardOf(panel, 'Ours')
+    const theirs = cardOf(panel, 'Theirs')
+    const odd = cardOf(panel, 'Odd')
+    expect(mine).toHaveClass('tw:self-start')
+    for (const card of [ours, theirs, odd]) {
+      expect(card).toHaveClass('tw:self-end')
+    }
+    expect(theirs.style.boxShadow).toContain('var(--ds-support-line)')
+    expect(theirs.style.background).toContain('var(--ds-support-soft)')
+    for (const card of [mine, ours, odd]) {
+      expect(card.style.boxShadow).toBe('')
+    }
+    expect(within(mine).getByText('Reporter')).toBeInTheDocument()
+    expect(within(ours).getByText('Admin')).toBeInTheDocument()
+    expect(within(theirs).getByText('Support')).toBeInTheDocument()
+    expect(within(odd).getByText('Other')).toBeInTheDocument()
+  })
+
+  it('refreshes an open report every 10 s without losing a draft or a pending file', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            const reply = { ...COMMENT, id: 'c9', body: 'A new answer from support.' }
+            return json({ ...DETAIL, comments: served > 1 ? [COMMENT, reply] : [COMMENT] })
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await user.type(within(panel).getByLabelText('Add a comment'), 'Half a sentence')
+      await user.upload(
+        document.getElementById('iss-attach-input') as HTMLInputElement,
+        new File(['x'], 'pending.txt', { type: 'text/plain' }),
+      )
+      await within(panel).findByText('pending.txt')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await within(panel).findByText('A new answer from support.')
+      expect(served).toBeGreaterThan(1)
+      expect(within(panel).getByLabelText('Add a comment')).toHaveValue('Half a sentence')
+      expect(within(panel).getByText('pending.txt')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the last good report on screen when a refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            return served > 1 ? json({ detail: 'boom' }, 500) : json(DETAIL)
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      expect(
+        within(panel).getByText('Clicking Export shows a spinner forever.'),
+      ).toBeInTheDocument()
+      expect(within(panel).queryByText(/Failed to load/)).toBeNull()
+      expect(within(panel).getByLabelText('Add a comment')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -205,8 +205,6 @@ describe('sharing', () => {
       'Anyone with the link can already open it. Add someone here to let them comment or edit.',
     )
     expect(levelItems(true)[1]?.hint).toBe('Same as Reader while everyone can comment')
-    expect(levelItems(true, true)[0]?.hint).toBe('Opens it')
-    expect(rolesNote('everyone', true, true)).not.toMatch(/and comment/)
     expect(levelItems(false)[0]?.hint).toBe('Opens it')
   })
 

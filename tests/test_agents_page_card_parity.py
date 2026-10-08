@@ -84,17 +84,21 @@ def rendered() -> dict:
             # `FACT_ICONS` is rendered by the `ico` macro at template time, so
             # the raw source holds Jinja, not JavaScript; the snapshot records
             # the slots with empty icons and pins everything around them.
-            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '' };",
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '' };",
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
             extract_function(template_src, "statusPill"),
             extract_function(template_src, "ownedByHtml"),
+            extract_function(template_src, "sharingSummary"),
+            extract_function(template_src, "sharingTip"),
+            extract_function(template_src, "sharingFactHtml"),
             extract_function(template_src, "metaLineHtml"),
             extract_function(template_src, "trailingControlHtml"),
             extract_function(template_src, "agentMarkHtml"),
             extract_function(template_src, "agentName"),
             extract_function(template_src, "attentionLineHtml"),
+            extract_function(template_src, "withheldCardLine"),
             extract_function(template_src, "agentCard"),
             "",
             "const rows = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));",

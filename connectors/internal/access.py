@@ -395,6 +395,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
                 "tracker and means support is waiting on the reporter, not the other way round; "
                 "it is not resolved, so count it with open when asking what is outstanding."
             ),
+            "external_replies_closed": (
+                "TRUE once the support tracker has closed the report for good: it takes no more "
+                "comments, so a follow-up needs a new report. The tracker sets it together with resolved."
+            ),
             "created_by": "Reporter's user id (the row filter).",
             "created_by_email": "Reporter's email for display.",
             "source_surface": "web | cli | mcp — where the report was filed from.",
@@ -499,6 +503,10 @@ def is_internal_table(table_id: str) -> bool:
     return table_id in INTERNAL_TABLES_BY_ID
 
 
+def internal_table_ids() -> tuple[str, ...]:
+    return tuple(INTERNAL_TABLES_BY_ID)
+
+
 # ---------------------------------------------------------------------------
 # RBAC filter resolution
 # ---------------------------------------------------------------------------
@@ -588,7 +596,7 @@ def sample_internal_rows(table: InternalTable, where_clause: str, n: int) -> lis
     ``:token`` in the literal as a bind parameter.
     """
     n = max(1, int(n))
-    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {n}"
+    sql = f"SELECT * FROM {table.source_table} {where_clause} LIMIT {int(n)}"
 
     from src.repositories import use_pg
 

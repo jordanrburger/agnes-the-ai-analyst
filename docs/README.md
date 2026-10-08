@@ -64,7 +64,8 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-google-oauth.md`](auth-google-oauth.md) — Google OAuth setup + operator gotchas, incl. Internal vs. External audience
 - [`auth-google-oauth-customer-setup.md`](auth-google-oauth-customer-setup.md) — Google sign-in registered by the customer in their own Cloud project: what to exchange with their Google admin
 - [`auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement + trust model
-- [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured Entra ID OIDC): setup checklist, trust model, identity capture
+- [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured OIDC; the `entra` preset): setup checklist, trust model, identity capture
+- [`auth-sso-okta.md`](auth-sso-okta.md) — external SSO sign-in through Okta (the `okta` preset, and `generic` for any other OIDC issuer): Okta-side setup, issuer pinning, `sub` as the identity, how it combines with Google sign-in and the Okta group source
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
 - [`auth-group-sources.md`](auth-group-sources.md) — Okta group source: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables

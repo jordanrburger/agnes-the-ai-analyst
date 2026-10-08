@@ -121,11 +121,12 @@ groups, grants and the **Simulate a person** check.
 
 ## 5. Get your people in
 
-If sign-in through your identity provider (Google or Microsoft) is set up,
-an account is created the first time each person signs in. To add someone
+If sign-in through your identity provider (Google, Microsoft or Okta) is set
+up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
-groups in the same step.
+groups in the same step. When there are more than a handful of groups, a
+search box above the list narrows it by group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -192,17 +193,27 @@ available to the API as `POST /api/admin/metrics/import` with
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
-  without a connection check, because it answers only to a signed-in account:
-  after registering, register its OAuth client on its source page, connect
-  your own account there, and use **Discover tools** to list and save the
-  tools to expose. Each saved tool then has its own **Grants** page for
-  choosing the groups that can call it.
+  without a connection check, because it answers only to a signed-in account.
+  Pick the groups that may use it before saving: **Register and sign in**
+  (or **Save and sign in** when editing) registers its OAuth client and takes
+  you to the service's sign-in page. When you come back, Agnes lists its
+  tools and gives them to those groups; tools that change data stay off until
+  you allow them per tool on the source page. If the client cannot be
+  registered automatically, you land on the source page to enter it by hand.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
+  From the command line, `agnes admin mcp source add <name>` takes a name of
+  letters, digits and underscores that does not start with a digit, at most
+  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  by hand, `agnes admin mcp tool register` takes the tool's argument schema
+  with `--input-schema`, as JSON or `@file.json`; without it the tool is
+  offered with no arguments. The schema must be a JSON object whose
+  `properties` describe each argument and whose `required` lists only names
+  from `properties`; argument names may not start with `__`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -344,7 +355,9 @@ or unassigned.
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
   proxy that hides request ids, the transcript's model calls replace the
-  ones telemetry recorded for the same session.
+  ones telemetry recorded for the same session. Opening such a session shows
+  the uploaded transcript, and its token totals include the calls only
+  telemetry recorded; downloading it returns the uploaded file.
 - When the telemetry and the transcript of one session belong to two
   different verified accounts (a shared machine), they stay two rows. A
   transcript whose name is not its session's own, such as a resumed session

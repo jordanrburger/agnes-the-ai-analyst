@@ -158,6 +158,36 @@ describe('MarketplacesPage', () => {
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/marketplaces')).toBe(false)
   })
 
+  it('marks each empty required field instead of posting', async () => {
+    mount()
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add marketplace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+    await screen.findByText('Display name is required')
+    expect(screen.getByText('Slug is required')).toBeInTheDocument()
+    expect(screen.getByText('Git URL is required')).toBeInTheDocument()
+    expect(screen.getByText('Curator full name is required')).toBeInTheDocument()
+    expect(screen.getByText('Curator email is required')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/marketplaces')).toBe(false)
+  })
+
+  it('shows a failed registration inside the Add sheet and keeps it open', async () => {
+    mount({
+      'POST /api/marketplaces': () => json({ detail: 'Slug already registered' }, 409),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add marketplace' }))
+    await userEvent.type(screen.getByLabelText('Display name'), 'Acme')
+    await userEvent.click(screen.getByLabelText('Slug (directory name)'))
+    await userEvent.type(screen.getByLabelText('Git URL (https://)'), 'https://github.com/x/y.git')
+    await userEvent.type(screen.getByLabelText(/Curator full name/), 'Jane Doe')
+    await userEvent.type(screen.getByLabelText(/Curator email/), 'jane@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+    const sheet = screen.getByRole('dialog', { name: 'Add marketplace' })
+    expect(await within(sheet).findByText('Slug already registered')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Register' })).toBeEnabled()
+  })
+
   it('syncs a marketplace and shows the result panel', async () => {
     mount({
       'POST /api/marketplaces/acme/sync': () =>

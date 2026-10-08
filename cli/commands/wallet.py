@@ -270,18 +270,21 @@ When to buy: only when the task needs data or a service that is behind a paywall
 granted source answers it. Run `agnes wallet status` first to read the mandate's task, then state honestly how this purchase contributes to it and what you expect to receive; both are recorded and checked.
 
 Quote first: run the same command with --quote. The merchant is asked once and its price, payee and
-network are printed; nothing is reserved, signed or paid. If the merchant documents a free preview of the
+network are printed; nothing is reserved, signed or paid. A quote needs no --max-usd, and it is refused with
+the same code the purchase would get when the price is above the mandate's per-purchase cap, the merchant's
+published maximum or the instance ceiling. If the merchant documents a free preview of the
 answer, use it before buying. Then rerun without --quote to buy. Any call without --quote can pay, whatever
 the URL looks like. Set --max-usd to the most the answer is worth; a higher price is refused, not paid.
 
 Retrying: every purchase has an idempotency key, minted when you omit --idempotency-key and printed to
 stderr as `idempotency key: <key>` before the request is sent. If the call fails or the answer is lost, rerun
 with the SAME --idempotency-key; the stored result is returned and nothing is paid twice. Never re-buy with a
-fresh key to retry.
+fresh key to retry. The one exception is the refusal `purchase_released`: it confirms the purchase was released
+before payment, so rerun with a new key. Never switch keys after an ambiguous failure (exit 1 or 3).
 
 Refusals print `refused: <code> — <detail>` and exit 2 (no_active_mandate, mandate_exhausted,
 over_max_amount, merchant_blocked, wallet_disabled, ...): nothing was paid, do not retry the same purchase -
-pick another path or ask the person. A lost connection exits 3: the outcome is unknown, so rerun with the
+pick another path or ask the person (purchase_released: see Retrying). A lost connection exits 3: the outcome is unknown, so rerun with the
 same --idempotency-key. Other errors exit 1. The summary goes to stderr, the merchant's
 response body to stdout (--json prints the whole outcome instead)."""
 
@@ -347,7 +350,9 @@ def _print_quote(quote: dict, as_json: bool) -> None:
 @wallet_app.command("buy", help=_BUY_HELP)
 def wallet_buy(
     url: str = typer.Argument(..., help="HTTPS URL of the paid resource"),
-    max_usd: str = typer.Option(..., "--max-usd", help="Most you will pay in USD, e.g. 0.25"),
+    max_usd: str | None = typer.Option(
+        None, "--max-usd", help="Most you will pay in USD, e.g. 0.25; required to buy, optional with --quote"
+    ),
     purpose: str = typer.Option(..., "--purpose", help="How this purchase contributes to the mandate's task, honestly (read it with `agnes wallet status`)"),
     expect: str = typer.Option(..., "--expect", help="What the merchant should deliver"),
     method: str = typer.Option("GET", "--method", help="HTTP method"),
@@ -360,13 +365,16 @@ def wallet_buy(
     quote: bool = typer.Option(False, "--quote", help="Show the merchant's price and terms without paying"),
     as_json: bool = typer.Option(False, "--json", help="Print the whole outcome as JSON"),
 ):
+    if not quote and not max_usd:
+        typer.echo("Error: --max-usd is required to buy; only --quote may omit it.", err=True)
+        raise typer.Exit(2)
     key = idempotency_key or str(uuid.uuid4())
     body = {
         "url": url,
         "method": method.upper(),
         "body_base64": _payload(data, data_file),
         "headers": _headers(header),
-        "max_amount_usd": max_usd,
+        "max_amount_usd": max_usd or "",
         "purpose": purpose,
         "expected_deliverable": expect,
         "idempotency_key": key,
@@ -414,9 +422,25 @@ def wallet_buy(
         raise typer.Exit(1)
 
 
+_FUNDS_TEXT = {
+    "real": "REAL USDC, purchases spend real money",
+    "test": "testnet, test USDC with no monetary value",
+}
+
+
+def _network_line(status: dict) -> str:
+    label = status.get("network_label")
+    if not label:
+        return "Network: unknown"
+    caip2 = status.get("network_caip2")
+    where = f"{label} ({caip2})" if caip2 else label
+    funds = _FUNDS_TEXT.get(str(status.get("funds")))
+    return f"Network: {where}, {funds}" if funds else f"Network: {where}"
+
+
 @wallet_app.command("status")
 def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
-    """This agent's Spending Mandate: task, remaining and outstanding USD, recent purchases (agent PAT)."""
+    """This agent's Spending Mandate: task, remaining and outstanding USD, recent purchases, and the wallet's network with whether it spends real money (agent PAT)."""
     resp = api_get(f"{_API}/status")
     if resp.status_code != 200:
         _fail(resp)
@@ -424,6 +448,7 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
     if as_json:
         typer.echo(json.dumps(status, indent=2))
         return
+    typer.echo(_network_line(status))
     if not status.get("mandate_id"):
         typer.echo("No active Spending Mandate.")
     else:

@@ -21,6 +21,7 @@ function json(body: unknown, status = 200) {
 
 beforeEach(() => {
   handlers.clear()
+  window.sessionStorage.clear()
   requests.length = 0
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
@@ -132,6 +133,33 @@ describe('ArtifactsAccessPage', () => {
 
   it('opens the reader URL when the caller already has access', async () => {
     const go = vi.spyOn(navigation, 'go').mockImplementation(() => {})
+    handlers.set(MINE, () =>
+      json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
+    )
+    mount()
+    await waitFor(() => expect(go).toHaveBeenCalledWith('https://reader.example.com/p/abc'))
+  })
+
+  it('does not bounce back to the reader a second time within a minute', async () => {
+    const go = vi.spyOn(navigation, 'go').mockImplementation(() => {})
+    window.sessionStorage.setItem(
+      'artifact-access-redirect:ada@example.com:abc123',
+      JSON.stringify([Date.now()]),
+    )
+    handlers.set(MINE, () =>
+      json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
+    )
+    mount()
+    expect(await screen.findByText('Could not load this page. Try again.')).toBeInTheDocument()
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('does not block another account that opens the same link in the same tab', async () => {
+    const go = vi.spyOn(navigation, 'go').mockImplementation(() => {})
+    window.sessionStorage.setItem(
+      'artifact-access-redirect:bob@example.com:abc123',
+      JSON.stringify([Date.now()]),
+    )
     handlers.set(MINE, () =>
       json({ state: 'has_access', request: null, reader_url: 'https://reader.example.com/p/abc' }),
     )

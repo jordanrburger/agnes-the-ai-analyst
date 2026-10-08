@@ -11,8 +11,7 @@ with no closing quote: the two adjacent ``\\s*`` groups, with a ``\\(*`` between
 matches nothing when there are no parens, admit O(k) ways to split a k-length whitespace run
 between them, and the regex tries all of them before giving up on that occurrence (16,000
 characters: ~0.18 s, quadrupling per doubling). This SQL reaches `_has_file_table_source`
-unbounded (`QueryRequest.sql` has no length cap -- see the comment at
-``app/api/query.py``'s ``_MAX_ORACLE_SQL_CHARS``), and `re` holds the GIL for the whole
+unbounded (`QueryRequest.sql` has no length cap), and `re` holds the GIL for the whole
 match, so a worker thread does not help (security playbook, section 5).
 """
 

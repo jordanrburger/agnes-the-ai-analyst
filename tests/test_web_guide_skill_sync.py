@@ -67,9 +67,9 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
-    "/notifications": (
+    "/inbox": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
-        "app/web/router.py; linked from the rail's Notifications row with the unread badge"
+        "app/web/router.py; linked from the rail's Inbox entry with the unread badge"
     ),
     "/me/connections": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
@@ -78,6 +78,14 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
     "/me/memories": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's account menu as 'What Agnes remembers'"
+    ),
+    "/marketplace/guide/curated": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; how to get a skill or plugin onto the Curated Marketplace"
+    ),
+    "/marketplace/guide/flea": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; how to upload a skill, agent or plugin to the Flea Market"
     ),
     "/agents/schedules": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
@@ -94,6 +102,18 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
     "/me/memory-mining": (
         "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
         "app/web/router.py; the memory mining review reached from the account area"
+    ),
+    "/mcp-connect": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the token fallback for editors that cannot finish a browser sign-in"
+    ),
+    "/setup-advanced": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the advanced setup guide linked from the onboarding home"
+    ),
+    "/documentation": (
+        "live SPA page (web/spa-routes.json, legacy: false) with no Jinja route in "
+        "app/web/router.py; the user guide index linked from the rail's account menu"
     ),
 }
 
@@ -133,6 +153,8 @@ def _admin_nav_paths() -> set[str]:
             hrefs.add(section["href"])
         for entry in _section_entries(section):
             hrefs.add(entry["href"])
+            # An item may carry a tab strip of its own (Agents → Requests).
+            hrefs |= {tab["href"] for tab in entry.get("tabs", ())}
     hrefs |= {e["href"] for e in ADMIN_NAV_OFFNAV}
     hrefs |= {e["href"] for e in ADMIN_NAV_DOCS}
     return {h.split("?", 1)[0].rstrip("/") or "/" for h in hrefs}

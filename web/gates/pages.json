@@ -70,6 +70,11 @@
       "reason": "The status and owner chips (Ready / Draft / Default / Left / System / Account gone) are design-system Badges in React, which lay out as their own line, while the legacy pill sits inline beside the name (`Memory CuratorReady`); the chip text is asserted by the unit tests, so the gate compares everything around it."
     },
     {
+      "path": "/admin/chat",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/admin/contribute-skill",
       "maxDiffRatio": 0.001,
       "masks": []
@@ -174,6 +179,11 @@
     },
     {
       "path": "/admin/prompts",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/agents/requests",
       "maxDiffRatio": 0.001,
       "masks": []
     },
@@ -394,6 +404,12 @@
       "masks": []
     },
     {
+      "path": "/inbox",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/inbox.test.tsx."
+    },
+    {
       "path": "/install",
       "maxDiffRatio": 0.001,
       "masks": [],
@@ -529,7 +545,8 @@
       "path": "/notifications",
       "maxDiffRatio": 0.001,
       "masks": [],
-      "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/notifications.test.tsx."
+      "skip": "Never renders a page: `/notifications` is a 308 to `/inbox` (app/web/router.py::notifications_redirect) for links made before the rename, and its target is gated here under its own path.",
+      "redirectOnly": true
     },
     {
       "path": "/privacy",
@@ -657,6 +674,12 @@
       "seed": "data-package"
     },
     {
+      "path": "/catalog/p/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "catalog-package"
+    },
+    {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "maxDiffRatio": 0.001,
       "masks": [],
@@ -667,6 +690,24 @@
       "maxDiffRatio": 0.001,
       "masks": [],
       "seed": "mcp-connection"
+    },
+    {
+      "path": "/documentation/{slug}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "doc-page"
+    },
+    {
+      "path": "/catalog/t/{table_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "table"
+    },
+    {
+      "path": "/semantic-layer/{slug}/{_splat:path}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "semantic-object"
     }
   ]
 }

@@ -68,7 +68,7 @@ export interface FacetFilterProps<T> {
   /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
   menu?: FacetMenu
   counts?: boolean
-  trigger?: 'filter' | 'add'
+  trigger?: 'filter' | 'add' | 'icon'
 }
 
 interface Box {
@@ -452,6 +452,33 @@ export function FacetFilter<T>({
             <path d="M12 5v14M5 12h14" />
           </svg>
           {n > 0 ? null : 'Add filter'}
+        </button>
+      ) : trigger === 'icon' ? (
+        <button
+          ref={button}
+          type="button"
+          className={
+            n > 0
+              ? 'fbar-filter__btn fbar-filter__btn--icon is-active'
+              : 'fbar-filter__btn fbar-filter__btn--icon'
+          }
+          aria-haspopup="true"
+          aria-expanded={open}
+          aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
+          title="Filter"
+          onClick={() => setOpen(!open)}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 5h16M7 12h10M10 19h4" />
+          </svg>
         </button>
       ) : (
         <button
