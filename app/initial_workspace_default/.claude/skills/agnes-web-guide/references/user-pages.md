@@ -61,7 +61,12 @@ user sees there, and when to send them.
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
   (shown read-only); issuing a PAT for calling the agent as an API happens
-  via the `agnes agent` CLI or the API, not on this page.
+  via the `agnes agent` CLI or the API, not on this page. When voice calls
+  are on, an agent that takes calls shows a *Call* button on its card, and
+  the owner's configuration pane has *Voice calls* (on/off, voice, language,
+  the phone number that reaches it, this month's usage) and *Instructions
+  from artifact* (follow an artifact's latest version instead of the typed
+  prompt; lists the artifact's Editors).
 - `/agents/schedules` — the second tab on `/agents`: every schedule the user
   owns, across all of their agents, with when each next runs and how its
   last run went. Opening a row shows that schedule's recent runs — what
@@ -141,7 +146,10 @@ user sees there, and when to send them.
 ## Account & help (user menu)
 
 - `/me/profile` — profile (including the editable display name), API tokens,
-  group memberships, and (for admins) the admin-mode toggle.
+  group memberships, and (for admins) the admin-mode toggle. When voice
+  calls are on, *Phone numbers* registers a number by a verification call
+  (a phone call to an agent is accepted only from one of them) and lists
+  *Recent phone calls* with *I did not make this call*.
 - `/auth/password/change` — self-serve password change (user menu →
   *Change password*); only present when password sign-in is enabled.
 - `/me/connections` — the user's own data-source and MCP connections.

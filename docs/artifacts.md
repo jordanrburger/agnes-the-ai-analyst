@@ -1327,7 +1327,7 @@ and GIF (first frame) are accepted and SVG is refused. Failures answer
 
 Storage: `artifacts.cover_key`, `cover_sha256`, `cover_updated_at` and
 `artifact_versions.cover_key`, `cover_sha256` (migration
-`0224_artifact_covers`, Postgres-only). An author cover's blob key is fresh on
+`0225_artifact_covers`, Postgres-only). An author cover's blob key is fresh on
 every set (`artifacts/{id}/cover/{uuid}.{ext}`); the replaced blob goes through
 the blob-deletion outbox in the same transaction, and a purge also queues every
 key under the `cover/` and `card/` prefixes. The reconcile pass keeps current

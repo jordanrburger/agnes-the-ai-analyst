@@ -1807,6 +1807,76 @@ _EXEMPT: dict[str, str] = {
         "tool that stores the credential an external tracker authenticates "
         "with is a privilege-escalation seam, not a convenience"
     ),
+    "/api/v1/agents/{agent_id}/instruction-artifact": (
+        "agent instruction-artifact binding (owner/admin) - CLI-reachable via "
+        "`agnes agent instruction-artifact <slug> [--set <id> | --clear]`, "
+        "deliberately no MCP tool: binding the artifact an agent takes its "
+        "instructions from is owner configuration of the agent's identity, "
+        "not an action an agent invokes"
+    ),
+    "/api/v1/agents/{agent_id}/voice-settings": (
+        "agent voice-call settings and usage (owner/admin) - CLI-reachable via "
+        "`agnes agent voice-settings <slug>`, deliberately no MCP tool: "
+        "configuring an agent's voice line and the phone number that reaches "
+        "it is owner configuration, not an action an agent invokes"
+    ),
+    "/api/v1/agents/{slug}/voice/ticket": (
+        "one-shot 60 s ticket that admits a browser call and opens its audio "
+        "WebSocket (WS /api/v1/agents/{slug}/voice); a call is live microphone "
+        "and speaker audio, which neither the CLI nor an MCP client can carry"
+    ),
+    "/api/v1/voice/calls/current": (
+        "the caller's own active voice call - read only by the browser page to "
+        "restore call presence after a reload; a call is browser/phone audio, "
+        "which neither the CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/incoming": (
+        "Twilio voice webhook for an agent's phone number - Twilio is the only "
+        "caller, signed with the account's auth token; a phone call is audio "
+        "that neither the CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/status": (
+        "Twilio status callback that closes a phone call when the caller hangs "
+        "up - Twilio is the only caller, signed; no human or agent surface"
+    ),
+    "/api/admin/voice-secrets": (
+        "voice-call secrets presence (never a value) - CLI-reachable via "
+        "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md: it reports which credentials this instance calls "
+        "Gemini and Twilio with are stored"
+    ),
+    "/api/admin/voice-secrets/{name}": (
+        "voice-call secret set/rotate/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin voice-secret set|clear`, deliberately "
+        "never MCP-exposed per the 'admin credential-provisioning writes' "
+        "standing exemption in CONTRIBUTING.md: an agent-invokable tool that "
+        "stores the credential an external provider authenticates with is a "
+        "privilege-escalation seam, not a convenience"
+    ),
+    "/api/me/phone-numbers": (
+        "caller's own phone numbers and verification-call enrolment - profile "
+        "page only; registering the number the phone channel trusts as the "
+        "caller is an identity binding, session-only"
+    ),
+    "/api/me/phone-numbers/{challenge_id}/verify": (
+        "phone-number enrolment code entry - profile page only; registering "
+        "the number the phone channel trusts as the caller is an identity "
+        "binding, session-only"
+    ),
+    "/api/me/phone-numbers/{number_id}": (
+        "removing one of the caller's phone numbers - profile page only; "
+        "registering the number the phone channel trusts as the caller is an "
+        "identity binding, session-only"
+    ),
+    "/api/me/phone-calls": (
+        "caller's own recent phone calls, the spoofing mitigation of the voice "
+        "design - profile page only (spec 4.6)"
+    ),
+    "/api/me/phone-calls/{call_id}/report": (
+        "reporting a phone call the caller did not make - profile page only, "
+        "a person's own judgement and never an agent's (spec 4.6)"
+    ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
         "test`, deliberately never MCP-exposed per the 'admin "

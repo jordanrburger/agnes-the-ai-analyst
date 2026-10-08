@@ -708,6 +708,7 @@ class TestServerConfigAuthProvidersValidation:
                 return ["google"]  # env-configured, unavailable in the API process
             return default
 
+        monkeypatch.setattr("app.auth.provider_registry.get_value", fake_get_value)
         monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
         # Patch does NOT touch auth.keboola → must not raise despite google
         # being unavailable.

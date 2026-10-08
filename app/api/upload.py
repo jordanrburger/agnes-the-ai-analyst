@@ -62,7 +62,7 @@ async def _stream_to_temp(file: UploadFile) -> tuple[tempfile.NamedTemporaryFile
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise

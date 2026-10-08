@@ -297,6 +297,10 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
 
+**Instruction Artifact**:
+An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
+_Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
+
 ## Memory
 
 What Agnes keeps between conversations, in two separate stores. Corporate Memory is the organization's shared knowledge, reviewed before any agent is given it. A Memory Notebook holds what one agent keeps for the person it works for. Nothing crosses between them on its own: a Memory Note never becomes organizational knowledge without going through Corporate Memory's review, and organizational knowledge is never stored as a note. Where the two disagree on a definition, metric or business rule, the organization's knowledge wins; a note only shapes how answers are presented and what a person focuses on.
@@ -574,6 +578,18 @@ _Avoid_: VM, workspace (the workspace is the template a sandbox starts from), co
 **Paused Turn**:
 A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
 _Avoid_: Spend limit, budget exhausted, cancelled turn
+
+## Voice
+
+Spoken conversations with an agent, from the browser or by phone.
+
+**Voice Call**:
+One spoken conversation between one person and one agent, started from the browser or by dialling the agent's phone number. It belongs to the caller alone: only they see it while it runs, and afterwards its transcript and summary become one of their chats. The agent speaks with its usual instructions but has no data tools.
+_Avoid_: Phone session, voice chat, meeting, call (alone, in an area where it could mean an API or tool call)
+
+**Phone Enrolment**:
+How a person proves a phone number is theirs: Agnes calls the number and reads a short code that the person types back. Only a number that passed Phone Enrolment can reach an agent, and a call from it runs as that person.
+_Avoid_: Pairing, phone login, PIN (a call needs nothing typed)
 
 ## Agent Triggers
 
