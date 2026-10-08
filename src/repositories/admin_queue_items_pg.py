@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -116,23 +115,23 @@ class AdminQueueItemsPgRepository:
             params["statuses"] = _submission_statuses()
         return params
 
-    def waiting_since(self, queue_key: str, since: datetime, *, limit: int) -> list[dict[str, Any]]:
+    def waiting_ids(self, queue_key: str) -> set[str]:
+        q = self._queue(queue_key)
+        sql = f"SELECT {q.item_id} FROM {q.source} WHERE {q.waiting}"
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), self._params(queue_key, {})).all()
+        return {str(r[0]) for r in rows}
+
+    def waiting_items(self, queue_key: str, *, exclude_ids: Sequence[str], limit: int) -> list[dict[str, Any]]:
         q = self._queue(queue_key)
         sql = (
             f"SELECT {q.item_id} AS id, {q.since} AS since, {q.display} FROM {q.source} "
-            f"WHERE {q.waiting} AND {q.since} >= :since "
+            f"WHERE {q.waiting} AND NOT ({q.item_id} = ANY(CAST(:exclude AS text[]))) "
             f"ORDER BY {q.since} DESC, {q.item_id} LIMIT :limit"
         )
-        params = self._params(queue_key, {"since": since, "limit": int(limit)})
+        params = self._params(queue_key, {"exclude": list(exclude_ids), "limit": int(limit)})
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(sql), params).mappings().all()]
-
-    def waiting_before(self, queue_key: str, before: datetime) -> int:
-        q = self._queue(queue_key)
-        sql = f"SELECT count(*) FROM {q.source} WHERE {q.waiting} AND {q.since} < :before"
-        params = self._params(queue_key, {"before": before})
-        with self._engine.connect() as conn:
-            return int(conn.execute(sa.text(sql), params).scalar() or 0)
 
     def states(self, queue_key: str, item_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         if not item_ids:

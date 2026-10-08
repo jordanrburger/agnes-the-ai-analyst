@@ -29,6 +29,7 @@ class Env:
         self.engine = engine
         self.gated_off: set[str] = set()
         self.failed: set[str] = set()
+        self.signal_counts: dict[str, int] = {}
         self.published: list[tuple[str, str]] = []
         self.counter = 0
 
@@ -42,7 +43,7 @@ class Env:
                 continue
             if key in self.gated_off:
                 continue
-            count = self.items.waiting_before(key, _FAR_FUTURE)
+            count = self.signal_counts.get(key, len(self.items.waiting_ids(key)))
             if count:
                 out.append(
                     ResolvedSignal(
@@ -381,8 +382,10 @@ def test_an_item_whose_text_did_not_change_is_not_rewritten(env):
     env.submission()
     env.run()
     calls = []
-    original = env.inbox.update_open_text
-    env.monkeypatch.setattr(env.inbox, "update_open_text", lambda *a, **k: calls.append(a) or original(*a, **k))
+    original = type(env.inbox).update_open_text
+    env.monkeypatch.setattr(
+        type(env.inbox), "update_open_text", lambda self, *a, **k: calls.append(a) or original(self, *a, **k)
+    )
     env.run()
     assert calls == []
 
@@ -465,7 +468,7 @@ def test_items_already_waiting_on_rollout_become_one_backlog_row_per_queue(state
 
 
 def test_a_backlog_of_one_reads_in_the_singular(env):
-    env.sql("UPDATE admin_queue_notification_state SET per_item_since = now() + interval '1 hour'")
+    env.sql("UPDATE admin_queue_notification_state SET per_item_since = NULL")
     env.memory()
     env.run()
     assert env.backlog_row(env.admins[0], "memory_items")["title"] == "1 Corporate Memory item was already waiting"
@@ -486,7 +489,7 @@ def test_someone_who_is_no_longer_an_admin_sees_every_item_handled(env, monkeypa
     second = env.memory()
     env.run()
     former = env.admins[0]
-    remaining = [{"id": a} for a in env.admins[1:]]
+    remaining = [{"id": "analyst1"}]
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: remaining)
     env.run()
     for queue_key, item_id in (("store_submissions", first), ("memory_items", second)):
@@ -498,7 +501,7 @@ def test_an_admin_who_comes_back_sees_what_is_still_waiting(env, monkeypatch):
     sid = env.submission()
     env.run()
     returning = env.admins[0]
-    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": a} for a in env.admins[1:]])
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": "analyst1"}])
     env.run()
     monkeypatch.setattr("app.notifications.admin_recipients", lambda: [{"id": a} for a in env.admins])
     env.run()
@@ -534,7 +537,7 @@ def test_a_feature_that_is_switched_off_handles_its_items(env):
     env.gated_off.add("issue_reports")
     env.run()
     row = env.item_row(env.admins[0], "issue_reports", iss)
-    assert row["resolved_at"] is not None and row["resolution"] == "Queue cleared"
+    assert row["resolved_at"] is not None and row["resolution"] == "Turned off"
 
 
 def test_capping_never_handles_items_that_are_merely_beyond_the_cap(env, monkeypatch):
@@ -577,3 +580,117 @@ def test_the_bell_counts_each_item(env):
         env.submission()
     env.run()
     assert env.inbox.counts(env.admins[0], ["admin_queue"])["needs_you"] == 3
+
+
+def _unrolled(env):
+    env.sql("UPDATE admin_queue_notification_state SET per_item_since = NULL")
+
+
+def test_an_old_item_that_comes_back_gets_its_own_row_instead_of_folding_into_the_backlog(env):
+    _unrolled(env)
+    old = env.memory(title="Old one")
+    env.run()
+    admin = env.admins[0]
+    assert env.backlog_row(admin, "memory_items")["title"] == "1 Corporate Memory item was already waiting"
+    env.sql("UPDATE knowledge_items SET status = 'rejected' WHERE id = :id", id=old)
+    env.run()
+    assert env.backlog_row(admin, "memory_items")["resolution"] == "Queue cleared"
+    env.sql("UPDATE knowledge_items SET status = 'pending' WHERE id = :id", id=old)
+    env.run()
+    row = env.item_row(admin, "memory_items", old)
+    assert row["resolved_at"] is None and row["title"] == "New Corporate Memory item: Old one"
+    assert env.backlog_row(admin, "memory_items")["resolved_at"] is not None
+
+
+def test_editing_a_backlog_verification_request_does_not_make_it_new(env):
+    _unrolled(env)
+    ver = env.verification()
+    env.run()
+    env.sql("UPDATE store_entities SET updated_at = now() + interval '1 hour' WHERE id = :id", id=ver)
+    env.run()
+    assert env.item_row(env.admins[0], "store_verification", ver) is None
+    assert env.backlog_row(env.admins[0], "store_verification")["resolved_at"] is None
+
+
+def test_a_feature_switched_off_is_turned_off_and_comes_back_as_one_backlog_row(env):
+    for _ in range(3):
+        env.issue()
+    env.run()
+    admin = env.admins[0]
+    assert len(env.rows(admin, "issue_reports")) == 3
+    env.gated_off.add("issue_reports")
+    env.run()
+    assert {r["resolution"] for r in env.rows(admin, "issue_reports")} == {"Turned off"}
+    env.gated_off.clear()
+    env.published.clear()
+    env.run()
+    assert env.published == [(a, "admin_queue:issue_reports") for a in env.admins]
+    backlog = env.backlog_row(admin, "issue_reports")
+    assert backlog["title"] == "3 issue reports were already waiting"
+    assert backlog["resolved_at"] is None
+    assert [r for r in env.rows(admin, "issue_reports") if r["resolved_at"] is None and r["id"] != backlog["id"]] == []
+
+
+def test_turning_corporate_memory_notifications_back_on_gives_one_backlog_row(env, monkeypatch):
+    env.memory()
+    env.run()
+    silence = lambda *keys, default=None: False if keys == ("corporate_memory", "notify_on_new_items") else default
+    monkeypatch.setattr("app.instance_config.get_value", silence)
+    env.run()
+    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
+    env.run()
+    admin = env.admins[0]
+    backlog = env.backlog_row(admin, "memory_items")
+    assert backlog["title"] == "1 Corporate Memory item was already waiting"
+    assert [r for r in env.rows(admin, "memory_items") if r["resolved_at"] is None and r["id"] != backlog["id"]] == []
+
+
+def test_emptiness_is_decided_by_the_items_not_by_the_count(env):
+    sid = env.submission()
+    env.run()
+    env.set_submission(sid, "approved")
+    env.signal_counts["store_submissions"] = 5
+    env.run()
+    assert env.item_row(env.admins[0], "store_submissions", sid)["resolved_at"] is not None
+
+
+def test_a_missing_signal_with_items_waiting_is_a_switched_off_feature(env):
+    env.memory()
+    env.run()
+    env.gated_off.add("memory_items")
+    report = env.run()
+    assert report["queues"]["memory_items"] == 0
+    assert env.rows(env.admins[0], "memory_items")[0]["resolution"] == "Turned off"
+
+
+def test_a_run_that_overlaps_another_is_skipped(env):
+    from sqlalchemy import text
+
+    from src.repositories.admin_queue_notification_state_pg import _RUN_LOCK_KEY
+
+    with env.engine.connect() as holder:
+        assert holder.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": _RUN_LOCK_KEY}).scalar()
+        assert env.run() == {"status": "skipped", "reason": "already_running"}
+        holder.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": _RUN_LOCK_KEY})
+    assert env.run()["status"] == "ok"
+
+
+def test_no_admin_recipients_leaves_every_row_alone(env, monkeypatch):
+    sid = env.submission()
+    env.run()
+    monkeypatch.setattr("app.notifications.admin_recipients", lambda: [])
+    assert env.run() == {"status": "skipped", "reason": "no_admin_recipients"}
+    assert env.item_row(env.admins[0], "store_submissions", sid)["resolved_at"] is None
+
+
+def test_a_new_item_is_written_for_all_admins_in_one_call(env, monkeypatch):
+    calls = []
+    original = type(env.inbox).upsert_rolling_many
+    monkeypatch.setattr(
+        type(env.inbox), "upsert_rolling_many", lambda self, **kw: calls.append(kw) or original(self, **kw)
+    )
+    env.submission(name="One")
+    env.submission(name="Two")
+    env.run()
+    assert len(calls) == 2
+    assert all(call["user_ids"] == env.admins for call in calls)

@@ -222,8 +222,7 @@ def _announce_item(inbox: Any, queue_key: str, row: dict, user_ids: list[str]) -
     envelope = inbox_envelope(payload)
     if envelope is None:
         return
-    for user_id in user_ids:
-        inbox.upsert_rolling(user_id=user_id, rearm=True, **envelope)
+    for user_id in inbox.upsert_rolling_many(user_ids=user_ids, **envelope):
         publish_notification(user_id, {**payload, **envelope}, inbox=False)
 
 
@@ -249,7 +248,7 @@ def _sync_items(
     inbox: Any,
     items: Any,
     queue_key: str,
-    cutoff: Any,
+    backlog_ids: set[str],
     recipient_ids: list[str],
     open_rows: list[dict],
     *,
@@ -266,7 +265,7 @@ def _sync_items(
         if stored_text[item_id] != (stored["title"], stored["body"], stored["url"]):
             stale[item_id] = True
 
-    current = items.waiting_since(queue_key, cutoff, limit=ITEMS_PER_QUEUE_CAP) if announce else []
+    current = items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP) if announce else []
     for row in current:
         known = open_by_item.get(str(row["id"]), set())
         missing = [user_id for user_id in recipient_ids if user_id not in known]
@@ -288,6 +287,69 @@ def _sync_items(
         inbox.resolve_target_except_users(ADMIN_QUEUE_KIND, queue_key, recipient_ids, "You are no longer an admin")
 
 
+def _reset_queue(inbox: Any, state: Any, queue_key: str) -> None:
+    inbox.resolve(queue_event_key(queue_key), "Turned off")
+    inbox.resolve_target(ADMIN_QUEUE_KIND, queue_key, None, "Turned off")
+    state.reset_queue(queue_key)
+
+
+def _run_queue(
+    inbox: Any,
+    state: Any,
+    items: Any,
+    resolved: Any,
+    queue_key: str,
+    recipient_ids: list[str],
+    last: int,
+    rolled_out: bool,
+) -> int:
+    waiting_ids = items.waiting_ids(queue_key)
+    if _silenced(queue_key) or (resolved is None and waiting_ids):
+        _reset_queue(inbox, state, queue_key)
+        return 0
+    event_key = queue_event_key(queue_key)
+    if not waiting_ids:
+        inbox.resolve(event_key, "Queue cleared")
+        if not rolled_out:
+            state.start_rollout(queue_key, [])
+        _sync_items(
+            inbox,
+            items,
+            queue_key,
+            set(),
+            recipient_ids,
+            inbox.open_target_rows(ADMIN_QUEUE_KIND, queue_key),
+            announce=False,
+        )
+        state.remove_backlog(queue_key, sorted(state.backlog_ids(queue_key)))
+        if last:
+            state.set_count(queue_key, 0)
+        return 0
+    if not rolled_out:
+        state.start_rollout(queue_key, sorted(waiting_ids))
+    backlog = state.backlog_ids(queue_key)
+    state.remove_backlog(queue_key, sorted(backlog - waiting_ids))
+    backlog &= waiting_ids
+    if backlog:
+        _announce_backlog(inbox, recipient_ids, resolved, len(backlog), rearm=len(backlog) > last)
+        inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
+        baseline = max(len(backlog), last)
+    else:
+        inbox.resolve(event_key, "Queue cleared")
+        baseline = 0
+    _sync_items(
+        inbox,
+        items,
+        queue_key,
+        backlog,
+        recipient_ids,
+        inbox.open_target_rows(ADMIN_QUEUE_KIND, queue_key),
+    )
+    if baseline != last:
+        state.set_count(queue_key, baseline)
+    return len(waiting_ids)
+
+
 def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]:
     from app.notifications import admin_recipients
     from app.services.admin_dashboard import resolve_waiting_decisions
@@ -302,60 +364,35 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
         return {"status": "skipped", "reason": "requires_postgres_backend"}
     inbox = notifications_inbox_repo()
     state = admin_queue_notification_state_repo()
-    items = admin_queue_items_repo()
-    previous = state.counts()
-    cutoffs = state.cutoffs()
-    recipient_ids = [r["id"] for r in admin_recipients()]
-    waiting = {r.key: r for r in resolve_waiting_decisions()}
-    report: dict[str, Any] = {}
-    for queue_key in _decision_queue_keys():
-        resolved = waiting.get(queue_key)
-        if resolved is not None and resolved.failed:
-            report[queue_key] = "unchecked"
-            continue
-        silenced = _silenced(queue_key)
-        count = 0 if resolved is None or silenced else resolved.count
-        last = previous.get(queue_key, 0)
-        event_key = queue_event_key(queue_key)
-        try:
-            cutoff = cutoffs.get(queue_key) or state.ensure_cutoff(queue_key)
-            if count <= 0:
-                resolution = "Turned off" if silenced else "Queue cleared"
-                inbox.resolve(event_key, resolution)
-                if not silenced:
-                    _sync_items(
-                        inbox,
-                        items,
-                        queue_key,
-                        cutoff,
-                        recipient_ids,
-                        inbox.open_target_rows(ADMIN_QUEUE_KIND, queue_key),
-                        announce=False,
-                    )
-                inbox.resolve_target(ADMIN_QUEUE_KIND, queue_key, None, resolution)
-                baseline = 0
-            else:
-                backlog = items.waiting_before(queue_key, cutoff)
-                if backlog <= 0:
-                    inbox.resolve(event_key, "Queue cleared")
-                    baseline = 0
-                else:
-                    _announce_backlog(inbox, recipient_ids, resolved, backlog, rearm=backlog > last)
-                    inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
-                    baseline = max(backlog, last)
-                _sync_items(
+    with state.exclusive_run() as acquired:
+        if not acquired:
+            return {"status": "skipped", "reason": "already_running"}
+        recipient_ids = [r["id"] for r in admin_recipients()]
+        if not recipient_ids:
+            logger.warning("admin-queue-notifications: no admin recipients found, leaving every row as it is")
+            return {"status": "skipped", "reason": "no_admin_recipients"}
+        items = admin_queue_items_repo()
+        previous = state.counts()
+        rolled_out = set(state.cutoffs())
+        waiting = {r.key: r for r in resolve_waiting_decisions()}
+        report: dict[str, Any] = {}
+        for queue_key in _decision_queue_keys():
+            resolved = waiting.get(queue_key)
+            if resolved is not None and resolved.failed:
+                report[queue_key] = "unchecked"
+                continue
+            try:
+                report[queue_key] = _run_queue(
                     inbox,
+                    state,
                     items,
+                    resolved,
                     queue_key,
-                    cutoff,
                     recipient_ids,
-                    inbox.open_target_rows(ADMIN_QUEUE_KIND, queue_key),
+                    previous.get(queue_key, 0),
+                    queue_key in rolled_out,
                 )
-            if baseline != last or queue_key not in previous:
-                state.set_count(queue_key, baseline)
-        except Exception:
-            logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
-            report[queue_key] = "failed"
-            continue
-        report[queue_key] = count
-    return {"status": "ok", "recipients": len(recipient_ids), "queues": report}
+            except Exception:
+                logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
+                report[queue_key] = "failed"
+        return {"status": "ok", "recipients": len(recipient_ids), "queues": report}

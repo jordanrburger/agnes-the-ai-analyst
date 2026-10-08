@@ -114,6 +114,45 @@ class NotificationsInboxPgRepository:
             ).first()
         return row is not None and (bool(row[0]) or announce)
 
+    def upsert_rolling_many(
+        self,
+        *,
+        user_ids: list[str],
+        kind: str,
+        title: str,
+        event_key: str,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> list[str]:
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "INSERT INTO notifications "
+                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                    "SELECT replace(gen_random_uuid()::text, '-', ''), u.id, CAST(:kind AS text), "
+                    "CAST(:title AS text), CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), "
+                    "CAST(:tid AS text), CAST(:ek AS text) FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
+                    "ON CONFLICT (user_id, event_key) DO UPDATE SET "
+                    "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
+                    "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
+                    "read_at = NULL, resolved_at = NULL, resolution = NULL, created_at = now() "
+                    "RETURNING user_id"
+                ),
+                {
+                    "uids": list(user_ids),
+                    "kind": kind,
+                    "title": title,
+                    "body": body,
+                    "url": url,
+                    "tt": target_type,
+                    "tid": target_id,
+                    "ek": event_key,
+                },
+            ).all()
+        return [str(r[0]) for r in rows]
+
     def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
