@@ -33,8 +33,11 @@ read_key() {
 write_block() {
     local tmp
     tmp=$(mktemp "$KAI_ENV_FILE.XXXXXX")
+    trap 'rm -f "${tmp:-}"; trap - RETURN' RETURN
     chmod 600 "$tmp"
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{s=1;next} $0==e{s=0;next} !s' "$KAI_ENV_FILE" > "$tmp"
+    if [ -f "$KAI_ENV_FILE" ]; then
+        awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{s=1;next} $0==e{s=0;next} !s' "$KAI_ENV_FILE" > "$tmp"
+    fi
     {
         printf '%s\n' "$BEGIN_MARK"
         if [ -n "$KEY" ]; then

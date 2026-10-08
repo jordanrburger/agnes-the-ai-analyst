@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path("scripts/ops/agnes-kai-e2b-key-sync.sh").resolve()
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ops/agnes-kai-e2b-key-sync.sh"
 SEED = "HOST_MODULE=jwt\nSANDBOX_BACKEND_DEFAULT=keboola\n"
 FAKE_DOCKER = """#!/bin/bash
 echo "$*" >> "$FAKE_CALLS"
@@ -141,3 +141,21 @@ def test_running_twice_replaces_the_block_and_keeps_mode(host):
     assert text.count("# BEGIN agnes-vault-e2b-key") == 1
     assert text.startswith(SEED)
     assert stat.S_IMODE(host.env_file.stat().st_mode) == 0o600
+
+
+def test_boot_creates_missing_env_file_without_leftovers(host):
+    host.env_file.unlink()
+    r = host("boot")
+    assert r.returncode == 0
+    assert host.env_file.read_text() == "# BEGIN agnes-vault-e2b-key\nE2B_API_KEY=e2b_abc\n# END agnes-vault-e2b-key\n"
+    assert stat.S_IMODE(host.env_file.stat().st_mode) == 0o600
+    assert sorted(p.name for p in host.env_file.parent.iterdir()) == [".env"]
+
+
+def test_boot_malformed_key_writes_default_block(host):
+    r = host("boot", key="e2b_a\nFOO=1")
+    assert r.returncode == 0
+    text = host.env_file.read_text()
+    assert "SANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
+    assert "FOO=" not in text
+    assert "E2B_API_KEY" not in text
