@@ -76,6 +76,25 @@ export const QUEUE_GROUP_LABELS: Record<string, string> = {
   issue_reports: 'Issue reports',
 }
 
+const QUEUE_NOUNS: Record<string, [string, string]> = {
+  store_submissions: ['store submission', 'store submissions'],
+  store_verification: ['verification request', 'verification requests'],
+  agent_share_requests: ['agent share request', 'agent share requests'],
+  memory_items: ['Corporate Memory item', 'Corporate Memory items'],
+  studio_suggestions: ['Studio suggestion', 'Studio suggestions'],
+  issue_reports: ['issue report', 'issue reports'],
+}
+
+export function olderLabel(queue: string, count: number | null): string {
+  const [one, many] = QUEUE_NOUNS[queue] ?? ['item', 'items']
+  if (count === null) return `Older ${many}`
+  return `${count} older ${count === 1 ? one : many}`
+}
+
+export function isQueueKey(key: string): boolean {
+  return key in QUEUE_GROUP_LABELS
+}
+
 const QUEUE_URLS: [string, string][] = [
   ['/admin/store/submissions', 'store_submissions'],
   ['/admin/agents/requests', 'agent_share_requests'],

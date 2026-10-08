@@ -38,6 +38,15 @@
   a quiet row at the end of the group instead of a link in the header. Status
   marks have tooltips ("Blocked", "Run failed", "Expires soon", "Handled"), and
   a filter with a single category opens its options directly.
+- **Inbox polish.** Group headers are foldable, sticky rows with the queue's
+  icon and the true total, and the summary of items from before the Inbox is a
+  real row ("120 older Corporate Memory items"). The list loads as skeleton rows
+  and an item's page loads as a skeleton in the pane, with the toolbar staying
+  put. The type filter no longer offers the summary kind, and an empty Updates
+  says "Nothing new in Updates" with a link to Needs you when something needs
+  you there. A page opened in the pane drops its page header, keeps its
+  callouts, and a list page with a card layout opens in it; an issue report's
+  detail panel now opens inside the pane instead of dimming the whole screen.
 - New `POST /api/notifications/{id}/unread`, `DELETE /api/notifications/{id}`
   and `DELETE /api/notifications?section=updates&read=true`, with
   `agnes notifications unread` and `agnes notifications delete`, and the MCP

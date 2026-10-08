@@ -1,5 +1,6 @@
 import { Sheet } from '@keboola/design'
 import { useRef, type ReactNode } from 'react'
+import { usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
 
 export interface SidePanelProps {
@@ -17,6 +18,15 @@ const PANEL_STYLE = {
   wide: { width: 'min(46rem, 100vw)' },
 } as const
 
+const CONTAINED_STYLE = {
+  position: 'absolute',
+  inset: 0,
+  width: '100%',
+  maxWidth: 'none',
+  height: '100%',
+  pointerEvents: 'auto',
+} as const
+
 export function SidePanel({
   open,
   onOpenChange,
@@ -26,6 +36,8 @@ export function SidePanel({
   footer,
   size = 'default',
 }: SidePanelProps) {
+  const host = usePaneHost()
+  const contained = host !== null
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(open)
   if (open && !wasOpenRef.current) {
@@ -35,11 +47,15 @@ export function SidePanel({
   wasOpenRef.current = open
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={onOpenChange} modal={!contained}>
       <Sheet.Content
         side="right"
-        container={spaPortalContainer()}
-        style={PANEL_STYLE[size]}
+        container={contained ? (host.element ?? undefined) : spaPortalContainer()}
+        hideOverlay={contained}
+        style={contained ? CONTAINED_STYLE : PANEL_STYLE[size]}
+        onInteractOutside={(event) => {
+          if (contained) event.preventDefault()
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()

@@ -6,6 +6,7 @@ export interface FramedPageProps {
   onLocation: (href: string) => void
   onEscape: () => void
   onUnavailable: () => void
+  onLoaded?: () => void
 }
 
 const FRAME_STYLE = { border: 0, width: '100%', height: '100%', display: 'block' } as const
@@ -18,7 +19,14 @@ export function isEmbeddedPage(frame: HTMLIFrameElement | null): boolean {
   }
 }
 
-export function FramedPage({ src, title, onLocation, onEscape, onUnavailable }: FramedPageProps) {
+export function FramedPage({
+  src,
+  title,
+  onLocation,
+  onEscape,
+  onUnavailable,
+  onLoaded,
+}: FramedPageProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -56,6 +64,7 @@ export function FramedPage({ src, title, onLocation, onEscape, onUnavailable }: 
       style={FRAME_STYLE}
       onLoad={() => {
         if (!isEmbeddedPage(frame.current)) onUnavailable()
+        onLoaded?.()
       }}
     />
   )

@@ -41,10 +41,12 @@ import { cappedCount } from './format'
 import { InboxPane } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
-import { kindLabel } from './kinds'
+import { isBacklog, kindLabel } from './kinds'
+import { ListSkeleton } from './skeletons'
 import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
+import { useFoldedGroups } from './useFoldedGroups'
 import { PHONE_QUERY, useNarrow } from './useNarrow'
 
 const SPLIT_QUERY = '(max-width: 1023px)'
@@ -57,7 +59,7 @@ const REFRESH_MS = 60_000
 const TYPE_FACET: Facet<NotificationItem> = {
   key: 'type',
   label: 'Type',
-  values: (item) => [kindLabel(item)],
+  values: (item) => (isBacklog(item) ? [] : [kindLabel(item)]),
 }
 
 const UNAVAILABLE =
@@ -153,7 +155,13 @@ function Hint() {
   )
 }
 
-function EmptyPane({ text }: { text: string }) {
+function EmptyPane({
+  text,
+  link,
+}: {
+  text: string
+  link?: { label: string; onClick: () => void }
+}) {
   return (
     <div
       className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center"
@@ -171,6 +179,17 @@ function EmptyPane({ text }: { text: string }) {
       >
         {text}
       </p>
+      {link && (
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          style={{ fontSize: 13 }}
+          onClick={link.onClick}
+        >
+          {link.label}
+        </Button>
+      )}
       <Hint />
     </div>
   )
@@ -190,7 +209,7 @@ export function emptyPaneText({
   forYou: number
 }): string {
   if (tab === 'updates')
-    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'You are all caught up'
+    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'Nothing new in Updates'
   if (needsYou <= 0) return 'Nothing needs you right now'
   const lead = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
   if (!isAdmin) return lead
@@ -434,9 +453,17 @@ export function InboxPage({
     [shown, display, isNew, now, sections],
   )
 
+  const [folded, toggleGroup] = useFoldedGroups()
   const order = useMemo(
-    () => groups.flatMap((group) => (group.backlog ? [...group.rows, group.backlog] : group.rows)),
-    [groups],
+    () =>
+      groups.flatMap((group) =>
+        group.label !== null && folded.has(group.key)
+          ? []
+          : group.backlog
+            ? [...group.rows, group.backlog]
+            : group.rows,
+      ),
+    [groups, folded],
   )
   const selected = openId
     ? (needsRows.find((item) => item.id === openId) ??
@@ -644,10 +671,7 @@ export function InboxPage({
   const cellState: CellState = { isNew, needsYouTab: tab === 'needs_you', phone }
 
   const listBody = query.isPending ? (
-    <StateView
-      state="loading"
-      message={tab === 'updates' ? 'Loading updates…' : 'Loading what needs you…'}
-    />
+    <ListSkeleton phone={phone} />
   ) : listError ? (
     <StateView
       state="failed"
@@ -685,6 +709,8 @@ export function InboxPage({
       state={cellState}
       now={now}
       actions={actions}
+      folded={folded}
+      onToggleGroup={toggleGroup}
       menuId={rowMenu?.item.id}
       onMenu={(item, x, y) => setRowMenu({ item, x, y })}
       onLongPress={setSheetItem}
@@ -714,18 +740,16 @@ export function InboxPage({
         updatesCount={updatesUnread}
         onTab={(next) => setTab(next)}
         filter={
-          tabRows.length > 0 ? (
-            <FacetFilter
-              label="Filter the Inbox"
-              facets={[TYPE_FACET]}
-              rows={tabRows}
-              selection={selection}
-              onChange={setSelection}
-              menu={menu}
-              counts
-              trigger="icon"
-            />
-          ) : null
+          <FacetFilter
+            label="Filter the Inbox"
+            facets={[TYPE_FACET]}
+            rows={tabRows}
+            selection={selection}
+            onChange={setSelection}
+            menu={menu}
+            counts
+            trigger="icon"
+          />
         }
         display={display}
         onDisplay={setDisplay}
@@ -782,6 +806,14 @@ export function InboxPage({
         {pane ??
           (counts.data ? (
             <EmptyPane
+              link={
+                tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
+                  ? {
+                      label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
+                      onClick: () => setTab('needs_you'),
+                    }
+                  : undefined
+              }
               text={emptyPaneText({
                 tab,
                 isAdmin,

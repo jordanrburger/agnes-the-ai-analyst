@@ -1,8 +1,8 @@
-import { render } from '@testing-library/react'
+import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { FramedPage } from './FramedPage'
 
-function renderFrame() {
+function renderFrame(onLoaded = vi.fn()) {
   const view = render(
     <FramedPage
       src="about:blank"
@@ -10,6 +10,7 @@ function renderFrame() {
       onLocation={vi.fn()}
       onEscape={vi.fn()}
       onUnavailable={vi.fn()}
+      onLoaded={onLoaded}
     />,
   )
   const frame = view.container.querySelector('iframe')
@@ -40,5 +41,12 @@ describe('FramedPage', () => {
     window.dispatchEvent(new Event('blur'))
     document.removeEventListener('pointerdown', seen)
     expect(seen).not.toHaveBeenCalled()
+  })
+
+  it('says when the page has loaded so the pane can drop its placeholder', () => {
+    const onLoaded = vi.fn()
+    const frame = renderFrame(onLoaded)
+    fireEvent.load(frame)
+    expect(onLoaded).toHaveBeenCalledTimes(1)
   })
 })
