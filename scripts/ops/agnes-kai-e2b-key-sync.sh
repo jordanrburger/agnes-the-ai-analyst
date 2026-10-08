@@ -21,7 +21,7 @@ trap '[ -z "$PENDING_TMP" ] || rm -f "$PENDING_TMP"' EXIT
 resolve_api_service() {
     local running candidate
     running=$(dc "$@" ps --services --status running 2>/dev/null) || return 1
-    for candidate in app api1; do
+    for candidate in app api1 api2; do
         if grep -qx "$candidate" <<<"$running"; then
             API_SERVICE="$candidate"
             return 0
@@ -88,9 +88,7 @@ engine_sandbox_backend_is_docker() {
 
 build_template() {
     [ -n "$KEY" ] || return 0
-    if [ -n "${KAI_SANDBOX_BACKEND:-}" ]; then
-        [ "$KAI_SANDBOX_BACKEND" = "e2b" ] || return 0
-    elif engine_sandbox_backend_is_docker; then
+    if engine_sandbox_backend_is_docker; then
         return 0
     fi
     say "building the E2B sandbox template (takes a few minutes)"
@@ -115,7 +113,7 @@ case "$MODE" in
         ;;
     apply)
         if ! resolve_api_service "$@"; then
-            say "no running API service (app or api1) found; nothing changed"
+            say "no running API service (app, api1 or api2) found; nothing changed"
             exit 1
         fi
         if ! read_key "$@"; then

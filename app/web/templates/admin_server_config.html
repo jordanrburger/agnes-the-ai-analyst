@@ -4216,6 +4216,11 @@ async function kaiE2bDomainSave(btn) {
       showBanner(typeof body.detail === "string" ? body.detail : "That is not a valid E2B domain.", "error");
       return;
     }
+    if (r.status === 501) {
+      const body = await r.json().catch(() => ({}));
+      showBanner(typeof body.detail === "string" ? body.detail : "Setting the E2B domain requires the Postgres app-state backend.", "error");
+      return;
+    }
     if (!r.ok) throw new Error("HTTP " + r.status);
     showBanner(
       (domain ? "E2B domain saved." : "E2B domain cleared.") +

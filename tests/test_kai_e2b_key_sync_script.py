@@ -42,9 +42,7 @@ def host(tmp_path):
     docker.chmod(0o755)
     agnes = tmp_path / "agnes"
     (agnes / "kai-agent").mkdir(parents=True)
-    (agnes / ".env").write_text(
-        "COMPOSE_FILE=docker-compose.yml:docker-compose.kai-agent.yml\n"
-    )
+    (agnes / ".env").write_text("COMPOSE_FILE=docker-compose.yml:docker-compose.kai-agent.yml\n")
     env_file = agnes / "kai-agent" / ".env"
     env_file.write_text(SEED)
     env_file.chmod(0o600)
@@ -265,6 +263,20 @@ def test_apply_on_a_role_split_deployment_execs_into_api1(host):
     assert "E2B_API_KEY=e2b_abc" in host.env_file.read_text()
     execs = [c for c in host.calls() if " exec -T " in f" {c} "]
     assert execs and all("exec -T api1 " in c for c in execs)
+
+
+def test_apply_falls_back_to_api2_when_only_it_runs(host):
+    r = host("apply", FAKE_RUNNING="api2\nkai-agent")
+    assert r.returncode == 0
+    assert "E2B_API_KEY=e2b_abc" in host.env_file.read_text()
+    execs = [c for c in host.calls() if " exec -T " in f" {c} "]
+    assert execs and all("exec -T api2 " in c for c in execs)
+
+
+def test_apply_ignores_a_kai_sandbox_backend_env_override(host):
+    r = host("apply", KAI_SANDBOX_BACKEND="docker")
+    assert r.returncode == 0
+    assert any("e2b:build:prod" in c for c in host.calls())
 
 
 def test_apply_without_a_running_api_service_changes_nothing(host):
