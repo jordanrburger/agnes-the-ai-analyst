@@ -85,12 +85,6 @@ const TABLE_COLUMNS: Column<DataPackageDetailTable>[] = [
   { id: 'docs', header: 'Documentation', cell: docsDetails },
 ]
 
-/* On a phone the five columns do not fit, and a sideways-scrolling table hid
-   most of them: the cut landed inside a squeezed Description column, so the
-   page read as complete (TEAG-367). Each table becomes a card instead, with
-   every column's content stacked and nothing to scroll. Five columns still
-   clip up to ~700px (a small phone in landscape), so the cards hold until
-   tablet width. */
 const CARDS_QUERY = '(max-width: 767px)'
 
 function TableCard({ table }: { table: DataPackageDetailTable }) {

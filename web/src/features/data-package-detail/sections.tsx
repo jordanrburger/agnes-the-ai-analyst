@@ -79,8 +79,6 @@ const tableColumns: Column<OverviewTable>[] = [
   { id: 'synced', header: 'Synced', className: 'apd-synced', cell: syncedCell },
 ]
 
-/* A phone cut the Synced column off past the right edge (TEAG-367), so each
-   table stacks as a card there: the name, then its mode and sync age. */
 function TableCard({ table }: { table: OverviewTable }) {
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">

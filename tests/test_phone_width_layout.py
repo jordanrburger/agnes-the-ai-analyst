@@ -435,9 +435,6 @@ def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_
 def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(
     open_page, seeded_app, touch, composer_focused
 ):
-    """The boot focus on the composer is synchronous, so it has settled by the
-    time the thread renders. With a mouse it stays (the control); on a touch
-    phone it would raise the keyboard over the answer being opened."""
     page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
     focused = page.evaluate("() => document.activeElement && document.activeElement.id")
     assert (focused == "chat-input") is composer_focused, focused
