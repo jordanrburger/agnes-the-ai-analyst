@@ -503,6 +503,27 @@ def test_a_delegate_of_a_deleted_conversation_cannot_pay(env):
     assert refused.value.code is Refusal.run_cancelled
 
 
+def test_a_run_recorded_finished_without_verified_completion_is_fenced_once_cancelled(env):
+    session = _session(env, "chat_a")
+    run = _run(env, "run_a", session)
+    purchase = _reserve(env, _mandate(env), session)
+    env.runs.close_run(run, "succeeded")
+    decision = env.runs.request_cancel(run, "u1")
+    assert decision["state"] == "requested"
+    assert env.runs.get(run)["status"] == "succeeded"
+    assert _sign(env, purchase) is False
+    assert _state(env, purchase["id"]) == ("released", Refusal.run_cancelled.value)
+
+
+def test_a_run_finished_on_verified_completion_refuses_the_cancel_and_keeps_paying(env):
+    session = _session(env, "chat_a")
+    run = _run(env, "run_a", session)
+    purchase = _reserve(env, _mandate(env), session)
+    env.runs.close_run(run, "succeeded", completion_verified=True)
+    assert env.runs.request_cancel(run, "u1")["state"] == "finished"
+    assert _sign(env, purchase) is True
+
+
 def test_a_cancelled_run_stops_sending_its_signed_purchase(env):
     session = _session(env, "chat_a")
     _run(env, "run_a", session)

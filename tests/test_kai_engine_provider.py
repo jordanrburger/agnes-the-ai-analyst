@@ -1101,7 +1101,7 @@ def test_engine_events_the_client_cannot_use_emit_nothing():
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
         await handle.kill()
-        assert frames == [{"type": "activity", "kind": "starting"}, {"type": "done"}]
+        assert frames == [{"type": "activity", "kind": "starting"}, {"type": "done", "completion": "executor_end"}]
 
     asyncio.run(_run())
 
@@ -1115,7 +1115,7 @@ def test_a_cancel_that_raced_the_turn_start_announces_no_phase():
         await handle._run_turn("hi")
         frames = await _drain_until_done(handle)
         await handle.kill()
-        assert frames == [{"type": "done"}]
+        assert frames == [{"type": "done", "completion": "not_submitted"}]
         assert engine.chat_requests == []
 
     asyncio.run(_run())
@@ -3583,7 +3583,7 @@ class TestStopSurvivesTeardownAndRecovery:
         assert "if self._stop_requested:" in after.split("continue", 1)[0], (
             "conflict recovery must re-check _stop_requested before retrying"
         )
-        assert "self._finish_turn(state)" in after.split("continue", 1)[0], (
+        assert "self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)" in after.split("continue", 1)[0], (
             "a cancelled turn ends through _finish_turn, like the pre-turn race above"
         )
 
@@ -4668,6 +4668,116 @@ def test_existing_kai_wallet_classifications_unchanged():
     assert "mcp__host__paid_fetch" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
 
 
+@pytest.mark.parametrize("stop_status", [200, 500])
+def test_a_turn_given_up_on_a_read_timeout_ends_unverified_whether_or_not_the_stop_lands(stop_status):
+    async def _run():
+        engine = FakeEngine()
+        engine.stop_status = stop_status
+        engine.turns = [{"raise": httpx.ReadTimeout("no data")}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "analyse everything"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        return frames, engine.stop_count
+
+    frames, stops = asyncio.run(_run())
+    assert stops >= 1
+    assert frames[-1] == {"type": "done", "completion": "unverified"}
+
+
+def test_a_dropped_connection_without_the_terminal_record_ends_unverified():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"raise": httpx.ReadError("connection reset")}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hello"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        return frames
+
+    assert asyncio.run(_run())[-1]["completion"] == "unverified"
+
+
+def test_a_stream_that_closes_without_the_terminal_record_ends_unverified():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "text-delta", "id": "t", "delta": "partial"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hello"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        return frames
+
+    frames = asyncio.run(_run())
+    assert {"type": "assistant_message", "content": "partial"} in frames
+    assert frames[-1] == {"type": "done", "completion": "unverified"}
+
+
+def test_the_engines_terminal_record_is_the_only_executor_end():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "text-delta", "id": "t", "delta": "all of it"}, {"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hello"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        return frames
+
+    assert asyncio.run(_run())[-1] == {"type": "done", "completion": "executor_end"}
+
+
+@pytest.mark.parametrize("status", [400, 500])
+def test_a_turn_the_engine_refused_was_never_submitted(status):
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": status}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hello"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        return frames
+
+    assert asyncio.run(_run())[-1] == {"type": "done", "completion": "not_submitted"}
+
+
+def test_a_queued_turn_dropped_by_a_targeted_cancel_was_never_submitted():
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [{"pre": [], "gate": gate, "post": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "t1"})
+        await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "t2"})
+        await _send(handle, {"type": "cancel", "turn_id": "t2"})
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5
+        while "t2" not in handle._dropped_turn_ids and loop.time() < deadline:
+            await asyncio.sleep(0.01)
+        gate.set()
+        first = await _drain_until_done(handle)
+        second = await _drain_until_done(handle)
+        await handle.kill()
+        return first, second, len(engine.chat_requests)
+
+    first, second, requests = asyncio.run(_run())
+    assert first[-1] == {"type": "done", "completion": "executor_end"}
+    assert second == [{"type": "done", "completion": "not_submitted"}]
+    assert requests == 1
+
+
+def test_the_engine_provider_trusts_its_own_done_but_cannot_verify_termination():
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=FakeEngine())
+    assert provider.done_provenance is True
+    assert provider.verifies_termination is False
+    assert asyncio.run(provider.verify_terminated(sandbox_id="any")) is None
+
+
 _COMPACTING = "\n\n*Compacting conversation...*\n\n"
 _COMPACTED = "*Conversation compacted.*\n\n"
 _PAUSED_TOOL_ERROR = "Paused to prevent runaway spend"
@@ -4783,6 +4893,15 @@ def test_metadata_that_is_not_a_spend_pause_ends_the_turn_normally(metadata):
 
     assert "error" not in _types(frames)
     assert frames[-2] == {"type": "assistant_message", "content": "Done."}
+
+
+def test_a_spend_pause_is_the_engines_own_end_only_once_its_terminal_record_arrives():
+    finished = asyncio.run(_run_one_turn([*_turn_paused_for_spend(), {"type": "finish"}]))
+    cut_off = asyncio.run(_run_one_turn(_turn_paused_for_spend()))
+
+    assert finished[-1] == {"type": "done", "completion": "executor_end"}
+    assert cut_off[-1] == {"type": "done", "completion": "unverified"}
+    assert finished[-2]["kind"] == cut_off[-2]["kind"] == "turn_paused"
 
 
 async def _turn_frames(engine: FakeEngine, *, chat_id: str | None = None, turn_id: str = "turn-1") -> list[dict]:

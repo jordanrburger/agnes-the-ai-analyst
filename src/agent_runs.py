@@ -117,6 +117,17 @@ TERMINAL_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancel
 #: distinction that makes the signal worth acting on.
 ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
 
+COMPLETION_EXECUTOR_END = "executor_end"
+COMPLETION_NOT_SUBMITTED = "not_submitted"
+COMPLETION_UNVERIFIED = "unverified"
+COMPLETIONS = frozenset({COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED})
+VERIFIED_COMPLETIONS = frozenset({COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED})
+
+
+def completion_verified(completion: object) -> bool:
+    return completion in VERIFIED_COMPLETIONS
+
+
 #: The ``acknowledged_by`` a run gets when a LATER run of the same schedule
 #: succeeded — nobody dismissed it, the problem answered itself. Stored in the
 #: same column a person's dismissal uses, so every reader that already honours

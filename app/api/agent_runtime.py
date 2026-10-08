@@ -107,6 +107,7 @@ from src.agent_runs import (
     asks_owner,
     cleared_by,
     end_reason,
+    completion_verified,
     failure_attention_reason,
     fix_for,
     needs_attention,
@@ -131,7 +132,7 @@ from src.repositories import (
 )
 from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
-from src.repositories.agent_runs_pg import RunDispatchRefused
+from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
@@ -468,6 +469,7 @@ def _serialize_error(raw_error: str | None) -> Any:
         _EVALUATOR_UNAVAILABLE_ERROR_PREFIX,
         _MANDATE_REFUSED_ERROR_PREFIX,
         START_DEADLINE_ERROR_PREFIX,
+        *(f"{code}: " for code in agent_outcome.CANCELLED_ERROR_CODES),
     ):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
@@ -731,6 +733,7 @@ def _close_sync_run(
         agent_runs_repo().close_run,
         run_id,
         status,
+        completion_verified=completion_verified(run_result.get("completion")),
         summary=summarize_answer(run_result.get("answer")) if ok and not private else None,
         session_id=run_result.get("chat_id"),
         outcome=None if private else outcome,
@@ -751,6 +754,39 @@ def _close_sync_run(
         # this sits on the request's success path.
         cost_usd=cost,
     )
+
+
+def _cancelled_sync_body(run_id: str, run_result: dict[str, Any], usage: dict[str, int]) -> dict[str, Any] | None:
+    try:
+        run = agent_runs_repo().get(run_id)
+    except Exception:
+        logger.warning("agent run %s: could not read its committed status", run_id, exc_info=True)
+        return None
+    if not run or run.get("status") != "cancelled" or run.get("cancel_requested_at") is None:
+        return None
+    code = agent_outcome.cancel_code_for(run.get("cancel_requested_by"))
+    return {
+        "code": code,
+        "message": agent_outcome.cancel_message(code),
+        "session_id": run_result.get("chat_id"),
+        "usage": usage,
+        "partial_answer": agent_outcome.first_answer(run_result.get("answer")),
+        "run_id": run_id,
+    }
+
+
+def _refused_sync_body(run_id: str | None, exc: RunDispatchRefused) -> dict[str, Any]:
+    code = RUN_CANCELLED
+    try:
+        run = agent_runs_repo().get(run_id) if run_id else None
+        if run:
+            code = agent_outcome.cancel_code_for(run.get("cancel_requested_by"))
+    except Exception:
+        logger.warning("agent run %s: could not read who cancelled it", run_id, exc_info=True)
+    body: dict[str, Any] = {"code": code, "message": agent_outcome.cancel_message(code), "partial_answer": None}
+    if run_id:
+        body["run_id"] = run_id
+    return body
 
 
 async def _create_agent_response_impl(
@@ -915,6 +951,8 @@ async def _create_agent_response_impl(
             mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
             if run_id:
                 mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
+                mandate_kwargs["run_id"] = run_id
+            refused: RunDispatchRefused | None = None
             try:
                 run_result = await run_one_shot(
                     manager,
@@ -931,7 +969,9 @@ async def _create_agent_response_impl(
                 raise _mandate_refusal(exc) from None
             except RunDispatchRefused as exc:
                 _abandon_run(run_id, exc.code, str(exc))
-                raise _run_record_unavailable(exc.code) from None
+                if exc.code != RUN_CANCELLED:
+                    raise _run_record_unavailable(exc.code) from None
+                refused = exc
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same
@@ -940,7 +980,10 @@ async def _create_agent_response_impl(
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
 
-            if run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
+            if refused is not None:
+                status_code = 409
+                result_body = _refused_sync_body(run_id, refused)
+            elif run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
                 # keeps running server-side — this only bounds the WAIT.
                 # Degrade to a background job that resumes waiting on the SAME
@@ -954,6 +997,8 @@ async def _create_agent_response_impl(
                     "metadata": metadata,
                     "response_format": response_format,
                 }
+                if run_result.get("turn_id"):
+                    continue_payload["expected_turn_id"] = run_result["turn_id"]
                 job = jobs_repo().enqueue(
                     JOB_KIND, continue_payload, max_attempts=job_max_attempts(JOB_KIND, continue_payload)
                 )
@@ -1071,6 +1116,9 @@ async def _create_agent_response_impl(
                         result_body,
                         outcome=parsed if persist_outcome else None,
                     )
+                    cancelled_body = _cancelled_sync_body(run_id, run_result, usage)
+                    if cancelled_body is not None:
+                        status_code, result_body = 409, cancelled_body
 
     response.status_code = status_code
 
@@ -1186,6 +1234,9 @@ def _durable_sync_response(
             body["tools_unavailable"] = result["tools_unavailable"]
         return 200, body
     error = str(job.get("error") or "")
+    cancelled = agent_outcome.parse_cancelled_error(error)
+    if cancelled is not None:
+        return 409, agent_outcome.cancelled_response_body(cancelled)
     if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         raise HTTPException(
             status_code=429,
