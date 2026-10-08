@@ -1100,6 +1100,26 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    def turn_exposure(self, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT state, funding_user_id, count(*) AS n, COALESCE(sum(amount_atomic), 0) AS amount_atomic"
+                    " FROM wallet_purchases WHERE session_id = :s AND turn_id = :t"
+                    " GROUP BY state, funding_user_id ORDER BY state, funding_user_id"
+                ),
+                {"s": session_id, "t": turn_id},
+            ).all()
+        return [
+            {
+                "state": r.state,
+                "funding_user_id": r.funding_user_id,
+                "count": int(r.n),
+                "amount_atomic": int(r.amount_atomic),
+            }
+            for r in rows
+        ]
+
     def count_unattributed_purchases(self, session_id: str) -> int:
         with self._engine.connect() as conn:
             return int(
