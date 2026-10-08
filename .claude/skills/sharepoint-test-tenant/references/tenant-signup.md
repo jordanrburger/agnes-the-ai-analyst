@@ -9,7 +9,7 @@ end to end in September 2026.
 An existing test tenant, `agnesdocumentingestion.onmicrosoft.com`
 (`a1c68dba-2c2c-4ecb-a279-2f516c762586`, trial ending 2026-10-29), already has the
 apps, the `hpc-*` corpus sites and an `agnes-test` site. Ask whether the user
-needs a new tenant or only access to that one ([colleague-access.md](colleague-access.md)).
+needs a new tenant at all.
 
 Decide with the user, before opening the browser:
 

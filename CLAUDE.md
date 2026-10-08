@@ -673,7 +673,7 @@ tracked work; verify against `main` before filing anything) and
 language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
 test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated
 Microsoft 365 trial tenant, its Graph apps and a filled document corpus for the
-SharePoint connector, and hand a colleague access).
+SharePoint connector).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`

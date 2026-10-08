@@ -1,6 +1,6 @@
 ---
 name: sharepoint-test-tenant
-description: Stand up an isolated Microsoft 365 trial tenant with SharePoint for testing the Agnes SharePoint connector, create the Graph app registrations Agnes connects with, fill it with the fictional enterprise corpus from keboola/agnes-sharepoint-corpus, and give a colleague access. Use only when the user explicitly asks to set up, fill, share or tear down a test SharePoint tenant.
+description: Stand up an isolated Microsoft 365 trial tenant with SharePoint for testing the Agnes SharePoint connector, create the Graph app registrations Agnes connects with, fill it with the fictional enterprise corpus from keboola/agnes-sharepoint-corpus. Use only when the user explicitly asks to set up, fill or tear down a test SharePoint tenant.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob
 ---
@@ -34,11 +34,10 @@ tenant costs a payment card, 30 days of trial, and **about five weeks to delete*
    generated with `scripts/genpass.py` into a 0600 env file and filled from it
    inside the browser snippet; keys stay under `SECRETS_DIR`
    (default `~/.local/share/agnes-sharepoint/<tenant-id>/`). The user moves them
-   to 1Password. A colleague's credential is always *their* key pair — they send
-   only the public `.crt`.
+   to 1Password.
 5. **Admin grants need the user's explicit go-ahead each time**: creating a
-   Global Administrator, app registrations with admin consent, attaching a
-   credential, and changing folder permissions. Say exactly what will be
+   Global Administrator, app registrations with admin consent, and changing
+   folder permissions. Say exactly what will be
    granted, wait for "go ahead", and if Claude Code's permission check still
    refuses, stop and hand the command to the user — never re-slice it to get
    past the check.
@@ -54,9 +53,8 @@ tenant costs a payment card, 30 days of trial, and **about five weeks to delete*
 | 5 | Test site + smoke test | [references/verify.md](references/verify.md) |
 | 6 | Fill with the corpus | `TENANT_ID=… TARGET=… SP_HOST=… OWNER_UPN=… scripts/fill-corpus.sh` |
 | 7 | Connect Agnes | *Connecting Agnes* below |
-| 8 | Give a colleague access | [references/colleague-access.md](references/colleague-access.md) |
-| 9 | Restricted folders (optional) | [references/permissions.md](references/permissions.md) |
-| 10 | Teardown | [references/teardown.md](references/teardown.md) |
+| 8 | Restricted folders (optional) | [references/permissions.md](references/permissions.md) |
+| 9 | Teardown | [references/teardown.md](references/teardown.md) |
 
 ## Scripts
 
@@ -82,11 +80,6 @@ signed into any tenant other than `TENANT_ID`.
   and private key concatenated, the format Agnes's connector reads.
 - `fill-corpus.sh` needs the m365 CLI signed in (it creates the sites) and
   `setup-apps.sh` done (the upload uses `sp-loader`). `CORPUS_DIR` is optional.
-- `attach-cert.sh <appId> <file.crt>` attaches a colleague's public certificate.
-  They generate the key pair and send only the `.crt`, so the private key never
-  leaves their machine. Graph's PATCH replaces `keyCredentials` wholesale and
-  existing key material is never returned for re-sending, so the script only
-  attaches to an app that has no keys yet.
 
 Record every non-secret ID as you go (tenant ID, domain, app IDs, thumbprints,
 order number, trial end date) in `SECRETS_DIR/tenant.md` and repeat them to the
