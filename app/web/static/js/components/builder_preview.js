@@ -76,6 +76,7 @@
                 the row object; this record means "on the socket, not yet
                 acknowledged" and lives on the state. */
              pending: null,
+             ran: [],
              get busy() { return this.phase !== null; } };
   }
 
@@ -86,17 +87,34 @@
      transcript shows — to the reader that is still the assistant thinking. */
   var PHASE_LABELS = {
     opening: 'Opening a session…',
-    starting: 'Starting the agent…',
+    starting: 'Getting the agent ready…',
     thinking: 'Thinking…',
     processing: 'Thinking…',
+    tool_input: function (tool) { return 'Running ' + bareTool(tool) + '…'; },
+    compacting: 'Compacting the conversation…',
   };
+  function bareTool(tool) { return String(tool || 'a tool').split('__').pop(); }
   function phaseLabel(phase) {
     if (!phase) return '';
     if (phase.kind === 'resolving') return phase.label;
     /* An MCP tool arrives namespaced (`mcp__<server>__<tool>`); the reader
        wants the tool, not the plumbing it came through. */
-    if (phase.kind === 'tool') return 'Running ' + String(phase.tool || 'a tool').split('__').pop() + '…';
-    return PHASE_LABELS[phase.kind];
+    if (phase.kind === 'tool') return 'Running ' + bareTool(phase.tool) + '…';
+    var label = PHASE_LABELS[phase.kind];
+    return typeof label === 'function' ? label(phase.tool) : label;
+  }
+  function activityTrail(ran) {
+    var counts = new Map();
+    (ran || []).forEach(function (call) { counts.set(call.tool, (counts.get(call.tool) || 0) + 1); });
+    if (!counts.size) return '';
+    var sameBare = new Map();
+    counts.forEach(function (n, tool) { var b = bareTool(tool); sameBare.set(b, (sameBare.get(b) || 0) + 1); });
+    var names = [];
+    counts.forEach(function (n, tool) {
+      var name = sameBare.get(bareTool(tool)) > 1 ? String(tool) : bareTool(tool);
+      names.push(n > 1 ? name + ' ×' + n : name);
+    });
+    return 'ran ' + names.join(', ');
   }
 
   /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
@@ -549,24 +567,9 @@
               if (stale()) return;
               var frame;
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
-              /* `ready` (the manager's, once the sandbox has spawned or
-                 resumed) and `runner_ready` (the native runner's) end
-                 `starting` and NOTHING else. The manager broadcasts `ready`
-                 again after a mid-turn re-spawn, and that must not regress
-                 a running tool to "Thinking…".
-                 The seat's first `ready` also carries `turn_in_flight`, the
-                 server's authoritative "an answer is being written right
-                 now" — a page that reconnects to a session it adopted (a
-                 reload mid-answer) paints the working state from it on an
-                 idle pane, and the turn's own `assistant_message` / `done`
-                 then clear it. Either way the pane is repainted: an idle seat
-                 after a restore-only `connect()` is what re-enables the
-                 composer. The stream is KEPT — `_seat_sink` replays the
-                 turn's buffered tokens before this frame, and clearing it
-                 here threw that prefix away. */
               if (frame.type === 'ready' || frame.type === 'runner_ready') {
                 var pk = state.phase && state.phase.kind;
-                if (pk === 'starting' || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
+                if ((pk === 'starting' && frame.type === 'runner_ready') || (!pk && frame.type === 'ready' && frame.turn_in_flight === true)) {
                   setPhase({ kind: 'thinking' });
                 } else {
                   onUpdate();
@@ -576,9 +579,13 @@
                 /* Text on the wire is proof the agent is past starting, and
                    the tool it was running has returned. */
                 var k = state.phase && state.phase.kind;
-                if (k === 'starting' || k === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
+                if (k === 'starting' || k === 'tool' || k === 'tool_input') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'tool_result') {
-                if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
+                var callId = frame.tool_use_id || frame.id || null;
+                if (!callId || !state.ran.some(function (call) { return call.id === callId; })) {
+                  state.ran.push({ id: callId, tool: frame.tool });
+                }
+                if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
                 if (onAssistant) {
@@ -626,6 +633,8 @@
                 if (state.phase && state.phase.kind !== 'processing') {
                   state.stream = ''; setPhase(null);
                 }
+              } else if (frame.type === 'activity') {
+                setPhase({ kind: frame.kind, tool: frame.tool });
               } else if (frame.type === 'tool_call') {
                 setPhase({ kind: 'tool', tool: frame.tool });
                 /* The builder conversation reads its patch off the
@@ -808,7 +817,7 @@
       var own = state;
       var row = { role: 'user', text: text, pending: true };
       state.msgs.push(row);
-      state.draft = ''; state.err = null; state.errKind = null; state.stream = '';
+      state.draft = ''; state.err = null; state.errKind = null; state.stream = ''; state.ran = [];
       setPhase({ kind: 'resolving', label: resolveLabel });
       return new Promise(function (resolve, reject) {
         function unsent(e) {
@@ -949,4 +958,5 @@
   window.BuilderPreview = create;
   window.BuilderPreview.errorCopy = errorCopy;
   window.BuilderPreview.phaseLabel = phaseLabel;
+  window.BuilderPreview.activityTrail = activityTrail;
 })(window);

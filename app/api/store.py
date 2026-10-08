@@ -34,6 +34,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
 import duckdb
 from fastapi import (
@@ -59,9 +60,15 @@ from app.auth.access import (
 )
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.human_witnessed import deny_non_human
+from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.session_principal_guard import refuse_principal_read
 from app.instance_config import (
     get_guardrails_enabled,
     get_guardrails_llm_provider_ready,
+    get_guardrails_min_body_chars,
+    get_guardrails_min_command_description_chars,
+    get_guardrails_min_description_chars,
+    get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
 from app.services.journey import mark_journey
@@ -1122,7 +1129,7 @@ async def _stream_to_temp(
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
@@ -1716,6 +1723,24 @@ async def my_categories(
     return _categories_for_user(conn, user["id"])
 
 
+class GuardrailThresholds(BaseModel):
+    min_description_chars: int
+    min_command_description_chars: int
+    min_distinct_words: int
+    min_body_chars: int
+
+
+@router.get("/guardrails", response_model=GuardrailThresholds)
+async def guardrail_thresholds(user: dict = Depends(get_current_user)) -> GuardrailThresholds:
+    """The content guardrail's length and word-count floors a submission must clear."""
+    return GuardrailThresholds(
+        min_description_chars=get_guardrails_min_description_chars(),
+        min_command_description_chars=get_guardrails_min_command_description_chars(),
+        min_distinct_words=get_guardrails_min_distinct_words(),
+        min_body_chars=get_guardrails_min_body_chars(),
+    )
+
+
 class OwnerOption(BaseModel):
     user_id: str
     display_name: str
@@ -1907,6 +1932,8 @@ def _enforce_visibility(entity: dict, user: dict, conn) -> None:
     """
     if entity.get("visibility_status") == "approved":
         return
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail="entity_not_found")
     if entity.get("owner_user_id") == user.get("id"):
         return
     if is_user_admin(user["id"], conn):
@@ -1947,6 +1974,12 @@ async def get_entity(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
+    if isinstance(user, PRINCIPAL_TYPES):
+        entity = store_entities_repo().get(entity_id)
+        if not entity:
+            raise HTTPException(status_code=404, detail="entity_not_found")
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     payload = entity_detail_payload(entity_id, user, conn)
     if payload is None:
         raise HTTPException(status_code=404, detail="entity_not_found")
@@ -1991,6 +2024,9 @@ async def get_entity_markdown(
     entity = store_entities_repo().get(entity_id)
     if not entity:
         raise HTTPException(status_code=404, detail="entity_not_found")
+    if isinstance(user, PRINCIPAL_TYPES):
+        _enforce_visibility(entity, user, conn)
+        refuse_principal_read(user)
     if entity["owner_user_id"] != user["id"] and not is_user_admin(user["id"], conn):
         raise HTTPException(status_code=404, detail="entity_not_found")
 
@@ -4673,6 +4709,20 @@ def _notify_author(entity: dict, payload: dict) -> None:
         logger.warning("verification notification dropped for entity %s", entity.get("id"))
 
 
+_VERIFICATION_TITLES: dict[str, str] = {
+    "verified": "“{name}” was verified",
+    "changes_requested": "Changes were requested on “{name}”",
+    "none": "Verification was removed from “{name}”",
+}
+
+_SUBMISSION_TITLES: dict[str, str] = {
+    "approved": "“{name}” passed review",
+    "overridden": "An admin approved “{name}”",
+    "blocked_llm": "“{name}” was blocked by the automatic review",
+    "deleted": "An admin removed “{name}”",
+}
+
+
 def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> None:
     """Tell a submitter their flea-market submission reached a terminal
     decision (approved / overridden / blocked / deleted).
@@ -4692,6 +4742,8 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
     submitter_id = sub.get("submitter_id")
     if not submitter_id:
         return
+    name = " ".join(str(sub.get("name") or "Your submission").split())
+    entity_id = str(sub.get("entity_id") or "")
     try:
         from app.notifications import publish_notification
 
@@ -4706,6 +4758,13 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "version": sub.get("version"),
                 "decision": decision,
                 "note": note,
+                "title": _SUBMISSION_TITLES.get(decision, "Your submission “{name}” was reviewed").format(name=name),
+                "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
+                if entity_id and decision != "deleted"
+                else None,
+                "event_key": f"store_submission:{sub.get('id')}:{decision}",
+                "target_type": "store_submission",
+                "target_id": sub.get("id"),
             },
         )
     except Exception:
@@ -4799,7 +4858,9 @@ async def set_entity_verification(
         entity_id,
         {"from": entity.get("verification_state"), "to": payload.verification_state},
     )
-    _notify_author(
+    entity_name = " ".join(str(entity.get("title") or entity.get("name") or "Your item").split())
+    await run_in_threadpool(
+        _notify_author,
         entity,
         {
             "kind": "store_verification",
@@ -4807,6 +4868,11 @@ async def set_entity_verification(
             "entity_name": entity.get("title") or entity.get("name"),
             "verification_state": payload.verification_state,
             "note": payload.note,
+            "title": _VERIFICATION_TITLES[payload.verification_state].format(name=entity_name),
+            "url": f"/marketplace/flea/{quote(entity_id, safe='')}",
+            "event_key": f"store_verification:{entity_id}:{payload.verification_state}:{datetime.now(UTC).isoformat()}",
+            "target_type": "store_entity",
+            "target_id": entity_id,
         },
     )
     _invalidate_etag()

@@ -298,6 +298,8 @@ FastAPI app + templates
 
 ## Security Model
 
+Threat and trust model: [`SECURITY.md`](SECURITY.md). Code-level entry points, input surfaces, sensitive sinks and critical flows: [`docs/security/attack-surface.md`](docs/security/attack-surface.md).
+
 - **Authentication**: Google OAuth, Microsoft Entra ID, Keboola, generic SSO, email magic link, password, PAT, desktop JWT
 - **Authorization**: Two-layer RBAC — Admin user-group (god mode) + resource-level grants
 - **Session cookies**: Signed via Starlette SessionMiddleware (secret from `SESSION_SECRET`)

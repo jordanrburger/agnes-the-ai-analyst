@@ -970,6 +970,32 @@ def test_a_passthrough_agent_is_left_on_the_shared_workspace_set(workdir, seeded
     assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
 
 
+def test_a_failed_narrowing_withholds_the_callers_rules(workdir, seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
+    import src.repositories as repos
+    from app.chat.manager import ChatManager
+
+    mgr = workdir["build"]()
+    mgr.ensure_user_workdir("admin@test.com")
+    sdir = mgr.prepare_session_dir("admin@test.com", "chat-broken")
+    assert (sdir / ".claude" / "rules" / "km_ki_a.md").exists()
+
+    def _boom():
+        raise RuntimeError("users table unreachable")
+
+    monkeypatch.setattr(repos, "users_repo", _boom)
+
+    session = SimpleNamespace(
+        id="chat-broken", user_email="admin@test.com", agent_id="ag_s", is_co_session=False, started_at=None
+    )
+    ChatManager._narrow_session_memory_rules(SimpleNamespace(_workdir_mgr=mgr), session, {"id": "ag_s"}, sdir)
+
+    assert not (sdir / ".claude").is_symlink()
+    assert not list((sdir / ".claude" / "rules").glob("km_*.md"))
+    assert (_rules(mgr, "admin@test.com") / "km_ki_a.md").exists(), "the user's own workspace is untouched"
+
+
 def test_the_spawn_path_still_calls_the_narrowing_seam():
     """A source guard, because the two behaviour tests above drive the method
     directly: dropping its one call site in `_spawn_live` would leave them

@@ -78,6 +78,11 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /auth/tokens/telemetry": (
+        "minting a telemetry token resolves `client_sessions_repo()`, PG-only (session telemetry ingest, "
+        "A3 ratchet); the gate is a route dependency so it answers before body validation"
+    ),
+    "POST /api/notifications/read-all": "marks rows of `notifications`, a PG-only table (0210_notifications, A3 ratchet)",
     "POST /api/admin/processes/restart": (
         "a restart request writes `process_restart_requests`, a PG-only table "
         "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
@@ -205,6 +210,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     ),
     "POST /api/v1/wallet/resume-scan": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
+    ),
+    "POST /api/voice/twilio/incoming": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
+    ),
+    "POST /api/voice/twilio/status": (
+        "resolves voice_calls_repo(), PG-only (0224_agent_voice_calls, A3 ratchet), before the signature check"
     ),
 }
 

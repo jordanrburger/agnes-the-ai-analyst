@@ -755,7 +755,7 @@
    contributes around the ladder (the plugin page's Cowork export, say), so
    a page never has to rebuild the ladder to add one entry beside it. #}
 {% macro store_menu(entity, is_owner=False, is_admin=False, edit_in_flight=False,
-                    own_private=False, before=None, after=None) %}
+                    own_private=False, owner_may_withdraw=False, before=None, after=None) %}
 {%- set items = (before or []) | list -%}
 {%- if items %}{% set _ = items.append({'sep': True}) %}{% endif -%}
 {%- if edit_in_flight -%}
@@ -787,7 +787,7 @@
    ladder the redesigned page draws; without it a paper-theme instance shows
    the author a permanently greyed-out "Delete (locked — quarantined)". The API
    gate uses the same predicate, so button and endpoint agree. #}
-{%- if entity.visibility_status == 'approved' or own_private -%}
+{%- if entity.visibility_status == 'approved' or own_private or owner_may_withdraw -%}
   {%- set _ = items.append({'label': 'Archive', 'icon': 'trash', 'danger': True,
       'attrs': 'id="owner-archive-btn"',
       'title': 'Soft delete: hides from browse + blocks new installs. Existing installs continue serving the bundle.'}) -%}
@@ -1193,6 +1193,15 @@
     border-radius: 999px; font-size: 11.5px; font-weight: 500; color: var(--kind);
   }
   .detail-hero__actions { display: flex; gap: 9px; align-items: center; align-self: flex-start; flex-shrink: 0; }
+  .detail-hero__title-row h1,
+  .detail-hero__desc { overflow-wrap: anywhere; }
+  .detail-hero__bar { flex-wrap: wrap; }
+  .detail-hero__bar > .detail-hero__body { flex: 1 1 260px; }
+  @media (max-width: 560px) {
+    .detail-hero__actions { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
+    .detail-hero__bar > .detail-hero__body { flex: 1 1 0; }
+    .detail-hero__actions:not(:has(> *)) { display: none; }
+  }
   /* Keep every hero action on one radius — the paper skin turns .btn into a
      pill, which clashes with the rounded-rect Ask Agnes / Edit controls. */
   .detail-hero__actions .btn { border-radius: var(--radius-md, 8px); }

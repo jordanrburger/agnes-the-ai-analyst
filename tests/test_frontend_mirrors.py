@@ -19,6 +19,14 @@ def _mirrors() -> list[dict]:
     return json.loads(MIRRORS.read_text())["mirrors"]
 
 
+def _staged() -> list[dict]:
+    return json.loads(MIRRORS.read_text())["staged"]
+
+
+def _entries() -> list[dict]:
+    return [*_mirrors(), *_staged()]
+
+
 def _spa_routes() -> list[dict]:
     return json.loads(SPA_ROUTES.read_text())["routes"]
 
@@ -48,8 +56,38 @@ def test_every_flipped_route_with_a_jinja_twin_is_registered() -> None:
     )
 
 
+def test_every_staged_route_is_an_unflipped_spa_route_with_a_jinja_head() -> None:
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _staged():
+        route = by_path.get(m["route"])
+        assert route is not None, f"{m['route']} is staged in mirrors.json but not in spa-routes.json"
+        assert route["spa"] is False, (
+            f"{m['route']} is served as SPA; move its entry from staged to mirrors in the PR that flips it"
+        )
+        assert route.get("legacy", True) is True, f"{m['route']} declares legacy:false yet is staged"
+
+
+def test_every_unflipped_route_with_a_react_head_is_staged() -> None:
+    staged = {m["route"] for m in _staged()}
+    missing = [r["path"] for r in _spa_routes() if not r["spa"] and r["path"] not in staged]
+    assert not missing, (
+        "React heads built behind spa:false with no web/mirrors.json `staged` entry: "
+        + ", ".join(missing)
+        + " — add the entry in the PR that adds the React head (docs/frontend-spa.md → Mirrors)"
+    )
+
+
+def test_staged_metadata_is_well_formed() -> None:
+    routes = [m["route"] for m in _entries()]
+    assert len(routes) == len(set(routes)), "a route has two mirrors.json entries"
+    for m in _staged():
+        assert "legacy_route" not in m and "flipped" not in m, f"{m['route']}: a staged page has no twin yet"
+        assert m["heads"]["react"][0].startswith("web/src/routes/"), m["route"]
+        assert m["heads"]["jinja"][0].startswith("app/web/templates/"), m["route"]
+
+
 def test_every_registered_path_exists_and_every_shared_file_says_why() -> None:
-    for m in _mirrors():
+    for m in _entries():
         for rel in _paths_of(m):
             assert (REPO_ROOT / rel).exists(), f"{m['route']}: {rel} does not exist"
         for shared in m["shared"]:
@@ -68,10 +106,11 @@ def test_mirror_metadata_is_well_formed() -> None:
 
 
 _PAGE_SCRIPT = re.compile(r"static_url\(\s*['\"](js/[^'\"]+\.js)['\"]")
+_PAGE_STYLESHEET = re.compile(r"static_url\(\s*['\"](css/[^'\"]+\.css)['\"]")
 
 
 def test_every_page_script_the_jinja_head_loads_is_registered() -> None:
-    for m in _mirrors():
+    for m in _entries():
         template = (REPO_ROOT / m["heads"]["jinja"][0]).read_text()
         loaded = {f"app/web/static/{s}" for s in _PAGE_SCRIPT.findall(template) if not s.startswith("js/components/")}
         registered = {*m["heads"]["jinja"], *(s["path"] for s in m["shared"])}
@@ -82,9 +121,21 @@ def test_every_page_script_the_jinja_head_loads_is_registered() -> None:
         )
 
 
+def test_every_stylesheet_the_jinja_head_links_is_registered() -> None:
+    for m in _entries():
+        template = (REPO_ROOT / m["heads"]["jinja"][0]).read_text()
+        linked = {f"app/web/static/{s}" for s in _PAGE_STYLESHEET.findall(template)}
+        registered = {*m["heads"]["jinja"], *(s["path"] for s in m["shared"])}
+        missing = sorted(linked - registered)
+        assert not missing, (
+            f"{m['route']}: the Jinja head links {missing}, which mirrors.json does not list; "
+            "add a Jinja-only stylesheet to heads.jinja, or to shared with a note when the React head also relies on it"
+        )
+
+
 def test_every_stylesheet_the_route_declares_is_registered_as_shared() -> None:
     by_path = {r["path"]: r for r in _spa_routes()}
-    for m in _mirrors():
+    for m in _entries():
         declared = {f"app/web/static/{s.lstrip('/')}" for s in by_path[m["route"]].get("stylesheets", [])}
         registered = {s["path"] for s in m["shared"]}
         missing = sorted(declared - registered)
@@ -101,6 +152,13 @@ def test_both_heads_are_covered_by_the_gates(shared_app) -> None:
         assert m["legacy_route"] in served, f"{m['legacy_route']} is not registered in app/web/router.py"
 
 
+def test_a_route_without_a_jinja_twin_serves_no_legacy_path(shared_app) -> None:
+    served = {getattr(r, "path", None) for r in shared_app.routes}
+    twinless = [r["path"] for r in _spa_routes() if r["spa"] and r.get("legacy", True) is False]
+    leaked = [p for p in twinless if f"/_legacy{p}" in served]
+    assert not leaked, "legacy:false routes that still serve a /_legacy twin: " + ", ".join(leaked)
+
+
 def test_notice_fires_for_every_registered_path() -> None:
     registry = _mirrors()
     for m in registry:
@@ -108,6 +166,22 @@ def test_notice_fires_for_every_registered_path() -> None:
             out = "\n".join(notices_for(rel, registry))
             assert m["route"] in out, f"no notice for {rel}"
             assert m["legacy_route"] in out, f"the notice for {rel} does not name the Jinja twin"
+
+
+def test_notice_fires_for_every_staged_path_and_says_the_react_head_is_not_live() -> None:
+    registry = _entries()
+    for m in _staged():
+        for rel in _paths_of(m):
+            out = "\n".join(notices_for(rel, registry))
+            assert m["route"] in out, f"no notice for {rel}"
+            assert "not live yet" in out, f"the notice for {rel} does not say the React head is staged"
+            assert f"/_legacy{m['route']}" not in out, f"the notice for {rel} names a twin that is not served"
+
+
+def test_the_default_registry_includes_staged_entries() -> None:
+    m = _staged()[0]
+    out = "\n".join(notices_for(m["heads"]["jinja"][0]))
+    assert m["route"] in out and "not live yet" in out
 
 
 def test_notice_fires_for_a_file_inside_a_registered_directory_and_an_absolute_path() -> None:

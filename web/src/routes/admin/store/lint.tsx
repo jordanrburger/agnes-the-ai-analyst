@@ -104,8 +104,6 @@ function StoreLintRoute() {
     onError: (e: Error) => toast('Audit failed: ' + e.message, 'error'),
   })
 
-  // No confirmation dialog — the legacy page dismisses immediately on click
-  // (app/web/static/js/admin_store_lint.js), and this keeps that behavior.
   const dismiss = useMutation({
     onMutate: (f: LintFinding) => beginWrite(dismissTarget(f)),
     onSettled: (_result, _error, f: LintFinding) => endWrite(dismissTarget(f)),

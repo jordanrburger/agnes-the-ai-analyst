@@ -27,6 +27,7 @@ MENU_CSS = Path("app/web/static/css/chat_row_menu.css")
 # The reference dropdown — the detail-page overflow menu this panel must match.
 DETAIL_CSS = Path("app/web/static/css/detail-page.css")
 BASE_DS = Path("app/web/templates/base_ds.html")
+LIST_STYLES = Path("app/web/templates/_conversation_list_styles.html")
 CHAT_HTML = Path("app/web/templates/chat.html")
 RAIL_HTML = Path("app/web/templates/_app_rail.html")
 
@@ -168,23 +169,14 @@ def test_both_renderers_call_the_pin_endpoint_with_put():
 # --- A pin can never be hidden ------------------------------------------
 
 
-def test_the_recent_cap_never_reaches_the_pins():
-    """The rail's recent feed is capped again (RAIL_RECENT_LIMIT), now that
-    "View all chats" → /chats gives the cap a destination — but the cap applies
-    to the DATED feed only. Pinned rows live in their own uncapped section, and
-    hiding one would break the single promise pinning makes.
-
-    This is not the old apparatus coming back: no truncation pass, no
-    MutationObserver, no persisted expanded-state, and no per-row `hidden` —
-    the renderer simply slices the list it draws. Both absences are asserted so
-    the machinery cannot return under cover of the cap."""
+def test_pins_and_recents_share_one_twenty_row_budget():
     js = _read(RAIL_JS)
-    assert "li.hidden" not in js, "no per-row hiding — the cap is a slice, not a truncation pass"
+    assert "li.hidden" not in js, "the cap is a class the stylesheet hides, not per-row hidden"
     assert "new MutationObserver" not in js, "the truncation observer must stay retired"
-    # The cap is applied to the DATED feed and to nothing else; the pinned list
-    # is filled from its own unsliced collection.
+    assert "const RAIL_RECENT_LIMIT = 20;" in js
     assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in js
-    assert "for (const s of pinned) pinnedList.appendChild" in js, "pins must never be capped"
+    cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
+    assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins come first in the budget"
 
 
 # --- Rename / Delete flows ---------------------------------------------
@@ -223,9 +215,24 @@ def test_panel_css_is_global_not_chat_only():
     assert MENU_CSS.exists(), "the row-menu panel needs its own globally loaded sheet"
     css = _read(MENU_CSS)
     assert ".chat-rowmenu {" in css and ".chat-rowmenu__item" in css
-    assert "css/chat_row_menu.css" in _read(BASE_DS), "base_ds.html must load the panel sheet"
+    assert "css/chat_row_menu.css" in _read(LIST_STYLES)
+    assert '{% include "_conversation_list_styles.html" %}' in _read(BASE_DS)
     # And it must not have been left behind in the /chat-only sheet.
     assert ".chat-rowmenu__item" not in _read(CHAT_CSS)
+
+
+def test_every_layout_rendering_the_rail_loads_the_conversation_list_styles():
+    styles = _read(LIST_STYLES)
+    assert "css/chat_row_menu.css" in styles
+    assert "css/agent_mark.css" in styles
+    rail_hosts = [
+        p
+        for p in Path("app/web/templates").glob("*.html")
+        if re.search(r"""{%\s*include\s+['"]_app_rail\.html['"]""", _read(p))
+    ]
+    assert {p.name for p in rail_hosts} >= {"base.html", "base_ds.html"}
+    missing = [p.name for p in rail_hosts if "_conversation_list_styles.html" not in _read(p)]
+    assert not missing, f"render the rail's chat list without its styles: {missing}"
 
 
 def test_panel_wears_the_house_dropdown_look():

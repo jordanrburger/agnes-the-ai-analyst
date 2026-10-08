@@ -462,6 +462,9 @@ class DockerSandboxProvider:
         workspace = self._workspace_dir(workdir)
         if workspace is None:
             return mounts
+        session_uploads = workdir / UPLOADS_DIRNAME
+        session_uploads.mkdir(parents=True, exist_ok=True)
+        mounts.append({"source": str(session_uploads), "target": f"{SANDBOX_WORKDIR}/{UPLOADS_DIRNAME}", "mode": "ro"})
         if not (workdir / ".claude").is_symlink() and (workdir / ".claude").is_dir():
             # Profile session: WorkdirManager COPIED `.claude`/`CLAUDE.md`
             # into the session dir precisely so the profiled agent works on

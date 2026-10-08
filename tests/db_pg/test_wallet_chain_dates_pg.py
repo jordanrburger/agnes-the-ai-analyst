@@ -64,6 +64,7 @@ def _reserve(env, at: datetime, amount=USD):
         fields={"method": "GET", "url": "https://merchant.example.com/d", "request_sha256": uuid.uuid4().hex},
         now=at,
         settings=ReservationSettings(duplicate_window_s=0, max_purchase_atomic=100 * USD, reserved_lease_s=60),
+        expected_mandate_revision=None,
     )
     return purchase
 

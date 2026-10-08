@@ -332,10 +332,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         "/api/admin/initial-workspace",
         # Saved-view upsert — ON CONFLICT updates existing name rather than creating
         "/api/admin/observability/views",
-        # Skill contribution — admin web-form page POST that re-renders HTML (200)
-        # and upserts the pasted skill into the contributed marketplace; not a
-        # JSON resource create. GET on the same path renders the form.
-        "/admin/contribute-skill",
+        "/api/admin/mcp-tools/{tool_id}/grants",
         # Slack identity bind — the POST redeems a bind code from a web form and
         # re-renders HTML (200), not a JSON resource create. The GET on the same
         # path renders the confirmation form (security audit F2 CSRF fix).
@@ -396,6 +393,7 @@ _PUBLIC_API_PATHS = frozenset(
         # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
         # Mirrors app/main.py's own _PUBLIC_API_PATHS.
         "/api/v1/triggers/{trigger_id}/fire",
+        "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}",
     }
 )
 

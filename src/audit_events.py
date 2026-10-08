@@ -201,6 +201,13 @@ CATALOG: dict[str, AuditEvent] = {
     "reports.marketplace_digest": AuditEvent(
         "reports.marketplace_digest", "system", "The scheduled marketplace digest report ran."
     ),
+    "session_analysis.reextract": AuditEvent(
+        "session_analysis.reextract",
+        "system",
+        "An admin re-ran conversation-facet extraction for one conversation from the "
+        "session-analysis Audit view (TEAG-37). Cataloged like session_analysis.run: it "
+        "spends money (one LLM call) and overwrites the conversation's stored verdict.",
+    ),
     "session_analysis.run": AuditEvent(
         "session_analysis.run",
         "system",
@@ -246,6 +253,12 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "notification.read": AuditEvent(
+        "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
+    ),
+    "notification.read_all": AuditEvent(
+        "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
+    ),
     "analytics.migrate": AuditEvent("analytics.migrate", "mutation", "The analytics DuckDB schema was migrated."),
     "authoring_suggestion.approved": AuditEvent(
         "authoring_suggestion.approved", "mutation", "A semantic-layer authoring suggestion was approved."
@@ -302,6 +315,21 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.split": AuditEvent("facts.split", "mutation", "A fact-graph node was split."),
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
+    ),
+    "agent.instructions.bind_artifact": AuditEvent(
+        "agent.instructions.bind_artifact",
+        "mutation",
+        "An agent was set to take its instructions from an artifact.",
+    ),
+    "agent.instructions.unbind_artifact": AuditEvent(
+        "agent.instructions.unbind_artifact",
+        "mutation",
+        "An agent stopped taking its instructions from an artifact.",
+    ),
+    "agent.voice_settings.update": AuditEvent(
+        "agent.voice_settings.update",
+        "mutation",
+        "An agent's voice-call settings (on/off, voice, language, phone number) were changed.",
     ),
     "agent_prompt.bind": AuditEvent(
         "agent_prompt.bind",
@@ -484,6 +512,12 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.secrets.read": AuditEvent(
         "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
     ),
+    "wallet.catalog.read": AuditEvent(
+        "wallet.catalog.read", "read", "The freshness of the x402 discovery catalog copy was read."
+    ),
+    "wallet.catalog.refresh": AuditEvent(
+        "wallet.catalog.refresh", "mutation", "A refresh of the x402 discovery catalog copy was queued."
+    ),
     "wallet.allowance.set": AuditEvent(
         "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
     ),
@@ -500,6 +534,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "wallet.mandate.read": AuditEvent(
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
+    ),
+    "wallet.mandate.updated": AuditEvent(
+        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap or expiry was edited."
     ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
@@ -616,6 +653,9 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.status.read": AuditEvent(
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
     ),
+    "wallet.history.read": AuditEvent(
+        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
+    ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",
         "read",
@@ -638,6 +678,71 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "support.secret.read": AuditEvent(
         "support.secret.read", "read", "The support-mirror secrets' presence/source status was read."
+    ),
+    "voice.secret.set": AuditEvent(
+        "voice.secret.set",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was set/rotated in the vault.",
+    ),
+    "voice.secret.clear": AuditEvent(
+        "voice.secret.clear",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
+    ),
+    "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "phone.enrolment.start": AuditEvent(
+        "phone.enrolment.start",
+        "mutation",
+        "A user asked to register a phone number; a verification call was placed to it.",
+    ),
+    "phone.enrolment.verify": AuditEvent(
+        "phone.enrolment.verify",
+        "mutation",
+        "A user entered the code from a verification call to register a phone number.",
+    ),
+    "phone.number.delete": AuditEvent(
+        "phone.number.delete", "mutation", "A user removed one of their registered phone numbers."
+    ),
+    "phone.number.read": AuditEvent("phone.number.read", "read", "A user listed their registered phone numbers."),
+    "phone.call.report": AuditEvent(
+        "phone.call.report",
+        "mutation",
+        "A user reported a phone call to an agent they did not make; its chat session was deleted.",
+    ),
+    "voice.call.admit": AuditEvent(
+        "voice.call.admit",
+        "mutation",
+        "A voice call to an agent was admitted and given its minute allowance.",
+    ),
+    "voice.call.reject": AuditEvent(
+        "voice.call.reject",
+        "mutation",
+        "A voice call to an agent was refused before it started (configuration, access, or line busy).",
+    ),
+    "voice.call.end": AuditEvent(
+        "voice.call.end",
+        "mutation",
+        "A voice call reached its terminal state (ended or failed) and its minutes were counted.",
+    ),
+    "voice.call.ticket": AuditEvent(
+        "voice.call.ticket",
+        "mutation",
+        "A browser call to an agent was admitted and a one-shot ticket for its audio WebSocket was issued.",
+    ),
+    "voice.twilio.incoming": AuditEvent(
+        "voice.twilio.incoming",
+        "mutation",
+        "Twilio delivered a phone call to an agent's number; the calling number and the outcome were recorded.",
+    ),
+    "voice.twilio.status": AuditEvent(
+        "voice.twilio.status",
+        "mutation",
+        "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
+    ),
+    "voice.call.current_read": AuditEvent(
+        "voice.call.current_read",
+        "read",
+        "A user read their own active voice call.",
     ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
@@ -1038,6 +1143,21 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp_source.oauth_client_update": AuditEvent(
         "mcp_source.oauth_client_update", "mutation", "An MCP source's OAuth client credentials were updated."
     ),
+    "mcp_source.member_access.set": AuditEvent(
+        "mcp_source.member_access.set",
+        "mutation",
+        "An admin enabled an MCP source for groups: they get every tool it offers, including tools found later.",
+    ),
+    "mcp_source.member_access.clear": AuditEvent(
+        "mcp_source.member_access.clear",
+        "mutation",
+        "An admin stopped granting an MCP source's future tools automatically; existing grants stay.",
+    ),
+    "mcp_source.tools.discovered": AuditEvent(
+        "mcp_source.tools.discovered",
+        "mutation",
+        "Agnes listed an enabled MCP source's tools after a connect and registered the ones it did not know.",
+    ),
     "sharepoint_connection.scope_remove": AuditEvent(
         "sharepoint_connection.scope_remove",
         "mutation",
@@ -1138,6 +1258,17 @@ CATALOG: dict[str, AuditEvent] = {
         "agent_schedule.run_now",
         "mutation",
         "A person ran an agent schedule once, outside its cadence (Run now).",
+    ),
+    "agent_run.transcript_view": AuditEvent(
+        "agent_run.transcript_view",
+        "read",
+        "A person read an agent run's transcript: its messages, tool calls with their results, and purchases.",
+    ),
+    "agent_run.transcript_denied": AuditEvent(
+        "agent_run.transcript_denied",
+        "read",
+        "A person who may run an agent was refused one of its run transcripts: they neither started the run "
+        "as themselves nor own the agent the run ran as, and are not an Admin.",
     ),
     "agent_run.acknowledge_bulk": AuditEvent(
         "agent_run.acknowledge_bulk",
@@ -1272,6 +1403,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "collection.file_move": AuditEvent(
         "collection.file_move", "mutation", "A file was moved between knowledge collections."
+    ),
+    "collection.folder_reindex_requested": AuditEvent(
+        "collection.folder_reindex_requested",
+        "mutation",
+        "A folder of a SharePoint-fed knowledge collection was queued for reindexing.",
     ),
     "collection.file_reingest": AuditEvent(
         "collection.file_reingest", "mutation", "A knowledge collection file was queued for re-ingestion."
@@ -1502,6 +1638,13 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.kpis", "read", "An admin viewed the adoption dashboard's global KPI summary."
     ),
     "adoption.user_kpis": AuditEvent("adoption.user_kpis", "read", "An admin viewed one user's adoption KPI summary."),
+    "session_analysis.extraction_view": AuditEvent(
+        "session_analysis.extraction_view",
+        "read",
+        "An admin opened the extraction-disclosure panel for one conversation "
+        "(TEAG-37) — a reconstructed, clipped transcript of another user's "
+        "conversation, alongside its stored facets.",
+    ),
     "session_analysis.facets_browse": AuditEvent(
         "session_analysis.facets_browse",
         "read",
@@ -1570,6 +1713,44 @@ CATALOG: dict[str, AuditEvent] = {
         "knowledge.search",
         "read",
         "A combined search ran across documents, the knowledge base, and the table catalog.",
+    ),
+    "source_access.refused": AuditEvent(
+        "source_access.refused", "read", "A source-native (passthrough) data request was refused with a structured reason."
+    ),
+    "source_access.token_refresh_failed": AuditEvent(
+        "source_access.token_refresh_failed",
+        "auth",
+        "Renewing a user's delegated source credential failed (revoked grant, or the provider was unreachable).",
+    ),
+    "source_access.credential_rejected": AuditEvent(
+        "source_access.credential_rejected",
+        "auth",
+        "The source rejected a user's delegated credential during a read; params.marked says whether it was marked expired.",
+    ),
+    "source_access.materialize_skipped": AuditEvent(
+        "source_access.materialize_skipped",
+        "system",
+        "A scheduled materialization of a BigQuery table was skipped because BigQuery reads as each person (passthrough).",
+    ),
+    "source_access.connect": AuditEvent(
+        "source_access.connect",
+        "auth",
+        "A user connected their own source account (e.g. Google for BigQuery passthrough) after a verified identity match, through the connect flow or Google sign-in.",
+    ),
+    "source_access.connect_refused": AuditEvent(
+        "source_access.connect_refused",
+        "auth",
+        "A user's attempt to connect their own source account, through the connect flow or Google sign-in, was refused (identity mismatch, cross-session or replayed state).",
+    ),
+    "source_access.session_private": AuditEvent(
+        "source_access.session_private",
+        "mutation",
+        "A chat session became private to its starter before its first read under their own source credential.",
+    ),
+    "source_access.disconnect": AuditEvent(
+        "source_access.disconnect",
+        "mutation",
+        "A user disconnected their own source account; the stored credential was deleted and revoked best effort.",
     ),
     "mcp_oauth.connect": AuditEvent(
         "mcp_oauth.connect", "auth", "A user completed an MCP source's OAuth authorization-code exchange."
@@ -2085,6 +2266,11 @@ CATALOG: dict[str, AuditEvent] = {
         "issue.queue_read", "read", "An admin read the issue-report queue across every reporter"
     ),
     "issue.read": AuditEvent("issue.read", "read", "An issue report and its comments were read"),
+    "issue.file_link_download": AuditEvent(
+        "issue.file_link_download",
+        "read",
+        "A reporter's file was downloaded through the signed link its comment carried to support",
+    ),
     # -- 2026-09-08 LLM observability design §3.6 — the effective content-export
     # policy is written once at startup so the decision is in the trail.
     # Written by src/observability/content_policy.py with no actor: nobody

@@ -84,6 +84,7 @@ def _reserve(
         },
         now=now,
         settings=settings,
+        expected_mandate_revision=None,
     )
     return row
 
@@ -434,7 +435,97 @@ def test_duplicate_intent_refused(repo, wallet, merchant):
     code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, sha="same", now=NOW + timedelta(seconds=60)))
     assert code is Refusal.duplicate_intent
     later = NOW + timedelta(seconds=SETTINGS.duplicate_window_s + 1)
+    assert _settle(repo, first)
     assert _reserve(repo, wallet, mandate, merchant, sha="same", now=later)["state"] == "reserved"
+
+
+def test_signed_identical_purchase_is_a_duplicate_past_the_window(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    first = _reserve(repo, wallet, mandate, merchant, sha="same")
+    assert _sign(repo, first) is True
+    later = NOW + timedelta(seconds=SETTINGS.duplicate_window_s + 1)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, sha="same", now=later))
+    assert code is Refusal.duplicate_intent
+
+
+def test_signed_identical_purchase_past_its_validity_is_a_duplicate_until_reconciled(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    first = _reserve(repo, wallet, mandate, merchant, sha="same")
+    assert _sign(repo, first) is True
+    past_validity = NOW + timedelta(hours=1)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, sha="same", now=past_validity))
+    assert code is Refusal.duplicate_intent
+    assert repo.mark_released(first["id"], "expired_unused")
+    assert _reserve(repo, wallet, mandate, merchant, sha="same", now=past_validity)["state"] == "reserved"
+
+
+def test_settled_identical_purchase_is_a_duplicate_only_inside_the_window(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    first = _reserve(repo, wallet, mandate, merchant, sha="same")
+    assert _sign(repo, first) is True
+    assert _settle(repo, first)
+    inside = NOW + timedelta(seconds=SETTINGS.duplicate_window_s - 1)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, sha="same", now=inside))
+    assert code is Refusal.duplicate_intent
+    outside = NOW + timedelta(seconds=SETTINGS.duplicate_window_s + 1)
+    assert _reserve(repo, wallet, mandate, merchant, sha="same", now=outside)["state"] == "reserved"
+
+
+def test_different_request_is_allowed_while_an_identical_one_is_signed(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    first = _reserve(repo, wallet, mandate, merchant, sha="same")
+    assert _sign(repo, first) is True
+    later = NOW + timedelta(seconds=SETTINGS.duplicate_window_s + 1)
+    assert _reserve(repo, wallet, mandate, merchant, sha="other", now=later)["state"] == "reserved"
+
+
+def _signed_purchase(repo, wallet, merchant):
+    mandate = _setup(repo, wallet)
+    purchase = _reserve(repo, wallet, mandate, merchant)
+    assert _sign(repo, purchase) is True
+    return mandate, purchase
+
+
+def test_send_authority_allows_a_signed_purchase_with_its_authority_intact(repo, wallet, merchant):
+    _, purchase = _signed_purchase(repo, wallet, merchant)
+    assert repo.send_authority_refusal(purchase["id"], NOW) is None
+
+
+def test_send_authority_refuses_after_the_mandate_is_revoked_or_expired(repo, wallet, merchant):
+    mandate, purchase = _signed_purchase(repo, wallet, merchant)
+    assert repo.send_authority_refusal(purchase["id"], mandate["expires_at"]) is Refusal.no_active_mandate
+    repo.revoke_mandate(mandate["id"], "u1")
+    assert repo.send_authority_refusal(purchase["id"], NOW) is Refusal.no_active_mandate
+
+
+def test_send_authority_refuses_a_block_on_any_merchant_row_of_the_origin(repo, wallet, merchant):
+    _, purchase = _signed_purchase(repo, wallet, merchant)
+    sibling, _ = repo.upsert_merchant("https://m.example", "0x" + "77" * 20, "base-sepolia", "a1")
+    repo.update_merchant(sibling["id"], "blocked", "scam", None, None)
+    assert repo.send_authority_refusal(purchase["id"], NOW) is Refusal.merchant_blocked
+
+
+@pytest.mark.parametrize(
+    ("halt", "expected"),
+    [("user_frozen", Refusal.user_frozen), ("wallet_frozen", Refusal.wallet_frozen), ("halted", Refusal.wallet_halted)],
+)
+def test_send_authority_keeps_the_wallet_and_allowance_checks(repo, wallet, merchant, halt, expected):
+    _, purchase = _signed_purchase(repo, wallet, merchant)
+    if halt == "user_frozen":
+        repo.upsert_allowance("u1", 10 * USD, 100 * USD, True, "admin")
+    elif halt == "wallet_frozen":
+        repo.set_wallet_status(wallet["id"], "frozen")
+    else:
+        with repo._engine.begin() as conn:
+            conn.execute(sa.text("UPDATE wallets SET scan_halted_reason = 'cursor hash changed'"))
+    assert repo.send_authority_refusal(purchase["id"], NOW) is expected
+
+
+def test_send_authority_check_changes_no_purchase_state(repo, wallet, merchant):
+    mandate, purchase = _signed_purchase(repo, wallet, merchant)
+    repo.revoke_mandate(mandate["id"], "u1")
+    assert repo.send_authority_refusal(purchase["id"], NOW) is Refusal.no_active_mandate
+    assert tuple(_state(repo, purchase["id"])) == ("signed", None)
 
 
 def test_purchase_in_flight_refused(repo, wallet, merchant):
@@ -470,6 +561,7 @@ def test_reservation_rejects_unknown_fields(repo, wallet, merchant):
             fields={"method": "GET", "url": "u", "request_sha256": "s", "state": "settled"},
             now=NOW,
             settings=SETTINGS,
+            expected_mandate_revision=None,
         )
 
 
@@ -550,6 +642,7 @@ def test_reserve_reports_whether_it_inserted(repo, wallet, merchant):
         "fields": fields,
         "now": NOW,
         "settings": SETTINGS,
+        "expected_mandate_revision": None,
     }
     first, created = repo.reserve_purchase(**args)
     again, created_again = repo.reserve_purchase(**args)

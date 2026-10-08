@@ -1606,11 +1606,9 @@ class TestChatsPageScript:
         page already goes through (archive, restore, pin, unpin, rename, delete,
         and every bulk equivalent), rather than being bolted onto each one."""
         page = PAGE_JS.read_text(encoding="utf-8")
-        fn = page[page.index("function afterMutation()") : page.index("// ---- Feedback for one row's action")]
+        fn = page[page.index("function afterMutation(source)") : page.index("// ---- Feedback for one row's action")]
         assert "window.railChatHistory.reload()" in fn
-        # Guarded, because /chats renders for callers whose rail has no history
-        # section at all — a missing hook must not break the mutation itself.
-        assert "if (window.railChatHistory && window.railChatHistory.reload)" in fn
+        assert "if (source !== FROM_RAIL && window.railChatHistory && window.railChatHistory.reload)" in fn
 
         rail = RAIL_JS.read_text(encoding="utf-8")
         assert "window.railChatHistory = Object.assign(" in rail, "merged, so railChatSections survives"
@@ -1674,7 +1672,7 @@ class TestChatsPageScript:
         menu was built would offer "Pin" on a row it had just pinned."""
         menu = MENU_JS.read_text(encoding="utf-8")
         assert "function buildActions" in menu
-        assert "open(btn, buildActions())" in menu
+        assert "open(btn, buildActions()" in menu
         # Archive and Restore are one wiring, chosen from the row's own state.
         assert "s.archived && opts.onRestore" in menu
         assert "!s.archived && opts.onArchive" in menu
@@ -1839,31 +1837,16 @@ class TestRailWorkingSet:
         _enable_chat(web_client, monkeypatch)
         rail = web_client.get("/library", cookies=admin_cookie).text
         rail = rail.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-        # One unlabelled list — what says the feed is a slice is the row that
-        # closes it, not a header over it.
-        assert "rail-chatsec-txt" not in rail
-        assert ">Recent<" not in rail and ">Pinned<" not in rail
-        # One way out, to the page — and it NAVIGATES; it is not the "Show more"
-        # in-place expander the rail used to carry.
+        assert ">Chats<" in rail and ">Recent chats<" not in rail and ">Pinned<" not in rail
         assert "Show less" not in rail and "rail-history-more" not in rail
-        # Expanded, the way out CLOSES the lists: a quiet link at the foot of the
-        # scroll box, after both sections.
-        assert '<a class="rail-history-all" href="/chats">View all chats</a>' in rail
-        link_at = rail.index('class="rail-history-all"')
-        assert rail.index('id="rail-pinned"') < link_at
-        assert rail.index('id="rail-chats"') < link_at, "the link closes the lists"
-        assert link_at < rail.index('class="rail-nav rail-nav-bottom"'), "…and stays inside the chat zone"
-        # Collapsed, the same destination is the Chats row in the nav zone — the
-        # scroll box is text-only, so the 56px strip cannot show it, and a way to
-        # a page cannot live only in the part of the rail that collapse hides.
+        recent = rail.split('id="rail-chats"', 1)[1].split("</section>", 1)[0]
+        assert '<a class="rail-history-all" href="/chats">View all</a>' in recent
+        assert recent.index('class="rail-history-all"') < recent.index('id="chat-list"'), "View all heads the feed"
         assert 'id="nav-chats"' in rail
-        assert 'href="/chats"' in rail
         chats_at = rail.index('id="nav-chats"')
         assert rail.index('id="new-chat"') < chats_at, "verb then noun: New chat, then Chats"
-        zone = rail[rail.index('class="rail-nav rail-nav-top"') : rail.index('class="rail-history"')]
+        zone = rail[rail.index('class="rail-nav rail-nav-top"') : rail.index('class="rail-nav rail-nav-browse"')]
         assert 'id="nav-chats"' in zone, "the stand-in must survive the collapse the lists don't"
-        # The two are complements, not a pair on screen at once: the row folds
-        # away wherever the lists render.
         assert "rail-i--collapsed-only" in zone
 
     def test_chats_row_is_active_on_the_page_it_leads_to(self, web_client, admin_cookie, monkeypatch):
@@ -1890,28 +1873,17 @@ class TestRailWorkingSet:
         assert "on" not in _classes("/chat")
         assert "on" not in _classes("/library")
 
-    def test_both_renderers_cap_the_recent_feed_but_never_the_pins(self):
-        """One rail, one contract: five recent rows on /library and unbounded on
-        /chat would be two contradictory lists. Pins are uncapped in both — the
-        shelf is hand-curated, and hiding a pin breaks the promise pinning makes.
-        """
+    def test_both_renderers_cap_the_feed_and_pins_share_the_budget(self):
         for path in (RAIL_JS, CHAT_JS):
             js = path.read_text(encoding="utf-8")
             assert "RAIL_RECENT_LIMIT" in js, f"{path.name} must cap the rail's recent feed"
-            assert re.search(r"RAIL_RECENT_LIMIT\s*=\s*5", js), f"{path.name}: same limit in both renderers"
+            assert re.search(r"RAIL_RECENT_LIMIT\s*=\s*20", js), f"{path.name}: same limit in both renderers"
             assert "slice(0, RAIL_RECENT_LIMIT)" in js
-        # The cap is applied to the UNPINNED feed and to nothing else — asserted
-        # on the exact loops rather than on a slice of the file, so a later edit
-        # that moved the cap onto the pinned list would fail here.
         rail_js = RAIL_JS.read_text(encoding="utf-8")
+        assert "function capChats()" in rail_js, "one ten-row budget across pins and recents"
         assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in rail_js
         assert "for (const s of pinned) pinnedList.appendChild" in rail_js
         chat_js = CHAT_JS.read_text(encoding="utf-8")
-        # The feed is also narrowed to conversations the caller actually started
-        # (`_isBackgroundRun` — a scheduled run would otherwise fill all five
-        # rows) and to non-empty ones (`shown`, see `_showsInRail`), but the CAP
-        # still applies to the unpinned feed and to nothing else, which is what
-        # this test is about.
         assert "shown.filter(s => !s.pinned && !_isBackgroundRun(s)).slice(0, RAIL_RECENT_LIMIT)" in chat_js
         assert "for (const s of shown.filter(s => s.pinned)) pinnedUl.appendChild" in chat_js
 
@@ -1935,3 +1907,35 @@ class TestRailWorkingSet:
     # inside the conversation region — deliberately, since a way out cannot
     # live in the one part of the rail that collapse hides. That row is pinned
     # by tests/test_ui_layout_theme.py::TestRailChatsDestination.
+
+
+def test_a_sidebar_change_reaches_the_chats_list_in_place():
+    from pathlib import Path
+
+    static = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js"
+    rail = (static / "rail_history.js").read_text()
+    for change in ("announceChange({ id, pinned })", "announceChange({ id: s.id, title })", "announceChange({ id, archived: true })"):
+        assert change in rail, change
+    page = (static / "chats_page.js").read_text()
+    listener = page.split('document.addEventListener("agnes:chat-session-changed"', 1)[1].split("});", 1)[0]
+    assert "setRowPinned(row, change.pinned)" in listener
+    assert "setRowTitle(row, change.title)" in listener
+    assert "setRowArchived(row, true)" in listener
+    assert "afterMutation(FROM_RAIL)" in listener, "settle the page without bouncing the change back to the rail"
+    assert "source !== FROM_RAIL && window.railChatHistory" in page
+
+
+def test_a_row_menu_action_hands_focus_back():
+    from pathlib import Path
+
+    menu = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "components" / "chat_row_menu.js").read_text()
+    assert "}).then(() => returnFocus(from, inRail, list));" in menu
+    ret = menu.split("function returnFocus(from, inRail, list) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "active !== document.body) return;" in ret, "never steal focus the user already moved"
+    assert "isShown(from) ? from : null" in ret, "a row a filter just hid cannot take focus"
+    assert "b.dataset.sessionId === sid && isShown(b)" in ret, "a re-rendered row is found again by its conversation"
+    assert 'const scope = inRail ? document.querySelector(".rail") : list;' in ret, "never hand focus to the same chat in the other list, which may be about to re-render"
+    assert 'getElementById("rail-chats-toggle")' in ret, "an archived rail row hands focus to the Chats heading"
+    assert 'list.querySelectorAll(".chat-rowmenu-btn")).find(isShown)' in ret, "elsewhere the nearest visible row takes it"
+    assert "el.getClientRects().length > 0" in menu
+    assert "btn.dataset.sessionId = String(opts.session.id)" in menu

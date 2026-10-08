@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -25,13 +25,16 @@ from src.repositories.wallet_pg import AllowanceChanged, FreezeReasonRequired
 from src.wallet.control_audit import ControlAudit, ControlAuditFailed, control_state
 from src.wallet.cursor import InvalidCursor, decode_cursor, encode_cursor, filters_hash
 from src.wallet.mandates import (
+    MAX_TASK_LENGTH,
     MandateRefused,
     MandateSpec,
     create_mandate_for,
     effective_status,
     mandate_view,
     parse_usd,
+    update_mandate_for,
 )
+from src.wallet.settings import authorization_ceiling_view
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 router = APIRouter(prefix="/api/v1/wallet", tags=["wallet-mandates"])
@@ -91,6 +94,15 @@ class MandateCreateBody(MandateSpec):
     expires_at: datetime
 
 
+class MandateUpdateBody(BaseModel):
+    expected_revision: int = Field(ge=1)
+    task: str | None = Field(None, max_length=MAX_TASK_LENGTH)
+    amount_usd: str | None = None
+    per_purchase_cap_usd: str | None = None
+    expires_at: datetime | None = None
+    expires_in_days: int | None = Field(None, ge=1, le=3650)
+
+
 class MandateView(BaseModel):
     id: str
     funding_user_id: str
@@ -104,6 +116,19 @@ class MandateView(BaseModel):
     status: str
     revoked_by: str | None
     created_at: datetime
+    revision: int
+    authorization_ceiling_seconds: int | None = Field(
+        None,
+        description=(
+            "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment"
+            " the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to"
+            " this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid."
+        ),
+    )
+    authorization_ceiling_error: str | None = Field(
+        None,
+        description="Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+    )
 
 
 class UsageWindow(BaseModel):
@@ -143,6 +168,18 @@ class FinanceMandateView(BaseModel):
     revoked_at: datetime | None
     revoke_reason: str | None
     created_at: datetime
+    authorization_ceiling_seconds: int | None = Field(
+        None,
+        description=(
+            "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment"
+            " the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to"
+            " this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid."
+        ),
+    )
+    authorization_ceiling_error: str | None = Field(
+        None,
+        description="Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+    )
 
 
 class FinanceMandatePage(BaseModel):
@@ -178,7 +215,10 @@ def _is_current(kind: str, current: dict | None, after: dict) -> bool:
 
 
 def _refusal(exc: MandateRefused) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    detail: dict = {"code": exc.code, "message": str(exc)}
+    if exc.mandate is not None:
+        detail["mandate"] = MandateView(**mandate_view(exc.mandate)).model_dump(mode="json")
+    return HTTPException(status_code=exc.status, detail=detail)
 
 
 def _reason_required() -> HTTPException:
@@ -407,15 +447,64 @@ def create_mandate(body: MandateCreateBody, user: dict = Depends(require_human_c
     return view
 
 
+def _mandate_changes(body: MandateUpdateBody) -> dict:
+    sent = body.model_fields_set
+    changes: dict = {}
+    for field in ("task", "amount_usd", "expires_at"):
+        if field in sent:
+            value = getattr(body, field)
+            if value is None:
+                raise HTTPException(status_code=422, detail={"code": "invalid_field", "field": field})
+            changes[field] = value
+    if "per_purchase_cap_usd" in sent:
+        changes["per_purchase_cap_usd"] = body.per_purchase_cap_usd
+    if "expires_in_days" in sent:
+        if "expires_at" in sent or body.expires_in_days is None:
+            raise HTTPException(status_code=422, detail={"code": "invalid_field", "field": "expires_in_days"})
+        changes["expires_at"] = datetime.now(UTC) + timedelta(days=body.expires_in_days)
+    return changes
+
+
+@router.patch(
+    "/mandates/{mandate_id}",
+    response_model=MandateView,
+    dependencies=[Depends(require_wallet_spending_enabled)],
+)
+def update_mandate(mandate_id: str, body: MandateUpdateBody, user: dict = Depends(require_human_credential)):
+    """Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.
+
+    `expected_revision` is the `revision` you read; a mandate changed since answers `409
+    mandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the
+    cap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding
+    person, agent, session and period never change. Refused while a purchase on the mandate is being
+    reserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when
+    `amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),
+    for a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing
+    (`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks
+    your allowance like creation does. A purchase authorized before the edit is refused with
+    `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
+    mandate as `detail.mandate`.
+    """
+    wallet_repo()
+    try:
+        row = update_mandate_for(user, mandate_id, body.expected_revision, _mandate_changes(body))
+    except MandateRefused as exc:
+        raise _refusal(exc) from None
+    except ControlAuditFailed:
+        raise control_audit_failed() from None
+    return mandate_view(row)
+
+
 @router.get("/mandates", response_model=list[MandateView])
 def list_mandates(
     all: bool = Query(False, description="Every user's mandates; needs the Agent Wallet grant"),
     agent_id: str | None = None,
     status: str | None = None,
+    mandate_id: str | None = Query(None, description="Only this mandate"),
     limit: int = Query(50, ge=1, le=500),
     user: dict = Depends(require_human_credential),
 ):
-    """The caller's Spending Mandates, newest first."""
+    """The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate."""
     repo = wallet_repo()
     filters: dict[str, str] = {}
     if all:
@@ -427,6 +516,8 @@ def list_mandates(
         filters["agent_id"] = agent_id
     if status:
         filters["status"] = status
+    if mandate_id:
+        filters["id"] = mandate_id
     return [mandate_view(r) for r in repo.list_mandates(**filters)[:limit]]
 
 
@@ -544,6 +635,7 @@ def _finance_mandate_view(row: dict, limits: EffectiveLimits) -> FinanceMandateV
         revoked_at=row.get("revoked_at"),
         revoke_reason=row.get("revoke_reason"),
         created_at=row["created_at"],
+        **authorization_ceiling_view(),
     )
 
 

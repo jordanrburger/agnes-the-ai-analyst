@@ -456,6 +456,29 @@ class TestApplyPosts:
         assert result.exit_code == 0, result.output
         assert post.call_args.kwargs["json"]["confirm_danger"] is True
 
+    @pytest.mark.parametrize("flag", [False, True])
+    def test_apply_confirm_widen_flag_passed_through(self, tmp_path, flag):
+        f = tmp_path / "overlay.yaml"
+        f.write_text(yaml.dump({"data_source": {"bigquery": {"project": "other-project"}}}))
+        meta = dict(_SERVER_CONFIG_META, editable_sections=["data_source"])
+        current_overlay = {"sections": {}, "editable_sections": ["data_source"]}
+
+        def get_side_effect(path, **kwargs):
+            if path == "/api/admin/server-config":
+                return _resp(200, meta)
+            if path == "/api/admin/server-config/overlay":
+                return _resp(200, current_overlay)
+            raise AssertionError(f"unexpected GET {path}")
+
+        with (
+            patch("cli.commands.admin_config.api_get", side_effect=get_side_effect),
+            patch("cli.commands.admin_config.api_post", return_value=_resp(200, {})) as post,
+        ):
+            args = ["admin", "config", "apply", str(f)] + (["--confirm-widen"] if flag else [])
+            result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert post.call_args.kwargs["json"]["confirm_widen"] is flag
+
 
 def test_scrub_secrets_keeps_numeric_values_under_secret_shaped_keys():
     """A number is never a credential: `chat.max_session_tokens` carries

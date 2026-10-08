@@ -582,6 +582,17 @@ def test_a_kind_the_instance_lacks_is_skipped_and_the_rest_purged(path, body):
     assert result.leftovers == []
 
 
+def test_design_systems_with_artifacts_off_are_skipped_and_the_rest_purged():
+    admin = FakeAdmin()
+    _content(admin)
+    admin.kind_response[_purge.DESIGN_SYSTEMS_PATH] = (404, {"detail": {"error": "artifacts_disabled"}})
+    result = purge(admin, PREFIX)
+    assert not any(deleted.startswith(_purge.DESIGN_SYSTEMS_PATH) for deleted in admin.deleted)
+    assert "/api/admin/agents/ag1" in admin.deleted
+    assert result.failures == []
+    assert result.leftovers == []
+
+
 @pytest.mark.parametrize(
     "body",
     [(500, {"detail": "boom"}), (501, {"detail": "Not Implemented"}), (403, {"detail": {"error": "admin_required"}})],

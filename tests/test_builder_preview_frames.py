@@ -731,7 +731,7 @@ def test_a_fresh_session_walks_every_phase_in_order():
     assert out["kinds"] == ["resolving", "opening", "starting", "thinking", None]
     assert out["pendingBeforeOpen"] == [["hello", True]], "the message shows the moment Send is pressed"
     assert out["sentOnOpen"] and out["pendingAfterOpen"] is False, "on the socket = no longer pending"
-    assert out["labelWhileStarting"] == "Starting the agent…"
+    assert out["labelWhileStarting"] == "Getting the agent ready…"
     assert out["busy"] is False and out["msgs"] == ["hello", "Hi there"]
 
 
@@ -800,6 +800,81 @@ def test_a_second_ready_during_a_tool_does_not_regress_it():
     assert out["afterToken"] == "thinking", "the next token also ends a tool"
 
 
+def test_ready_while_starting_keeps_starting():
+    out = _run(
+        _TRACE
+        + r"""
+(async () => {
+  let p; p = P({ resolveSlug: () => '', onUpdate: () => trace(p)() });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const afterReady = p.state.phase.kind;
+  ws.frame({ type: 'activity', kind: 'starting' });
+  ws.frame({ type: 'activity', kind: 'thinking' });
+  console.log(JSON.stringify({ afterReady, kinds }));
+})();
+"""
+    )
+    assert out["afterReady"] == "starting"
+    assert out["kinds"] == ["resolving", "opening", "starting", "thinking"], (
+        "activity starting after ready is no regression"
+    )
+
+
+def test_runner_ready_ends_starting():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'runner_ready' });
+  console.log(JSON.stringify({ kind: p.state.phase.kind }));
+})();
+"""
+    )
+    assert out["kind"] == "thinking"
+
+
+def test_activity_frames_set_the_phase_one_to_one():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const seen = [];
+  const look = () => seen.push([p.state.phase.kind, BuilderPreview.phaseLabel(p.state.phase)]);
+  ws.frame({ type: 'activity', kind: 'starting' }); look();
+  ws.frame({ type: 'activity', kind: 'thinking' }); look();
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_query' }); look();
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_query' }); look();
+  ws.frame({ type: 'tool_result' }); look();
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'Bash' }); look();
+  ws.frame({ type: 'token', text: 'x' }); look();
+  console.log(JSON.stringify({ seen }));
+})();
+"""
+    )
+    assert out["seen"] == [
+        ["starting", "Getting the agent ready…"],
+        ["thinking", "Thinking…"],
+        ["tool_input", "Running agnes_query…"],
+        ["tool", "Running agnes_query…"],
+        ["thinking", "Thinking…"],
+        ["tool_input", "Running Bash…"],
+        ["thinking", "Thinking…"],
+    ]
+
+
+def test_a_tool_input_phase_without_a_tool_still_reads_as_a_sentence():
+    out = _run("console.log(JSON.stringify({ label: BuilderPreview.phaseLabel({ kind: 'tool_input' }) }));")
+    assert out["label"] == "Running a tool…"
+
+
 def test_the_resolving_label_is_the_pages_and_is_required():
     out = _run(
         r"""
@@ -819,7 +894,7 @@ def test_the_resolving_label_is_the_pages_and_is_required():
     assert out["threw"] and "resolveLabel" in out["threw"]
     assert out["threwHandBack"] and "onHandBack" in out["threwHandBack"]
     assert out["label"] == "Saving configuration…"
-    assert out["labels"] == ["Opening a session…", "Starting the agent…", "Thinking…"]
+    assert out["labels"] == ["Opening a session…", "Getting the agent ready…", "Thinking…"]
     assert out["idle"] == ""
 
 
@@ -1112,8 +1187,11 @@ AGENTS = ROOT / "app" / "web" / "templates" / "agents.html"
 
 
 def _agents_resolve_slug() -> str:
-    m = re.search(r"    resolveSlug: (function \(\) \{\n      var a = current\(\); if \(!a\) return null;.*?\n    \}),\n",
-                  AGENTS.read_text(encoding="utf-8"), re.DOTALL)
+    m = re.search(
+        r"    resolveSlug: (function \(\) \{\n      var a = current\(\); if \(!a\) return null;.*?\n    \}),\n",
+        AGENTS.read_text(encoding="utf-8"),
+        re.DOTALL,
+    )
     assert m, "the preview's resolveSlug not found in agents.html"
     return m.group(1)
 
@@ -1131,6 +1209,8 @@ const current = () => a;
 const deepCopy = (v) => JSON.parse(JSON.stringify(v));
 const runtimeFingerprint = (x) => JSON.stringify(x);
 const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const mayEdit = () => true;
+let lastSaveError = null;
 const agentsResolve = RESOLVE;
 (async () => {
   preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id });
@@ -1171,6 +1251,8 @@ const current = () => a;
 const deepCopy = (v) => JSON.parse(JSON.stringify(v));
 const runtimeFingerprint = (x) => JSON.stringify(x);
 const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const mayEdit = () => true;
+let lastSaveError = null;
 const agentsResolve = RESOLVE;
 (async () => {
   const handed = [];
@@ -1347,5 +1429,104 @@ def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
     )
     sentence = "One attached artifact could not be read — remove it and send again."
     assert out["afterError"] == {"err": sentence, "kind": "artifact_not_found", "busy": False}
-    assert out["afterNack"] == {"err": sentence, "kind": "artifact_not_found", "busy": False, "pending": False, "refused": ["read this"]}
+    assert out["afterNack"] == {
+        "err": sentence,
+        "kind": "artifact_not_found",
+        "busy": False,
+        "pending": False,
+        "refused": ["read this"],
+    }
     assert out["richer"] == "A richer nack.", "a nack that carries its own sentence still wins"
+
+
+def test_the_turn_keeps_a_trail_of_the_tools_it_ran_until_the_next_turn():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  const trail = () => BuilderPreview.activityTrail(p.state.ran);
+  const seen = [];
+  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_result', tool_use_id: 't1', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool_use_id: 't2', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
+  ws.frame({ type: 'tool_result', tool_use_id: 't3', tool: 'mcp__agnes__agnes_schema' }); seen.push(trail());
+  ws.frame({ type: 'token', text: 'x' }); seen.push(trail());
+  ws.frame({ type: 'assistant_message', content: 'x' });
+  ws.frame({ type: 'done' });
+  const afterTurn = trail();
+  const sent2 = p.send('again'); await tick(); await tick(); await sent2;
+  console.log(JSON.stringify({ seen, afterTurn, nextTurn: trail() }));
+})();
+"""
+    )
+    assert out["seen"] == [
+        "",
+        "",
+        "ran agnes_catalog",
+        "ran agnes_catalog, agnes_schema ×2",
+        "ran agnes_catalog, agnes_schema ×2",
+    ]
+    assert out["afterTurn"] == "ran agnes_catalog, agnes_schema ×2"
+    assert out["nextTurn"] == "", "a new turn starts with an empty trail"
+
+
+def test_a_tool_result_repaints_the_pane_even_when_the_phase_stays():
+    out = _run(
+        r"""
+(async () => {
+  let updates = 0;
+  const p = P({ resolveSlug: () => '', onUpdate: () => { updates += 1; } });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' }); ws.frame({ type: 'runner_ready' });
+  const before = updates;
+  ws.frame({ type: 'tool_result', tool: 'Bash' });
+  console.log(JSON.stringify({ repainted: updates > before, kind: p.state.phase.kind }));
+})();
+"""
+    )
+    assert out == {"repainted": True, "kind": "thinking"}
+
+
+def test_a_result_replayed_after_a_reconnect_is_not_counted_twice():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'tool_call', id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_result', id: 't1', tool_use_id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_call', id: 't1', tool: 'Bash' });
+  ws.frame({ type: 'tool_result', id: 't1', tool_use_id: 't1', tool: 'Bash' });
+  console.log(JSON.stringify({ trail: BuilderPreview.activityTrail(p.state.ran) }));
+})();
+"""
+    )
+    assert out["trail"] == "ran Bash"
+
+
+def test_the_trail_tells_apart_tools_that_share_a_short_name_and_keeps_any_name():
+    out = _run(
+        r"""
+console.log(JSON.stringify({
+  clash: BuilderPreview.activityTrail([
+    { id: '1', tool: 'mcp__billing__lookup' }, { id: '2', tool: 'mcp__crm__lookup' }, { id: '3', tool: 'Bash' },
+  ]),
+  inherited: BuilderPreview.activityTrail([
+    { id: '1', tool: 'mcp__utilities__toString' }, { id: '2', tool: 'constructor' }, { id: '3', tool: 'hasOwnProperty' },
+  ]),
+  empty: BuilderPreview.activityTrail([]),
+}));
+"""
+    )
+    assert out["clash"] == "ran mcp__billing__lookup, mcp__crm__lookup, Bash"
+    assert out["inherited"] == "ran toString, constructor, hasOwnProperty"
+    assert out["empty"] == ""

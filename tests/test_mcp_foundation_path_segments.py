@@ -23,9 +23,10 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp.foundation_tools import _path_segment, register_foundation_tools
+from src.mcp_tooling import surface_tool_failure_reasons
 
 BASE_URL = "http://internal"
 
@@ -76,7 +77,7 @@ def harness(seeded_app):
         kwargs.setdefault("event_hooks", {"request": [_record]})
         return real_client(*args, **kwargs)
 
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url=BASE_URL, headers_fn=lambda: {"Authorization": f"Bearer {token}"})
     tools = {name: mcp._tool_manager.get_tool(name).fn for name in _TOOLS}
     with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", side_effect=_client_factory):
@@ -175,7 +176,8 @@ class TestGlossaryGet:
             kwargs["event_hooks"] = {"request": [_record]}
             return real_client(*args, **kwargs)
 
-        mcp = FastMCP("t")
+        mcp = MCPServer("t")
+        surface_tool_failure_reasons(mcp)
         register_foundation_tools(mcp, base_url=BASE_URL, headers_fn=lambda: {})
         with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", _client_factory):
             with pytest.raises(Exception, match="dot path segments|glossary term id"):
@@ -195,7 +197,7 @@ class TestGlossaryGet:
             kwargs["transport"] = httpx.MockTransport(_handler)
             return real_client(*args, **kwargs)
 
-        mcp = FastMCP("t")
+        mcp = MCPServer("t")
         register_foundation_tools(mcp, base_url=BASE_URL, headers_fn=lambda: {})
         with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", _client_factory):
             _run(mcp.call_tool("glossary_get", {"term_id": "revenue/mrr"}))

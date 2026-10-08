@@ -142,9 +142,10 @@ def elevation_paused(subject_user_id: Optional[str] = None) -> bool:
     covers the gates built on ``is_user_admin``, this one covers the grant
     check.
     """
+    from app.auth.admin_gate import is_admin_closed_subject
     from app.auth.view_as import is_narrowed_subject
 
-    if is_narrowed_subject(subject_user_id):
+    if is_narrowed_subject(subject_user_id) or is_admin_closed_subject(subject_user_id):
         return True
     if not _elevation_paused.get():
         return False

@@ -24,6 +24,8 @@ class Refusal(StrEnum):
     duplicate_intent = "duplicate_intent"
     intent_rejected = "intent_rejected"
     intent_check_unavailable = "intent_check_unavailable"
+    mandate_task_not_actionable = "mandate_task_not_actionable"
+    mandate_changed = "mandate_changed"
     request_too_large = "request_too_large"
     idempotency_conflict = "idempotency_conflict"
     discovery_unavailable = "discovery_unavailable"
@@ -46,6 +48,8 @@ class Refusal(StrEnum):
     invalid_sharing = "invalid_sharing"
     nothing_to_reprovision = "nothing_to_reprovision"
     access_tool_not_testable = "access_tool_not_testable"
+    run_cancelled = "run_cancelled"
+    authorization_ceiling_invalid = "authorization_ceiling_invalid"
 
 
 class WalletRefused(Exception):

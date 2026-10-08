@@ -226,7 +226,7 @@ def test_dynamic_client_registration_with_url_metadata(seeded_app):
         "tos_uri": meta["tos_uri"],
         "jwks_uri": meta["jwks_uri"],
     } == {
-        "client_uri": "https://client.example.com/",
+        "client_uri": "https://client.example.com",
         "logo_uri": "https://client.example.com/logo.png",
         "policy_uri": "https://client.example.com/privacy",
         "tos_uri": "https://client.example.com/terms",

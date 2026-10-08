@@ -247,6 +247,34 @@ def _classify_knowledge(ids: list[str]) -> list[tuple]:
     return out
 
 
+_STORE_LISTING_PREFIX = "flea-"
+_CURATED_LISTING_PREFIX = "curated-"
+
+
+def _canonical_plugin_id(raw: str) -> str:
+    from src.repositories import marketplace_registry_repo, store_entities_repo
+
+    if raw.startswith(_STORE_LISTING_PREFIX) and "/" not in raw:
+        entity_id = raw[len(_STORE_LISTING_PREFIX) :]
+        try:
+            return entity_id if entity_id and store_entities_repo().get(entity_id) else raw
+        except Exception as e:
+            logger.warning("agents: store lookup failed for plugin id %s: %s", raw, e)
+            return raw
+    if raw.startswith(_CURATED_LISTING_PREFIX):
+        slug, sep, name = raw.partition("/")
+        marketplace_id = slug[len(_CURATED_LISTING_PREFIX) :]
+        if not sep or not name or not marketplace_id:
+            return raw
+        try:
+            registry = marketplace_registry_repo()
+            if registry.get(slug) is None and registry.get(marketplace_id) is not None:
+                return f"{marketplace_id}/{name}"
+        except Exception as e:
+            logger.warning("agents: marketplace lookup failed for plugin id %s: %s", raw, e)
+    return raw
+
+
 def _sync_builder_scope(
     agent_id: str,
     knowledge: list[str],
@@ -282,7 +310,7 @@ def _sync_builder_scope(
         if i.get("item_type") not in owned
     ]
     declared = _classify_knowledge(knowledge or [])
-    declared += [("plugin", p.strip()) for p in (plugins or []) if (p or "").strip()]
+    declared += [("plugin", _canonical_plugin_id(p.strip())) for p in (plugins or []) if (p or "").strip()]
     if connections is not None:
         declared += [("connection", c) for c in (_validated_connections(connections, writer_user_id) or [])]
 

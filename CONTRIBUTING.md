@@ -15,7 +15,7 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    (including `changelog.d/` fragments) must not name a customer, project ID,
    internal hostname, service-account email, instance slug or secret. See
    `CLAUDE.md` → *Customer-specific content stays out of what ships*.
-4. Run the **fast lane** before pushing (2:57): `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`. The full suite runs in CI on the push — do not run it locally as a matter of routine.
+4. Before pushing, run only what your diff touches: `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`, or the test files you changed by path. CI runs the impacted tests on the PR and the full suite in the merge queue; a broad local run stops before collection unless you pass `--broad-local` (see *Test lanes* below).
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
 ## Dependencies — `uv.lock` is what ships
@@ -148,7 +148,6 @@ fails until each passes:
 ```bash
 python3 scripts/verify_syncmap.py                                       # instant, no venv
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # seconds to ~2 min
-.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q       # ~3 min
 /agnes-review                            # judgment only, once the above are green
 ```
 
@@ -160,36 +159,62 @@ how to treat WARN findings, when to add a new check) is
 
 ### Test lanes — what to run locally, and what CI runs
 
-**The full suite is CI's job, not yours.** It is ~24 000 tests: 16 parallel jobs
-of ~15 minutes each in CI, and 10:28 locally. Running it before every push — then
+**Broad suites are CI's job, not yours.** The full suite is ~52 000 tests: 12
+`test-shard` and 22 `test-pg` parallel jobs in CI. The fast lane, once the
+3-minute local gate, had grown past 37 000 tests by 2026-10 because new tests
+land without a recorded duration. Running either before every push — then
 again after each review round — is where a two-line fix turns into a two-hour
-merge, and it buys nothing CI is not about to compute anyway. The pre-push gate
-goes from 12:25 to 2:57 measured on the same machine.
+merge, and several sessions doing it at once on one laptop saturate it. It
+buys nothing CI is not about to compute: the impacted lane on the PR, the full
+suite there when the diff is too broad to target, and the full suite in the
+merge queue.
 
-**One full lane per machine, ever.** CPU is budgeted per host, not per session:
-five parallel builders each running a `fast` lane on one 12-core laptop measured
-load 18-20, a 17-second test file taking over ten minutes, one builder
-watchdog-killed and a false red pushed and retracted (#2295). Parallel agents on
-one host run `--lane impacted` only; the host's one `fast` lane runs once, before
-the push. Under load a single failure is unproven until it reproduces on an idle
-machine — never push or report a red you have not reproduced. And do not re-run
-a lane because `main` moved: CI is about to test that head anyway.
+**The local gate is the impacted lane, and the root `conftest.py` enforces it.**
+Outside CI (no `CI=true` in the environment), a run that would be broad stops
+before collection with a pointer back here: the fast lane, the whole suite
+(`tests/`, `connectors/` or the repository root as an argument), and an
+impacted lane whose diff is too broad to target. `--broad-local` overrides the
+stop; use it to reproduce a CI failure a narrower run will not show, at
+`-n 4`. Running named test files or a narrower directory is never stopped,
+and neither are `--collect-only` and `--shard-files`. Under load a single
+failure is unproven until it reproduces on an idle machine — never push or
+report a red you have not reproduced. And do not re-run a lane because `main`
+moved: CI is about to test that head anyway.
 
 | Lane | Command | What it is |
 |---|---|---|
-| `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. Falls back to `fast` — never to the full suite — when the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime). Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
-| `fast` | `pytest tests/ connectors/ --lane fast -n auto -q` | 12 989 tests, **2:57** (1:59 with `AGNES_TEST_MAX_WORKERS=10` on a 14-core machine — the default cap of 6 is tuned for the full suite's memory profile, and the fast lane is cheaper per worker). Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb` — i.e. the half of the suite that is pure unit work — **plus every test with no recorded duration**, so a test you just wrote is always in. |
-| full | `pytest tests/ connectors/ -n auto -q` | 24 231 tests, **10:28**. CI runs this on every push. Locally: when CI is red and the failure will not reproduce under a narrower lane, or when you touched a merge magnet and want the answer before the round trip. |
+| `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. When the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime) it stops locally instead of running the fast lane; with `--broad-local` it falls back to `fast`. Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
+| `fast` | `pytest tests/ connectors/ --lane fast --broad-local -n 4 -q` | Not a local gate. Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb`, **plus every test with no recorded duration in a file your branch changed**. A test with no recorded duration in a file you did not touch is judged by the recorded tests of its file (or, for a file with none, of its directory), and a file the lane would empty is never imported. |
+| full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that is too broad to target or carries the `full-ci` label. Locally only to reproduce a CI failure. |
 
 Both lanes print which lane ran in the pytest header and a kept/deselected line
 in the summary, so a green run can never be mistaken for a full one. Machinery:
 the root `conftest.py` and `scripts/dev/impacted_tests.py`; ratchets in
-`tests/test_test_lanes.py` (which fail if the fast lane stops being fast, or
-starts covering so little that green means nothing).
+`tests/test_test_lanes.py`, including the stop on broad local runs and a check
+that no agent instruction names the fast lane as a command without
+`--broad-local`.
 
-**Where a full local run still earns its keep:** a change to `src/db.py`, the
-repository factory, `tests/conftest.py` or `app/main.py` — the merge magnets the
-selector refuses to guess about. Everything else: push, and read CI.
+**A merge-magnet change** — `src/db.py`, the repository factory,
+`tests/conftest.py` or `app/main.py` — gets the full suite from CI on the PR
+without asking. Locally, run the tests that name what you changed and push.
+
+#### What CI runs, per event
+
+`ci.yml`'s `decide` job (`scripts/ci/ci_scope.py`) picks one of three scopes:
+
+| Event | Scope |
+|---|---|
+| `pull_request` (draft or ready; `opened`, `synchronize`, `reopened`, `labeled`) | **impacted** — the test files `scripts/dev/impacted_tests.py` selects for the diff, plus the always-run doc guards and the repo-wide gates (OpenAPI snapshot, API design rules, untyped-route ratchet, the typed-core gate). They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Falls back to full** when the selector refuses (a merge magnet, a selection over 25% of the recorded runtime, or code no test names), when a changed path is outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or when the PR carries the **`full-ci`** label — adding the label re-runs CI. A markdown-only diff takes the docs lane. |
+| `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane skipped still gates the merge. |
+| `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
+
+The full scope is 12 `test-shard` and 22 `test-pg` jobs, both packed whole-file
+by `scripts/ci/shard_files.py` on `.test_durations` (largest file first onto the
+least-loaded job), so stale durations shift load between shards instead of
+piling new tests onto the last one. The required checks are `test` (which
+aggregates every job above and treats a job its scope did not need as
+"skipped", not failed) and `docker-build`; shard counts change job names like
+`test-pg (21)`, never a required check.
 
 **A PR that gets no CI is not reviewable, whatever it targets.** `ci.yml`'s
 `pull_request` trigger runs only for PRs into `main` and `integration` — the
@@ -199,8 +224,9 @@ PR into a stack base or a `claude/*` branch gets **no workflow run at all**
 and shows a **green rollup that asserted nothing**, which reads exactly like a
 passing run. Stack work that needs CI targets `integration`, or lives on a
 `feature/**` branch (the `push` trigger covers those). When you check a PR's
-status, confirm the check NAMES are present (`test-shard (1..12)`,
-`test-pg (1..16)`) — "no red" is not the same as "tested". Stack bases are
+status, confirm the check NAMES are present (`decide`, `test`, and the
+`test-shard (N)` / `test-pg (N)` jobs its scope asked for) — "no red" is not
+the same as "tested". Stack bases are
 also unprotected, so `gh pr merge --auto` on one merges immediately rather
 than waiting for anything.
 
@@ -261,8 +287,8 @@ mirror is missing.
 | A `web/spa-routes.json` entry is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally turns the parity and a11y gates on for that path (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts` skip while nothing is `spa: true`), so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
 | A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
 | A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that route's `web/spa-routes.json` entry | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
-| A page is flipped to React (`spa: true`) while its Jinja template still exists | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
-| A file named by a `web/mirrors.json` entry changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI | partial — `frontend-gates` compares the two renderings |
+| A page is flipped to React (`spa: true`) while its Jinja template still exists, or its React head is built while it stays `spa: false` | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file — under `staged` while the page is `spa: false`, moved to `mirrors` by the flip; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
+| A file named by a `web/mirrors.json` entry changes (`mirrors` or `staged`) | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI for a flipped page | partial — `frontend-gates` compares the two renderings of a flipped page; a staged page is compared only once it flips |
 | Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
 | New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |
 
@@ -302,7 +328,8 @@ callbacks, and internal/SSE routes — must also be:
 > a pointer to this paragraph.
 
 > **Standing exemption — spending-authority writes.** Endpoints that create
-> or change what an agent may spend (Spending Mandates, Spending Allowances,
+> or change what an agent may spend (Spending Mandates — create, edit and
+> revoke — Spending Allowances,
 > the wallet key and RPC URL, Merchant status, freezes) are human-only:
 > CLI-reachable, never MCP, never reachable from a sandbox (ADR-0003).
 > Classify them `_EXEMPT` with a pointer to this paragraph.

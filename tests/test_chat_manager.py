@@ -5,6 +5,7 @@ See tests/test_chat_subprocess_provider.py for precedent.
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -776,6 +777,33 @@ def test_spawn_runner_env_forwards_configured_brand(manager: ChatManager, tmp_pa
 
     env = captured["env"]
     assert env["AGNES_INSTANCE_BRAND_SHORT"] == "Acme IQ"
+
+
+@pytest.mark.parametrize("switch_on", [True, False])
+def test_spawn_runner_env_withholds_the_foundation_server_only_when_the_switch_is_off(
+    manager: ChatManager, tmp_path, monkeypatch, switch_on
+):
+    monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+    monkeypatch.setattr("app.chat.manager.foundation_mcp_enabled", lambda: switch_on)
+
+    captured = {}
+
+    async def fake_spawn(**kw):
+        captured.update(kw)
+        return FakeHandle()
+
+    manager._provider.spawn = fake_spawn
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        sess = manager._repo.get_session(s.id)
+        await manager._spawn_runner(sess, tmp_path)
+
+    asyncio.run(_run())
+
+    assert ("AGNES_FOUNDATION_MCP" in captured["env"]) is (not switch_on)
+    if not switch_on:
+        assert captured["env"]["AGNES_FOUNDATION_MCP"] == "0"
 
 
 def test_provider_resume_env_forwards_configured_brand(manager: ChatManager, monkeypatch):
@@ -1620,6 +1648,7 @@ def test_active_count_for_user_matches_private(monkeypatch):
     from app.chat.types import SessionState
 
     mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
+    mgr._resuming_chat_ids = set()
     # turn_id=None on each: none of these has ever had a turn, so
     # session_counts_toward_cap short-circuits to True regardless of state —
     # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer
@@ -1920,6 +1949,78 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
         interrupted = [tc for tc in notice.tool_calls if isinstance(tc, dict) and tc.get("interrupted") is True]
         assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
         assert interrupted[0].get("reason") == "human_input_timeout"
+
+    asyncio.run(_run())
+
+
+def _paused_turn_frames(answer: str) -> list[dict]:
+    return [
+        {"type": "token", "text": answer},
+        {"type": "assistant_message", "content": answer, "interrupted_reason": "turn_paused"},
+        {"type": "error", "kind": "turn_paused", "message": "Paused.", "resumable": True},
+        {"type": "done"},
+    ]
+
+
+async def _run_paused_turn(manager: ChatManager, messages: list[str], answer: str):
+    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    for text in messages:
+        await manager.send_user_message(s.id, text)
+    executing_turn = live.turns_undone[0] if live.turns_undone else live.turn_id
+    pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+    with patch.object(manager._repo, "append_message", wraps=manager._repo.append_message) as append:
+        for frame in _paused_turn_frames(answer):
+            live.handle.emit(frame)
+        await _wait_until(lambda: not live.turn_in_flight and live.turn_error_kind == "turn_paused")
+        await asyncio.sleep(0.05)
+    pump_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await pump_task
+    assistant_writes = [c.kwargs for c in append.call_args_list if c.kwargs.get("role") == "assistant"]
+    return s, live, executing_turn, assistant_writes
+
+
+def test_a_turn_paused_for_spend_is_one_answer_row_marked_as_paused(manager: ChatManager):
+    async def _run():
+        s, _, _, writes = await _run_paused_turn(manager, ["analyse everything"], "Launching the agents.")
+
+        assert len(writes) == 1
+        assert writes[0]["content"] == "Launching the agents."
+        assert writes[0]["tool_calls"][0] == {"interrupted": True, "reason": "turn_paused"}
+        assistant_rows = [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+        assert [m.content for m in assistant_rows] == ["Launching the agents."]
+
+    asyncio.run(_run())
+
+
+def test_a_paused_turn_closes_as_an_error_not_a_success(manager: ChatManager):
+    async def _run():
+        closed_with: list[tuple[str, str | None]] = []
+        real_close = ChatManager._close_turn
+
+        def _close(self, live, frame, *args, **kwargs):
+            closed_with.append((frame.get("type"), live.turn_error_kind))
+            return real_close(self, live, frame, *args, **kwargs)
+
+        with patch.object(ChatManager, "_close_turn", _close):
+            _, live, _, _ = await _run_paused_turn(manager, ["analyse everything"], "Launching the agents.")
+
+        assert live.last_turn_outcome == "error"
+        assert [kind for frame_type, kind in closed_with if frame_type == "assistant_message"] == ["turn_paused"]
+
+    asyncio.run(_run())
+
+
+def test_a_paused_turn_is_recorded_under_its_own_turn_when_a_message_waits_behind_it(manager: ChatManager):
+    async def _run():
+        _, live, executing_turn, writes = await _run_paused_turn(
+            manager, ["analyse everything", "and then this"], "Launching the agents."
+        )
+
+        assert executing_turn is not None
+        assert executing_turn != live.turn_id
+        assert [w["turn_id"] for w in writes] == [executing_turn]
 
     asyncio.run(_run())
 
@@ -3602,8 +3703,9 @@ def test_spawn_pushes_ticket_frame(manager: ChatManager, monkeypatch):
     ticket_frames = [f for f in frames if f.get("type") == "ticket_push"]
     assert ticket_frames, f"expected a ticket_push frame on stdin; got {frames}"
     assert ticket_frames[0]["main"] and ticket_frames[0]["mcp"] and ticket_frames[0]["data_apps"]
+    assert ticket_frames[0]["foundation_mcp"]
     scopes = {scope for (_sid, scope) in fake_tickets.minted}
-    assert scopes == {"main", "mcp", "data_apps"}
+    assert scopes == {"main", "mcp", "data_apps", "foundation_mcp"}
 
 
 def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
@@ -3647,7 +3749,7 @@ def test_resume_pushes_fresh_ticket_before_messages(tmp_path, monkeypatch):
             f"expected the FIRST stdin frame after resume to be ticket_push; got {frames}"
         )
         scopes = {scope for (_sid, scope) in fake_tickets.minted}
-        assert scopes == {"main", "mcp", "data_apps"}
+        assert scopes == {"main", "mcp", "data_apps", "foundation_mcp"}
         assert fake_tickets.revoked == [s.id]
 
         await mgr.kill(s.id, reason="test_done")

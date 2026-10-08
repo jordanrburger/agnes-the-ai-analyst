@@ -12,6 +12,12 @@ from src.wallet.units import atomic_to_usd
 logger = logging.getLogger(__name__)
 
 GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
+INBOX_NEUTRAL_BODIES: dict[str, str] = {
+    "wallet.scan_halted": (
+        "Reconciliation stopped. Nothing is released and new Wallet Purchases are refused until it resumes;"
+        " open the Agent Wallet for the details."
+    ),
+}
 WALLET_GRANT_ID = "default"
 WALLET_NOTICE_GRANT_IDS = (WALLET_GRANT_ID, "finance-investigate", "finance-read")
 DELIVERY_BATCH = 100
@@ -203,6 +209,7 @@ def render_notice(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
 def _grant_holders() -> dict[str, dict[str, Any]]:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_system_identity
 
     group_ids = {
         g["group_id"]
@@ -215,7 +222,7 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     holders: dict[str, dict[str, Any]] = {}
     for group_id in group_ids:
         for member in user_group_members_repo().list_members_for_group(group_id):
-            if member.get("active") is False:
+            if member.get("active") is False or is_system_identity(member):
                 continue
             holders[member["id"]] = {"id": member["id"], "email": member.get("email")}
     return holders
@@ -273,12 +280,26 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                 try:
                     repo.record_notice_delivery(notice["id"], user["id"])
                 except Exception:
-                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    logger.exception(
+                        "wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"]
+                    )
                     complete = False
             continue
         if user["id"] not in delivered:
             try:
-                publish_notification(user["id"], {"kind": notice["kind"], "title": title, "message": message})
+                publish_notification(
+                    user["id"],
+                    {
+                        "kind": notice["kind"],
+                        "title": title,
+                        "message": message,
+                        "body": INBOX_NEUTRAL_BODIES.get(notice["kind"], message),
+                        "url": "/wallet",
+                        "event_key": f"wallet_notice:{notice['id']}",
+                        "target_type": "wallet_notice",
+                        "target_id": notice["id"],
+                    },
+                )
             except Exception:
                 logger.exception("wallet notice %s could not reach user %s", notice["id"], user["id"])
                 complete = False

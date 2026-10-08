@@ -22,6 +22,7 @@ from click.testing import CliRunner as ClickCliRunner
 from typer.main import get_command
 
 from cli.main import app as _cli_app
+from tests.helpers.analytics_catalog import GateCatalog
 
 _click_app = get_command(_cli_app)
 
@@ -485,7 +486,7 @@ class TestEngineLabel:
     def test_bigquery_pushdown_is_judged_on_bigquery(self, orders_app, engine_probe, stub_bq, monkeypatch):
         """The rewrite fired and BQ composed the whole statement."""
         _register_bq_remote("ue", "fin", "ue")
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: _StubAnalytics(), raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_StubAnalytics()), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -504,7 +505,7 @@ class TestEngineLabel:
         BigQuery-only one must not pass silently."""
         _register_bq_remote("ue", "fin", "ue")
         stub = _StubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: stub, raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -520,7 +521,7 @@ class TestEngineLabel:
         DuckDB. The numbers came from DuckDB, so the verdict must too."""
         _register_bq_remote("ue", "fin", "ue")
         stub = _StubAnalytics(fail_on_bigquery_query=True)
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: stub, raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -532,6 +533,21 @@ class TestEngineLabel:
         assert engine_probe["engine"] == "duckdb"
 
     def test_databricks_plan_is_judged_on_databricks(self, orders_app, engine_probe, monkeypatch):
+        from src.db import get_system_db
+        from src.repositories.table_registry import TableRegistryRepository
+
+        conn = get_system_db()
+        try:
+            TableRegistryRepository(conn).register(
+                id="dbx_orders",
+                name="dbx_orders",
+                source_type="databricks",
+                bucket="sales",
+                source_table="orders",
+                query_mode="remote",
+            )
+        finally:
+            conn.close()
         monkeypatch.setattr("app.api.query._databricks_remote_plan", lambda *a, **k: {"sql": "SELECT 1"}, raising=False)
         monkeypatch.setattr(
             "app.api.query._execute_databricks_plan",

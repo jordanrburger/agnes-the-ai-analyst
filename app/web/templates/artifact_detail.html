@@ -485,7 +485,7 @@
      type_label='Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions and comments.',
      meta=_meta, owner_name=owner_label,
-     crumbs=[{'href': '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
+     crumbs=[{'href': list_href or '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
   {# Open + Copy link: what every reader came for, in the header rather than
      below the fold. Plain elements so `pub.url` goes through autoescaped
      `{{ }}` interpolation (`ds.button`'s `attrs=` renders `| safe`). #}
@@ -974,7 +974,7 @@
     <p class="pd-note"><span data-pd-comment-scope-all{% if comments_scope == 'own' %} hidden{% endif %}>Comments from everyone who works on this artifact.</span>
       <span data-pd-comment-invite{% if not may_comment %} hidden{% endif %}>Comment on a passage on the review
       page, or write a document comment below — your notes or a complete suggested text, in Markdown.</span>
-      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'final' %}This artifact is final, so it takes no new comments.{% elif pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
+      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
       Only Editors publish new versions.</p>
     {% endif %}
     <div class="pd-form-row pd-comments__filter">
@@ -988,7 +988,7 @@
     </div>
     <p class="pd-err" id="pd-comments-err" hidden></p>
     <ul class="pd-comments__list" id="pd-comments-list"><li class="pd-note">Loading…</li></ul>
-    {% if pub.status not in ('final', 'trashed') %}
+    {% if pub.status != 'trashed' %}
     <div class="pd-comments__send" id="pd-comments-send" hidden>
       <h4 class="pd-comments__heading">Write a document comment</h4>
       {{ ds.drawer_field(id='pd-comments-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}

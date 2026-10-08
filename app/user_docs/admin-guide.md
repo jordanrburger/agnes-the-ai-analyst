@@ -17,7 +17,10 @@ Open the [admin overview](/admin). It shows what needs your attention now,
 such as failing syncs and items waiting for review. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
-confirm the whole chain works.
+confirm the whole chain works. It is done once every earlier step is done and
+at least one person who is not an admin can reach a shared package. Gaps such
+as a table in no package or a person in no group stay as warnings on their own
+steps; they do not keep the checklist open.
 
 The data setup follows one pipeline:
 
@@ -46,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -118,11 +121,12 @@ groups, grants and the **Simulate a person** check.
 
 ## 5. Get your people in
 
-If sign-in through your identity provider (Google or Microsoft) is set up,
-an account is created the first time each person signs in. To add someone
+If sign-in through your identity provider (Google, Microsoft or Okta) is set
+up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
-groups in the same step.
+groups in the same step. When there are more than a handful of groups, a
+search box above the list narrows it by group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -178,8 +182,54 @@ available to the API as `POST /api/admin/metrics/import` with
   nightly, and you can sync one on demand. Grant plugins to groups from
   [Access](/admin/access).
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
-  tools to people. **+ Add MCP source** connects the server, reads its tool
-  list and lets you grant it in one pass.
+  tools to people. **+ Connect an MCP server** opens a catalog of popular
+  servers; pick one, connect it, choose which of its tools to turn on and
+  grant it to groups in one pass. A list at the top of the panel shows where
+  you are: **Connect**, **Choose tools**, **Who can use it** and **Done**, or
+  **Connect**, **Client details** and **Sign-in ready** for a service that
+  signs people in through OAuth. A step you skip, such as granting access
+  later, stays unticked on the last screen. A server that is not listed is
+  added by its URL from the catalog's footer. A service that signs each person in through
+  OAuth needs the instance's public URL first: set `public_url` under
+  **Server** in [Server config](/admin/server-config).
+  A server added by URL that signs people in through OAuth is registered
+  without a connection check, because it answers only to a signed-in account.
+  Pick the groups that may use it before saving: **Register and sign in**
+  (or **Save and sign in** when editing) registers its OAuth client and takes
+  you to the service's sign-in page. When you come back, Agnes lists its
+  tools and gives them to those groups; tools that change data stay off until
+  you allow them per tool on the source page. If the client cannot be
+  registered automatically, you land on the source page to enter it by hand.
+  To let groups use a server without choosing its tools first, give it
+  **Member Access** with `agnes admin mcp source member-access set <source>
+  --group <group id>`: people in those groups see it under My connections
+  and can sign in straight away, and the first person to connect makes its
+  tools available to everyone in the groups. Tools that change data are
+  included only with `--allow-writes`.
+  Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
+  on its own page and in `agnes admin mcp source list` / `show`: whether the
+  latest real call to it got through, how long ago that was, and the last
+  error (connect, handshake, call or response, with its class, HTTP status
+  and a short message with credentials removed). It is a record of the last
+  call, not a live health check, so the age is always shown; **Test
+  connection** (`agnes admin mcp source test`) makes a fresh one, and says
+  "not checked" when the URL policy, a disabled source or a missing sign-in
+  stopped it before it dialed. A failure on one person's own sign-in or on an
+  agent's own credential does not count against the source. Changing the
+  URL, the credential or the OAuth client starts the record afresh. The same
+  page names who created the source: the admin who added it or enabled chat
+  tools, or the agent that bought it and the person whose wallet paid. When a
+  call fails, the agent is told that the connection to that source in Agnes
+  failed, not the service behind it. The last check needs Postgres; on an
+  instance still on the older storage it reads **Unavailable**.
+  From the command line, `agnes admin mcp source add <name>` takes a name of
+  letters, digits and underscores that does not start with a digit, at most
+  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  by hand, `agnes admin mcp tool register` takes the tool's argument schema
+  with `--input-schema`, as JSON or `@file.json`; without it the tool is
+  offered with no arguments. The schema must be a JSON object whose
+  `properties` describe each argument and whose `required` lists only names
+  from `properties`; argument names may not start with `__`.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -199,7 +249,10 @@ the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
 holding: cancel that job's run first, then restart the worker. Each
 process shuts down the way a deploy stops it and is back within about a
-minute. On an instance that runs everything in one process, restarting
+minute. You can restart only the workers that run one lane: `heavy` (data
+syncs), `light` (scheduled maintenance), `agent` (background agent
+responses) or `extraction` (document extraction). On an instance that runs
+everything in one process, restarting
 the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
@@ -247,6 +300,23 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Each chat's agent works in its own chat sandbox. A sandbox the chat is not
+using is paused and kept, so the next message resumes it where it left off,
+but a paused sandbox still holds its memory. After **chat →
+kai_stop_paused_after_s** seconds paused (3600 by default, `0` to keep it
+paused), it is stopped instead: that releases its memory and keeps its files,
+and the chat's next message starts it again, which takes a second or so longer
+than resuming a paused one. **chat →
+kai_max_total_sandboxes** limits how many sandboxes one host keeps, running
+and paused together (20 by default, `0` for no limit). When a new chat needs
+one past the limit, the sandbox paused longest is removed first, together
+with the files its agent wrote; the conversation itself stays and continues
+in a fresh sandbox. A running sandbox is never removed, so when every one is
+in use the new chat is refused until one frees up. Lowering the limit takes
+effect within seconds. `agnes doctor` shows how many sandboxes the host is
+keeping against the limit. The limit applies to the `kai-agent` chat
+provider when its sandboxes run on the server itself.
+
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
@@ -270,11 +340,58 @@ Each session is attributed to an account in one of three ways:
   (an account id, an e-mail or an install id) has no account yet, and you
   assign it to one. Its unassigned sessions move to that account.
 
+To create a shared token, open [Users](/admin/users), choose Mint token on a
+service account and set the kind to Session telemetry.
+
 Permanently deleting an account deletes the telemetry sessions it owns.
 Sessions follow the transcript retention window
 (`retention.session_transcripts_days` in
 [Server config](/admin/server-config)), counted from the last data
 received for a session; raw received batches are kept for 7 days.
+
+### Where telemetry sessions appear
+
+Telemetry sessions appear in [Sessions](/admin/sessions) about half a
+minute after the client sends them. The **Source** column tells where a
+session came from: Web chat, Uploaded or Telemetry (Codex sessions are
+marked). A badge shows whether the session is verified, claimed, assigned
+or unassigned.
+
+- An unassigned session is listed, and counted as a session there, but it
+  counts toward no user and is not in the adoption figures or the digest's
+  session count until its identity is assigned. Assigning it moves it to
+  the account within a minute.
+- Totals of telemetry sessions include the model calls of subagents; the
+  Tokens tooltip shows their share. A session that was only uploaded as a
+  Claude Code transcript does not include them, so the two are not directly
+  comparable.
+- A session that arrives both as telemetry and as an uploaded transcript is
+  listed once, as **Uploaded + telemetry**, whichever comes first. The
+  uploaded transcript wins for what it contains, and telemetry adds what the
+  transcript lacks, such as subagent model calls; for Codex the uploaded
+  transcript replaces the telemetry rows. When telemetry came through a
+  proxy that hides request ids, the transcript's model calls replace the
+  ones telemetry recorded for the same session. Opening such a session shows
+  the uploaded transcript, and its token totals include the calls only
+  telemetry recorded; downloading it returns the uploaded file.
+- When the telemetry and the transcript of one session belong to two
+  different verified accounts (a shared machine), they stay two rows. A
+  transcript whose name is not its session's own, such as a resumed session
+  or a subagent file, is also processed on its own. `agnes admin telemetry
+  ingest-status` counts such sessions as duplicate summaries.
+- The **Source** filter, and `agnes admin sessions list --source upload` or
+  `--source telemetry`, narrow the page to one origin. A merged session
+  ("Uploaded + telemetry") appears under the telemetry filter, not the
+  upload one.
+- Deleting a telemetry session, through retention or by deleting the
+  account, removes it from these overviews together with its tags, note
+  and review state. When retention removes the telemetry of a merged
+  session, the uploaded transcript keeps its tags, note and review state
+  and reappears as a plain upload.
+- Deleting an uploaded transcript also removes its content from a merged
+  session, including the telemetry content the transcript had replaced. For
+  a Codex session that is the whole session; for a Claude Code session only
+  telemetry the transcript never covered remains.
 
 ### From the CLI (technical)
 

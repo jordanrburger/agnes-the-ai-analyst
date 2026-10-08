@@ -45,6 +45,8 @@ class Wallet(Base):
     status_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     scan_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scan_cursor_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_failure: Mapped[str | None] = mapped_column(String, nullable=True)
+    scan_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 
@@ -94,6 +96,7 @@ class SpendingMandate(Base):
     revoked_by: Mapped[str | None] = mapped_column(String, nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoke_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, server_default=text("1"), nullable=False)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 
@@ -217,6 +220,7 @@ class WalletPurchase(Base):
         Index("ix_wallet_purchases_state_reserved", "state", "reserved_at"),
         Index("ix_wallet_purchases_reserved_id", text("reserved_at DESC"), text("id DESC")),
         Index("ix_wallet_purchases_amount_id", text("amount_atomic DESC"), text("id DESC")),
+        Index("ix_wallet_purchases_session_turn", "session_id", "turn_id"),
     )
 
 

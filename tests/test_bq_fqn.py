@@ -123,7 +123,7 @@ def output_dir(tmp_path):
     return str(d)
 
 
-def _run_init_extract(output_dir, project_id, tcs, detect_returns):
+def _run_init_extract(output_dir, project_id, tcs, detect_returns, **kwargs):
     """Run init_extract with mocked auth + entity-type detection through
     the capturing proxy. Returns ``(stats, captured_sqls)`` so tests can
     assert on both the per-row outcome AND the SQL the extractor would
@@ -147,7 +147,7 @@ def _run_init_extract(output_dir, project_id, tcs, detect_returns):
          patch("connectors.bigquery.extractor._detect_table_type", detector), \
          patch("connectors.bigquery.extractor.duckdb") as mock_mod:
         mock_mod.connect = proxy_connect
-        result = init_extract(output_dir, project_id, tcs)
+        result = init_extract(output_dir, project_id, tcs, **kwargs)
     return result, captured
 
 
@@ -307,6 +307,80 @@ class TestExtractorRespectsBqFqn:
         assert call["billing_project"] == "my-project"
 
 
+class TestExtractorBillsTheBillingProject:
+    _VIEW_ROW = {
+        "id": "v",
+        "name": "v",
+        "source_type": "bigquery",
+        "bucket": "ds",
+        "source_table": "tbl",
+        "query_mode": "remote",
+        "description": "",
+    }
+
+    def test_views_and_detection_bill_the_billing_project(self, output_dir):
+        calls: list[dict] = []
+
+        def detector(conn, project, dataset, table, billing_project=None):
+            calls.append({"project": project, "billing_project": billing_project})
+            return "VIEW"
+
+        result, sqls = _run_init_extract(
+            output_dir, "data-proj", [self._VIEW_ROW], detector, billing_project="bill-proj"
+        )
+
+        assert result["tables_registered"] == 1
+        assert calls == [{"project": "data-proj", "billing_project": "bill-proj"}]
+        joined = "\n".join(sqls)
+        assert "bigquery_query('bill-proj'" in joined, joined
+        assert "`data-proj.ds.tbl`" in joined, joined
+
+    def test_the_attach_url_carries_the_billing_project(self, output_dir):
+        _run_init_extract(output_dir, "data-proj", [self._VIEW_ROW], "VIEW", billing_project="bill-proj")
+
+        conn = duckdb.connect(str(Path(output_dir) / "extract.duckdb"))
+        try:
+            url = conn.execute("SELECT url FROM _remote_attach WHERE alias = 'bq'").fetchone()[0]
+        finally:
+            conn.close()
+        assert url == "project=data-proj billing_project=bill-proj"
+
+    def test_an_unsafe_billing_project_is_refused(self, output_dir):
+        result, _ = _run_init_extract(output_dir, "data-proj", [self._VIEW_ROW], "VIEW", billing_project="bad project")
+
+        assert result["tables_registered"] == 0
+        assert any("billing" in e["error"] for e in result["errors"])
+
+    def test_rebuild_passes_the_resolved_billing_project(self, monkeypatch, tmp_path):
+        import connectors.bigquery.extractor as bq
+        from connectors.bigquery.access import BqProjects
+
+        monkeypatch.setattr(
+            "connectors.bigquery.access._resolve_bq_projects",
+            lambda: BqProjects(billing="bill-proj", data="data-proj"),
+        )
+
+        class _Repo:
+            def list_by_source(self, source):
+                return [self_row]
+
+        self_row = dict(self._VIEW_ROW)
+        monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Repo())
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        seen: list = []
+        monkeypatch.setattr(
+            bq,
+            "init_extract",
+            lambda output_dir, project_id, tables, billing_project=None: seen.append((project_id, billing_project))
+            or {"tables_registered": 1, "errors": []},
+        )
+
+        result = bq.rebuild_from_registry(output_dir=str(tmp_path / "out"))
+
+        assert seen == [("data-proj", "bill-proj")]
+        assert result["project_id"] == "data-proj"
+
+
 # ----------------------------------------------------------------------
 # _detect_table_type — direct unit
 # ----------------------------------------------------------------------
@@ -434,6 +508,69 @@ class TestOrchestratorBqDriftSync:
         orch._sync_bq_remote_attach_with_overlay(tmp_path / "extracts")
         assert called == [], "no drift but rebuild_from_registry was still called"
 
+    def test_drift_is_measured_against_the_resolved_data_project(self, tmp_path, monkeypatch):
+        from src.orchestrator import SyncOrchestrator
+
+        bq_dir = tmp_path / "extracts" / "bigquery"
+        bq_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(bq_dir / "extract.duckdb"))
+        try:
+            conn.execute(
+                "CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)"
+            )
+            conn.execute(
+                "INSERT INTO _remote_attach VALUES (?, ?, ?, ?)",
+                ["bq", "bigquery", "project=yaml-project", ""],
+            )
+        finally:
+            conn.close()
+        monkeypatch.setattr(
+            "app.instance_config.get_value",
+            lambda *a, **kw: "yaml-project" if a[-1] == "project" else "",
+        )
+        monkeypatch.setenv("BIGQUERY_PROJECT", "resolved-project")
+        called = []
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor.rebuild_from_registry",
+            lambda *a, **kw: called.append(1) or {},
+        )
+
+        SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics.duckdb"))._sync_bq_remote_attach_with_overlay(
+            tmp_path / "extracts"
+        )
+
+        assert called == [1]
+
+    def test_a_billing_project_move_counts_as_drift(self, tmp_path, monkeypatch):
+        from connectors.bigquery.access import BqProjects
+        from src.orchestrator import SyncOrchestrator
+
+        bq_dir = tmp_path / "extracts" / "bigquery"
+        bq_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(bq_dir / "extract.duckdb"))
+        try:
+            conn.execute(
+                "CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)"
+            )
+            conn.execute("INSERT INTO _remote_attach VALUES ('bq', 'bigquery', 'project=data-proj', '')")
+        finally:
+            conn.close()
+        monkeypatch.setattr(
+            "connectors.bigquery.access._resolve_bq_projects",
+            lambda: BqProjects(billing="bill-proj", data="data-proj"),
+        )
+        called = []
+        monkeypatch.setattr(
+            "connectors.bigquery.extractor.rebuild_from_registry",
+            lambda *a, **kw: called.append(1) or {},
+        )
+
+        SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics.duckdb"))._sync_bq_remote_attach_with_overlay(
+            tmp_path / "extracts"
+        )
+
+        assert called == [1]
+
     def test_missing_extract_is_noop(self, tmp_path, monkeypatch):
         """Pre-pass on an instance with no BQ extract at all must not
         try to read or rewrite anything. Soft-fails silently."""
@@ -446,6 +583,68 @@ class TestOrchestratorBqDriftSync:
         orch = SyncOrchestrator(analytics_db_path=str(tmp_path / "analytics.duckdb"))
         orch._sync_bq_remote_attach_with_overlay(tmp_path / "extracts")
         assert called == []
+
+    @staticmethod
+    def _extract_with_url(tmp_path, url: str):
+        bq_dir = tmp_path / "extracts" / "bigquery"
+        bq_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(bq_dir / "extract.duckdb"))
+        try:
+            conn.execute(
+                "CREATE TABLE _remote_attach (alias VARCHAR, extension VARCHAR, url VARCHAR, token_env VARCHAR)"
+            )
+            conn.execute("INSERT INTO _remote_attach VALUES ('bq', 'bigquery', ?, '')", [url])
+        finally:
+            conn.close()
+        return tmp_path / "extracts"
+
+    @staticmethod
+    def _recording_jobs(monkeypatch) -> list[tuple[str, str | None]]:
+        enqueued: list[tuple[str, str | None]] = []
+
+        class _Jobs:
+            def enqueue(self, kind, payload=None, idempotency_key=None, **kwargs):
+                enqueued.append((kind, idempotency_key))
+                return {"id": "job-1", "deduped": False}
+
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: _Jobs())
+        return enqueued
+
+    def test_startup_queues_the_rewrite_of_a_pre_upgrade_extract(self, tmp_path, monkeypatch):
+        from connectors.bigquery.access import BqProjects
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        extracts = self._extract_with_url(tmp_path, "project=data-proj")
+        monkeypatch.setattr(
+            "connectors.bigquery.access._resolve_bq_projects",
+            lambda: BqProjects(billing="bill-proj", data="data-proj"),
+        )
+        enqueued = self._recording_jobs(monkeypatch)
+
+        assert queue_bigquery_attach_rewrite_if_drifted(extracts) is True
+        assert enqueued == [("analytics-rebuild", "analytics-rebuild")]
+
+    def test_startup_queues_nothing_for_a_current_extract(self, tmp_path, monkeypatch):
+        from connectors.bigquery.access import BqProjects
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        extracts = self._extract_with_url(tmp_path, "project=data-proj billing_project=bill-proj")
+        monkeypatch.setattr(
+            "connectors.bigquery.access._resolve_bq_projects",
+            lambda: BqProjects(billing="bill-proj", data="data-proj"),
+        )
+        enqueued = self._recording_jobs(monkeypatch)
+
+        assert queue_bigquery_attach_rewrite_if_drifted(extracts) is False
+        assert enqueued == []
+
+    def test_startup_queues_nothing_without_a_bigquery_extract(self, tmp_path, monkeypatch):
+        from src.orchestrator import queue_bigquery_attach_rewrite_if_drifted
+
+        enqueued = self._recording_jobs(monkeypatch)
+
+        assert queue_bigquery_attach_rewrite_if_drifted(tmp_path / "extracts") is False
+        assert enqueued == []
 
 
 # ----------------------------------------------------------------------

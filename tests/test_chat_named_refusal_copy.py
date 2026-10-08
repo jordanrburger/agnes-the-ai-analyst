@@ -56,3 +56,12 @@ def test_a_run_budget_refusal_is_a_wait_not_a_fault():
 
 def test_the_monthly_budget_still_says_month():
     assert "month" in _copy("budget_exhausted", "")
+
+
+def test_a_busy_job_session_shows_the_servers_sentence():
+    sentence = "This conversation is running a background agent job. Wait for it to finish, then send your message."
+    assert _copy("job_session_busy", sentence) == sentence
+
+
+def test_a_busy_job_session_is_a_wait_not_a_fault():
+    assert _tone("job_session_busy", "Wait for it to finish") == "warn"

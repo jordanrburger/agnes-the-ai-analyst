@@ -661,6 +661,8 @@ working on its own but is worth tracking:
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
+  With BigQuery passthrough on, add `https://<new-domain>/api/source-credentials/callback`
+  as well (see [BigQuery passthrough](#bigquery-passthrough-per-user-google-credentials)).
   A domain new to the consent screen must be listed there first — see
   [Custom domain: when someone else holds the DNS zone](#custom-domain-when-someone-else-holds-the-dns-zone).
 - **Existing MCP connectors** configured with the *old* hostname keep working
@@ -1038,9 +1040,10 @@ hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
-handling HTTP traffic: two lanes — heavy (`data-refresh`, `jira-refresh`)
-and light (`marketplaces-sync`, `session-collector`, `corporate-memory`)
-— each claim rows off the `jobs` table with a lease + retry lifecycle and
+handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
+light (`marketplaces-sync`, `session-collector`, `corporate-memory`) and
+agent (`agent_response`, four slots, so long agent turns never queue behind
+scheduled maintenance) — each claim rows off the `jobs` table with a lease + retry lifecycle and
 run the corresponding handler. The scheduler now enqueues these kinds via
 `POST /api/jobs` and returns immediately instead of calling their HTTP
 endpoint and waiting; a handful of cheap or not-yet-migrated rows still
@@ -1049,7 +1052,7 @@ call their endpoint synchronously (full split in
 with `agnes admin jobs list` (`--status`/`--kind` to filter) or
 `agnes admin jobs show <job_id>` for one row.
 
-A third, opt-in lane — `extraction` (document extraction, part of the
+A fourth, opt-in lane — `extraction` (document extraction, part of the
 SharePoint connector and off by default with it; see the `extraction:`
 block in `config/instance.yaml.example` and
 [`architecture.md`](architecture.md#background-jobs)) — is normally split
@@ -1459,78 +1462,36 @@ app deploy <draft_slug> --mode dev`. Drafts are hidden from `agnes app list`;
 promote one by merging its branch into `main` and deploying the prod app
 normally, then tear the draft down with `agnes app draft delete <slug>
 <draft_slug>`. This is the same lifecycle the AI-authoring flow drives end to
-end via MCP tools and the ai-kit `dataapp-development` skill — see
+end via MCP tools and the built-in `dataapp-development` skill — see
 [`docs/superpowers/specs/2026-07-23-data-apps-wave3-ai-authoring-design.md`](superpowers/specs/2026-07-23-data-apps-wave3-ai-authoring-design.md).
 
-#### AI authoring — marketplace registration (Path D)
+#### AI authoring — built in
 
-**The authoring flow.** With the plugin registered (below), a chat conversation
-builds a hosted data app end-to-end without shell access: the bundled
-`agnes-data-apps-extras` skill (ships in every chat sandbox, loads alongside the
-upstream `dataapp-development` skill) copies the baked `nodejs-dashboard`
-scaffold onto a draft branch, `data_app_deploy(mode=dev)` boots it, and the
-`agnes_data_app_preview` tool shows it live in a split-pane iframe (authorized by
-a short-TTL scoped preview grant). On approval the agent merges the draft into
-`main` and redeploys prod. The two most expensive pieces — the general authoring
-knowledge and the templates — are reused from `dataapp-developer`, not rewritten.
+**The authoring flow.** With `data_apps.enabled` on, a chat conversation builds
+a hosted data app end-to-end without shell access. Nothing needs registering:
+the built-in `data-app-builder` plugin is granted to Everyone and listed only
+while hosted data apps are on. It carries the Agnes-specific
+`agnes-data-apps-extras` skill (deploy/preview/promote tool usage, draft-branch
+discipline, the `keboola-config/` scaffold contract), the `nodejs-dashboard`
+scaffold inside that skill's directory, and the general `dataapp-development`
+skill vendored from the MIT-licensed
+[`keboola/ai-kit`](https://github.com/keboola/ai-kit) (provenance and licence in
+the plugin's `README.md` and `LICENSE`). The agent copies the scaffold onto a
+draft branch, `data_app_deploy(mode=dev)` boots it, and the
+`agnes_data_app_preview` tool shows it live in a split-pane iframe (authorized
+by a short-TTL scoped preview grant). On approval the agent merges the draft
+into `main` and redeploys prod.
 
-The in-chat AI-authoring loop (scaffold → draft → preview → promote) leans on
-the upstream, source-available `dataapp-developer` plugin from
-[`keboola/ai-kit`](https://github.com/keboola/ai-kit) — the shared,
-harness-agnostic `dataapp-development` skill most Claude Code data-app
-authoring already uses. Agnes does not fork it; an operator registers it the
-same way as any other marketplace so it syncs nightly and is served to
-sandboxes alongside the bundled `agnes-data-apps-extras` skill (the
-Agnes-specific overlay — deploy/preview/promote tool usage, draft-branch
-discipline, the `keboola-config/` scaffold contract — that loads *next to* the
-upstream skill, never instead of it).
+The plugin reaches the container sandbox and the embedded engine sandbox alike,
+and an Initial Workspace Template override does not remove it: it is delivered
+through the marketplace stack, not the template tree.
 
-**1. Register the marketplace** — `POST /api/marketplaces` (or the
-`/admin/marketplaces` UI form), the same admin-only, SSRF-guarded,
-nightly-synced path every other marketplace uses (see
-[`marketplace.md`](marketplace.md)):
-
-```bash
-curl -X POST https://<your-host>/api/marketplaces \
-  -H "Authorization: Bearer <admin-jwt>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "AI Kit",
-    "slug": "ai-kit",
-    "url": "https://github.com/keboola/ai-kit",
-    "curator_name": "<your name>",
-    "curator_email": "<your email>"
-  }'
-```
-
-`name`, `slug`, `url` (must be `https://`; the host is SSRF-checked before any
-clone), `curator_name`, and `curator_email` are required on create.
-`branch`/`ref` optionally pin a fixed ref (mutually exclusive with each
-other); `token` persists a PAT server-side for a private fork — not
-needed for the public repo. The first nightly sync (or a manual
-`POST /api/marketplaces/ai-kit/sync`) populates `marketplace_plugins`,
-including the `dataapp-developer` plugin.
-
-**2. Grant it to the authoring group** — a plugin only reaches an analyst's
-sandbox once a `resource_grants` row ties it to a group they belong to (the
-marketplace feed enforces RBAC with no Admin god-mode short-circuit — Admin
-curates its own view like any other group):
-
-```bash
-agnes admin grant create <group> marketplace_plugin ai-kit/dataapp-developer
-```
-
-or the same action in the Access workspace (`/admin/access`). Grant it to whichever group should be
-allowed to author data apps — **not** a blanket `Everyone` grant unless every
-analyst on the instance should get the authoring skill.
-
-**Path D — the interim Agnes overlay.** Until `keboola/ai-kit` merges a
-"Path D — Agnes harness" section into its own shared `deployment-paths.md`
-(tracked as an external, upstream PR — outside this repo), the bundled
-`agnes-data-apps-extras` skill carries a short pointer/overlay describing how
-the shared skill's authoring flow maps onto Agnes's `data_app_*` MCP tools and
-`/apps/<slug>/` hosting. Once the upstream PR lands, the overlay shrinks to a
-one-line pointer at the shared doc.
+**An existing ai-kit registration is harmless.** An instance that already
+registered `keboola/ai-kit` (`POST /api/marketplaces`, slug `ai-kit`) and
+granted `ai-kit/dataapp-developer` keeps working and can keep the registration
+for that marketplace's other plugins. Where a skill of the same name is
+delivered by both, the built-in copy wins and the duplicate is skipped (logged
+once) in both sandboxes, so the result does not depend on plugin order.
 
 #### App-owned tables
 
@@ -1955,6 +1916,87 @@ SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,
 backups). Full enable checklist and the startup guard's failure modes are in
 [`artifacts.md`](artifacts.md).
 
+## BigQuery passthrough (per-user Google credentials)
+
+With a BigQuery source connection, or a single table, in `passthrough`
+enforcement mode, every read of those tables runs under the person's own
+Google credential instead of the service identity. What it changes and every refusal it can answer:
+[`source-permissions.md`](source-permissions.md). The deployment side:
+
+- **Postgres app-state.** The feature is Postgres-only; on the DuckDB
+  app-state backend its routes answer the typed `501`.
+- **Redirect URI on the existing Google sign-in client.** Passthrough reuses
+  `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`; there is no second client or
+  secret. Add `https://<your-host>/api/source-credentials/callback` to the
+  client's authorized redirect URIs, next to `/auth/google/callback`. Unlike
+  sign-in, this URI is not taken from the incoming request: it is built from
+  the instance's public URL (`PUBLIC_URL`, then `server.public_url`, then
+  `AGNES_BASE_URL` / `SERVER_URL`), and with none of them set the connect flow
+  answers `connect_error=public_url_unset`. That URL must name the canonical
+  `DOMAIN`, not a `DOMAIN_ALIAS` name; a person who starts the connect flow on
+  the alias host loses the session cookie at the callback and has to start
+  again from the canonical host. A domain migration adds the new host's
+  callback before the cutover, like the sign-in one.
+- **Consent screen scopes.** The connect flow asks for `openid`, `email` and
+  `https://www.googleapis.com/auth/cloud-platform.read-only` with offline
+  access. While any BigQuery connection or table is passthrough, Google sign-in (`/auth/google/login`) asks for the
+  same data scope with offline access in the sign-in consent, so a person who
+  signs in with Google is connected without a separate step. Add
+  `cloud-platform.read-only` to the sign-in client's OAuth consent screen
+  scopes; it is a sensitive scope, so an External consent screen needs
+  Google's verification, while an Internal one (Workspace) does not. Marking
+  the client Trusted (below) also keeps Workspace from blocking the extra
+  scope at sign-in. When Google refuses the sign-in because of the data scope
+  and redirects back with an error (`access_denied`, `admin_policy_enforced`,
+  `consent_required`, `invalid_scope`), Agnes retries the sign-in once without
+  it, so a misconfigured client does not lock people out of Agnes; they then
+  stay unconnected until the client is fixed and they use Connect. A block
+  Google shows on its own page without redirecting back cannot be retried:
+  set the BigQuery connection (and any passthrough table) back to `service`
+  after signing in another way, or with
+  `agnes admin connection mode <id> service --confirm-widen` and an admin
+  token. `bigquery.readonly` is not enough: BigQuery's v2 job methods do not
+  accept it.
+- **Two Google Workspace settings, both in the admin console** (menu paths
+  are approximate; Google renames them):
+  - **Mark the OAuth client Trusted.** Use the client ID, under Security →
+    Access and data control → API controls → Manage third-party app access.
+    Otherwise third-party-app policies can block or revoke the grant.
+  - **Exempt it from Google Cloud session control.** Security → Access and
+    data control → Google Cloud session control sets a reauthentication
+    policy; tick the exemption for trusted apps (or set the policy to never
+    require reauthentication). Otherwise every reauthentication interval
+    ends the refresh tokens.
+
+  Without them, people see `credential_expired` until they reconnect.
+- **IAM for every person who queries.** `roles/bigquery.jobUser` on the
+  billing project (`data_source.bigquery.billing_project`, or `project` when
+  unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+  datasets or tables, or authorized views, and fine-grained or masked reader
+  on any policy tags they should see). `roles/bigquery.readSessionUser` is not
+  needed: results download through the BigQuery REST API, because the Storage
+  Read API refuses the `cloud-platform.read-only` scope. Grant through Google
+  groups rather than per person.
+- **Outbound traffic.** The app server calls `oauth2.googleapis.com` (token
+  exchange, refresh, revocation) and `bigquery.googleapis.com` per person
+  (never `bigquerystorage.googleapis.com`: results come back through
+  `jobs.query` and the REST result pages); see
+  [`on-prem-deployment.md` → Appendix A](on-prem-deployment.md#appendix-a--what-leaves-your-network).
+- **Topology.** Not available while the analytics backend is DuckLake with a
+  DuckDB-file catalog (`409 passthrough_blocked_by_ducklake_file_catalog`);
+  move the catalog to Postgres first. A connection or table cannot become
+  passthrough while a `materialized` table would read as passthrough
+  (`409 passthrough_blocked_by_materialized`); give such tables a `service`
+  override or convert them to `remote`.
+
+Then set the mode on the BigQuery connection in the Data tab
+(`/admin/data-sources`) or with `agnes admin connection mode <id> passthrough`,
+or on single tables in `/admin/tables`. No restart is needed. Switching back
+to `service` is always allowed; on a connection it asks for confirmation
+first, because it widens access. `data_source.bigquery.enforcement_mode` in
+`instance.yaml` is retired and ignored (a leftover value logs a warning at
+startup).
+
 ## Related documentation
 
 - [`ONBOARDING.md`](ONBOARDING.md) — end-to-end Terraform onboarding checklist
@@ -1963,4 +2005,5 @@ backups). Full enable checklist and the startup guard's failure modes are in
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
 - [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
+- [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential
 - [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

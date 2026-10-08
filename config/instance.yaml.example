@@ -606,8 +606,8 @@ auth:
 #                                    # (/admin/contribute-skill), the landing target
 #                                    # for an external "Load skill to Agnes" button.
 #                                    # The Library's skill builder is the supported
-#                                    # path; both POST handlers are gated with the
-#                                    # page, so a stale button cannot publish past it.
+#                                    # path; while off, the page redirects home, so
+#                                    # a stale button cannot publish past it.
 #   store_moderation_enabled: true   # The Moderation & Trust hub (/admin/store) and
 #                                    # its nav + palette entries. Its zones each have
 #                                    # a better door already: Submissions is its own
@@ -1130,8 +1130,8 @@ ai:
 #   # out of scope for #1971's detection-observability/routing work.
 #   review_period_months: 6
 #
-#   # Notify every Admin-group member's desktop when a collection run
-#   # leaves new items pending review
+#   # Keep one Notifications item for every admin while Corporate Memory
+#   # items wait for review
 #   notify_on_new_items: true
 #
 #   # --- V1 Context Engineering ---
@@ -1662,6 +1662,8 @@ graph:
 knowledge:
   retrieval:
     # max_candidate_chunks: 5000
+  packaging:
+    # max_chunks: 300000
 
 
 # --- SharePoint connector (optional, off by default) ---
@@ -2762,7 +2764,7 @@ studio:
 #   enabled: false
 #   network: base-sepolia
 #   intent_check_enabled: true
-#   authorization_validity_seconds: 120
+#   authorization_validity_seconds: 900  # ceiling on the merchant's maxTimeoutSeconds, a whole number above 0
 #   reserved_lease_seconds: 60
 #   duplicate_window_seconds: 600
 #   max_purchase_usd: "5"
@@ -2770,6 +2772,7 @@ studio:
 #   low_balance_usd: "10"
 #   unresolved_alert_minutes: 15
 #   reconciliation_stale_minutes: 30
+#   reconciliation_urgent_minutes: 240
 #   attention_window_days: 7
 #   intent_check_timeout_seconds: 15
 #   discovery_url: https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources
@@ -2786,3 +2789,24 @@ studio:
 #   access_operation_lease_seconds: 120
 #   export_max_concurrent: 4
 #   export_timeout_seconds: 120
+
+# ---------------------------------------------------------------------------
+# Voice calls to agents, from the /agents page and by phone. The Gemini API key
+# and the Twilio credentials are never set here: an admin stores them in the
+# vault (`agnes admin voice-secret set`). Every key below is editable in
+# /admin/server-config and read on every call.
+#
+# voice:
+#   enabled: false
+#   provider: gemini
+#   model: gemini-3.1-flash-live-preview
+#   api_version: v1alpha
+#   max_concurrent_calls: 20
+#   agent_max_concurrent_calls: 10
+#   max_call_minutes: 20
+#   agent_monthly_minutes: 600
+#   user_daily_minutes: 60
+#   default_voice: Kore
+#   enrolment_from_number: ""
+#   connect_timeout_s: 5
+#   drain_timeout_s: 120

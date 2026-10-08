@@ -59,6 +59,14 @@ _EXEMPT: dict[str, str] = {
         "/api/webhooks/sharepoint/{connection_id} and /webhooks/jira. See "
         "app/api/support.py::receive_support_changes"
     ),
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": (
+        "signed download link for a reporter's file over the support transport's "
+        "attachment cap, followed from the support tracker by someone with no account "
+        "on this instance. Admission is an HMAC-SHA256 signature over the report, the "
+        "upload and the expiry (30 days), compared in constant time before any "
+        "repository is resolved; bad, expired and deleted all answer 404; served as an "
+        "attachment only; audit-logged. See app/api/issues.py::download_linked_upload"
+    ),
     "/api/version": "build/version info — public, no secrets (app/api/health.py)",
     "/api/sync/status": (
         "public sync-in-flight probe used by the host auto-upgrade cron to avoid "
@@ -68,6 +76,14 @@ _EXEMPT: dict[str, str] = {
     "/api/slack/events": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/commands": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
     "/api/slack/interactivity": "Slack webhook — authenticated via verify_slack_signature (HMAC), not a session/JWT",
+    "/api/voice/twilio/incoming": (
+        "Twilio voice webhook — authenticated by the X-Twilio-Signature HMAC over the public URL and form "
+        "params under the vault's Twilio auth token, plus an AccountSid match, verified in the handler body"
+    ),
+    "/api/voice/twilio/status": (
+        "Twilio status callback — same X-Twilio-Signature HMAC and AccountSid check as "
+        "/api/voice/twilio/incoming, verified in the handler body"
+    ),
     "/api/auth/exchange-setup-token": (
         "the one deliberately unauthenticated bootstrap endpoint — exchanges a "
         "one-time setup token for a PAT; documented in app/api/cowork_bundle.py's "
@@ -85,6 +101,17 @@ _EXEMPT: dict[str, str] = {
         "handler body so an expired Agnes session mid-flow lands on the login "
         "page instead of a raw 401 JSON body (same pattern as "
         "/api/initial-workspace.zip; Devin Review on #1130)"
+    ),
+    "/api/source-credentials/{connection}/connect": (
+        "browser landing page starting the per-user source OAuth connect flow — "
+        "Depends(get_optional_user) plus a manual redirect-to-/login with next= "
+        "back to this URL, same pattern as /api/mcp/sources/{source_id}/oauth/authorize"
+    ),
+    "/api/source-credentials/callback": (
+        "browser landing page Google redirects to after consent — "
+        "Depends(get_optional_user); the flow is bound by the signed state and a "
+        "single-use nonce owned by the signed-in user, every outcome a 303 to "
+        "/me/connections (app/api/source_credentials.py)"
     ),
     "/api/data-apps/{slug}/readiness": (
         "authenticates INSIDE the handler via the proxy's own resolver "

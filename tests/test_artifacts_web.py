@@ -193,6 +193,14 @@ def test_design_systems_page_renders_when_enabled(web_client, owner_headers):
     assert "Design systems" in r.text
 
 
+def test_design_systems_canonical_path_serves_the_spa_shell_and_no_legacy_page(web_client, owner_headers):
+    spa = web_client.get("/artifacts/design-systems", headers=owner_headers)
+    assert spa.status_code == 200
+    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+    assert 'id="ds-new-slug"' not in spa.text
+    assert web_client.get("/_legacy/artifacts/design-systems", headers=owner_headers).status_code == 404
+
+
 def test_design_systems_page_redirects_when_disabled(web_client, owner_headers, fake_config, monkeypatch):
     fake_config["enabled"] = False
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
@@ -360,20 +368,6 @@ def test_new_artifact_dialog_uses_design_system_components(web_client, owner_hea
     assert 'class="pub-drop"' in text
     # Selects wear `.fbar-select`, the design system's one styled select.
     assert "fbar-select" in text and "css/filter_toolbar.css" in text
-
-
-def test_design_systems_page_is_a_card_gallery_with_the_admin_import(web_client, seeded_app, fake_service):
-    """Cards, not a five-column table of ids and dates; plus the Admin
-    one-shot while any shipped starter system is missing."""
-    admin = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-    text = web_client.get("/artifacts/design-systems", headers=admin).text
-    assert 'class="dsg-grid"' in text or "Starter design systems" in text
-    assert 'id="ds-import-examples"' in text, "an Admin with no starter systems gets no way to install them"
-
-
-def test_design_systems_import_button_is_admin_only(web_client, owner_headers):
-    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
-    assert 'id="ds-import-examples"' not in text
 
 
 # ---------------------------------------------------------------------------
@@ -1045,11 +1039,18 @@ def test_comments_panel_for_a_reader_offers_the_write_box(web_client, viewer_hea
     assert "Only Editors publish new versions" in text
 
 
-def test_comments_write_box_absent_on_a_final_artifact(web_client, owner_headers, fake_service):
+def test_comments_write_box_present_on_a_final_artifact(web_client, owner_headers, fake_service):
     pub = _make_pub(fake_service, "Frozen")
     fake_service.repo.update_settings(pub["id"], status="final")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-list"' in text
+    assert 'id="pd-comments-send"' in text
+
+
+def test_comments_write_box_absent_on_a_trashed_artifact(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, "Binned")
+    fake_service.repo.update_settings(pub["id"], status="trashed")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     assert 'id="pd-comments-send"' not in text
 
 
@@ -2103,6 +2104,7 @@ async function type(v) { input.value = v; input.fire("input"); timers.splice(0).
   console.log(JSON.stringify({
     searches,
     added: peopleTbody.children.filter((c) => c.dataset.peopleUser).map((c) => c.dataset.peopleEmail),
+    options: ids["pd-people-add-options"].children.map((c) => c.value),
     peopleErr: peopleErr.hidden ? null : peopleErr.textContent,
     accessErrShown: !accessErr.hidden,
   }));
@@ -2140,6 +2142,27 @@ def test_people_picker_reports_a_miss_under_the_person_field():
     assert result["added"] == []
     assert result["peopleErr"].startswith("No person matches")
     assert result["accessErrShown"] is False
+
+
+def test_people_picker_does_not_suggest_someone_already_on_the_list():
+    result = _run_people_picker(["zde", "pick", "click", "zde"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
+def test_people_picker_drops_a_person_from_the_suggestions_once_added():
+    result = _run_people_picker(["zde", "pick", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["options"] == []
+
+
+def test_people_picker_says_an_already_listed_person_already_has_access():
+    result = _run_people_picker(["zde", "pick", "click", "Admin <zdenek@example.com>", "click"])
+    assert result["added"] == ["zdenek@example.com"]
+    assert result["peopleErr"] == "zdenek@example.com already has access to this artifact."
+
+    result = _run_people_picker(["zde", "pick", "click", "ZDENEK@example.com", "click"])
+    assert result["peopleErr"] == "zdenek@example.com already has access to this artifact."
 
 
 def test_reach_card_change_links_scroll_to_people_and_access(web_client, owner_headers, fake_service):
@@ -2444,14 +2467,28 @@ def preview_on(monkeypatch):
 
 def test_banner_shown_when_switch_on(web_client, owner_headers, preview_on):
     text = web_client.get("/artifacts", headers=owner_headers).text
-    assert "Try the new Artifacts page." in text
-    assert "Open the new page" in text and "Not now" in text
+    assert "Try a new Artifacts page." in text
+    assert "Design A" in text and "Design B" in text and "Not now" in text
+    assert 'data-preview-key="artifacts-pages"' in text
+
+
+def test_banner_links_the_filters_version_with_the_same_filters(web_client, owner_headers, preview_on):
+    text = web_client.get(
+        "/artifacts?view=mine&status=draft&q=pricing&tag=to-read&keyword=sales&watching=1&live=1",
+        headers=owner_headers,
+    ).text
+    assert (
+        'href="/artifacts-filters?view=mine&amp;status=draft&amp;q=pricing&amp;tag=to-read'
+        '&amp;topic=sales&amp;watching=1&amp;live=1"'
+    ) in text
+    plain = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'href="/artifacts-filters"' in plain
 
 
 def test_banner_absent_when_switch_off(web_client, owner_headers, preview_on):
     preview_on["on"] = False
     text = web_client.get("/artifacts", headers=owner_headers).text
-    assert "Try the new Artifacts page." not in text
+    assert "Try a new Artifacts page." not in text
     assert 'id="preview-banner"' not in text
 
 
@@ -2476,6 +2513,27 @@ def test_banner_link_carries_label_topic_owner_and_watching(web_client, owner_he
     assert "live=1" not in text.split('id="preview-banner"', 1)[1].split("</", 1)[0]
 
 
+def test_banner_carries_an_owner_filter_as_a_name_design_b_can_match(web_client, owner_headers, preview_on):
+    mine = web_client.get("/artifacts?owner=analyst1", headers=owner_headers).text
+    assert 'href="/artifacts-filters?owner=You"' in mine
+    unknown = web_client.get("/artifacts?owner=nobody-here", headers=owner_headers).text
+    assert 'href="/artifacts-filters"' in unknown
+
+
+def test_artifact_settings_return_to_the_design_b_list_only(web_client, owner_headers, fake_service):
+    pub = _make_pub(fake_service, title="Return doc")
+    back = "/artifacts-filters?view=mine&amp;sel=" + pub["id"]
+    r = web_client.get(
+        f"/artifacts/{pub['id']}?return=%2Fartifacts-filters%3Fview%3Dmine%26sel%3D{pub['id']}",
+        headers=owner_headers,
+    )
+    assert r.status_code == 200
+    assert f'href="{back}"' in r.text
+    for evil in ("https://evil.example/x", "//evil.example/x", "/artifacts-filters//evil.example"):
+        page = web_client.get(f"/artifacts/{pub['id']}", params={"return": evil}, headers=owner_headers).text
+        assert "evil.example" not in page
+
+
 def test_detail_panel_only_for_owner_and_admin(web_client, owner_headers, viewer_headers, fake_service):
     pub = _make_pub(fake_service)
     owner = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers)
@@ -2491,7 +2549,7 @@ def test_detail_panel_only_for_owner_and_admin(web_client, owner_headers, viewer
 
 
 def test_content_systems_tab_is_on_every_artifacts_page(web_client, owner_headers):
-    for path in ("/artifacts", "/artifacts/design-systems", "/artifacts/content-systems"):
+    for path in ("/artifacts", "/artifacts/content-systems"):
         text = web_client.get(path, headers=owner_headers).text
         assert 'href="/artifacts/content-systems"' in text, path
         assert "Content systems (" in text, path
@@ -2579,20 +2637,6 @@ def test_content_system_detail_without_example_shows_guide_only(web_client, owne
 
 def test_content_system_detail_unknown_is_404(web_client, owner_headers):
     assert web_client.get("/artifacts/content-systems/no-such-thing", headers=owner_headers).status_code == 404
-
-
-def test_design_system_modal_leads_with_ai_guidance_and_keeps_the_form(web_client, owner_headers):
-    text = web_client.get("/artifacts/design-systems", headers=owner_headers).text
-    for needle in (
-        'id="ds-new-ai-prompt"',
-        'id="ds-new-ai-copy"',
-        "agnes design-system version",
-        'id="ds-new-slug"',
-        'id="ds-new-name"',
-        'id="ds-new-submit"',
-        "Or create an empty one",
-    ):
-        assert needle in text, needle
 
 
 def test_content_system_detail_has_example_and_guide_tabs_and_structure_toggle(web_client, owner_headers, monkeypatch):

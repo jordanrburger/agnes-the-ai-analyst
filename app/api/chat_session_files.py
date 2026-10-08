@@ -76,7 +76,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
@@ -101,12 +101,14 @@ from app.chat.workdir import (
     session_dir_for,
     user_uploads_dir,
 )
+from app.file_response import DisconnectAwareFileResponse
 from app.utils import get_data_dir
 from src import deck_preview
 from src.audit_helpers import log_safe
 from src.images.thumbnail import AnimatedImage, ImageTooLarge, ThumbnailError, make_thumbnail
 from src.object_store import object_store
 from src.repositories import agent_artifacts_repo
+from src.source_access import session_audience
 
 logger = logging.getLogger(__name__)
 
@@ -643,7 +645,7 @@ def _owned_session_and_row_or_404(request: Request, chat_id: str, user: object) 
     if repo is None:
         raise HTTPException(status_code=503, detail={"kind": "chat_disabled"})
     s = repo.get_session(chat_id)
-    if s is None or s.user_email != user["email"]:
+    if s is None or s.user_email != user["email"] or session_audience.hidden_under_view_as(s, user):
         raise HTTPException(status_code=404)
     return user, s
 
@@ -1165,7 +1167,7 @@ async def download_session_file(
     rel = _validate_rel_path(path)
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=str(upload),
             media_type=_download_media_type(upload.name),
             headers=_attachment_headers(upload.name),
@@ -1191,7 +1193,7 @@ async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object
             raise
         return harvested
 
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=str(resolved),
         media_type=_download_media_type(resolved.name),
         headers=_attachment_headers(resolved.name),
@@ -1506,7 +1508,7 @@ async def raw_session_file(
 
     upload = await asyncio.to_thread(_chat_upload_file, user["email"], chat_id, rel)
     if upload is not None:
-        return FileResponse(path=str(upload), media_type=media, headers=_inline_headers(upload.name))
+        return DisconnectAwareFileResponse(path=str(upload), media_type=media, headers=_inline_headers(upload.name))
 
     if _files_source(cfg) == "engine":
         token = await _engine_token(user, chat_id)
@@ -1547,7 +1549,7 @@ async def raw_session_file(
         if harvested is None:
             raise
         return harvested
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=str(resolved),
         media_type=media,
         headers=_inline_headers(resolved.name),

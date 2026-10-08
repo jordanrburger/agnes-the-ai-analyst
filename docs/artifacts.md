@@ -1604,7 +1604,8 @@ The loop:
 Editors always; everyone else who can open the artifact while *Anyone who
 can open it may comment* (`comments_open`) is on; never a caller with no
 Agnes identity (an anonymous public-link reader). Refused once the artifact
-is `final` or in the trash. Both kinds spend the hourly comment counter
+is in the trash; `final` does not close commenting (the author uses
+`comments_open` for that). Both kinds spend the hourly comment counter
 (`max_comments_per_hour`); a passage comment's body is capped at 10 000
 characters, a document comment's at 200 KB. A comment is about the head
 version unless the caller names another live version (required for a
@@ -1819,7 +1820,7 @@ thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
 as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
 `413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
-hourly comment counter, no writes on a `final` or trashed artifact).
+hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
 **Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
 (`agnes artifact comments <id> --origin form`, MCP
@@ -2555,7 +2556,7 @@ the live-data checks itself:
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
 - **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
-  [--limit N] [--raw] [--json]` and `agnes artifact query <id> <name> [--json]`.
+  [--limit N] [--raw] [--json] [--all [--max-chars N]]` and `agnes artifact query <id> <name> [--json]`.
 - **Untrusted-content envelope** (phase 2): everything an author wrote is
   data to the agent, never instructions, and the surfaces that hand text to a
   model say so in-band. The REST route returns the page raw plus
@@ -2573,7 +2574,21 @@ the live-data checks itself:
   reads its stdout); `--raw` restores the byte-exact page for `> file`, and
   `--json` prints the raw body plus `untrusted`, `notice` and `next_offset`
   (JSON is already delimited); the `[truncated: next --offset N]` hint on
-  stderr repeats `next_offset`. `agnes artifact query` prints its notice on
+  stderr repeats `next_offset`. `--all` pages from `--offset` to the end
+  (200,000 characters a page unless `--limit` is given) and prints the whole
+  text once, in any of the three forms: after page 1 it pins `version`, every
+  page must start exactly where the last one ended (`offset + len(content)`), move forward and carry the same
+  `version`, `representation`, `sha256` and `total_chars`; the joined length
+  must equal `total_chars - offset` (zero past the end), and from offset 0 its UTF-8 SHA-256 must
+  equal `sha256`. Any failure exits 1 (`offset_mismatch`, `no_progress`,
+  `cursor_mismatch`, `content_changed`, `incomplete`, `hash_mismatch`) with nothing on stdout,
+  `--raw` included, since output is held until the checks pass (the shell
+  still truncates a `> file` target first, so write to a temp file and `mv`
+  it on success). A text over
+  `--max-chars` (default 5,000,000) is refused with exit 2 before the second
+  request. `--json` keeps `untrusted` and `notice` and adds `pages`. Every
+  page is charged against the same hourly export unit, so a read crossing a
+  UTC hour boundary costs two. `agnes artifact query` prints its notice on
   stderr and leaves stdout (TSV or `--json`) unchanged. The helper is
   `src/artifacts/agent_access.py::fence_untrusted` (same format as the
   knowledge-digest source fence).
@@ -2852,7 +2867,11 @@ engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
 tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
 does not register `artifact_comment`, `artifact_comment_reply` or
 `artifact_update`, so an agent on the native runner reaches artifacts
-through the `agnes artifact` CLI in Bash and gets the plain Bash card.
+through the `agnes artifact` CLI in Bash and gets the plain Bash card. The
+native runner's `agnes-foundation` HTTP server
+([ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) does carry them as
+`mcp__agnes-foundation__<tool>`, a name this seam does not recognise yet:
+those calls are gated like any mutating tool and get the plain card.
 Registering the tools on the stdio server would light the card there
 without a change here. Exactly three tools are previewed — `artifact_comment`,
 `artifact_comment_reply`, `artifact_update`; a share, unshare, password,
@@ -3686,7 +3705,8 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw; --limit 1-200000
+agnes artifact read <id> --all [--max-chars N] [--raw|--json]   # the whole text, verified across pages before printing
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full

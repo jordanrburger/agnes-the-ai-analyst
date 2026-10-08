@@ -283,6 +283,31 @@ def test_a_failed_email_raises_so_the_job_retries_then_sends_once(env, delivery)
     assert len(delivery["hints"]) == 1
 
 
+def test_the_inbox_item_is_written_before_a_failing_email_and_quotes_nothing(env, delivery):
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+    from src.repositories import notifications_inbox_repo
+
+    _comment(env, env["owner"], body="@Bob Reader the secret number is 42", mentions=["bob1"])
+    mention_id = _pending_mention_id()
+
+    delivery["state"]["email_ok"] = False
+    with pytest.raises(RuntimeError):
+        run_mention_delivery({"mention_id": mention_id})
+    def mentions():
+        return [r for r in notifications_inbox_repo().list_for_user("bob1") if r["kind"] == "artifact_mention"]
+
+    [item] = mentions()
+    assert " mentioned you in “" in item["title"]
+    assert item["body"] is None and "42" not in item["title"]
+    assert "/review#rv-thread-" in item["url"]
+    assert item["target_type"] == "artifact" and item["target_id"] == env["id"]
+
+    delivery["state"]["email_ok"] = True
+    run_mention_delivery({"mention_id": mention_id})
+    assert len(mentions()) == 1
+    assert delivery["hints"][0][1]["event_key"] == f"mention:{mention_id}"
+
+
 def test_delivery_rechecks_access_and_drops_a_revoked_mention(env, delivery):
     from app.worker.kinds_artifact_mentions import run_mention_delivery
 

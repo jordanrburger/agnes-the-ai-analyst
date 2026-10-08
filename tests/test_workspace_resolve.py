@@ -272,3 +272,26 @@ def test_binding_guard_runs_on_every_branch(tmp_path, monkeypatch):
     monkeypatch.chdir(plain)
     resolve_data_workspace()
     assert checked == [env_target.resolve(), cwd.resolve(), anchor.resolve()]
+
+
+def test_workspace_containing_walks_up_to_the_manifest(tmp_path, monkeypatch):
+    from cli.lib.workspace_resolve import workspace_containing
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    ws = tmp_path / "ws"
+    (ws / ".agnes").mkdir(parents=True)
+    (ws / ".agnes" / "workspace.json").write_text("{}")
+    (ws / "a" / "b").mkdir(parents=True)
+    assert workspace_containing(ws / "a" / "b") == ws.resolve()
+    assert workspace_containing(tmp_path / "elsewhere") is None
+
+
+def test_workspace_containing_stops_at_home(tmp_path, monkeypatch):
+    from cli.lib.workspace_resolve import workspace_containing
+
+    home = tmp_path / "home"
+    (home / ".agnes").mkdir(parents=True)
+    (home / ".agnes" / "workspace.json").write_text("{}")
+    (home / "notes").mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    assert workspace_containing(home / "notes") is None

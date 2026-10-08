@@ -103,6 +103,10 @@ under a minute, and on some instances an admin's approval. If the review
 does not pass, you are told why — fix the draft and save again. Worked
 examples of good submissions are at [Submission examples](/store/examples).
 
+Changed your mind while an upload is still waiting for review? Open its page
+in the Library and choose **Delete** from the page's menu. That withdraws the
+upload. Once a review has flagged the upload, Delete stays locked.
+
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
 

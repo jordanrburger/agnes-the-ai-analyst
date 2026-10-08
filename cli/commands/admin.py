@@ -19,7 +19,6 @@ from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
-from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
@@ -37,7 +36,9 @@ from cli.commands.admin_skills import admin_skills_app
 from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
+from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -70,7 +71,7 @@ knowledge_app.add_typer(
 )
 admin_app.add_typer(knowledge_app, name="knowledge")
 admin_app.add_typer(admin_db_app, name="db", help="Manage app-state DB backend (DuckDB / Postgres)")
-admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (Entra ID OIDC) runtime config")
+admin_app.add_typer(admin_sso_app, name="sso", help="External SSO login (OIDC: Entra ID, Okta, generic) runtime config")
 admin_app.add_typer(admin_group_source_app, name="group-source", help="Group sources that mirror a directory's groups")
 admin_app.add_typer(
     admin_jira_secret_app,
@@ -81,6 +82,11 @@ admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
     help="Support mirror shared secrets (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_voice_secret_app,
+    name="voice-secret",
+    help="Voice-call secrets: Gemini API key and Twilio credentials (write-only, vault-backed)",
 )
 admin_app.add_typer(
     admin_service_account_app,
@@ -229,6 +235,17 @@ def remove_user(user_id: str = typer.Argument(..., help="User ID to remove")):
         raise typer.Exit(1)
 
 
+_TABLE_ENFORCEMENT_MODES = ("inherit", "service", "passthrough")
+
+
+def _checked_enforcement_mode(value: str) -> str:
+    mode = value.strip().lower()
+    if mode not in _TABLE_ENFORCEMENT_MODES:
+        typer.echo(f"Error: --enforcement-mode must be one of {', '.join(_TABLE_ENFORCEMENT_MODES)}", err=True)
+        raise typer.Exit(2)
+    return mode
+
+
 @admin_app.command("register-table")
 def register_table(
     name: str = typer.Argument(..., help="Table display name (DuckDB view name for BQ)"),
@@ -329,6 +346,14 @@ def register_table(
         help=(
             "Pin this table to a named source connection (source_connections.id). "
             "NULL uses the default connection for the row's source_type."
+        ),
+    ),
+    enforcement_mode: str = typer.Option(
+        None,
+        "--enforcement-mode",
+        help=(
+            "BigQuery only: inherit (follow the table's connection), service (read as the "
+            "connection's service identity) or passthrough (read as each user's own Google credential)."
         ),
     ),
 ):
@@ -434,6 +459,8 @@ def register_table(
         payload["sync_schedule"] = sync_schedule
     if connection_id is not None:
         payload["connection_id"] = connection_id
+    if enforcement_mode is not None:
+        payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
 
     # v26 sync-strategy support fields. Always send sync_strategy (it has a
     # default). Send the rest only when the operator set them — empty/None
@@ -766,6 +793,11 @@ def unregister_table(
         "-y",
         help="Skip the confirmation prompt (for scripts).",
     ),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
 ):
     """Unregister a table from the registry.
 
@@ -778,7 +810,9 @@ def unregister_table(
         if not typer.confirm("Continue?"):
             typer.echo("Aborted.")
             raise typer.Exit(0)
-    resp = api_delete(f"/api/admin/registry/{table_id}")
+    resp = api_delete(
+        f"/api/admin/registry/{table_id}", **({"params": {"confirm_widen": "true"}} if confirm_widen else {})
+    )
     if resp.status_code == 204:
         typer.echo(f"Unregistered: {table_id}")
         return
@@ -801,6 +835,12 @@ def _response_detail(resp):
 def _echo_refusal_fix(detail, status_code: int) -> None:
     if isinstance(detail, dict) and detail.get("fix"):
         typer.echo(f"Refused ({detail.get('reason', status_code)}): {detail['fix']}.", err=True)
+        raise typer.Exit(1)
+    if isinstance(detail, dict) and detail.get("reason") == "enforcement_mode_would_widen":
+        from cli.error_render import render_error
+
+        typer.echo(render_error(status_code, {"detail": detail}), err=True)
+        typer.echo("  Next: re-run with --confirm-widen to apply it.", err=True)
         raise typer.Exit(1)
 
 
@@ -885,6 +925,19 @@ def update_table(
             "NULL uses the default connection for the row's source_type."
         ),
     ),
+    enforcement_mode: str = typer.Option(
+        None,
+        "--enforcement-mode",
+        help=(
+            "BigQuery only: inherit (follow the table's connection), service (read as the "
+            "connection's service identity) or passthrough (read as each user's own Google credential)."
+        ),
+    ),
+    confirm_widen: bool = typer.Option(
+        False,
+        "--confirm-widen",
+        help="Apply even when BigQuery tables would stop reading as each person and read as the service identity",
+    ),
 ):
     """Update a registered table.
 
@@ -951,17 +1004,21 @@ def update_table(
         payload["policy_mapping"] = policy_mapping
     if connection_id is not None:
         payload["connection_id"] = connection_id
+    if enforcement_mode is not None:
+        payload["enforcement_mode"] = _checked_enforcement_mode(enforcement_mode)
 
     if not payload:
         typer.echo(
             "No fields supplied. Pass at least one of --name, --bucket, "
             "--source-table, --query-mode, --query, --description, "
             "--sync-schedule, --source-type, --server-only, --policy, "
-            "--policy-note, --policy-mapping, --connection-id.",
+            "--policy-note, --policy-mapping, --connection-id, --enforcement-mode.",
             err=True,
         )
         raise typer.Exit(2)
 
+    if confirm_widen:
+        payload["confirm_widen"] = True
     resp = api_put(f"/api/admin/registry/{table_id}", json=payload)
     if resp.status_code == 200:
         data = resp.json()

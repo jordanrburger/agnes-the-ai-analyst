@@ -29,6 +29,7 @@ import json
 from pathlib import Path
 
 import pytest
+from starlette.concurrency import run_in_threadpool
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "list_web_routes.py"
@@ -351,6 +352,23 @@ def _alias_app(dashboard_renders: bool):
 def test_redirect_only_paths_reads_the_handler_not_the_declaration(routes_mod) -> None:
     assert routes_mod.redirect_only_paths(_alias_app(dashboard_renders=False)) == ["/dashboard"]
     assert routes_mod.redirect_only_paths(_alias_app(dashboard_renders=True)) == []
+
+
+def test_redirect_only_paths_follows_a_renderer_handed_to_the_threadpool(routes_mod) -> None:
+    from fastapi import FastAPI
+    from fastapi.responses import HTMLResponse, RedirectResponse
+
+    app = FastAPI()
+
+    async def dashboard(legacy: bool = False):
+        if legacy:
+            return RedirectResponse(url="/library", status_code=302)
+        return await run_in_threadpool(_render_page, "dashboard.html")
+
+    dashboard.__module__ = "app.web.router"
+    app.get("/dashboard", response_class=HTMLResponse)(dashboard)
+
+    assert routes_mod.redirect_only_paths(app) == []
 
 
 def test_every_recorded_alias_is_still_an_alias(routes_mod, shared_app) -> None:

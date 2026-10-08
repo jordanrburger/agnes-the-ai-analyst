@@ -11,7 +11,7 @@ from tests.remote import _corpus
 from tests.remote import _corpus_agnes_data as data
 from tests.remote._admin import delete_action
 from tests.remote._client import brief, json_or_none
-from tests.remote._config import ENV_VOLUME, VOLUME_HEAVY, get_config
+from tests.remote._config import get_config
 from tests.remote._mcp import open_session
 from tests.remote._seed import GROUP_A
 from tests.remote.test_cli import AgnesCli
@@ -40,7 +40,7 @@ BULK_SEED = 4101
 BULK_ZIP_SEED = 4202
 BULK_DELETE_SEED = 4303
 SIZED_SEED = 4404
-NEAR_LIMIT_FORMATS = cc.VOLUME_PROFILES[VOLUME_HEAVY]["sized"]
+VOLUMES = [cc.VOLUME_STANDARD, pytest.param(cc.VOLUME_HEAVY, marks=pytest.mark.heavy)]
 ORDERS_ENTRY = next(e for e in cc.collection_tabular() if e["path"] == "tabular/orders_2k.csv")
 
 
@@ -370,9 +370,10 @@ def _bulk_upload(admin, collection_id: str, paths) -> dict[str, dict]:
     return {r["filename"]: r for r in settled.values()}
 
 
-def test_bulk_documents_in_one_request(admin, seeder, remote_config, tmp_path):
-    count = cc.profile()["bulk_documents"]
-    collection_id = cc.create_collection(admin, seeder, remote_config, "bulk", cleanup=admin)
+@pytest.mark.parametrize("volume", VOLUMES)
+def test_bulk_documents_in_one_request(admin, seeder, remote_config, tmp_path, volume):
+    count = cc.VOLUME_PROFILES[volume]["bulk_documents"]
+    collection_id = cc.create_collection(admin, seeder, remote_config, f"bulk-{volume}", cleanup=admin)
     paths = _corpus.bulk_documents(tmp_path, count, seed=BULK_SEED)
     _bulk_upload(admin, collection_id, paths)
     tokens = _corpus.bulk_tokens(paths[0].parent)
@@ -380,9 +381,10 @@ def test_bulk_documents_in_one_request(admin, seeder, remote_config, tmp_path):
     assert not missing, f"{len(missing)} of {len(tokens)} bulk tokens are not searchable, e.g. {missing[:3]}"
 
 
-def test_bulk_zip_members(admin, seeder, remote_config, tmp_path):
-    count = cc.profile()["bulk_zip"]
-    collection_id = cc.create_collection(admin, seeder, remote_config, "bulkzip", cleanup=admin)
+@pytest.mark.parametrize("volume", VOLUMES)
+def test_bulk_zip_members(admin, seeder, remote_config, tmp_path, volume):
+    count = cc.VOLUME_PROFILES[volume]["bulk_zip"]
+    collection_id = cc.create_collection(admin, seeder, remote_config, f"bulkzip-{volume}", cleanup=admin)
     bundle = _corpus.bulk_zip(tmp_path, count, seed=BULK_ZIP_SEED)
     rows = _bulk_upload(admin, collection_id, [bundle])
     parent = rows[bundle.name]
@@ -418,9 +420,10 @@ def test_bulk_zip_members(admin, seeder, remote_config, tmp_path):
         cc.skip_if_vision_rate_limited(f"{len(limited)} image members, e.g. {limited[0]['filename']}", limited[0])
 
 
-def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_config, tmp_path):
-    collection_id = cc.create_collection(admin, seeder, remote_config, "bulkdel", cleanup=admin)
-    paths = _corpus.bulk_documents(tmp_path, cc.profile()["bulk_documents"], seed=BULK_DELETE_SEED)
+@pytest.mark.parametrize("volume", VOLUMES)
+def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_config, tmp_path, volume):
+    collection_id = cc.create_collection(admin, seeder, remote_config, f"bulkdel-{volume}", cleanup=admin)
+    paths = _corpus.bulk_documents(tmp_path, cc.VOLUME_PROFILES[volume]["bulk_documents"], seed=BULK_DELETE_SEED)
     rows = _bulk_upload(admin, collection_id, paths)
     failed = []
     for row in rows.values():
@@ -436,8 +439,9 @@ def test_bulk_delete_file_by_file_empties_the_collection(admin, seeder, remote_c
     assert not cc.token_searchable(admin, sample, collection_id)[0], "a deleted bulk token must not be searchable"
 
 
-def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_config, tmp_path_factory):
-    size = cc.profile()["sample_size"]
+@pytest.mark.parametrize("volume", VOLUMES)
+def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_config, tmp_path_factory, volume):
+    size = cc.VOLUME_PROFILES[volume]["sample_size"]
     loaded = data.load_sample(admin, seeder, remote_config, tmp_path_factory.mktemp("collections_sample"), size)
     not_indexed = data.missing_tables(loaded, loaded.tables)
     assert not not_indexed, f"sample size {size}: tables not indexed into a derived table: {not_indexed}"
@@ -450,10 +454,9 @@ def test_sample_tables_load_with_expected_row_counts(admin, seeder, remote_confi
     assert not wrong, f"sample size {size}: row counts differ: {wrong}"
 
 
-@pytest.mark.parametrize("ext", NEAR_LIMIT_FORMATS)
+@pytest.mark.heavy
+@pytest.mark.parametrize("ext", cc.NEAR_LIMIT_FORMATS)
 def test_near_limit_file_is_processed(admin, seeder, remote_config, tmp_path, ext):
-    if ext not in cc.profile()["sized"]:
-        pytest.skip(f"near-limit files run only with {ENV_VOLUME}={VOLUME_HEAVY}")
     nbytes = int(cc.UPLOAD_LIMIT_BYTES * cc.NEAR_LIMIT_FRACTION)
     local = _corpus.sized_file(tmp_path, ext, nbytes, seed=SIZED_SEED)
     collection_id = cc.create_collection(admin, seeder, remote_config, f"sized-{ext}", cleanup=admin)

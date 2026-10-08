@@ -61,6 +61,9 @@ Some clients or locked-down setups can't finish a browser sign-in. For those,
 open [Connect your editor](/mcp-connect). It gives you a personal token and
 ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
 
+- Until you generate a token, the snippets show `<your-token>` where it goes.
+- After you generate one, it is masked in the snippet. The eye button shows it;
+  the copy button copies the snippet with the real token either way.
 - The token is shown **once**, inside the config snippets. Copy the snippet
   for your editor before you leave the page.
 - It lasts one year.
@@ -103,6 +106,12 @@ marketplace skills you have.
 has **Plugin packages**. These are downloadable zip files of the plugins you
 have access to, which you can upload as personal plugins in Cowork. For live
 data, use the connector.
+
+## Reading BigQuery with your own Google account
+
+If your organization has {{ brand }} read BigQuery with each person's own
+Google account, connect yours once. See
+[Connecting your Google account for BigQuery](/documentation/connect-bigquery-account).
 
 ## Keeping your access safe
 

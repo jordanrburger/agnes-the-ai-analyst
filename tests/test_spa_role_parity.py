@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import uuid
 from urllib.parse import unquote
 
 import pytest
@@ -87,10 +88,33 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_pkg())
     if route.entity == "mcp_tool":
         return route.path.replace(match.group(0), mk_mcp_tool())
+    if route.entity == "mcp_source":
+        return route.path.replace(match.group(0), _mk_mcp_source())
     if route.entity == "semantic_model":
         slug = _seed_model()["slug"]
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     pytest.skip(f"no seed factory registered for entity {route.entity!r}")
+
+
+def _mk_mcp_source() -> str:
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import mcp_sources_repo, tool_registry_repo, user_groups_repo
+
+    source_id = f"src_{uuid.uuid4().hex[:8]}"
+    mcp_sources_repo().upsert(
+        id=source_id, name=source_id, transport="http", url="https://parity.example/mcp", scope="shared"
+    )
+    tool_id = f"{source_id}.list_items"
+    tool_registry_repo().upsert(
+        tool_id=tool_id,
+        source_id=source_id,
+        original_name="list_items",
+        exposed_name="parity_list_items",
+        mode="passthrough",
+    )
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    tool_registry_repo().add_grant(tool_id, everyone["id"])
+    return source_id
 
 
 @pytest.mark.parametrize("role", _ROLES)
@@ -124,3 +148,22 @@ def _normalize_location(location: str) -> str:
     first, then drop every occurrence of the prefix substring — safe because nothing
     else this suite's routes redirect to legitimately contains ``/_legacy``."""
     return unquote(location).replace(LEGACY_MIRROR_PREFIX, "")
+
+
+_STORE_EXAMPLES = next(r for r in _ROUTES if r.path == "/store/examples")
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app, role):
+    client = _forced_spa_app["client"]
+    resp = client.get(_STORE_EXAMPLES.path, headers=_headers(_forced_spa_app, role), follow_redirects=False)
+    if role == "anonymous":
+        assert resp.status_code == 302, resp.status_code
+        assert _normalize_location(resp.headers["location"]).startswith("/login"), resp.headers["location"]
+        return
+    assert resp.status_code == 200, resp.text
+    assert 'id="agnes-spa"' in resp.text
+    assert (
+        client.get(f"{LEGACY_MIRROR_PREFIX}{_STORE_EXAMPLES.path}", headers=_headers(_forced_spa_app, role)).status_code
+        == 404
+    )

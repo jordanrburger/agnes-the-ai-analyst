@@ -1,6 +1,6 @@
 """Static-asset presence tests for the cloud-chat web UI (architect finding #3).
 
-`chat.html` and `admin_chat.html` reference `marked.min.js`,
+`chat.html` references `marked.min.js`,
 `highlight.min.js` and `highlight.min.css`.
 None of them previously existed on disk — the chat page would throw
 `ReferenceError: marked is not defined` on first message render. These

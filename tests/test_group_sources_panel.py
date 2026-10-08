@@ -70,6 +70,8 @@ CONSTANT_ONLY_INTERPOLATIONS = {
     "perUser",
     "notEligible",
     "rows",
+    "items",
+    "listing",
     'g.mirrored ? "badge--success" : "badge--warn"',
     'g.mirrored ? "mirrored" : "skipped"',
 }

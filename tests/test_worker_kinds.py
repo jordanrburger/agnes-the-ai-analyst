@@ -100,6 +100,7 @@ class TestRegisterAllKinds:
         "corpus-extraction-shard",
         "sharepoint-acl-sync",
         "sharepoint-subtree-sweep",
+        "sharepoint-folder-reindex",
         "sharepoint-facts-extraction",
         "conversation-export",
         "artifacts-blob-delete",
@@ -110,9 +111,15 @@ class TestRegisterAllKinds:
         "artifacts-usage-telemetry-flush",
         "artifacts-usage-daily",
         "wallet-reconcile",
+        "admin-queue-notifications",
         "wallet-catalog-sync",
+        "agent-job-deliveries",
+        "agent-job-sweep",
+        "voice-call-post",
+        "voice-call-sweep",
         "artifacts-refresh",
         "session-facets",
+        "client-session-projection",
         "next-action-mining",
         "support-sync",
         "session-topics-assign",
@@ -150,6 +157,7 @@ class TestRegisterAllKinds:
         assert JOB_KINDS["collections-purge"].lane == HEAVY_LANE
         assert JOB_KINDS["corpus-extraction"].lane == EXTRACTION_LANE
         assert JOB_KINDS["sharepoint-acl-sync"].lane == LIGHT_LANE
+        assert JOB_KINDS["client-session-projection"].lane == LIGHT_LANE
         assert JOB_KINDS["sharepoint-subtree-sweep"].lane == LIGHT_LANE
         # Same lane as corpus-extraction: an LLM-calling document-processing
         # stage, the same cost/resource class, sharing its concurrency
@@ -305,13 +313,13 @@ class TestAgentResponseRoleSplitRegistration:
         `register_all_kinds()` once CHAT-INIT settles to a real manager."""
         from app.chat.manager import set_current_chat_manager
         from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS, LIGHT_LANE
+        from app.worker.registry import AGENT_LANE, JOB_KINDS
 
         set_current_chat_manager(object())  # any non-None sentinel — only identity matters here
         register_all_kinds()
 
         assert "agent_response" in JOB_KINDS
-        assert JOB_KINDS["agent_response"].lane == LIGHT_LANE
+        assert JOB_KINDS["agent_response"].lane == AGENT_LANE
         assert JOB_KINDS["agent_response"].retry_in_seconds is None
 
     def test_registering_then_losing_the_manager_does_not_retroactively_unregister(self):

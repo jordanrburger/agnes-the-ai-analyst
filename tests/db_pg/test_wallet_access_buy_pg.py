@@ -6,7 +6,7 @@ import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
 
@@ -111,7 +111,7 @@ def _request(*, key=None, sharing=(), renew=None, amount="1", quote_only=False, 
 
 
 def _inner():
-    return httpx.ASGITransport(app=FakeApify(token=TOKEN))
+    return httpx2.ASGITransport(app=FakeApify(token=TOKEN))
 
 
 async def _abuy(service, req, caller=None):
@@ -192,6 +192,21 @@ def test_quote_only_creates_nothing(repo, access_repo, world, account):
     assert quote.amount_usd == "1" and quote.network == BASE.caip2
     assert _counts(repo) == before
     assert signer.calls == 0
+
+
+def test_quote_over_the_mandate_cap_is_refused_with_the_cap_code(repo, access_repo, world, account):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET per_purchase_cap_atomic = 100"))
+    refusal = _refused(lambda: _buy(_service(repo, account), _request(quote_only=True)))
+    assert refusal is Refusal.over_purchase_cap
+
+
+def test_quote_of_a_blocked_merchant_reports_the_block_before_any_cap(repo, access_repo, world, account, monkeypatch):
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE spending_mandates SET per_purchase_cap_atomic = 100"))
+    monkeypatch.setattr(repo, "origin_blocked", lambda origin: True)
+    refusal = _refused(lambda: _buy(_service(repo, account), _request(quote_only=True)))
+    assert refusal is Refusal.merchant_blocked
 
 
 def test_sharing_and_network_checked_before_any_row(repo, access_repo, world, account):
@@ -379,6 +394,29 @@ def test_refused_purchase_releases_slot(repo, access_repo, world, account):
     assert access_repo.get_access(first.access_id)["status"] == "active"
     renewed, created = _buy(service, _request(renew=first.access_id))
     assert created and renewed.status == "active"
+
+
+def test_chain_unavailable_buy_replays_as_released_purchase_and_a_new_key_buys(repo, access_repo, world, account):
+    import sqlalchemy as sa
+
+    from src.wallet.chain import ChainUnavailable
+
+    signer = CountingSigner(account)
+    down = _service(repo, account, signer=signer)
+    down._chain_override = FakeChain(unavailable=True)
+    req = _request()
+    with pytest.raises(ChainUnavailable):
+        _buy(down, req)
+    replay, created = _buy(_service(repo, account, signer=signer), req)
+    assert created is False
+    assert replay.purchase_state == "released"
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text('SELECT state, refusal, "authorization" FROM wallet_purchases')).all()
+    assert [tuple(r) for r in rows] == [("released", "chain_unavailable", None)]
+    assert signer.calls == 0
+    fresh, created_fresh = _buy(_service(repo, account, signer=signer))
+    assert created_fresh and fresh.access_id != replay.access_id
+    assert fresh.purchase_state in ("signed", "settled")
 
 
 def test_renewal_by_non_manager_refused(repo, access_repo, world, account):

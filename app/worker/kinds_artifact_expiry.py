@@ -189,6 +189,33 @@ def _send_people(recipients: list[dict], headline: str, link: str) -> list[str]:
     return [name for name, bad in (("email", email_failed), ("chat", chat_failed)) if bad]
 
 
+def _publish_people(recipients: list[dict], artifact_id: str, notice_id: str, headline: str) -> None:
+    from app.notifications import publish_notification, resolve_target_notifications
+
+    resolve_target_notifications(
+        "artifact_expiry",
+        "artifact",
+        artifact_id,
+        "Replaced by a newer reminder",
+        except_event_key=f"artifact_expiry:{notice_id}",
+    )
+    for user in recipients:
+        try:
+            publish_notification(
+                user["id"],
+                {
+                    "kind": "artifact_expiry",
+                    "title": headline,
+                    "url": f"/artifacts/{artifact_id}#lifecycle",
+                    "event_key": f"artifact_expiry:{notice_id}",
+                    "target_type": "artifact",
+                    "target_id": artifact_id,
+                },
+            )
+        except Exception:
+            logger.warning("artifacts-expiry-reminders: inbox notice to %s failed", user.get("id"), exc_info=True)
+
+
 def _send_webhooks(svc: Any, artifact: dict, phase: str, notice_id: str | None = None) -> bool:
     """Fan out to every active ``expiry``-subscribed webhook. Returns
     ``True`` when at least one hook could not be enqueued — a failure on one
@@ -320,6 +347,7 @@ def deliver_one(repo: Any, svc: Any, notice: dict, *, now: datetime) -> str:
         recipients = repo.expiry_reminder_recipients(
             artifact["id"], include_editors=bool(artifact.get("expiry_remind_editors"))
         )
+        _publish_people(recipients, artifact["id"], notice["id"], headline)
         failed.extend(_send_people(recipients, headline, link))
     except Exception:
         logger.warning("artifacts-expiry-reminders: people delivery failed for %s", artifact["id"], exc_info=True)

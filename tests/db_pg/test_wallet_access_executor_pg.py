@@ -7,9 +7,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 import sqlalchemy as sa
+from mcp.types import REQUEST_TIMEOUT
 
 from tests.wallet.fake_apify import FakeApify
 
@@ -157,7 +158,7 @@ def _run(coro, timeout=10):
 def _execute(tool, arguments, caller, fake, **kwargs):
     from src.wallet.access_executor import execute
 
-    return _run(execute(tool, arguments, caller, inner=httpx.ASGITransport(app=fake), **kwargs))
+    return _run(execute(tool, arguments, caller, inner=httpx2.ASGITransport(app=fake), **kwargs))
 
 
 def _usage(engine, access_id=None):
@@ -224,7 +225,7 @@ def test_outcomes_ok_error_timeout_cancelled_too_large(env, monkeypatch):
 
     async def cancel_midway():
         task = asyncio.create_task(
-            execute("apify_search_actors", SEARCH, _owner(), inner=httpx.ASGITransport(app=hanging))
+            execute("apify_search_actors", SEARCH, _owner(), inner=httpx2.ASGITransport(app=hanging))
         )
         await asyncio.sleep(0.5)
         task.cancel()
@@ -581,12 +582,12 @@ def test_rpc_error_carries_no_raw_context(env):
     fake = HookedApify(token=TOKEN, rpc_error={"code": -32602, "message": f"echo {TOKEN}"})
     conn = PinnedConnection("https://mcp.apify.com/?tools=search-actors", TOKEN, 5, 1 << 20)
     with pytest.raises(UpstreamRpcError) as exc:
-        _run(mcp_client.call_tool_async({}, "search-actors", SEARCH, pinned=conn, inner=httpx.ASGITransport(app=fake)))
+        _run(mcp_client.call_tool_async({}, "search-actors", SEARCH, pinned=conn, inner=httpx2.ASGITransport(app=fake)))
     assert exc.value.__context__ is None and exc.value.__cause__ is None
     assert TOKEN not in repr(exc.value) and TOKEN not in str(exc.value)
 
 
-@pytest.mark.parametrize(("code", "expected"), [(408, "timeout"), (-32000, "upstream_error")])
+@pytest.mark.parametrize(("code", "expected"), [(REQUEST_TIMEOUT, "timeout"), (-32000, "upstream_error")])
 def test_sdk_transport_rpc_errors_stay_code_only(env, code, expected):
     _access()
     fake = HookedApify(token=TOKEN, rpc_error={"code": code, "message": "Connection closed or timed out"})
@@ -611,7 +612,7 @@ def test_cancel_during_prepare_finalizes_the_row(env, monkeypatch):
 
     async def cancel_midway():
         task = asyncio.create_task(
-            access_executor.execute("apify_search_actors", SEARCH, _owner(), inner=httpx.ASGITransport(app=fake))
+            access_executor.execute("apify_search_actors", SEARCH, _owner(), inner=httpx2.ASGITransport(app=fake))
         )
         await asyncio.sleep(0.3)
         task.cancel()
@@ -664,7 +665,7 @@ def test_inner_session_deadline_honours_the_shortened_timeout(env, monkeypatch):
     slow = FakeApify(token=TOKEN, delay_s=4)
     started = time.monotonic()
     with pytest.raises(TimeoutError):
-        _run(mcp_client.list_tools_async({}, pinned=conn, inner=httpx.ASGITransport(app=slow)))
+        _run(mcp_client.list_tools_async({}, pinned=conn, inner=httpx2.ASGITransport(app=slow)))
     assert time.monotonic() - started < 3
 
 
@@ -674,5 +675,5 @@ def test_pinned_tool_list_is_filtered_to_the_allowlist(env):
     from src.wallet.access_network import PinnedConnection
 
     conn = PinnedConnection(APIFY.mcp_endpoint, TOKEN, 5, 1 << 20)
-    tools = _run(mcp_client.list_tools_async({}, pinned=conn, inner=httpx.ASGITransport(app=FakeApify(token=TOKEN))))
+    tools = _run(mcp_client.list_tools_async({}, pinned=conn, inner=httpx2.ASGITransport(app=FakeApify(token=TOKEN))))
     assert {t.name for t in tools} == set(APIFY.upstream_names)

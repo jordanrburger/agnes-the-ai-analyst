@@ -93,6 +93,34 @@ def test_renders_bq_path_not_registered(render_error):
     assert "registered table" in out
 
 
+def test_concurrency_cap_says_how_many_and_what_frees_a_slot(render_error):
+    out = render_error(
+        429,
+        {
+            "detail": {
+                "code": "concurrency_cap",
+                "hint": "user a@example.com has 3 active sessions; cap = 3",
+                "open": 3,
+                "cap": 3,
+                "sessions": ["s1", "s2", "s3"],
+            }
+        },
+    )
+    assert out.startswith("Error: concurrency_cap (HTTP 429)")
+    assert "  open: 3" in out and "  cap: 3" in out
+    assert "  sessions: s1, s2, s3" in out
+    unwrapped = " ".join(out.split())
+    assert "3 of 3 conversations are running" in unwrapped
+    assert "agnes status" in unwrapped and "agnes chat sessions delete <id>" in unwrapped
+    assert "a@example.com" not in out
+
+
+def test_concurrency_cap_without_counts_still_explains_the_limit(render_error):
+    out = render_error(429, {"detail": {"kind": "concurrency_cap", "hint": "user x has 3 active sessions; cap = 3"}})
+    assert "per person" in out and "agnes status" in out
+    assert "conversations are running" not in out
+
+
 def test_falls_back_to_truncated_for_unrecognized_shape(render_error):
     """Body without recognizable typed shape falls back to truncated form."""
     body = "Internal Server Error: Something went wrong" * 20  # 800+ chars
@@ -266,3 +294,83 @@ def test_renders_policy_error_without_leaking_engine_detail(render_error):
     assert "policy_error" in out
     assert "tbl_orders" in out
     assert "administrator" in out.lower()
+
+
+def test_source_access_credential_missing_points_at_connect(render_error):
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_missing",
+                "connection": "bigquery",
+                "hint": "No Google credential on file.",
+                "connect_url": "https://x.example/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "agnes sources connect bigquery" in out
+    assert "https://x.example/api/source-credentials/bigquery/connect" in out
+
+
+def test_source_access_protected_in_source_suggests_except(render_error):
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "protected_in_source",
+                "connection": "bigquery",
+                "object": "ds.t",
+                "columns": ["c1", "c2"],
+            }
+        },
+    )
+    assert "retry without: c1, c2 (e.g. SELECT * EXCEPT(c1, c2))" in out
+
+
+def test_root_relative_connect_url_is_prefixed_with_the_cli_server(render_error, monkeypatch):
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: "https://agnes.example")
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_missing",
+                "connection": "bigquery",
+                "connect_url": "/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "https://agnes.example/api/source-credentials/bigquery/connect" in out
+    assert "  connect_url: https://agnes.example/api/source-credentials/bigquery/connect" in out
+    assert "localhost" not in out
+
+
+def test_root_relative_connect_url_stays_a_path_when_no_server_is_known(render_error, monkeypatch):
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: None)
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_expired",
+                "connection": "bigquery",
+                "connect_url": "/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "open /api/source-credentials/bigquery/connect" in out.replace("\n    ", " ")
+    assert "localhost" not in out
+
+
+def test_absolute_connect_url_is_shown_as_sent(render_error, monkeypatch):
+    monkeypatch.setattr("cli.config.resolve_server_url", lambda explicit=None: "https://cli.example")
+    out = render_error(
+        403,
+        {
+            "detail": {
+                "reason": "credential_missing",
+                "connection": "bigquery",
+                "connect_url": "https://x.example/api/source-credentials/bigquery/connect",
+            }
+        },
+    )
+    assert "https://x.example/api/source-credentials/bigquery/connect" in out
+    assert "cli.example" not in out

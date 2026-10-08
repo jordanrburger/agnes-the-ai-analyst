@@ -456,6 +456,54 @@ def test_redeliver_settled_only_with_settled_replay(repo, access_repo, world, ac
     assert len(merchant.requests) == sent + 1
 
 
+def test_redeliver_after_the_mandate_is_revoked_sends_nothing_and_stays_signed(repo, access_repo, world, account):
+    merchant = AccessMerchant()
+    signer = CountingSigner(account)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    repo.revoke_mandate(world["mandate"]["id"], "u1")
+    sent = len(merchant.requests)
+    capture = Capture(repo)
+
+    again = _run(
+        _service(repo, merchant, account, signer=signer).redeliver(
+            outcome.purchase_id, capture, operation_token=cred["operation_token"]
+        )
+    )
+
+    assert again.refusal is Refusal.no_active_mandate
+    assert len(merchant.requests) == sent
+    assert capture.calls == []
+    row = repo.get_purchase(outcome.purchase_id)
+    assert (row["state"], row["refusal"]) == ("signed", None)
+
+
+def test_redeliver_settled_still_recovers_a_paid_result_after_revoke(repo, access_repo, world, account, monkeypatch):
+    from types import MappingProxyType
+
+    from src.wallet import access_adapters
+
+    merchant = AccessMerchant()
+    signer = CountingSigner(account)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    assert repo.mark_settled(outcome.purchase_id, uuid.uuid4().hex, SETTLE_TX, 100)
+    repo.revoke_mandate(world["mandate"]["id"], "u1")
+    replayable = dataclasses.replace(access_adapters.APIFY, settled_replay=True)
+    monkeypatch.setattr(access_adapters, "ADAPTERS", MappingProxyType({"apify": replayable}))
+    sent = len(merchant.requests)
+    capture = Capture(repo)
+
+    again = _run(
+        _service(repo, merchant, account, signer=signer).redeliver_settled(
+            outcome.purchase_id, capture, operation_token=cred["operation_token"]
+        )
+    )
+
+    assert again.status == 201
+    assert again.refusal is None
+    assert len(merchant.requests) == sent + 1
+    assert [c[1] for c in capture.calls] == [201]
+
+
 def test_access_purchase_runs_inside_containment(repo, access_repo, world, account, caplog):
     caplog.set_level(logging.DEBUG)
     for name in ("httpcore", "httpx", "src"):
@@ -638,6 +686,7 @@ def _reserve_access(repo, world, cred, *, token, key=None, now=None):
         now=now or datetime.now(UTC),
         settings=ReservationSettings(duplicate_window_s=600, max_purchase_atomic=10 * USD, reserved_lease_s=60),
         access_operation_token=token,
+        expected_mandate_revision=None,
     )
 
 
