@@ -14,7 +14,7 @@ import { isHandled, rowStatus, rowStatusLabel, type CellState, type RowStatus } 
 import { activityAt, cappedCount, relativeTime, shortTime } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { KindTile } from './KindTile'
-import { backlogCount, isQueueKey, olderLabel, queueArea } from './kinds'
+import { backlogCount, olderLabel, queueArea } from './kinds'
 import { readToggleLabel, type RowActions } from './rowActions'
 import { useRowGestures } from './useRowGestures'
 
@@ -488,9 +488,6 @@ function GroupHeader({
             <ChevronDown aria-hidden size={12} data-chevron="open" />
           )}
         </span>
-        {isQueueKey(group.key) && (
-          <KindTile kind="admin_queue" targetType={group.key} size={16} glyph={10} radius={4} />
-        )}
         <span>{group.label}</span>
         {total > 0 && (
           <span
