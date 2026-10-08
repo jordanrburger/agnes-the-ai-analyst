@@ -138,7 +138,7 @@ group "Data access and query" {
 group "Semantic layer" {
     apiSemanticApi = component "Semantic layer API" "Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, and the auto-draft sweep that spawns headless sessions. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager." "FastAPI" {
         properties {
-            "code" "app/api/semantic_models.py app/api/semantic_sources_refresh.py app/api/semantic_feedback.py app/api/semantic_layer_coverage.py app/api/keboola_semantic_layer_refresh.py"
+            "code" "app/api/semantic_models.py app/api/semantic_sources_refresh.py app/api/semantic_feedback.py app/api/semantic_layer_coverage.py app/api/keboola_semantic_layer_refresh.py app/services/semantic_model_overview.py"
         }
     }
     apiSemanticEngine = component "Semantic layer engine" "Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Metastore, Snowflake semantic views and Databricks metric views), validates them against the pinned schema, stores them whole in semantic_models and projects metric_definitions, glossary_terms and column_metadata with a prune scoped to each source. Adapters only return documents and the importer validates and persists them; the Keboola Metastore login sync is a second writer that validates and stores its composed documents itself before projecting them." "Python" {
@@ -304,9 +304,9 @@ group "Admin and observability" {
             "code" "app/api/admin.py app/api/admin_registry_models.py app/api/admin_bigquery_test.py app/api/admin_keboola_test.py app/api/admin_dashboard.py app/api/admin_doctor.py app/api/admin_analytics.py app/api/admin_processes.py app/api/admin_upgrade_freeze.py app/api/config_surface.py app/api/db_state.py app/api/setup_advanced.py app/api/jobs.py app/api/scripts.py app/api/health.py app/api/health_probes.py app/services/admin_dashboard.py app/services/usage_stats.py app/services/activity_summary.py app/services/instance_doctor.py app/services/support_bundle.py app/setup_advanced.md"
         }
     }
-    apiVaultSecrets = component "Vault secret endpoints" "Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira and voice secrets: the paved path for a new secret. A value is never returned and never written to the audit record." "FastAPI" {
+    apiVaultSecrets = component "Vault secret endpoints" "Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira and voice secrets and the kai-agent engine's E2B key: the paved path for a new secret. A value is never returned and never written to the audit record." "FastAPI" {
         properties {
-            "code" "app/api/admin_datasource_secrets.py app/api/admin_slack_secrets.py app/api/admin_jira_secrets.py app/api/admin_voice_secrets.py"
+            "code" "app/api/admin_datasource_secrets.py app/api/admin_slack_secrets.py app/api/admin_jira_secrets.py app/api/admin_voice_secrets.py app/api/admin_kai_e2b_key.py app/kai_e2b_key.py"
         }
     }
     apiOnboarding = component "Onboarding and self-service API" "/api/me* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation and what's new. A template clone URL is SSRF-validated before git runs." "FastAPI" {

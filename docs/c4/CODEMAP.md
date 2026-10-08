@@ -778,7 +778,7 @@ Webhook-driven Jira ingestion: fetches the full issue, stores raw JSON and attac
 
 Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, and the auto-draft sweep that spawns headless sessions. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager.
 
-- Code: `app/api/semantic_models.py` `app/api/semantic_sources_refresh.py` `app/api/semantic_feedback.py` `app/api/semantic_layer_coverage.py` `app/api/keboola_semantic_layer_refresh.py`
+- Code: `app/api/semantic_models.py` `app/api/semantic_sources_refresh.py` `app/api/semantic_feedback.py` `app/api/semantic_layer_coverage.py` `app/api/keboola_semantic_layer_refresh.py` `app/services/semantic_model_overview.py`
 - Uses:
   - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents [in-process]
   - → `gwChatManager` ChatManager — Auto-draft sweep runs headless sessions [in-process]
@@ -1397,9 +1397,9 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
 
 *Component · FastAPI*
 
-Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira and voice secrets: the paved path for a new secret. A value is never returned and never written to the audit record.
+Write-only PUT and DELETE plus presence-only GET for datasource credentials, the Slack bot, Jira and voice secrets and the kai-agent engine's E2B key: the paved path for a new secret. A value is never returned and never written to the audit record.
 
-- Code: `app/api/admin_datasource_secrets.py` `app/api/admin_slack_secrets.py` `app/api/admin_jira_secrets.py` `app/api/admin_voice_secrets.py`
+- Code: `app/api/admin_datasource_secrets.py` `app/api/admin_slack_secrets.py` `app/api/admin_jira_secrets.py` `app/api/admin_voice_secrets.py` `app/api/admin_kai_e2b_key.py` `app/kai_e2b_key.py`
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets [in-process]
   - → `appState` App state — Vault rows and audit [SQL]
@@ -3101,7 +3101,7 @@ agnes artifact (versions, access requests, decisions, watches), design-system, c
 
 agnes admin for the registry, metadata, grants and groups, source connections, data packages, metrics, the semantic layer, SharePoint, Jira, support and voice secrets, SSO, service accounts, server config, MCP sources, jobs, processes, doctor and first-run setup. A few break-glass commands run on the server host straight against app state, through the repository factory.
 
-- Code: `cli/commands/admin.py` `cli/commands/admin_connection.py` `cli/commands/admin_data_package.py` `cli/commands/admin_metrics.py` `cli/commands/admin_semantic.py` `cli/commands/admin_sharepoint.py` `cli/commands/admin_jira.py` `cli/commands/admin_group_source.py` `cli/commands/admin_sso.py` `cli/commands/admin_service_account.py` `cli/commands/admin_config.py` `cli/commands/admin_autodoc.py` `cli/commands/db.py` `cli/commands/admin_jobs.py` `cli/commands/admin_process.py` `cli/commands/admin_doctor.py` `cli/commands/admin_mcp.py` `cli/commands/admin_support.py` `cli/commands/admin_voice.py` `cli/commands/setup.py`
+- Code: `cli/commands/admin.py` `cli/commands/admin_connection.py` `cli/commands/admin_data_package.py` `cli/commands/admin_metrics.py` `cli/commands/admin_semantic.py` `cli/commands/admin_sharepoint.py` `cli/commands/admin_jira.py` `cli/commands/admin_group_source.py` `cli/commands/admin_sso.py` `cli/commands/admin_service_account.py` `cli/commands/admin_config.py` `cli/commands/admin_autodoc.py` `cli/commands/db.py` `cli/commands/admin_jobs.py` `cli/commands/admin_process.py` `cli/commands/admin_doctor.py` `cli/commands/admin_mcp.py` `cli/commands/admin_support.py` `cli/commands/admin_voice.py` `cli/commands/setup.py` `cli/commands/admin_kai.py`
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — /api/admin registry, config, jobs, processes and doctor [HTTPS]
   - → `apiIdentityApi` Users, groups and tokens API — Groups, grants, users, SSO and service accounts [HTTPS]
