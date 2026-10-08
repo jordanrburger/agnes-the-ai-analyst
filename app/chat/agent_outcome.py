@@ -133,3 +133,99 @@ def mandate_refused_error(exc: Any) -> str:
 
     refusal = {"code": exc.code, "message": str(exc), "status": exc.status}
     return f"{MANDATE_REFUSED_ERROR_PREFIX}{json.dumps(refusal)}"
+
+
+RUN_CANCELLED = "run_cancelled"
+SESSION_PURGED = "session_purged"
+CANCELLED_ERROR_CODES = (RUN_CANCELLED, SESSION_PURGED)
+_CANCEL_MESSAGES = {
+    RUN_CANCELLED: "the run was cancelled before it finished",
+    SESSION_PURGED: "the run's conversation was deleted before the run finished",
+}
+
+
+class AgentRunResult(dict):
+    def __init__(self, result: dict, *, completion: str | None = None) -> None:
+        super().__init__(result)
+        self.completion = completion
+
+
+class AgentRunFailed(RuntimeError):
+    def __init__(self, error: str, *, answer: Any = None, completion: str | None = None) -> None:
+        super().__init__(error)
+        self.answer = answer
+        self.completion = completion
+
+
+def cancel_code_for(cancel_requested_by: str | None) -> str:
+    from src.repositories.agent_runs_pg import SESSION_PURGE_CANCELLER
+
+    return SESSION_PURGED if cancel_requested_by == SESSION_PURGE_CANCELLER else RUN_CANCELLED
+
+
+def cancel_message(code: str) -> str:
+    return _CANCEL_MESSAGES.get(code, _CANCEL_MESSAGES[RUN_CANCELLED])
+
+
+def first_answer(*candidates: Any) -> Any:
+    for candidate in candidates:
+        if candidate is not None and candidate != "":
+            return candidate
+    return None
+
+
+def cancelled_terms(
+    *,
+    session_id: str | None,
+    usage: dict | None,
+    answer: Any,
+    previous_error: str | None = None,
+    previous_result: Any = None,
+    code: str = RUN_CANCELLED,
+) -> tuple[str, dict]:
+    body = {
+        "code": code,
+        "message": cancel_message(code),
+        "session_id": session_id,
+        "usage": usage or {},
+        "partial_answer": answer,
+        "previous_error": previous_error,
+    }
+    error = f"{code}: {json.dumps(body, default=str)}"
+    if isinstance(previous_result, dict):
+        result = dict(previous_result)
+    elif previous_result is None:
+        result = {}
+    else:
+        result = {"value": previous_result}
+    result["partial_answer"] = answer
+    result["partial"] = True
+    return error, result
+
+
+def parse_cancelled_error(error: str | None) -> dict | None:
+    if not error:
+        return None
+    for code in CANCELLED_ERROR_CODES:
+        prefix = f"{code}: "
+        if not error.startswith(prefix):
+            continue
+        try:
+            body = json.loads(error[len(prefix) :])
+        except (TypeError, ValueError):
+            body = None
+        if isinstance(body, dict):
+            return body
+        return {"code": code, "message": cancel_message(code)}
+    return None
+
+
+def cancelled_response_body(parsed: dict) -> dict:
+    code = str(parsed.get("code") or RUN_CANCELLED)
+    return {
+        "code": code,
+        "message": parsed.get("message") or cancel_message(code),
+        "session_id": parsed.get("session_id"),
+        "usage": parsed.get("usage") or {},
+        "partial_answer": parsed.get("partial_answer"),
+    }

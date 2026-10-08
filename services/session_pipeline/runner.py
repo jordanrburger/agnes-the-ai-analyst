@@ -276,11 +276,8 @@ def run_processor(
     is hashed, skip-checked, or processed) and the remaining candidates are
     left for the next scheduler tick, same as an attempt-count cap. This
     does NOT raise: a partial tick that already processed some sessions
-    successfully is a normal, successful outcome, not an error — contrast
-    with ``VerificationProcessor``'s per-session ``TimeBudgetExceeded``
-    (services/session_processors/verification.py), which raises so a
-    partially-worked *session* is retried whole. Reuses the ``capped``
-    counter — from the caller's perspective a time-budget stop and an
+    successfully is a normal, successful outcome, not an error. Reuses the
+    ``capped`` counter — from the caller's perspective a time-budget stop and an
     attempt-count stop have the same effect (some candidates deferred to
     next tick).
     """
@@ -305,6 +302,12 @@ def run_processor(
         "items_extracted": 0,
         "errors_detail": [],
     }
+
+    is_enabled = getattr(processor, "is_enabled", None)
+    if callable(is_enabled) and not is_enabled():
+        logger.info("Processor %s is disabled; no session is scanned or marked processed", processor.name)
+        stats["disabled"] = True
+        return stats
 
     repo = session_processor_state_repo()
     # A processor may declare a ``version`` (e.g. USAGE_PROCESSOR_VERSION):

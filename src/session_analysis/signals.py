@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-SIGNAL_KINDS = ("user_taught", "user_corrected", "agent_discovered", "knowledge_missing")
+SIGNAL_KINDS = ("user_taught", "user_corrected", "source_gap", "knowledge_missing")
 
-EXCERPTABLE_KINDS = frozenset({"user_taught", "user_corrected", "agent_discovered"})
+EXCERPTABLE_KINDS = frozenset({"user_taught", "user_corrected", "source_gap"})
+
+USER_EVIDENCE_KINDS = frozenset({"user_taught", "user_corrected"})
 
 MAX_KNOWLEDGE_SIGNALS = 5
 

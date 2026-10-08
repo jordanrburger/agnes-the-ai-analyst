@@ -161,6 +161,11 @@
   }
 
   function introHtml() {
+    if (!isOwner(S.agent)) {
+      return '<div class="ag-note">This is USD spending on paid services, separate from the model token budget. ' +
+        'This is your own budget for your runs of this agent. It is a standing budget: one-off, or resetting every ' +
+        'month, until it expires or you revoke it.</div>';
+    }
     return '<div class="ag-note">This is USD spending on paid services, separate from the model token budget. ' +
       'This agent\'s agent tokens (PATs) can spend this budget. It is a standing budget: one-off, or resetting every ' +
       'month, until it expires or you revoke it.</div>';
@@ -183,6 +188,25 @@
       '</div>';
   }
 
+  function duration(s) {
+    if (s % 3600 === 0) return (s / 3600) + ' h';
+    if (s % 60 === 0) return (s / 60) + ' min';
+    return s + ' s';
+  }
+
+  function windowHtml(m) {
+    var s = m.authorization_ceiling_seconds;
+    if (typeof s === 'number') {
+      return '<span class="ag-hint" data-sp-window>Payment window for newly signed payments: up to ' + esc(duration(s)) + '. ' +
+        'A merchant can collect a signed payment until its window ends. Until it is collected, or confirmed unused after the window, ' +
+        'the amount counts as outstanding. Revoking stops new payments and re-sends, not a payment the merchant already holds.</span>';
+    }
+    if (m.authorization_ceiling_error) {
+      return '<span class="ag-hint" data-sp-window>Payment window: misconfigured on this instance, so no new payment is signed. Ask an admin.</span>';
+    }
+    return '';
+  }
+
   function mandateHtml(m) {
     if (S.edit) return editHtml(m);
     var expires = String(m.expires_at || '').slice(0, 10);
@@ -196,7 +220,8 @@
       '<button type="button" class="cc-btn" data-sp-edit-open' + (S.busy ? ' disabled' : '') + '>Edit</button>' +
       '<button type="button" class="cc-btn ag-del-btn" data-sp-revoke="' + esc(m.id) + '"' + (S.busy ? ' disabled' : '') + '>Revoke</button>' +
     '</div>' +
-    '<span class="ag-hint">Edit the budget, cap, expiry or task, or revoke it to stop all spending.</span>';
+    '<span class="ag-hint">Edit the budget, cap, expiry or task, or revoke it to stop all spending.</span>' +
+    windowHtml(m);
   }
 
   function formHtml() {
@@ -289,7 +314,7 @@
     else S.agent = a;
     return window.BuilderShell.section({
       key: KEY, no: no, title: 'Spending', note: 'what it may buy',
-      sub: 'A USD budget for paid services, paid from your own spending allowance.',
+      sub: isOwner(a) ? 'A USD budget for paid services, paid from your own spending allowance.' : 'Your own USD budget for your runs of this agent, paid from your own spending allowance.',
       summary: summary(),
       body: '<div data-sp-body>' + bodyHtml() + '</div>',
       collapsed: !!hostCollapsed(KEY)

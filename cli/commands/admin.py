@@ -21,6 +21,7 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
+from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
@@ -38,6 +39,7 @@ from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
@@ -77,10 +79,16 @@ admin_app.add_typer(
     name="jira-secret",
     help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
 )
+admin_app.add_typer(admin_kai_app, name="kai", help="Kai agent engine settings: the E2B key and domain")
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
     help="Support mirror shared secrets (write-only, vault-backed)",
+)
+admin_app.add_typer(
+    admin_voice_secret_app,
+    name="voice-secret",
+    help="Voice-call secrets: Gemini API key and Twilio credentials (write-only, vault-backed)",
 )
 admin_app.add_typer(
     admin_service_account_app,

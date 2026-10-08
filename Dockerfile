@@ -105,6 +105,7 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/scripts/ops/agnes-compose-file.sh \
        /app/scripts/ops/agnes-chat-sandbox-image.sh \
        /app/scripts/ops/agnes-metadata-harden.sh \
+       /app/scripts/ops/agnes-kai-e2b-key-sync.sh \
        /opt/agnes-host/scripts/ops/ && \
     cp /app/scripts/ops/agnes-auto-upgrade.sh \
        /app/scripts/ops/agnes-tls-rotate.sh \
@@ -124,6 +125,7 @@ RUN mkdir -p /opt/agnes-host/static /opt/agnes-host/scripts/ops && \
     cp /app/static/maintenance.html /opt/agnes-host/static/ && \
     chmod 0755 /opt/agnes-host/agnes-auto-upgrade.sh \
               /opt/agnes-host/scripts/ops/agnes-chat-sandbox-image.sh \
+              /opt/agnes-host/scripts/ops/agnes-kai-e2b-key-sync.sh \
               /opt/agnes-host/agnes-tls-rotate.sh \
               /opt/agnes-host/agnes-state-applier.sh \
               /opt/agnes-host/post-deploy-smoke-test.sh \

@@ -74,6 +74,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
+    "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
@@ -138,6 +139,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/collections/search": ("collections search", "collections_search"),
     # Collections re-ingest (status-honesty, spec 2026-07-08).
     "/api/collections/{collection_id}/files/{file_id}/reingest": ("collections reingest", "collections_reingest"),
+    "/api/collections/{collection_id}/folder-reindex": ("collections reindex-folder", "collection_folder_reindex"),
     # Config-surface introspection (built-in marketplace spec Phase 1).
     "/api/admin/config-surface": ("admin config-surface", "admin_config_surface"),
     # Multi-project Keboola: named source-connections (#731).
@@ -331,8 +333,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     # `agnes agent run` became a group (show | outcome) with §G; the bare
     # `agnes agent run <slug> <run_id>` spelling still routes to `show`.
     "/api/v1/agents/{slug}/runs/{run_id}": ("agent run show", "agent_run_get"),
+    "/api/v1/agents/{slug}/runs/{run_id}/transcript": ("agent run show", "agent_run_transcript"),
     # External outcomes (autonomous-coding-agents design §G).
     "/api/v1/agents/{slug}/runs/{run_id}/outcome": ("agent run outcome", "agent_run_report_outcome"),
+    "/api/v1/agent-runs/{run_id}/cancel": ("agent run cancel", "agent_run_cancel"),
     "/api/v1/agent-runs/attention": ("agent runs", "agent_attention"),
     # Owner-wide schedule listing (agent activity view). `agnes agent schedule
     # list` with no slug is the CLI half — the command-UX standard's
@@ -466,6 +470,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/visibility": ("artifact visibility", "artifact_settings"),
     "/api/artifacts/{artifact_id}/password": ("artifact password", "artifact_password"),
     "/api/artifacts/{artifact_id}/rotate-link": ("artifact rotate-link", "artifact_rotate_link"),
+    "/api/artifacts/{artifact_id}/cover": ("artifact cover set", "artifact_set_cover"),
     "/api/artifacts/{artifact_id}/restore": ("artifact restore", "artifact_restore"),
     "/api/artifacts/{artifact_id}/purge": ("artifact purge", "artifact_purge"),
     "/api/artifacts/{artifact_id}/versions/{number}": ("artifact delete-version", "artifact_version_delete"),
@@ -1189,6 +1194,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": (
+        "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
+        "an agent starts the reindex and hands the person back to the Library instead of polling it"
+    ),
     "/api/otlp/v1/{signal}": "machine ingest endpoint for OpenTelemetry exporters; no CLI or MCP surface",
     "/api/ui-previews/{key}": "person-only UI experiment feedback",
     "/api/ui-previews/{key}/feedback": "person-only UI experiment feedback",
@@ -1670,6 +1679,12 @@ _EXEMPT: dict[str, str] = {
         "credit under the finance person's own human credential; agents call "
         "the same executor through the `apify_*` tools"
     ),
+    "/api/admin/wallet/catalog/refreshes": (
+        "x402 discovery catalog refresh — CLI-reachable via `agnes admin "
+        "wallet catalog refresh`, never MCP-exposed: an Agent Wallet admin "
+        "write, and the wallet's MCP inventory holds no control tool "
+        "(tests/test_mcp_wallet_finance_tools.py::test_no_finance_control_tool_exists)"
+    ),
     "/api/admin/wallet/secrets": (
         "presence-only status of the Agent Wallet key and RPC URL — "
         "CLI-reachable via `agnes admin wallet secrets`, never MCP-exposed "
@@ -1793,6 +1808,76 @@ _EXEMPT: dict[str, str] = {
         "writes' standing exemption in CONTRIBUTING.md: an agent-invokable "
         "tool that stores the credential an external tracker authenticates "
         "with is a privilege-escalation seam, not a convenience"
+    ),
+    "/api/v1/agents/{agent_id}/instruction-artifact": (
+        "agent instruction-artifact binding (owner/admin) - CLI-reachable via "
+        "`agnes agent instruction-artifact <slug> [--set <id> | --clear]`, "
+        "deliberately no MCP tool: binding the artifact an agent takes its "
+        "instructions from is owner configuration of the agent's identity, "
+        "not an action an agent invokes"
+    ),
+    "/api/v1/agents/{agent_id}/voice-settings": (
+        "agent voice-call settings and usage (owner/admin) - CLI-reachable via "
+        "`agnes agent voice-settings <slug>`, deliberately no MCP tool: "
+        "configuring an agent's voice line and the phone number that reaches "
+        "it is owner configuration, not an action an agent invokes"
+    ),
+    "/api/v1/agents/{slug}/voice/ticket": (
+        "one-shot 60 s ticket that admits a browser call and opens its audio "
+        "WebSocket (WS /api/v1/agents/{slug}/voice); a call is live microphone "
+        "and speaker audio, which neither the CLI nor an MCP client can carry"
+    ),
+    "/api/v1/voice/calls/current": (
+        "the caller's own active voice call - read only by the browser page to "
+        "restore call presence after a reload; a call is browser/phone audio, "
+        "which neither the CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/incoming": (
+        "Twilio voice webhook for an agent's phone number - Twilio is the only "
+        "caller, signed with the account's auth token; a phone call is audio "
+        "that neither the CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/status": (
+        "Twilio status callback that closes a phone call when the caller hangs "
+        "up - Twilio is the only caller, signed; no human or agent surface"
+    ),
+    "/api/admin/voice-secrets": (
+        "voice-call secrets presence (never a value) - CLI-reachable via "
+        "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
+        "the 'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md: it reports which credentials this instance calls "
+        "Gemini and Twilio with are stored"
+    ),
+    "/api/admin/voice-secrets/{name}": (
+        "voice-call secret set/rotate/clear (write-only vault write) - "
+        "CLI-reachable via `agnes admin voice-secret set|clear`, deliberately "
+        "never MCP-exposed per the 'admin credential-provisioning writes' "
+        "standing exemption in CONTRIBUTING.md: an agent-invokable tool that "
+        "stores the credential an external provider authenticates with is a "
+        "privilege-escalation seam, not a convenience"
+    ),
+    "/api/me/phone-numbers": (
+        "caller's own phone numbers and verification-call enrolment - profile "
+        "page only; registering the number the phone channel trusts as the "
+        "caller is an identity binding, session-only"
+    ),
+    "/api/me/phone-numbers/{challenge_id}/verify": (
+        "phone-number enrolment code entry - profile page only; registering "
+        "the number the phone channel trusts as the caller is an identity "
+        "binding, session-only"
+    ),
+    "/api/me/phone-numbers/{number_id}": (
+        "removing one of the caller's phone numbers - profile page only; "
+        "registering the number the phone channel trusts as the caller is an "
+        "identity binding, session-only"
+    ),
+    "/api/me/phone-calls": (
+        "caller's own recent phone calls, the spoofing mitigation of the voice "
+        "design - profile page only (spec 4.6)"
+    ),
+    "/api/me/phone-calls/{call_id}/report": (
+        "reporting a phone call the caller did not make - profile page only, "
+        "a person's own judgement and never an agent's (spec 4.6)"
     ),
     "/api/admin/sso/test-config": (
         "external SSO discovery probe — CLI-reachable via `agnes admin sso "
@@ -1934,6 +2019,21 @@ _EXEMPT: dict[str, str] = {
         "(presence-only) is the 'operator security-posture diagnostics' standing "
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
+    ),
+    "/api/admin/kai/e2b-key": (
+        "the Kai agent engine's E2B API key presence/set/clear — write-only vault "
+        "write; CLI-reachable via `agnes admin kai e2b-key status|set|clear`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning writes' one "
+        "(same reasoning as `/api/admin/observability/otlp-headers`)"
+    ),
+    "/api/admin/kai/e2b-domain": (
+        "the Kai agent engine's E2B domain (`kai.e2b_domain` overlay leaf) set/clear — "
+        "a host-helper setting edited beside the E2B key in the same panel; "
+        "CLI-reachable via `agnes admin kai e2b-domain set`, deliberately never "
+        "MCP-exposed. PUT is the 'admin credential-provisioning "
+        "writes' exemption in CONTRIBUTING.md (same reasoning as `/api/admin/kai/e2b-key`)"
     ),
     "/api/admin/observability/otlp-test": (
         "one synthetic span sent to the configured OTLP trace collector now "
@@ -2795,6 +2895,14 @@ _EXEMPT: dict[str, str] = {
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
         "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
     ),
+    "/api/memory/proposals": (
+        "memory review queue for admins and domain curators, CLI-reachable (agnes admin memory proposals) "
+        "but deliberately not MCP-exposed: an agent never decides what goes into its own memory"
+    ),
+    "/api/memory/proposals/{proposal_id}": "same review queue as /api/memory/proposals; CLI only, never MCP",
+    "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
+    "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
+    "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
@@ -2969,6 +3077,14 @@ _EXEMPT: dict[str, str] = {
         "/api/memory/bundle and /api/knowledge/digests/{digest_id}/content "
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
+    ),
+    "/api/semantic-models/{slug}/overview": (
+        "read model for the /semantic-layer/{slug} web page — the per-tab "
+        "object lists of a document the caller can already pull whole via "
+        "the grandfathered GET /api/semantic-models/{slug}.yaml "
+        "(`semantic-model export` / MCP `semantic_model_get`) or find via "
+        "`semantic-model search` / MCP `semantic_model_search`; no new "
+        "agent-reachable data, so no separate CLI/MCP surface"
     ),
     "/api/semantic-models/{slug}/objects/{object_id}": (
         "read model for the /semantic-layer/{slug}/{object_id} web page — "
@@ -3384,6 +3500,14 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
+    "/api/users/summary": (
+        "browser-only admin UI support for the /admin/users page's headline strip "
+        "(total accounts, allowed sign-in domains, Google-synced group count): the "
+        "same three numbers the page used to render server-side. Each is already "
+        "reachable on the other surfaces through `agnes admin list-users`, the "
+        "instance config and the group listing, so a CLI or MCP wrapper would only "
+        "restate them"
+    ),
     "/api/chat/sessions/{chat_id}/open-in-full-chat": (
         "legacy-only UI helper: copies an `artifact-companion` conversation (the retired "
         "Ask Agnes page's chat; no new one is created) into a new full-policy chat "

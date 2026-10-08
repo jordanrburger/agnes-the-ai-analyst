@@ -4509,7 +4509,9 @@ def _trigger_shard_rerun(
     if options.timeout_s is not None:
         rerun_payload["timeout_s"] = options.timeout_s
 
-    result = _enqueue_shard_plan(connection_id, named, rerun_payload, run_generation=run_generation)
+    result = _enqueue_shard_plan(
+        connection_id, named, rerun_payload, run_generation=run_generation, partial_shard_rerun=True
+    )
     _record_extraction_dispatch(row, result["parent_run_id"])
     logger.info(
         "sharepoint connection %s: re-running %d shard(s) %s (parent run %s)",

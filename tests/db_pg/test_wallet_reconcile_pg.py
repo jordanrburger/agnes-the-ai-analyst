@@ -183,16 +183,73 @@ def test_release_uses_chain_time_not_wall_clock(env):
 
 
 def test_unresolved_purchase_alerts_after_threshold(env):
-    chain = env["chain"]
     _run(env)
-    purchase = _signed(env)
+    purchase = _signed(env, valid_before=datetime.now(UTC) + timedelta(seconds=60))
     _run(env)
     assert not _notices(env, "purchase.unresolved:")
-    later = datetime.now(UTC) + timedelta(minutes=16)
-    chain.add_block(chain.finalized + 1, timestamp=int(later.timestamp()))
-    _run(env, now=later)
+    _used_without_settlement(env, purchase)
+    _advance(env, datetime.now(UTC) + timedelta(minutes=16))
     notices = _notices(env, f"purchase.unresolved:{purchase['id']}")
     assert len(notices) == 1
+
+
+def _advance(env, at):
+    chain = env["chain"]
+    chain.add_block(chain.finalized + 1, timestamp=int(at.timestamp()))
+    _run(env, now=at)
+
+
+def _used_without_settlement(env, purchase):
+    chain = env["chain"]
+    tx = _tx()
+    block = chain.finalized + 1
+    chain.emit("authorization_used", block, tx, 0, nonce=purchase["nonce"])
+    chain.emit("transfer_out", block, tx, 1, counterparty=FUNDER, amount=purchase["amount_atomic"])
+
+
+def test_no_unresolved_alert_inside_the_purchases_own_window(env):
+    _run(env)
+    purchase = _signed(env, valid_before=datetime.now(UTC) + timedelta(minutes=30))
+    _advance(env, datetime.now(UTC) + timedelta(minutes=20))
+    assert not _notices(env, "purchase.unresolved:")
+    row = env["repo"].get_purchase(purchase["id"])
+    assert row["state"] == "signed"
+    assert env["repo"].usage_for(mandate_id=env["mandate"]["id"]).outstanding == purchase["amount_atomic"]
+
+
+def test_unresolved_alert_waits_for_the_later_of_threshold_and_window(env):
+    _run(env)
+    valid_before = datetime.now(UTC) + timedelta(minutes=30)
+    purchase = _signed(env, valid_before=valid_before)
+    _used_without_settlement(env, purchase)
+    _advance(env, datetime.now(UTC) + timedelta(minutes=20))
+    assert not _notices(env, "purchase.unresolved:")
+    _advance(env, valid_before + timedelta(minutes=1))
+    assert len(_notices(env, f"purchase.unresolved:{purchase['id']}")) == 1
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+
+
+def test_a_changed_ceiling_does_not_move_an_existing_purchases_alert(env, monkeypatch):
+    from src.wallet import settings as wallet_settings
+
+    _run(env)
+    valid_before = datetime.now(UTC) + timedelta(minutes=30)
+    purchase = _signed(env, valid_before=valid_before)
+    monkeypatch.setattr(wallet_settings, "get_value", lambda *keys, default=None: 60)
+    _advance(env, datetime.now(UTC) + timedelta(minutes=20))
+    assert not _notices(env, "purchase.unresolved:")
+    assert env["repo"].get_purchase(purchase["id"])["valid_before"] == valid_before
+
+
+def test_a_signed_purchase_stays_outstanding_until_expired_unused(env):
+    _run(env)
+    valid_before = datetime.now(UTC) + timedelta(minutes=30)
+    purchase = _signed(env, valid_before=valid_before)
+    usage = env["repo"].usage_for(mandate_id=env["mandate"]["id"])
+    assert usage.outstanding == purchase["amount_atomic"]
+    _advance(env, valid_before + timedelta(seconds=1))
+    assert env["repo"].get_purchase(purchase["id"])["refusal"] == "expired_unused"
+    assert env["repo"].usage_for(mandate_id=env["mandate"]["id"]).outstanding == 0
 
 
 def test_no_unresolved_alert_while_the_scan_has_not_covered_the_alert_window(env):

@@ -11,6 +11,7 @@ from tests.db_pg.test_wallet_reconcile_pg import (
     _rows,
     _run,
     _signed,
+    _used_without_settlement,
     env,
 )
 
@@ -45,7 +46,8 @@ def _run_with_chain_at(env, now):
 
 def test_purchase_notice_resolves_itself_when_the_purchase_leaves_signed(env):
     _run(env)
-    purchase = _signed(env)
+    purchase = _signed(env, valid_before=datetime.now(UTC) + timedelta(seconds=60))
+    _used_without_settlement(env, purchase)
     _run_with_chain_at(env, datetime.now(UTC) + timedelta(minutes=16))
     assert len(_unresolved(env, "purchase.unresolved")) == 1
     assert env["repo"].mark_released(purchase["id"], "canceled")
@@ -197,12 +199,13 @@ def test_audit_failure_rolls_the_automatic_resolution_back(env, monkeypatch):
 
 def test_signed_alert_clock_starts_at_signing_not_reservation(env):
     _run(env)
-    purchase = _signed(env)
+    purchase = _signed(env, valid_before=datetime.now(UTC) + timedelta(seconds=30))
     old = datetime.now(UTC) - timedelta(hours=3)
     with env["engine"].begin() as conn:
         conn.execute(
             sa.text("UPDATE wallet_purchases SET reserved_at = :t WHERE id = :i"), {"t": old, "i": purchase["id"]}
         )
+    _used_without_settlement(env, purchase)
     _run(env, now=datetime.now(UTC) + timedelta(minutes=1))
     assert _all(env, "purchase.unresolved") == []
     with env["engine"].begin() as conn:
@@ -215,7 +218,8 @@ def test_alert_message_names_the_merchant_and_tolerates_old_payloads(env):
     from src.wallet.notices import render
 
     _run(env)
-    purchase = _signed(env)
+    purchase = _signed(env, valid_before=datetime.now(UTC) + timedelta(seconds=60))
+    _used_without_settlement(env, purchase)
     _run_with_chain_at(env, datetime.now(UTC) + timedelta(minutes=16))
     payload = _all(env, "purchase.unresolved")[0]["payload"]
     assert payload["merchant_origin"] == "https://merchant.example.com"

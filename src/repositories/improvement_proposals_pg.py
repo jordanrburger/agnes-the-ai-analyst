@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import hashlib
+import secrets
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
+
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+
+TARGET_KIND_MEMORY = "memory"
+PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
+EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer")
+STATUS_UNVERIFIED = "unverified"
+STATUS_VERIFIED = "verified"
+STATUS_REJECTED = "rejected"
+STATUS_APPLIED = "applied"
+OPEN_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
+_EVIDENCE_FIELDS = (
+    "source",
+    "thread_id",
+    "user_id",
+    "signal_kind",
+    "statement",
+    "evidence_quote",
+    "conversation_end",
+    "legacy_item_id",
+)
+
+
+def _proposal_id() -> str:
+    return "prop_" + secrets.token_hex(8)
+
+
+def _evidence_key(evidence: dict[str, Any]) -> str:
+    parts = [
+        str(evidence.get("evidence_kind") or ""),
+        str(evidence.get("source") or ""),
+        str(evidence.get("thread_id") or ""),
+        str(evidence.get("legacy_item_id") or ""),
+        " ".join(str(evidence.get("statement") or "").split()).lower(),
+    ]
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
+
+
+class ImprovementProposalsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._proposals = ImprovementProposal.__table__
+        self._evidence = ImprovementProposalEvidence.__table__
+
+    @contextmanager
+    def _conn(self, conn: Connection | None) -> Iterator[Connection]:
+        if conn is not None:
+            yield conn
+            return
+        with self._engine.begin() as own:
+            yield own
+
+    def _insert_evidence(self, conn: Connection, proposal_id: str, evidence: Sequence[dict]) -> int:
+        added = 0
+        for item in evidence:
+            kind = item.get("evidence_kind")
+            if kind not in EVIDENCE_KINDS:
+                raise ValueError(f"unknown_evidence_kind:{kind}")
+            values = {field: item.get(field) for field in _EVIDENCE_FIELDS}
+            values["statement"] = values["statement"] or ""
+            values["evidence_quote"] = values["evidence_quote"] or ""
+            stmt = (
+                pg_insert(self._evidence)
+                .values(
+                    id="pev_" + secrets.token_hex(8),
+                    proposal_id=proposal_id,
+                    evidence_kind=kind,
+                    evidence_key=_evidence_key(item),
+                    **values,
+                )
+                .on_conflict_do_nothing(constraint="uq_improvement_proposal_evidence_key")
+                .returning(self._evidence.c.id)
+            )
+            if conn.execute(stmt).first() is not None:
+                added += 1
+        return added
+
+    def _refresh_support(self, conn: Connection, proposal_id: str) -> None:
+        support = (
+            sa.select(sa.func.count(sa.distinct(self._evidence.c.user_id)))
+            .where(self._evidence.c.proposal_id == proposal_id, self._evidence.c.user_id.is_not(None))
+            .scalar_subquery()
+        )
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(support_distinct_users=support, updated_at=sa.func.now())
+        )
+
+    def create(
+        self,
+        *,
+        action: str,
+        subject: str,
+        payload: dict[str, Any],
+        target_id: str | None = None,
+        created_by: str | None = None,
+        directive_findings: list[dict] | None = None,
+        evidence: Sequence[dict] = (),
+        conn: Connection | None = None,
+    ) -> dict:
+        if action not in PROPOSAL_ACTIONS:
+            raise ValueError(f"unknown_action:{action}")
+        proposal_id = _proposal_id()
+        with self._conn(conn) as c:
+            c.execute(
+                sa.insert(self._proposals).values(
+                    id=proposal_id,
+                    action=action,
+                    target_id=target_id,
+                    status=STATUS_UNVERIFIED,
+                    subject=subject,
+                    payload=payload,
+                    directive_findings=directive_findings or [],
+                    created_by=created_by,
+                )
+            )
+            self._insert_evidence(c, proposal_id, evidence)
+            self._refresh_support(c, proposal_id)
+            return self._get(c, proposal_id)
+
+    def add_evidence(self, proposal_id: str, evidence: Sequence[dict], *, conn: Connection | None = None) -> int:
+        with self._conn(conn) as c:
+            added = self._insert_evidence(c, proposal_id, evidence)
+            self._refresh_support(c, proposal_id)
+            return added
+
+    def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
+        rows = conn.execute(
+            sa.select(self._evidence)
+            .where(self._evidence.c.proposal_id == proposal_id)
+            .order_by(self._evidence.c.created_at, self._evidence.c.id)
+        )
+        return [dict(r._mapping) for r in rows]
+
+    def _memory(self) -> sa.Select:
+        return sa.select(self._proposals).where(self._proposals.c.target_kind == TARGET_KIND_MEMORY)
+
+    def _get(self, conn: Connection, proposal_id: str) -> dict | None:
+        row = conn.execute(self._memory().where(self._proposals.c.id == proposal_id)).first()
+        if row is None:
+            return None
+        out = dict(row._mapping)
+        out["evidence"] = self._evidence_rows(conn, proposal_id)
+        return out
+
+    def get(self, proposal_id: str) -> dict | None:
+        with self._engine.connect() as conn:
+            return self._get(conn, proposal_id)
+
+    def list(
+        self,
+        *,
+        status: str | None = None,
+        domain_ids: Sequence[str] | None = None,
+        include_unassigned: bool = True,
+        limit: int = 50,
+    ) -> list[dict]:
+        proposals = self._proposals
+        stmt = self._memory().order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)
+        if status is not None:
+            stmt = stmt.where(proposals.c.status == status)
+        if domain_ids is not None:
+            domains = proposals.c.payload["domain_ids"]
+            is_array = sa.func.jsonb_typeof(domains) == "array"
+            array_len = sa.case((is_array, sa.func.jsonb_array_length(domains)), else_=0)
+            assigned = sa.and_(is_array, domains.has_any(sa.cast(list(domain_ids), ARRAY(sa.String))))
+            unassigned = array_len == 0
+            stmt = stmt.where(sa.or_(assigned, unassigned) if include_unassigned else assigned)
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
+        row = conn.execute(
+            self._memory().where(self._proposals.c.id == proposal_id).with_for_update()
+        ).first()
+        return dict(row._mapping) if row is not None else None
+
+    def mark_decided(
+        self,
+        proposal_id: str,
+        *,
+        status: str,
+        decided_by: str | None,
+        note: str | None,
+        policy_decision: str,
+        payload: dict[str, Any],
+        directive_findings: list[dict],
+        conn: Connection,
+    ) -> None:
+        conn.execute(
+            sa.update(self._proposals)
+            .where(self._proposals.c.id == proposal_id)
+            .values(
+                status=status,
+                decided_by=decided_by,
+                decision_note=note,
+                policy_decision=policy_decision,
+                payload=payload,
+                directive_findings=directive_findings,
+                decided_at=sa.func.now(),
+                updated_at=sa.func.now(),
+            )
+        )

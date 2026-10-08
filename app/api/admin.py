@@ -81,6 +81,7 @@ from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
 from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
+from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization_ceiling
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1574,7 +1575,12 @@ def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
-    if not isinstance(patch, dict) or "network" not in patch:
+    if not isinstance(patch, dict):
+        return
+    ceiling = patch.get("authorization_validity_seconds")
+    if ceiling not in (None, "") and not valid_authorization_ceiling(ceiling):
+        raise HTTPException(status_code=422, detail=AUTHORIZATION_CEILING_ERROR)
+    if "network" not in patch:
         return
     value = patch["network"]
     if value is None or value == "":
@@ -2395,6 +2401,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # switch stays locked.
     "artifacts",
     "wallet",
+    "voice",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
@@ -2596,16 +2603,6 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # sections are re-read per request (`reset_cache()` above drops the
 # in-process instance.yaml cache on every save, so any consumer that calls
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
-#
-# Per-section baseline: the effect of the keys in a section that are NOT
-# covered by any `Switch` (`app.switches.SWITCHES`) whose `config_keys[0]`
-# is that section. This is deliberately a per-SECTION verdict, not per-key —
-# a section like `auth` has some genuinely live leaves (the two Keboola
-# switches below) but is still reported as `restart` overall, because most
-# of its OTHER keys (client_id/client_secret/allowed_domain/...) feed OAuth
-# provider client objects built once at startup. Evidence per entry (audit,
-# 2026-08; see also `_effect_for_section` below for how a touched switch can
-# still push a "live" baseline up to `restart`/`deploy`, never down):
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
@@ -2623,6 +2620,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
     "wallet": "live",
+    "voice": "live",
     "data_apps": "live",
     "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
@@ -2647,7 +2645,13 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
-    "corporate_memory": "restart",  # partial: most keys (distribution_mode/approval_mode/sources.*) are read fresh via get_corporate_memory_config() per page render, but corporate_memory.confidence is applied ONCE at startup via services/corporate_memory/confidence.configure() (app/main.py) — conservative for the whole section, same reasoning as auth
+    "corporate_memory": "live",
+}
+
+_KEY_EFFECT: dict[tuple[str, ...], str] = {
+    ("corporate_memory", "confidence"): "restart",
+    ("chat", "concurrency_per_user"): "live",
+    ("chat", "companion_copy_stale_after_seconds"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -2704,21 +2708,65 @@ def _switch_touched_by_patch(switch, patch: dict[str, Any]) -> bool:
     return True
 
 
-def _effect_for_section(section: str, patch: dict[str, Any]) -> str:
-    """The strongest effect among `section`'s non-switch baseline and every
-    switch under it that THIS patch actually touches.
+def _strongest_effect(effects: list[str]) -> str:
+    return max(effects, key=lambda e: _EFFECT_RANK.get(e, _EFFECT_RANK["restart"]))
 
-    A section with no baseline entry (a new section added without updating
-    `_SECTION_BASELINE_EFFECT`) defaults to `"restart"` — the conservative
-    choice for an unclassified section, per the same reasoning as `email`/
-    `server`/etc. above.
-    """
-    effects = [_SECTION_BASELINE_EFFECT.get(section, "restart")]
+
+def _patch_leaf_paths(node: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    if isinstance(node, dict) and node:
+        return [leaf for key, value in node.items() for leaf in _patch_leaf_paths(value, (*path, key))]
+    return [path]
+
+
+def _changed_leaf_paths(before: Any, after: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    before_is_dict = isinstance(before, dict)
+    after_is_dict = isinstance(after, dict)
+    if before_is_dict and after_is_dict:
+        return [
+            leaf
+            for key in sorted(set(before) | set(after))
+            for leaf in _changed_leaf_paths(before.get(key), after.get(key), (*path, key))
+        ]
+    if before_is_dict and after is None:
+        return _changed_leaf_paths(before, {}, path)
+    if after_is_dict and before is None:
+        return _changed_leaf_paths({}, after, path)
+    return [] if before == after else [path]
+
+
+def _section_changes(
+    merged_before: Any, merged_after: Any, overlay_before: Any, overlay_after: Any
+) -> list[tuple[str, ...]]:
+    merged = _changed_leaf_paths(merged_before, merged_after)
+    overlay = _changed_leaf_paths(overlay_before, overlay_after)
+    return list(dict.fromkeys([*merged, *overlay]))
+
+
+def _paths_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    shorter = min(len(a), len(b))
+    return a[:shorter] == b[:shorter]
+
+
+def _key_effect(section: str, leaf: tuple[str, ...]) -> str:
+    full = (section, *leaf)
+    within = [effect for key_path, effect in _KEY_EFFECT.items() if full[: len(key_path)] == key_path]
+    if within:
+        return _strongest_effect(within)
+    above = [effect for key_path, effect in _KEY_EFFECT.items() if _paths_overlap(key_path, full)]
+    return _strongest_effect([_SECTION_BASELINE_EFFECT.get(section, "restart"), *above])
+
+
+def _effect_for_section(section: str, patch: dict[str, Any], changed: list[tuple[str, ...]] | None = None) -> str:
+    leaves = _patch_leaf_paths(patch) if changed is None else changed
+    if not leaves:
+        return "live"
+    effects = [_key_effect(section, leaf) for leaf in leaves]
     for switch in SWITCHES:
         if switch.editable and switch.config_keys and switch.config_keys[0] == section:
-            if _switch_touched_by_patch(switch, patch):
+            switch_path = tuple(switch.config_keys[1:])
+            if any(_paths_overlap(switch_path, leaf) for leaf in leaves):
                 effects.append(switch.effect)
-    return max(effects, key=lambda e: _EFFECT_RANK.get(e, _EFFECT_RANK["restart"]))
+    return _strongest_effect(effects)
 
 
 # Every editable section must have an explicit baseline OR full switch
@@ -2986,15 +3034,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
-        # The one chat limit that is NOT boot-only: it is resolved per
-        # session-create from the merged config (app/chat/config.py::
-        # concurrency_cap), because the operator who needs to raise it has
-        # somebody being refused a conversation right now and a restart to
-        # apply it would kill every conversation already running. The
-        # section's `restart` verdict in _SECTION_BASELINE_EFFECT is a
-        # per-SECTION statement and stays as it is — conservative, never
-        # under-claiming — so the honest per-KEY answer lives in the hint the
-        # operator reads next to the input.
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,
@@ -3643,8 +3682,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis."
+                "turning it off again triggers no new analysis. While on, the legacy corporate "
+                "memory pipeline (CLAUDE.local.md collector, transcript verification detector, "
+                "next-action mining, memory mining) does not run, and the legacy corporate_memory "
+                "section is hidden from this page."
             ),
+        },
+        "approval_policy": {
+            "kind": "select",
+            "options": ["review", "auto"],
+            "default": "review",
+            "hint": (
+                "Who applies a memory proposal. review (default): a person decides every one. "
+                "auto: a create or update proposal is applied without a person when enough "
+                "distinct users support it, its memory check passed, it names one domain and "
+                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
+                "checks are not built yet, so auto currently applies nothing."
+            ),
+        },
+        "min_distinct_users": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
         },
     },
     "wallet": {
@@ -3666,8 +3725,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "authorization_validity_seconds": {
             "kind": "int",
-            "default": 120,
-            "hint": "How long a signed payment authorization stays valid.",
+            "default": 900,
+            "hint": "Longest time a merchant can collect a payment the wallet signs. The wallet uses the merchant's maxTimeoutSeconds (60 if unset), up to this value. Applies to payments signed after the change. A whole number of seconds above 0.",
         },
         "reserved_lease_seconds": {
             "kind": "int",
@@ -3793,6 +3852,74 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "voice": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Voice calls to agents from the /agents page and by phone. Needs the voice secrets below. Experimental - off by default.",
+        },
+        "provider": {
+            "kind": "select",
+            "options": ["gemini"],
+            "default": "gemini",
+            "hint": "Speech-to-speech provider. Only gemini is supported.",
+        },
+        "model": {
+            "kind": "string",
+            "default": "gemini-3.1-flash-live-preview",
+            "hint": "Gemini Live model used for calls.",
+        },
+        "api_version": {
+            "kind": "string",
+            "default": "v1alpha",
+            "hint": "Gemini Live API version the model is served on.",
+        },
+        "max_concurrent_calls": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Most calls running at once on this instance.",
+        },
+        "agent_max_concurrent_calls": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most calls running at once with one agent.",
+        },
+        "max_call_minutes": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Longest one call may last; the call ends when it is reached.",
+        },
+        "agent_monthly_minutes": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Call minutes one agent may use per calendar month.",
+        },
+        "user_daily_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Call minutes one user may use per day.",
+        },
+        "default_voice": {
+            "kind": "string",
+            "default": "Kore",
+            "hint": "Voice an agent speaks with unless its own voice settings name another.",
+        },
+        "enrolment_from_number": {
+            "kind": "string",
+            "default": "",
+            "hint": "E.164 number that places the phone-number verification call. Empty turns phone-number enrolment off.",
+        },
+        "connect_timeout_s": {
+            "kind": "int",
+            "default": 5,
+            "hint": "Seconds to wait for the voice provider to accept a call before it is refused.",
+        },
+        "drain_timeout_s": {
+            "kind": "int",
+            "default": 120,
+            "hint": "Seconds a stopping gateway lets running calls finish before it ends them.",
         },
     },
     "graph": {
@@ -4157,6 +4284,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A sync call still answers in-line when the turn finishes in time. OFF keeps the "
                 "previous path. Takes effect for runs created after the change; runs already "
                 "started finish on the path they began on."
+            ),
+        },
+        "agent_run_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_run_cancel", False),
+            "hint": (
+                "Agent run cancel: the run's starter, the agent owner for runs under the owner's "
+                "permissions, and Admins can request a stop of an agent run from the API, the CLI "
+                "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
+                "process and worker runs a release with the cancellation core."
             ),
         },
         "stack_auto_membership": {
@@ -6525,6 +6662,14 @@ def _chat_flag_runtime_view(flag) -> tuple:
     return effective, ("config" if has_key else "default")
 
 
+def _visible_server_config_sections() -> list[str]:
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if legacy_corporate_memory_enabled():
+        return list(_EDITABLE_SECTIONS)
+    return [section for section in _EDITABLE_SECTIONS if section != "corporate_memory"]
+
+
 @router.get("/server-config")
 async def get_server_config(
     user: dict = Depends(require_admin),
@@ -6542,7 +6687,8 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS}
+    visible_sections = _visible_server_config_sections()
+    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in visible_sections}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)
@@ -6561,7 +6707,7 @@ async def get_server_config(
     )
     return {
         "sections": sections,
-        "editable_sections": list(_EDITABLE_SECTIONS),
+        "editable_sections": visible_sections,
         "danger_sections": list(_DANGER_SECTIONS),
         "danger_fields": {section: list(fields) for section, fields in _DANGER_FIELDS.items()},
         "secret_key_patterns": list(_SECRET_KEY_PATTERNS),
@@ -6979,6 +7125,7 @@ def update_server_config(
         reset_cache()
         projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
+        overlay_before = _read_overlay_leniently(config_path)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -7042,6 +7189,7 @@ def update_server_config(
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
         after = _load_current_instance_yaml()
+        overlay_after = _read_overlay_leniently(config_path)
     rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
@@ -7076,7 +7224,16 @@ def update_server_config(
     # Honest per-section effect (see `_effect_for_section` above) instead of
     # the hardcoded `restart_required=True` this endpoint used to return
     # unconditionally.
-    sections_effect = {section: _effect_for_section(section, patch) for section, patch in request.sections.items()}
+    sections_effect = {
+        section: _effect_for_section(
+            section,
+            patch,
+            _section_changes(
+                before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
+            ),
+        )
+        for section, patch in request.sections.items()
+    }
     restart_required = any(effect != "live" for effect in sections_effect.values())
 
     return {

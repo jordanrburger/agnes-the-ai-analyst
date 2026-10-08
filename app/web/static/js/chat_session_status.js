@@ -625,6 +625,10 @@
         hydrate();
         return;
       }
+      if (frame.type === "voice_call") {
+        window.dispatchEvent(new CustomEvent("agnes:voice-call", { detail: frame }));
+        return;
+      }
       if (frame.type === "session_status" && frame.chat_id) apply(frame.chat_id, frame);
     };
     next.onerror = () => {

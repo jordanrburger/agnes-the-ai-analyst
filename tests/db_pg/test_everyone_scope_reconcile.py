@@ -29,6 +29,7 @@ from src.repositories.resource_grants_pg import ResourceGrantsPgRepository
 
 MIGRATION = Path("migrations/versions/0098_everyone_becomes_a_scope.py")
 EVERYONE = "Everyone"
+WITHHELD_SINCE_0098 = {"memory_domain_curation"}
 
 
 # ── fixtures: the smallest schema the reconciler reads ───────────────────────
@@ -289,7 +290,7 @@ def test_the_withheld_set_matches_the_migrations_frozen_copy():
 
     frozen = re.search(r"SCOPE_WITHHELD_TYPES = \(([^)]*)\)", MIGRATION.read_text(encoding="utf-8"))
     assert frozen, "0098 no longer declares SCOPE_WITHHELD_TYPES as a literal tuple"
-    assert set(re.findall(r'"([^"]+)"', frozen.group(1))) == set(SCOPE_WITHHELD_TYPES)
+    assert set(re.findall(r'"([^"]+)"', frozen.group(1))) | WITHHELD_SINCE_0098 == set(SCOPE_WITHHELD_TYPES)
 
 
 def test_the_duckdb_backend_fails_clean_rather_than_pretending():

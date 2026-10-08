@@ -61,8 +61,10 @@ recorded:
 
     git -C app-repo remote set-url origin "$AGNES_SERVER_BASE/data-apps.git/<slug>"
 
-In that sandbox do **not** use the URL from `data_app_git_credential(slug)`: it
-points at the deployment's public host, which the egress allowlist blocks.
+In that sandbox `data_app_git_credential(slug)` and `data_app_create_draft`
+mint no token: they return `$AGNES_SERVER_BASE/data-apps.git/<slug>` as text.
+Use it only inside a shell command, quoted as above, so the shell expands the
+variable; git itself does not.
 
 **Empty** (engine sandbox, no relay): call `data_app_git_credential(slug)` and
 clone and push with the URL it returns. That URL embeds a token, so never
@@ -105,8 +107,11 @@ not wait for "real" code before the first deploy; a cold first deploy racing
 Every app-code change happens on the draft's pinned branch — **never** push
 to `main`. `main` only gains code at promote time (see
 `references/promote-flow.md`). If you need to resume work on an existing
-draft, mint a fresh credential with `data_app_git_credential(slug)` rather
-than reusing a stale one.
+draft, set the clone's remote the way section 0b says for your sandbox: with
+`AGNES_SERVER_BASE` set, re-point it at the relay rather than minting a
+credential (the relay port changes on every runner start, and a credential
+URL would put a push token into the conversation); with it empty, use the URL
+from `data_app_git_credential(slug)`.
 
 ## 3. Preview cadence
 

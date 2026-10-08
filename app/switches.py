@@ -515,7 +515,9 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only."
+            "Postgres-only. While on, the legacy corporate memory pipeline (the CLAUDE.local.md "
+            "collector, the transcript verification detector, next-action mining and memory "
+            "mining) does not run and its `corporate_memory` settings are hidden."
         ),
     ),
     Switch(
@@ -1037,6 +1039,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
+        ),
+    ),
+    Switch(
         name="graph",
         config_keys=("graph", "enabled"),
         env_var="AGNES_GRAPH_ENABLED",
@@ -1235,6 +1255,23 @@ SWITCHES: tuple[Switch, ...] = (
             "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
             "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
             "that consumes `agent_run` jobs."
+        ),
+    ),
+    Switch(
+        name="agent_run_cancel",
+        config_keys=("features", "agent_run_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Let the person who started an agent run, the agent's owner for runs under the owner's own "
+            "permissions, and an Admin request a stop of the run (`POST /api/v1/agent-runs/{run_id}/cancel`, "
+            "`agnes agent run cancel`, MCP `agent_run_cancel`). A stop is reported confirmed only on evidence. "
+            "Off: the cancel surfaces answer `409 feature_disabled`. Needs a Postgres-backed instance. Turn on "
+            "only once every gateway, API process and worker runs a release that carries the cancellation core."
         ),
     ),
     Switch(
