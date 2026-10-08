@@ -29,7 +29,9 @@ def _finish(
     error_class: str | None = None,
     derived_name: str | None = None,
 ) -> dict[str, Any]:
-    repo.finish(upload_id, status, error_class=error_class, derived_name=derived_name)
+    applied = repo.finish(upload_id, status, error_class=error_class, derived_name=derived_name)
+    if not applied:
+        return {"status": "superseded", "upload_id": upload_id}
     pdf_conversion.record_outcome(owner_email, upload_id, filename, status, error_class)
     return {"status": status, "error_class": error_class, "upload_id": upload_id}
 
@@ -104,6 +106,9 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         if converted.stat().st_size > cfg.max_output_bytes:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "output_too_large")
         derived_name = pdf_conversion.derived_pdf_name(filename)
+        latest = repo.get(upload_id)
+        if latest is None or latest["status"] != pdf_conversion.STATUS_PENDING:
+            return _skipped("conversion no longer pending")
         current = contained_upload_path(owner_email, upload)
         if current is None or current.parent != source.parent:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "store_failed")
@@ -123,7 +128,7 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
     finally:
         if converted is not None:
             shutil.rmtree(converted.parent, ignore_errors=True)
-    return _finish(
+    result = _finish(
         repo,
         owner_email,
         upload_id,
@@ -132,3 +137,6 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         None,
         derived_name=derived_name,
     )
+    if result["status"] == "superseded":
+        (source.parent / derived_name).unlink(missing_ok=True)
+    return result

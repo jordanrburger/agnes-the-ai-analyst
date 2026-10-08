@@ -649,6 +649,9 @@ def text_sidecars(
             continue
         text, truncated = _fit_text(text, remaining)
         name = f"{converted_to}.txt" if converted_to else sidecar_name(source)
+        if converted_to and (name in taken_names or any(existing.name == name for existing in sidecars)):
+            failed.append(entry)
+            continue
         sidecars.append(
             TextSidecar(source=source, name=name, text=text, truncated=truncated, converted_to=converted_to)
         )

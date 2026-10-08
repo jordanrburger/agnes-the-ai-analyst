@@ -97,6 +97,15 @@ def test_fail_if_pending_only_changes_a_pending_row(repo):
     assert repo.get("cup_b")["derived_name"] == "b.pdf"
 
 
+def test_finish_only_applies_to_a_pending_row(repo):
+    repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
+    repo.fail_if_pending("cup_a", "job_lost")
+
+    assert repo.finish("cup_a", "ready", derived_name="a.pdf") is False
+    assert repo.get("cup_a")["status"] == "failed"
+    assert repo.get("cup_a")["derived_name"] is None
+
+
 def test_delete_removes_the_row(repo):
     repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
 

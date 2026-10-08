@@ -44,7 +44,11 @@ class _FakeConversionsRepo:
         self.rows[upload_id].update(status="pending", error_class=None, derived_name=None, updated_at=datetime.now(UTC))
 
     def finish(self, upload_id, status, *, error_class=None, derived_name=None):
-        self.rows[upload_id].update(status=status, error_class=error_class, derived_name=derived_name)
+        row = self.rows[upload_id]
+        if row["status"] != "pending":
+            return False
+        row.update(status=status, error_class=error_class, derived_name=derived_name)
+        return True
 
     def fail_if_pending(self, upload_id, error_class):
         row = self.rows.get(upload_id)
@@ -224,6 +228,18 @@ class TestTriggerClassification:
         assert sidecar.name == "old.doc.pdf.txt"
         note = sandbox_uploads.sidecar_note([sidecar])
         assert "old.doc" in note and "converted to old.doc.pdf" in note
+
+    def test_a_converted_sidecar_never_takes_the_name_of_a_visible_upload(self, objects_dir, monkeypatch):
+        entry = _entry(objects_dir, "old.doc")
+        derived = _entry(objects_dir, "old.doc.pdf")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "converted text")
+
+        plan = text_sidecars(
+            [entry], _room(), frozenset({"old.doc.pdf.txt"}), _Conversions(ConversionOutcome("ready", derived))
+        )
+
+        assert plan.sidecars == []
+        assert plan.failed == [entry]
 
     def test_a_ready_conversion_with_no_text_is_unreadable(self, objects_dir, monkeypatch):
         entry = _entry(objects_dir, "old.doc")
@@ -622,6 +638,37 @@ class TestJobHandler:
 
         assert result["error_class"] == "store_failed"
         assert [p.name for p in elsewhere.iterdir()] == ["report.docx"]
+
+    def test_a_late_worker_does_not_revive_a_row_already_declared_lost(self, job, monkeypatch):
+        original = job.module.convert_office_to_pdf
+
+        def _convert_then_lose(path, filename, *, timeout=None):
+            result = original(path, filename, timeout=timeout)
+            job.repos.conversions.fail_if_pending(UPLOAD_ID, "job_lost")
+            return result
+
+        monkeypatch.setattr(job.module, "convert_office_to_pdf", _convert_then_lose)
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["status"] == "skipped"
+        assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
+        assert not (job.objects_dir / "report.docx.pdf").exists()
+
+    def test_a_status_change_after_the_pdf_was_written_removes_the_pdf(self, job, monkeypatch):
+        real_install = job.module._install_derived
+
+        def _install_then_lose(converted, parent, name, root):
+            real_install(converted, parent, name, root)
+            job.repos.conversions.fail_if_pending(UPLOAD_ID, "job_lost")
+
+        monkeypatch.setattr(job.module, "_install_derived", _install_then_lose)
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert result["status"] == "superseded"
+        assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
+        assert not (job.objects_dir / "report.docx.pdf").exists()
 
     def test_a_missing_soffice_is_unavailable(self, job, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)

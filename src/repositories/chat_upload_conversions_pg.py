@@ -71,21 +71,22 @@ class ChatUploadConversionsPgRepository:
         *,
         error_class: str | None = None,
         derived_name: str | None = None,
-    ) -> None:
+    ) -> bool:
         if status not in STATUSES - {"pending"}:
             raise ValueError(f"unknown conversion status: {status}")
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.text(
                     """
                     UPDATE chat_upload_conversions
                        SET status = :status, error_class = :error_class, derived_name = :derived_name,
                            updated_at = current_timestamp
-                     WHERE upload_id = :id
+                     WHERE upload_id = :id AND status = 'pending'
                     """
                 ),
                 {"id": upload_id, "status": status, "error_class": error_class, "derived_name": derived_name},
             )
+        return result.rowcount > 0
 
     def fail_if_pending(self, upload_id: str, error_class: str) -> bool:
         with self._engine.begin() as conn:

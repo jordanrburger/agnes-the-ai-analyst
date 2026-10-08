@@ -245,8 +245,8 @@ class UploadConversions:
             refusal = (STATUS_UNAVAILABLE, "soffice_missing")
         if refusal is not None:
             repo.start(upload_id=upload_id, owner_email=self._owner_email, chat_id=self._chat_id)
-            repo.finish(upload_id, refusal[0], error_class=refusal[1])
-            record_outcome(self._owner_email, upload_id, entry.name, refusal[0], refusal[1])
+            if repo.finish(upload_id, refusal[0], error_class=refusal[1]):
+                record_outcome(self._owner_email, upload_id, entry.name, refusal[0], refusal[1])
             return BLOCKED
         self._reconcile_pending(repo)
         started = repo.try_start(
