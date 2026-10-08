@@ -79,7 +79,7 @@ gateway() {
     -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO":/src:ro -v agnes-bench-kaisbx-state:/data -w /src \
     -e PYTHONPATH=/src -e APPS_RUNNER_TOKEN="$(cat "$STATE/apps_runner.token")" \
     -e KAI_SANDBOX_GATEWAY_KEY="$(cat "$STATE/gateway.key")" -e KAI_SANDBOX_IMAGE=kai-sandbox:bench \
-    -e KAI_SANDBOX_NETWORK="$NET" -e CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox \
+    -e KAI_SANDBOX_NETWORK="$NET" -e CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox -e KAI_SANDBOX_PAUSED_MAX_AGE_S=60 \
     python:3.12-slim sh -c "pip install -q --root-user-action=ignore fastapi==0.136.3 uvicorn==0.54.0 \
       httpx==0.28.1 docker==7.2.0 cryptography==50.0.2 starlette==1.7.0 pydantic==2.13.5 PyYAML==6.0.3 \
       && exec python -m services.apps_runner" >/dev/null
