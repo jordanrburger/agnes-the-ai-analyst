@@ -4202,6 +4202,92 @@ function formatToolCall(tc) {
   return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(_maskSecretHeaders(tc.args ?? {}), null, 2) };
 }
 
+const _TRANSCRIPT_TOOL_TEXT_MAX_CHARS = 8000;
+const _TRANSCRIPT_TEXT_PART_MAX_CHARS = 32000;
+const _TRANSCRIPT_MAX_PARTS = 200;
+
+function _transcriptCodeFence(body) {
+  const runs = body.match(/`+/g) || [];
+  const longest = runs.reduce((n, run) => Math.max(n, run.length), 0);
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+function _transcriptFenced(lang, body) {
+  const fence = _transcriptCodeFence(body);
+  return [`${fence}${lang}`, body, fence];
+}
+
+function _transcriptEscapeHtml(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function _transcriptBoundedText(value) {
+  const masked = _maskSecretHeaders(value);
+  const text = typeof masked === "string" ? masked : JSON.stringify(masked ?? null, null, 2);
+  if (text.length <= _TRANSCRIPT_TOOL_TEXT_MAX_CHARS) return { text, note: null };
+  return { text: text.slice(0, _TRANSCRIPT_TOOL_TEXT_MAX_CHARS), note: `… truncated (${text.length} chars)` };
+}
+
+function _transcriptToolPart(part) {
+  const tool = typeof part.tool === "string" ? part.tool : "tool";
+  const args = _transcriptBoundedText(part.args ?? {});
+  const label = _toolLabel(tool, part.args);
+  const out = [`**tool: ${_transcriptEscapeHtml(label)} (${_transcriptEscapeHtml(tool)})**`, "", ..._transcriptFenced("json", args.text), ""];
+  if (args.note) out.push(args.note, "");
+  if (Object.prototype.hasOwnProperty.call(part, "result")) {
+    const result = _transcriptBoundedText(part.result);
+    out.push(part.is_error ? "Error:" : "Result:", "", ..._transcriptFenced("", result.text), "");
+    if (result.note) out.push(result.note, "");
+  }
+  return out;
+}
+
+function _transcriptCompact(text) {
+  return text.replace(/\s+/g, "");
+}
+
+function _transcriptAfterCompactPrefix(text, length) {
+  let seen = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (seen === length) return text.slice(i);
+    if (!/\s/.test(text[i])) seen += 1;
+  }
+  return "";
+}
+
+function _transcriptInterruptionNotice(m, parts) {
+  const interrupted = (m.tool_calls || []).some((tc) => tc && tc.interrupted);
+  if (!interrupted) return "";
+  const written = _transcriptCompact(parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join(""));
+  let text = (m.content || "").trim();
+  let compact = _transcriptCompact(text);
+  if (written && compact.startsWith(written)) {
+    text = _transcriptAfterCompactPrefix(text, written.length).trim();
+    compact = _transcriptCompact(text);
+  }
+  return !compact || written.includes(compact) ? "" : text;
+}
+
+function _transcriptPartsLines(m) {
+  const stored = m.parts.filter((p) => p && typeof p === "object");
+  const notice = _transcriptInterruptionNotice(m, stored);
+  const kept = stored.slice(0, _TRANSCRIPT_MAX_PARTS - (notice ? 1 : 0));
+  const parts = notice ? [...kept, { type: "text", text: notice }] : kept;
+  const omitted = stored.length - kept.length;
+  const out = [];
+  for (const part of parts) {
+    if (part.type === "tool") {
+      out.push(..._transcriptToolPart(part));
+      continue;
+    }
+    const text = typeof part.text === "string" ? part.text : "";
+    out.push(stripNextActionsFence(text.slice(0, _TRANSCRIPT_TEXT_PART_MAX_CHARS).trim()), "");
+    if (text.length > _TRANSCRIPT_TEXT_PART_MAX_CHARS) out.push(`… truncated (${text.length} chars)`, "");
+  }
+  if (omitted > 0) out.push(`… ${omitted} more parts not shown`, "");
+  return out;
+}
+
 /** Markdown transcript of one conversation. ``title`` must be captured by the
  *  caller BEFORE the first await — reading it here (off the live DOM, after
  *  the fetch below) let a conversation switch mid-export repaint
@@ -4216,6 +4302,10 @@ async function fetchTranscriptMarkdown(chatId, title) {
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
     const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
+    if (Array.isArray(m.parts) && m.parts.length) {
+      out.push(`## ${who} · ${m.created_at}`, "", ..._transcriptPartsLines(m));
+      continue;
+    }
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
     for (const tc of m.tool_calls || []) {
       const call = formatToolCall(tc);

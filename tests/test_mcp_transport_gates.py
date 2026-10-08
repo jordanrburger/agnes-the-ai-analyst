@@ -322,7 +322,7 @@ def test_source_disabled_after_registration_fails_closed(seeded_app):
     conn.close()
 
     with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="missing or disabled"):
+        with pytest.raises(RuntimeError, match="is disabled or was removed"):
             asyncio.run(fn())
     mock.assert_not_called()
 

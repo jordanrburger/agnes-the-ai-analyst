@@ -497,6 +497,12 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.secrets.read": AuditEvent(
         "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
     ),
+    "wallet.catalog.read": AuditEvent(
+        "wallet.catalog.read", "read", "The freshness of the x402 discovery catalog copy was read."
+    ),
+    "wallet.catalog.refresh": AuditEvent(
+        "wallet.catalog.refresh", "mutation", "A refresh of the x402 discovery catalog copy was queued."
+    ),
     "wallet.allowance.set": AuditEvent(
         "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
     ),
@@ -1317,6 +1323,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "collection.file_move": AuditEvent(
         "collection.file_move", "mutation", "A file was moved between knowledge collections."
+    ),
+    "collection.folder_reindex_requested": AuditEvent(
+        "collection.folder_reindex_requested",
+        "mutation",
+        "A folder of a SharePoint-fed knowledge collection was queued for reindexing.",
     ),
     "collection.file_reingest": AuditEvent(
         "collection.file_reingest", "mutation", "A knowledge collection file was queued for re-ingestion."

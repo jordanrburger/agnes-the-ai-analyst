@@ -306,6 +306,12 @@ def run_processor(
         "errors_detail": [],
     }
 
+    is_enabled = getattr(processor, "is_enabled", None)
+    if callable(is_enabled) and not is_enabled():
+        logger.info("Processor %s is disabled; no session is scanned or marked processed", processor.name)
+        stats["disabled"] = True
+        return stats
+
     repo = session_processor_state_repo()
     # A processor may declare a ``version`` (e.g. USAGE_PROCESSOR_VERSION):
     # bumping it makes every state row written at an older version dirty, so

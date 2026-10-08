@@ -336,6 +336,8 @@ export const MANDATE = {
   revoked_at: null,
   revoke_reason: null,
   session_id: null,
+  authorization_ceiling_seconds: 900,
+  authorization_ceiling_error: null,
 } satisfies S['FinanceMandateView']
 
 export const MANDATES = {
