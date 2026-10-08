@@ -74,8 +74,11 @@ same-named services across the files in `COMPOSE_FILE`, so a deployment
 overlay defining the real engine would inherit this stub's `command` and run
 the real image as the fixture.
 
-Set `chat.provider: kai-agent` in `config/instance.yaml`, or pass
-`AGNES_CHAT_PROVIDER=kai-agent` in the app's environment.
+Pass `AGNES_CHAT_PROVIDER=kai-agent` in the app's environment, or set
+`chat.provider: kai-agent` in the writable overlay
+`${STATE_DIR:-$DATA_DIR/state}/instance.yaml` (what `/admin/server-config`
+writes). A `chat:` block in `config/instance.yaml` is not read for chat
+settings: the chat config is loaded from the overlay alone.
 
 ## Scenarios
 

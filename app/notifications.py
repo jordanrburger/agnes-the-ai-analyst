@@ -56,6 +56,7 @@ _REASONS: dict[str, str] = {
     "admin_queue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
+    "folder_reindex": "You asked to reindex this folder",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
     {
