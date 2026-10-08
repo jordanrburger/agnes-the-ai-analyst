@@ -856,12 +856,14 @@ Configured field values (`jira.refresh_fields`) only update on the ticket when a
 
 The polling job runs every 15 minutes via systemd timer (`jira-sla-poll.timer`) as `root:data-ops` and:
 
-1. Reads Parquet to find open issues (`status_category != 'Done'`)
+1. Reads Parquet to find open issues (`status_category != 'Done'`), plus Done issues updated in the last 90 days whose stored SLA still has an `ongoingCycle` (see below)
 2. Fetches the configured fields **and status** with the primary token
 3. Updates raw JSON atomically (`tempfile.mkstemp()` + `os.fchmod(fd, 0o660)` + `os.replace()`)
 4. Triggers incremental Parquet transform (inside advisory file lock)
 
 **Self-healing:** The poll fetches `status`, `resolution`, `resolutiondate`, and `updated` alongside the SLA fields. If a ticket is resolved in Jira but still appears "open" in Parquet (e.g. due to a missed webhook), the poll automatically corrects the status in JSON and re-transforms to Parquet. Log output: `Self-healing: SUPPORT-XXXX is resolved in Jira`. This was added in response to [#203](https://github.com/keboola/agnes-the-ai-analyst/issues/203) where 12 tickets were permanently stale after a permission bug prevented webhooks from updating JSON files.
+
+**Unsettled SLA on Done tickets:** an SLA that stops on a status change (for example Time to resolution stopping on Closed) records its completed cycle a few seconds after the transition. The webhook refetch lands inside that window, so the stored row keeps the paused `ongoingCycle`, and no later webhook fires on a closed ticket. The poll therefore also picks up Done tickets updated in the last `UNSETTLED_SLA_LOOKBACK_DAYS` (90) whose refresh-field JSON still has an `ongoingCycle`, and stops once the completed cycle is stored. The lookback bounds the set if an SLA never completes. These count as `updated`, not `healed`: the status was already Done locally.
 
 **File locking:** The entire read-modify-write + Parquet transform is wrapped in a per-issue advisory file lock (`connectors/jira/file_lock.py`) to prevent races with the webhook handler. The webhook handler (`connectors/jira/service.py`) uses the same lock. Different issue keys don't block each other.
 

@@ -1,0 +1,2 @@
+### Fixed
+- **Closed Jira tickets now get their completed SLA cycle.** The webhook refetch on a close ran a few seconds before Jira Service Management recorded the finished cycle, so `time_to_resolution` stayed a paused `ongoingCycle` on every ticket closed since the webhook feed went live, and the SLA poll never looked at Done tickets again. The poll now also revisits Done tickets updated in the last 90 days whose stored SLA is still running, until the completed cycle is stored.

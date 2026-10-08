@@ -334,3 +334,83 @@ def test_run_writes_back_into_the_tree_it_scanned(monkeypatch: pytest.MonkeyPatc
 
     assert seen["scanned"] == scanned
     assert seen["written"] == scanned
+
+
+_ONGOING = json.dumps({"name": "Time to resolution", "completedCycles": [], "ongoingCycle": {"paused": True}})
+_COMPLETED = json.dumps({"name": "Time to resolution", "completedCycles": [{"breached": False}]})
+
+
+def _write_issues(path: Path, rows: list[dict]) -> None:
+    import pandas as pd
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(rows)
+    if "updated_at" in df.columns:
+        df["updated_at"] = pd.to_datetime(df["updated_at"], utc=True)
+    df.to_parquet(path)
+
+
+def test_find_open_issues_adds_recent_done_tickets_with_an_ongoing_cycle(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from connectors.jira.scripts.poll_sla import UNSETTLED_SLA_LOOKBACK_DAYS, find_open_issues
+
+    now = pd.Timestamp.now(tz="UTC")
+    old = now - pd.Timedelta(days=UNSETTLED_SLA_LOOKBACK_DAYS + 1)
+    _write_issues(
+        tmp_path / "issues" / "month=2026-09" / "data.parquet",
+        [
+            {"issue_key": "SUP-1", "status_category": "In Progress", "updated_at": now, "customfield_10161": None},
+            {"issue_key": "SUP-2", "status_category": "Done", "updated_at": now, "customfield_10161": _ONGOING},
+            {"issue_key": "SUP-3", "status_category": "Done", "updated_at": now, "customfield_10161": _COMPLETED},
+            {"issue_key": "SUP-4", "status_category": "Done", "updated_at": old, "customfield_10161": _ONGOING},
+            {"issue_key": "SUP-5", "status_category": "Done", "updated_at": now, "customfield_10161": None},
+        ],
+    )
+    _write_issues(
+        tmp_path / "issues" / "month=2024-01" / "data.parquet",
+        [
+            {"issue_key": "SUP-6", "status_category": "To Do", "updated_at": now},
+            {"issue_key": "SUP-7", "status_category": "Done", "updated_at": now},
+        ],
+    )
+
+    keys, unreadable = find_open_issues(tmp_path)
+
+    assert unreadable == 0
+    assert sorted(keys) == ["SUP-1", "SUP-2", "SUP-6"]
+
+
+def test_has_ongoing_cycle_ignores_values_that_are_not_an_sla_object() -> None:
+    from connectors.jira.scripts.poll_sla import _has_ongoing_cycle
+
+    assert _has_ongoing_cycle(_ONGOING)
+    assert not _has_ongoing_cycle(_COMPLETED)
+    assert not _has_ongoing_cycle(None)
+    assert not _has_ongoing_cycle(float("nan"))
+    assert not _has_ongoing_cycle('"ongoingCycle"')
+    assert not _has_ongoing_cycle("ongoingCycle {not json")
+    assert not _has_ongoing_cycle(json.dumps({"ongoingCycle": None}))
+
+
+@patch("connectors.jira.scripts.poll_sla.fetch_sla_and_status")
+def test_done_ticket_gets_its_completed_cycle_and_is_not_reported_healed(mock_fetch: MagicMock, tmp_path: Path) -> None:
+    issues_dir = tmp_path / "issues"
+    issues_dir.mkdir()
+    closed = {"name": "Closed", "statusCategory": {"name": "Done"}}
+    (issues_dir / "SUP-2.json").write_text(
+        json.dumps({"key": "SUP-2", "fields": {"status": closed, "customfield_10161": json.loads(_ONGOING)}})
+    )
+    mock_fetch.return_value = {
+        "customfield_10161": json.loads(_COMPLETED),
+        "status": closed,
+        "resolution": {"name": "Done"},
+        "resolutiondate": "2026-08-17T07:05:26.000+0000",
+        "updated": "2026-08-25T07:01:49.000+0000",
+    }
+
+    result = update_issue_sla("SUP-2", tmp_path, "https://x", ("e", "t"))
+
+    assert result == "updated"
+    stored = json.loads((issues_dir / "SUP-2.json").read_text())
+    assert stored["fields"]["customfield_10161"] == json.loads(_COMPLETED)
