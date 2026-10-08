@@ -938,6 +938,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
+    "agent_run_cancel": "Stop An Agent Run",
     "graph_type_map": "List Node Types With Counts",
     "graph_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",

@@ -5,15 +5,19 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0230_share_requests_owner_seen"
+revision: str = "0230_ingest_runs_corpus_gin"
 down_revision: str | None = "0229_agent_run_end_facts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+INDEX_NAME = "idx_graph_ingest_runs_corpus_ids_gin"
+
 
 def upgrade() -> None:
-    op.add_column("share_requests", sa.Column("owner_seen_at", sa.DateTime(timezone=True), nullable=True))
+    op.execute(
+        sa.text(f"CREATE INDEX IF NOT EXISTS {INDEX_NAME} ON graph_ingest_runs USING gin (corpus_ids jsonb_path_ops)")
+    )
 
 
 def downgrade() -> None:
-    op.drop_column("share_requests", "owner_seen_at")
+    op.execute(sa.text(f"DROP INDEX IF EXISTS {INDEX_NAME}"))

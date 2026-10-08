@@ -1258,6 +1258,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_run_cancel",
+        config_keys=("features", "agent_run_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Let the person who started an agent run, the agent's owner for runs under the owner's own "
+            "permissions, and an Admin request a stop of the run (`POST /api/v1/agent-runs/{run_id}/cancel`, "
+            "`agnes agent run cancel`, MCP `agent_run_cancel`). A stop is reported confirmed only on evidence. "
+            "Off: the cancel surfaces answer `409 feature_disabled`. Needs a Postgres-backed instance. Turn on "
+            "only once every gateway, API process and worker runs a release that carries the cancellation core."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",
