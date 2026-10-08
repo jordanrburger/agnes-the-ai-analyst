@@ -668,6 +668,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.artifacts_store_credentials_admin import router as artifacts_store_credentials_admin_router
@@ -3577,6 +3578,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_usage_telemetry_admin_router)
     app.include_router(artifacts_store_credentials_admin_router)
     app.include_router(admin_otlp_headers_router)
+    app.include_router(admin_kai_e2b_key_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.

@@ -546,3 +546,19 @@ def test_a_delegate_whose_conversation_is_gone_stops_sending(env):
         conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :i"), {"i": parent})
     assert env.wallet_repo.send_authority_refusal(purchase["id"], NOW) is Refusal.run_cancelled
     assert _state(env, purchase["id"]) == ("signed", None)
+
+
+def test_a_turns_exposure_is_grouped_by_state_and_funding_user(env):
+    session = _session(env, "chat_a")
+    _run(env, "run_a", session)
+    mandate = _mandate(env)
+    signed = _reserve(env, mandate, session)
+    assert _sign(env, signed) is True
+    held = _reserve(env, mandate, session)
+    rows = env.wallet_repo.turn_exposure(session, "turn_1")
+    by_state = {r["state"]: r for r in rows}
+    assert set(by_state) == {"signed", "reserved"}
+    assert by_state["signed"]["count"] == 1 and by_state["signed"]["amount_atomic"] == int(signed["amount_atomic"])
+    assert by_state["reserved"]["count"] == 1 and by_state["reserved"]["amount_atomic"] == int(held["amount_atomic"])
+    assert {r["funding_user_id"] for r in rows} == {"u1"}
+    assert env.wallet_repo.turn_exposure(session, "turn_other") == []
