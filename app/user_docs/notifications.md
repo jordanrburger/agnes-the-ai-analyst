@@ -28,7 +28,7 @@ The **Inbox** entry with the bell, beside your account, shows how many things ne
 - A **grey** number means the same work is still waiting, but you have seen all of it.
 - A small **dot** means there are unread updates.
 
-The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey, and what was new stays bold until you leave the page.
+The number stays current while the page is open. On a phone or tablet, a dot on the menu button tells you there is something new. Opening the Inbox counts as having looked: the number turns grey. The rows themselves stay bold until you open them or mark them read, in Needs you as in Updates.
 
 ## What each row tells you
 
@@ -37,7 +37,7 @@ Each row has two lines, the same icon and colour the rest of {{ brand }} uses fo
 - **The name of the thing**, such as the artifact, schedule, agent, store entry or issue, for example "Q3 plan". It is never a sentence. There is no dot: a bold name means the row is unread, and a grey name means you have read it, in both tabs. Work that still needs you turns grey once you have read it; it stays in Needs you until it is handled.
 - **What happened**, in a few words, followed by the person involved by name where there is one, for example "Wants access · Jana Nováková", "Expires in 3 days · Oct 14", "Mentioned you · Marek Svoboda" or "Shared with you · Jana Nováková · Editor". Other examples are "Run failed", "Live data on hold · security check", "Blocked by AI review", "Support replied · #42" and, for the Agent Wallet, "Agent Wallet" with "Topped up · 5 USD". When there is nothing more to say, this line says why you got the notification, for example "You own this artifact". A handled item shows how it ended instead.
 - **When** it happened, in short form: "5m", "3h", "2d", then the date. Hover it for the exact time.
-- **A status mark** after the name only when it matters: a green check mark means the work is handled, a red mark means something is blocked or failed (a store submission waiting for you, a scheduled agent that needs attention, a store submission of yours that was blocked), and an amber mark means something is about to expire.
+- **A status mark** after the name only when it matters: a green check mark means the work is handled, a red mark means something is blocked or failed (a store submission waiting for you, live data on your artifact that is on hold, a scheduled agent that needs attention, a store submission of yours that was blocked), and an amber mark means something is about to expire.
 
 A person is always shown by name, never by email address.
 
@@ -50,7 +50,9 @@ The Inbox always shows the list beside the selected item. Select a row and it op
 - When the page where you act is one of the newer {{ brand }} pages, such as Schedules, My reports, Agent Wallet, or the store, agent sharing, Studio suggestion and issue report queues, that page opens right there in the panel and you work in it as usual.
 - Any other item shows a summary: what happened, why you got it, when, and whether it has been handled, with **Open page** to go to the page where you act.
 - **Open full page**, in the panel's header, opens that page on its own. The close button (or Esc) closes the panel.
-- After you act on a page in the panel, the list catches up within a moment. An admin queue's count is checked every few minutes.
+- After you act on a page in the panel, the list catches up right away. If that handles the item you have open, it stays in its place in the list, marked handled with how it ended (for example "Approved by you"), and a toast says "Handled · moved to Updates". It moves to Updates when you select another item, switch tab or leave. An admin queue's count is checked every few minutes.
+- If you can no longer open a page, because you lost access or it was deleted, the panel says so instead of showing an error, and offers no **Open page** button.
+- When a tab has nothing in it, the list says so ("Nothing needs you right now", "No updates yet") and the panel stays blank, without the keyboard hints.
 - On a phone or a narrow window the list fills the screen. Opening an item shows it full screen, and **Back** returns to the list.
 - **Load more** shows older items.
 
