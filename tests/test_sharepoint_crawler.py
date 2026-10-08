@@ -5696,6 +5696,7 @@ class FakeRunsRepo:
         #: closed something, for tests that want to see the log line fire.
         self.abandon_returns: List[str] = []
         self.bump_parent_calls: List[str] = []
+        self.partial_reruns: set = set()
         #: parent_run_id -> {"shards_done": int, "shards_total": int|None}
         #: — mirrors `ExtractionRunsPgRepository.finish_shard`'s return.
         self.shards: Dict[str, Dict[str, Any]] = {}
@@ -5747,6 +5748,17 @@ class FakeRunsRepo:
 
     def finish(self, run_id, **kwargs):
         self.finished.append({"run_id": run_id, **kwargs})
+
+    def get(self, run_id):
+        finished = [f for f in self.finished if f["run_id"] == run_id]
+        return {
+            "id": run_id,
+            "status": finished[-1].get("status") if finished else "running",
+            "report": {"partial_shard_rerun": True} if run_id in self.partial_reruns else {},
+        }
+
+    def mark_partial_shard_rerun(self, run_id):
+        self.partial_reruns.add(run_id)
 
     def abandon_stale_running(self, connection_id):
         self.abandon_calls.append(connection_id)
@@ -10205,7 +10217,7 @@ class TestShardStopBeforeClaim:
         # even though the job itself re-raises and fails.
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
-    def test_a_failed_root_lookup_shuts_the_pool_down_and_closes_the_shard(self, crawl_env, monkeypatch):
+    def test_a_failed_root_lookup_never_starts_the_pool_and_closes_the_shard(self, crawl_env, monkeypatch):
         monkeypatch.setattr("src.repositories.use_pg", lambda: False)
         _install_fake_state_store(monkeypatch, FakeStateStore())
         runs = _install_runs_repo(monkeypatch)
@@ -10252,7 +10264,7 @@ class TestShardStopBeforeClaim:
         with pytest.raises(crawler.CrawlError):
             crawler.run_shard_crawl(payload)
 
-        assert events == ["start", "shutdown"]
+        assert events == []
         shard_row = next(f for f in runs.finished if f["run_id"] != "er_parent1")
         assert shard_row["status"] == "failed"
         assert "could not resolve the drive-relative root" in shard_row["error"]
@@ -11133,6 +11145,18 @@ class TestFinalizerFactsPass:
 
         assert len(calls) == 1
         assert isinstance(calls[0], crawler._Deadline)
+
+    def test_a_partial_shard_rerun_keeps_its_marker_in_the_finished_report(self, monkeypatch):
+        runs = _install_runs_repo(monkeypatch)
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        runs.children_for = lambda parent_ids: {parent_ids[0]: []}
+        runs.mark_partial_shard_rerun("er_parent1")
+        monkeypatch.setattr(crawler, "maybe_run_facts_extraction", lambda connection, **kwargs: None)
+
+        crawler._finalize_site_run({"id": "conn1", "source_type": "sharepoint"}, "er_parent1")
+
+        (finished,) = [f for f in runs.finished if f["run_id"] == "er_parent1"]
+        assert finished["report"]["partial_shard_rerun"] is True
 
     def test_a_facts_hard_stop_still_finalizes_the_parent_as_failed(self, monkeypatch):
         """A hard stop inside the chained pass must not leave the parent

@@ -17,20 +17,21 @@ def _pg_client(tmp_path, monkeypatch, pg_engine):
     return build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
 
 
-def _seed():
+def _seed(prompt_version=None, thread_id="c1", subject="definition of bench"):
     from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
     memory_signals_repo().replace_for_conversation(
         source="chat",
-        thread_id="c1",
+        thread_id=thread_id,
         conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
-        prompt_version=2,
+        prompt_version=SIGNALS_PROMPT_VERSION if prompt_version is None else prompt_version,
         rows=[
             {
                 "signal_ordinal": 0,
                 "user_id": "u1",
                 "signal_kind": "user_taught",
-                "subject": "definition of bench",
+                "subject": subject,
                 "statement": "Bench means the is_bench flag.",
                 "evidence_quote": "bench is the is_bench flag",
                 "evidence_turn_ids": [2],
@@ -52,6 +53,17 @@ def test_an_admin_lists_signals_with_counts(tmp_path, monkeypatch, pg_engine):
     assert body["counts"] == {"user_taught": 1}
     assert body["signals"][0]["subject"] == "definition of bench"
     assert body["signals"][0]["evidence_turn_ids"] == [2]
+
+
+def test_signals_from_an_older_prompt_version_are_not_listed(tmp_path, monkeypatch, pg_engine):
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    _seed(prompt_version=SIGNALS_PROMPT_VERSION - 1, thread_id="old", subject="from the old prompt")
+    _seed()
+    body = client.get("/api/memory/signals", headers=_auth(token)).json()
+    assert [s["subject"] for s in body["signals"]] == ["definition of bench"]
+    assert body["counts"] == {"user_taught": 1}
 
 
 def test_an_empty_store_lists_nothing(tmp_path, monkeypatch, pg_engine):

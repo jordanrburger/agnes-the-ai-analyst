@@ -134,6 +134,7 @@ from connectors.sharepoint.shard_plan import (
     PlanningBudgetExhausted,
     compute_shard_plan,
 )
+from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -1280,6 +1281,10 @@ def _drain_item_deltas(state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         else:
             result[field_name] = {"set": {}, "removed": [], "reset": False}
     return result
+
+
+def empty_crawl_state() -> Dict[str, Any]:
+    return {"delta_links": {}, **{field_name: {} for field_name in _ITEM_TABLE_FIELDS}}
 
 
 def load_state(connection_id: str, shard_key: Optional[str] = None) -> Dict[str, Any]:
@@ -8592,6 +8597,7 @@ def _enqueue_shard_plan(
     scope_set_hash: Optional[str] = None,
     signal: Optional[str] = None,
     min_modified: Optional[str] = None,
+    partial_shard_rerun: bool = False,
 ) -> Dict[str, Any]:
     """Open the PARENT run row and enqueue one ``corpus-extraction-shard``
     child per entry in ``shard_defs`` (design §4.3) — the planner's own
@@ -8677,6 +8683,10 @@ def _enqueue_shard_plan(
     parent_run_id = recorder.run_id
     if parent_run_id is None:
         raise _ShardPlanUnavailable(f"could not open a parent run row for connection {connection_id!r}")
+    if partial_shard_rerun:
+        from src.repositories import extraction_runs_repo
+
+        extraction_runs_repo().mark_partial_shard_rerun(parent_run_id)
 
     # Persisted so the NEXT trigger can REUSE this plan instead of
     # recomputing it (finding #65 item 2 — a live 388-scope connection's
@@ -8844,6 +8854,85 @@ def run_shard_crawl(payload: dict) -> dict:
         raise CrawlError(f"sharepoint crawl: {exc}") from exc
 
 
+def graph_transport(settings: Any, stats: CrawlStats) -> GraphTransport:
+    auth = GraphAuth(
+        acquire=lambda: graph_client.get_app_token(settings.tenant_id, settings.client_id, settings.private_key),
+        stats=stats,
+    )
+    return GraphTransport(auth, stats)
+
+
+async def crawl_subtree(
+    connection: Dict[str, Any],
+    scope: Dict[str, Any],
+    targets: List[DriveTarget],
+    *,
+    transport: GraphTransport,
+    stats: CrawlStats,
+    cap: int,
+    max_file_mb: int,
+    deadline: _Deadline,
+    recorder: Optional[_RunRecorder],
+    stop_watcher: Optional[_StopWatcher],
+    extra_exclude_prefixes: Sequence[str],
+    force_reprocess: bool,
+    retry_failed: bool,
+    retry_empty: bool,
+    state_for: Callable[[DriveTarget], Dict[str, Any]],
+    save_for: Callable[[DriveTarget, Dict[str, Any]], None],
+) -> None:
+    connection_id = str(connection["id"])
+    min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
+    anonymization_key, detector = resolve_anonymizer([scope])
+    governor = _ConcurrencyGovernor(cap, stats=stats)
+    convert_pool = _ConvertProcessPool(
+        cap,
+        recycle_after_docs=_convert_recycle_after_docs(),
+        recycle_rss_bytes=_convert_recycle_rss_bytes(),
+        memory_limit_bytes=_convert_child_memory_limit_bytes(),
+        timeout_s=_item_timeout_seconds(),
+        max_output_bytes=_max_converted_output_bytes(),
+        max_rss_bytes=_convert_child_max_rss_bytes(),
+        spares_per_slot=_convert_spares_per_slot(),
+    )
+    convert_pool.start()
+    try:
+        base_exclusions = await _excluded_path_prefixes(transport, scope)
+        ctx = _ScopeContext(
+            connection_id=connection_id,
+            source_scope_id=str(scope.get("source_scope_id") or ""),
+            collection_id=str(scope["collection_id"]),
+            anonymize=bool(scope.get("anonymize")),
+            exclusions=_exclusion_index_with_extra_prefixes(base_exclusions, extra_exclude_prefixes),
+            zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
+            min_modified=min_modified,
+            legacy_ctags=dict(load_state(connection_id).get("ctags") or {}),
+        )
+        await _crawl_targets(
+            connection_id,
+            targets_by_scope=[(ctx, targets)],
+            transport=transport,
+            ingestor=_Ingestor(),
+            stats=stats,
+            max_file_mb=max_file_mb,
+            anonymization_key=anonymization_key,
+            recorder=recorder,
+            detector=detector,
+            deadline=deadline,
+            governor=governor,
+            stop_watcher=stop_watcher,
+            convert_pool=convert_pool,
+            force_reprocess=force_reprocess,
+            retry_failed=retry_failed,
+            retry_empty=retry_empty,
+            state_for=state_for,
+            save_for=save_for,
+        )
+    finally:
+        convert_pool.shutdown()
+    _maybe_stream_facts_extraction(connection_id, stats, final=True)
+
+
 async def _run_shard_crawl_async(
     connection: Dict[str, Any], *, parent_run_id: str, shard: Dict[str, Any], payload: dict
 ) -> Dict[str, Any]:
@@ -8875,11 +8964,6 @@ async def _run_shard_crawl_async(
 
     stop_watcher = _StopWatcher(connection_id, generation=_payload_run_generation(payload))
     settings = resolve_sharepoint_settings(connection)
-    # This scope's own override, falling back to the connection default
-    # (TCRD-296 gap #80) — a shard child crawls exactly ONE scope, so this
-    # is the same per-scope resolution the inline path's loop does.
-    min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
-    anonymization_key, detector = resolve_anonymizer([scope])
     max_file_mb = _max_file_mb()
     cap, configured_concurrency, concurrency_source = _resolve_concurrency(payload.get("concurrency"))
     deadline = _Deadline(_timeout_seconds() if payload.get("timeout_s") is None else payload.get("timeout_s"))
@@ -8891,24 +8975,7 @@ async def _run_shard_crawl_async(
         concurrency_effective_max=cap,
         concurrency_min_target=cap,
     )
-    governor = _ConcurrencyGovernor(cap, stats=stats)
-    convert_pool = _ConvertProcessPool(
-        cap,
-        recycle_after_docs=_convert_recycle_after_docs(),
-        recycle_rss_bytes=_convert_recycle_rss_bytes(),
-        memory_limit_bytes=_convert_child_memory_limit_bytes(),
-        timeout_s=_item_timeout_seconds(),
-        max_output_bytes=_max_converted_output_bytes(),
-        max_rss_bytes=_convert_child_max_rss_bytes(),
-        spares_per_slot=_convert_spares_per_slot(),
-    )
-    convert_pool.start()
-    auth = GraphAuth(
-        acquire=lambda: graph_client.get_app_token(settings.tenant_id, settings.client_id, settings.private_key),
-        stats=stats,
-    )
-    transport = GraphTransport(auth, stats)
-    ingestor = _Ingestor()
+    transport = graph_transport(settings, stats)
 
     targets = [
         DriveTarget(
@@ -8933,56 +9000,31 @@ async def _run_shard_crawl_async(
 
     scope_errors: List[Dict[str, Any]] = []
     try:
-        try:
-            if scope_kind(scope_id) == "folder":
-                resolved_root = await _scope_rel_root(transport, scope)
-                if resolved_root != shard.get("scope_root_path"):
-                    raise _ScopeRootMoved(
-                        f"scope {scope_id!r} root is now {resolved_root!r}, the plan was built for "
-                        f"{shard.get('scope_root_path')!r}; the next run re-plans"
-                    )
-            base_exclusions = await _excluded_path_prefixes(transport, scope)
-            exclusions = _exclusion_index_with_extra_prefixes(base_exclusions, shard.get("exclude_prefixes") or ())
-            legacy_ctags: Dict[str, str] = dict(load_state(connection_id).get("ctags") or {})
-            zone_routes_by_drive = await _zone_routes_for_scope(transport, connection, scope)
-            ctx = _ScopeContext(
-                connection_id=connection_id,
-                source_scope_id=scope_id,
-                collection_id=str(scope["collection_id"]),
-                anonymize=bool(scope.get("anonymize")),
-                exclusions=exclusions,
-                zone_routes_by_drive=zone_routes_by_drive,
-                min_modified=min_modified,
-                legacy_ctags=legacy_ctags,
-            )
-
-            await _crawl_targets(
-                connection_id,
-                targets_by_scope=[(ctx, targets)],
-                transport=transport,
-                ingestor=ingestor,
-                stats=stats,
-                max_file_mb=max_file_mb,
-                anonymization_key=anonymization_key,
-                recorder=recorder,
-                detector=detector,
-                deadline=deadline,
-                governor=governor,
-                stop_watcher=stop_watcher,
-                convert_pool=convert_pool,
-                force_reprocess=bool(payload.get("force_reprocess")),
-                retry_failed=bool(payload.get("retry_failed")),
-                retry_empty=bool(payload.get("retry_empty")),
-                state_for=lambda t: load_state(connection_id, shard_key=t.state_key),
-                save_for=lambda t, s: save_state(connection_id, s, shard_key=t.state_key),
-            )
-        finally:
-            convert_pool.shutdown()
-        # Streamed facts tail flush, same shape the inline crawl's own tail
-        # uses (design §4.5): each child streams on its OWN counters; the
-        # connection-keyed idempotency dedup collapses K children's
-        # triggers into one queued pass.
-        _maybe_stream_facts_extraction(connection_id, stats, final=True)
+        if scope_kind(scope_id) == "folder":
+            resolved_root = await _scope_rel_root(transport, scope)
+            if resolved_root != shard.get("scope_root_path"):
+                raise _ScopeRootMoved(
+                    f"scope {scope_id!r} root is now {resolved_root!r}, the plan was built for "
+                    f"{shard.get('scope_root_path')!r}; the next run re-plans"
+                )
+        await crawl_subtree(
+            connection,
+            scope,
+            targets,
+            transport=transport,
+            stats=stats,
+            cap=cap,
+            max_file_mb=max_file_mb,
+            deadline=deadline,
+            recorder=recorder,
+            stop_watcher=stop_watcher,
+            extra_exclude_prefixes=shard.get("exclude_prefixes") or (),
+            force_reprocess=bool(payload.get("force_reprocess")),
+            retry_failed=bool(payload.get("retry_failed")),
+            retry_empty=bool(payload.get("retry_empty")),
+            state_for=lambda t: load_state(connection_id, shard_key=t.state_key),
+            save_for=lambda t, s: save_state(connection_id, s, shard_key=t.state_key),
+        )
     except _ScopeRootMoved as moved:
         logger.warning("sharepoint crawl: connection %s shard %s — %s", connection_id, payload.get("shard_index"), moved)
         moved_report = stats.report(max_file_mb=max_file_mb, interrupted=True, interrupted_reason="stopped")
@@ -9294,6 +9336,8 @@ def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
     children = repo.children_for([parent_run_id]).get(parent_run_id, [])
     aggregated = _aggregate_child_reports(children)
     aggregated["connection_id"] = connection_id
+    if ((repo.get(parent_run_id) or {}).get("report") or {}).get(PARTIAL_SHARD_RERUN_KEY):
+        aggregated[PARTIAL_SHARD_RERUN_KEY] = True
     status = aggregated.pop("status")
 
     state = load_state(connection_id)

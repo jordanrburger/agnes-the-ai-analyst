@@ -446,6 +446,22 @@ def test_status_route_reports_mandate(env):
     r = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id))
     assert r.status_code == 200, r.text
     assert r.json()["remaining_usd"] == "2" and r.json()["task"] == "buy one dataset"
+    assert r.json()["authorization_ceiling_seconds"] == 900
+    assert r.json()["authorization_ceiling_error"] is None
+
+
+def test_status_reports_the_payment_window_without_a_mandate(env, monkeypatch):
+    from src.wallet import settings as wallet_settings
+
+    session_id = _session()
+    r = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id))
+    assert r.status_code == 200, r.text
+    assert r.json()["mandate_id"] is None
+    assert r.json()["authorization_ceiling_seconds"] == 900
+    monkeypatch.setattr(wallet_settings, "get_value", lambda *keys, default=None: "abc")
+    broken = env["client"].get("/api/v1/wallet/status", headers=_chat_headers(session_id)).json()
+    assert broken["authorization_ceiling_seconds"] is None
+    assert "wallet.authorization_validity_seconds" in broken["authorization_ceiling_error"]
 
 
 def _params(row: dict) -> dict:

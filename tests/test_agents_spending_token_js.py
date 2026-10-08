@@ -194,6 +194,28 @@ def test_mandate_offers_edit_instead_of_revoke_and_recreate():
     assert "data-sp-revoke" in out["html"]
 
 
+@pytest.mark.parametrize(("seconds", "shown"), [("900", "up to 15 min"), ("90", "up to 90 s"), ("7200", "up to 2 h")])
+def test_mandate_shows_the_payment_window_for_newly_signed_payments(seconds, shown):
+    out = _run(
+        _MANDATE + f"m.authorization_ceiling_seconds = {seconds}; m.authorization_ceiling_error = null;"
+        "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
+    )
+    assert f"Payment window for newly signed payments: {shown}." in out["html"]
+    assert "until its window ends" in out["html"]
+    assert "not a payment the merchant already holds" in out["html"]
+
+
+def test_mandate_says_when_the_payment_window_is_misconfigured():
+    out = _run(
+        _MANDATE + "m.authorization_ceiling_seconds = null; m.authorization_ceiling_error = 'invalid';"
+        "const a = agent(); await window.AgentSpending.open(a); await tick();"
+        "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
+    )
+    assert "Payment window: misconfigured" in out["html"]
+    assert "up to" not in out["html"]
+
+
 def test_edit_sends_only_changed_fields_with_the_revision_it_read():
     out = _run(
         _MANDATE + "const a = agent(); await window.AgentSpending.open(a); await tick();"
