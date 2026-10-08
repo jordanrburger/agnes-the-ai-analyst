@@ -103,6 +103,7 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
+from src.agent_tool_preflight import tools_unavailable_to_caller
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -987,6 +988,9 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
+                    unavailable = tools_unavailable_to_caller(agent, user["id"])
+                    if unavailable:
+                        result_body["tools_unavailable"] = unavailable
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the

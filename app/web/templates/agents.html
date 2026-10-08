@@ -1589,6 +1589,12 @@
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];
+      var withheld = (a.tools_unavailable || []).filter(function (t) { return t.source_id === c.id; });
+      if (withheld.length) {
+        body = '<div class="ag-row-desc ag-row-desc--warn">Not available to you: ' +
+          withheld.map(function (t) { return '<code>' + esc(t.name) + '</code>'; }).join(', ') +
+          ' — ' + esc(withheld[0].detail || withheld[0].reason) + '</div>';
+      }
     } else {
       var mode = signInMode(a, c.id);
       line = 'When someone you share this agent with uses ' + name + ', whose account does it use?';

@@ -7293,6 +7293,8 @@ only — mutations and token issuance stay owner-or-admin.
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
+A row the caller does not own also carries `tools_unavailable`: the agent's passthrough tools that resolve for its owner but not for this caller, each `{tool_id, name, source_id, source_name, reason, detail}` with `reason` one of `owner_only` (the owner kept the connection's sign-in to themselves), `no_grant` (a connection that signs each person in with their own login, and the caller's groups hold no grant on the tool), `source_hidden` (the connection is not visible to the caller's groups) or `sign_in_unavailable`; `detail` is the sentence to show. It is the diff between the owner's `_visible_passthrough_tools` view and the caller-driven one, so it names exactly what the call seam would refuse. Own rows carry `[]`, and a resolver failure yields `[]` rather than failing the read. The same list rides a `POST /api/v1/agents/{slug}/responses` `200` as `tools_unavailable` (present only when non-empty) and is written into the agent's persona at spawn for a non-owner caller, so the model names the missing tool, connection and reason in its first reply instead of discovering it mid-conversation; `agnes agent show` and `agnes agent ask` print it as a warning.
+
 `PUT /api/v1/agents/{agent_id}` updates only supplied settings and accepts
 an interactive session or the caller's own full-surface personal access token
 (`surface='all'`). Stack-surface PATs return `403 stack_surface_credential`

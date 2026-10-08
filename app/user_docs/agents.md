@@ -191,6 +191,14 @@ person signs in with their own login offers three choices under
   changes as you.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
+Someone the agent is shared with sees, on the agent's card and under each
+connection, which of its tools are **not available to you** and why — the
+owner kept the connection to themselves, or your groups have no grant on the
+tool. `agnes agent show <id>` prints the same warning, `agnes agent ask`
+prints it before the answer, and the agent itself is told at the start of a
+conversation, so it says so in its first reply instead of promising a step it
+cannot take.
+
 A token you gave the agent itself for a connection is the agent's own and
 works for everyone, whatever you choose. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
