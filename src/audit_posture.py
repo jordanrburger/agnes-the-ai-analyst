@@ -425,6 +425,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
     "POST /api/notifications/read-all": "notification.read_all",
+    "POST /api/notifications/seen": "notification.seen",
     "POST /api/notifications/{notification_id}/read": "notification.read",
     "POST /api/notifications/{notification_id}/unread": "notification.unread",
     "DELETE /api/notifications/{notification_id}": "notification.delete",

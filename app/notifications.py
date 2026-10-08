@@ -230,7 +230,7 @@ def admin_recipients() -> list[dict[str, Any]]:
     ]
 
 
-def resolve_notifications(event_key: str, resolution: str | None = None) -> None:
+def resolve_notifications(event_key: str, resolution: str | None = None, *, by_user_id: str | None = None) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
 
@@ -238,9 +238,22 @@ def resolve_notifications(event_key: str, resolution: str | None = None) -> None
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX))
+        repo.resolve(event_key, clip_text(resolution, INBOX_TITLE_MAX), by_user_id)
     except Exception:
         logger.warning("notification resolve failed for %s", event_key, exc_info=True)
+
+
+def reopen_notification(event_key: str, resolution: str) -> None:
+    try:
+        from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
+
+        try:
+            repo = notifications_inbox_repo()
+        except RequiresPostgresBackend:
+            return
+        repo.reopen(event_key, clip_text(resolution, INBOX_TITLE_MAX) or resolution)
+    except Exception:
+        logger.warning("notification reopen failed for %s", event_key, exc_info=True)
 
 
 def resolve_target_notifications(
@@ -251,6 +264,7 @@ def resolve_target_notifications(
     *,
     user_id: str | None = None,
     except_event_key: str | None = None,
+    by_user_id: str | None = None,
 ) -> None:
     try:
         from src.repositories import RequiresPostgresBackend, notifications_inbox_repo
@@ -259,7 +273,9 @@ def resolve_target_notifications(
             repo = notifications_inbox_repo()
         except RequiresPostgresBackend:
             return
-        repo.resolve_target(kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key)
+        repo.resolve_target(
+            kind, target_type, target_id, clip_text(resolution, INBOX_TITLE_MAX), user_id, except_event_key, by_user_id
+        )
     except Exception:
         logger.warning("notification resolve failed for %s %s:%s", kind, target_type, target_id, exc_info=True)
 

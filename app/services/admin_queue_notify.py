@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import functools
+import inspect
 import logging
 import re
 from collections.abc import Callable
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, TypeVar
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
@@ -11,6 +14,11 @@ logger = logging.getLogger(__name__)
 ADMIN_QUEUE_KIND = "admin_queue"
 ADMIN_QUEUE_TARGET = "admin_queue"
 ITEMS_PER_QUEUE_CAP = 500
+JOB_KIND = "admin-queue-notifications"
+DECISION_REFRESH_KEY = "admin-queue-notifications:decision"
+DECISION_REFRESH_DELAY = timedelta(seconds=2)
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "store_submissions": ("store submission", "store submissions"),
@@ -274,7 +282,9 @@ def _sync_items(
         if stored_text[item_id] != (stored["title"], stored["body"], stored["url"]):
             stale[item_id] = True
 
-    current = items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP) if announce else []
+    current = (
+        items.waiting_items(queue_key, exclude_ids=sorted(backlog_ids), limit=ITEMS_PER_QUEUE_CAP) if announce else []
+    )
     for row in current:
         known = open_by_item.get(str(row["id"]), set())
         missing = [user_id for user_id in recipient_ids if user_id not in known]
@@ -290,7 +300,13 @@ def _sync_items(
         state = states.get(item_id)
         if state is not None and state.get("waiting"):
             continue
-        inbox.resolve_target(ADMIN_QUEUE_KIND, queue_key, item_id, outcome_text(queue_key, state))
+        inbox.resolve_target(
+            ADMIN_QUEUE_KIND,
+            queue_key,
+            item_id,
+            outcome_text(queue_key, state),
+            by_user_id=state.get("actor_id") if state else None,
+        )
 
     if any(str(stored["user_id"]) not in recipients for stored in open_rows):
         inbox.resolve_target_except_users(ADMIN_QUEUE_KIND, queue_key, recipient_ids, "You are no longer an admin")
@@ -405,3 +421,41 @@ def run_admin_queue_notifications(payload: dict | None = None) -> dict[str, Any]
                 logger.exception("admin-queue-notifications: queue %s could not be updated", queue_key)
                 report[queue_key] = "failed"
         return {"status": "ok", "recipients": len(recipient_ids), "queues": report}
+
+
+def request_refresh() -> None:
+    try:
+        from app.worker.registry import job_max_attempts
+        from src.repositories import jobs_repo, use_pg
+
+        if not use_pg():
+            return
+        jobs_repo().enqueue(
+            JOB_KIND,
+            {},
+            run_after=datetime.now(UTC) + DECISION_REFRESH_DELAY,
+            max_attempts=job_max_attempts(JOB_KIND),
+            idempotency_key=DECISION_REFRESH_KEY,
+        )
+    except Exception:
+        logger.warning("admin-queue-notifications: could not queue a refresh after a decision", exc_info=True)
+
+
+def refreshes_admin_queue(func: _F) -> _F:
+    if inspect.iscoroutinefunction(func):
+
+        @functools.wraps(func)
+        async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+            result = await func(*args, **kwargs)
+            request_refresh()
+            return result
+
+        return async_wrapper  # type: ignore[return-value]
+
+    @functools.wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        result = func(*args, **kwargs)
+        request_refresh()
+        return result
+
+    return wrapper  # type: ignore[return-value]

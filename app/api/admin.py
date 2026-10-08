@@ -31,6 +31,7 @@ from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -16066,6 +16067,7 @@ class StoreSubmissionActionStatusResponse(BaseModel):
     "/store/submissions/{submission_id}/override",
     response_model=StoreSubmissionOverrideResponse,
 )
+@refreshes_admin_queue
 async def admin_override_store_submission(
     submission_id: str,
     body: _OverrideRequest,
@@ -16203,6 +16205,7 @@ def _claim_review_slot(submission_id: str) -> str:
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_rescan_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -16394,6 +16397,7 @@ def _rescan_under_claim(
     "/store/submissions/{submission_id}/retry",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_retry_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -16494,6 +16498,7 @@ async def admin_retry_store_submission(
 
 
 @router.delete("/store/submissions/{submission_id}", status_code=204)
+@refreshes_admin_queue
 async def admin_delete_store_submission(
     submission_id: str,
     user: dict = Depends(require_admin),

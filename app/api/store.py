@@ -71,6 +71,7 @@ from app.instance_config import (
     get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
@@ -4837,6 +4838,7 @@ async def set_entity_publisher(
 
 
 @router.put("/entities/{entity_id}/verification", response_model=StoreEntityResponse)
+@refreshes_admin_queue
 async def set_entity_verification(
     entity_id: str,
     payload: VerificationUpdateRequest,
