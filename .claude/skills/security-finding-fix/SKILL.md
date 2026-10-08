@@ -63,7 +63,10 @@ Read the issue, its comments, the local and remote branch `sr/<id>-*`, any
 worktree for it and every PR whose title starts with `SR-XX:` (open, closed and
 merged). Continue at the first unfinished step:
 
-- issue closed → nothing to do but A9's post-merge steps, if not done yet;
+- issue closed with a merged `SR-XX:` PR → A9's post-merge steps, if not
+  done yet;
+- issue closed without a merged PR (accepted risk, already fixed, not
+  planned) → nothing to do; stop;
 - open PR → A9 (reuse it, never open a second one);
 - issue open although a PR merged → the fix was partial or the issue was
   reopened: read why, then continue at A2 for the remaining work in a new
