@@ -1945,43 +1945,6 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
-@router.get("/mcp-connect", response_class=HTMLResponse)
-async def mcp_connect_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Headless MCP editor connect page — generates a PAT + config snippets
-    for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-
-    Any authenticated user (not admin-only) can reach this page.
-    """
-    # Entry points: the AI Connector page (`/me/ai-connector`) links here as the
-    # token fallback to its OAuth flow, plus a Cmd/Ctrl-K palette entry. It is
-    # deliberately NOT a nav item — "connect an AI client" is one job and
-    # `/me/ai-connector` owns it. Both links are guarded by
-    # `tests/test_web_nav_agents.py`; don't drop them. (Comment, not docstring:
-    # FastAPI copies docstrings into the OpenAPI description.)
-    #
-    # Same #1024 gate as /me/ai-connector — this page IS install instructions
-    # for the surface being hidden.
-    if not get_mcp_connector_ui_enabled():
-        from fastapi.responses import RedirectResponse
-
-        return RedirectResponse("/", status_code=302)
-
-    from app.web.agent_registry import token_snippet_agents
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        token_snippet_agents=token_snippet_agents(),
-    )
-    return templates.TemplateResponse(request, "mcp_connect.html", ctx)
-
-
 @router.get("/me/activity", response_class=HTMLResponse)
 async def me_activity_page(
     request: Request,
@@ -2166,30 +2129,6 @@ async def admin_news_editor(
         news_versions=repo.list_versions(limit=50),
     )
     return templates.TemplateResponse(request, "admin/news_editor.html", ctx)
-
-
-@router.get("/setup-advanced", response_class=HTMLResponse)
-async def setup_advanced_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Advanced setup reference — VS Code layout, recommended plugins,
-    multi-model second opinions, custom skills, cost guidance.
-
-    Pulls the deeper Chief-of-Stuff guide content out of /home so /home
-    stays scannable for first-hour onboarding. Linked from /home's
-    "Want to look around first?" explore card and from any deep-link
-    anchors emitted by other pages (e.g. /home's auto-mode block points
-    at #yolo).
-    """
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-    )
-    return templates.TemplateResponse(request, "setup_advanced.html", ctx)
 
 
 def _resolve_in_stack_is_local(explicit: bool | None) -> bool:
@@ -7643,40 +7582,6 @@ async def documentation_api(
     )
 
 
-@router.get("/documentation/{slug}", response_class=HTMLResponse)
-async def documentation_page(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """One page of the user guide, rendered. 404 for an unknown slug or a
-    page whose feature is switched off on this instance."""
-    from app import documentation
-
-    page = documentation.get_page(slug)
-    if page is None:
-        raise HTTPException(status_code=404, detail="Documentation page not found")
-    brand = get_instance_brand_short()
-    server_url = str(request.base_url).rstrip("/")
-
-    def _sub(text: str) -> str:
-        return documentation.substitute(text, brand=brand, server_url=server_url)
-
-    sections = [
-        (name, [{"slug": p.slug, "title": _sub(p.title)} for p in pages])
-        for name, pages in documentation.sections(documentation.visible_pages())
-    ]
-    ctx = _build_context(
-        request,
-        user=user,
-        doc_slug=page.slug,
-        doc_title=_sub(page.title),
-        doc_summary=_sub(page.summary),
-        doc_section=page.section,
-        rendered_html=documentation.render_html(documentation.page_markdown(page, brand=brand, server_url=server_url)),
-        sections=sections,
-    )
-    return templates.TemplateResponse(request, "documentation_page.html", ctx)
 
 
 @router.get("/admin", response_class=HTMLResponse)

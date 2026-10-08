@@ -206,6 +206,15 @@
       "private": true
     },
     {
+      "path": "/mcp-connect",
+      "spa": true,
+      "legacy": false,
+      "title": "Connect editor",
+      "chrome": "app",
+      "guard": "mcp_connector_ui",
+      "admin": false
+    },
+    {
       "path": "/documentation",
       "spa": true,
       "legacy": false,
@@ -231,11 +240,20 @@
     },
     {
       "path": "/documentation/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
       "chrome": "app",
       "admin": false,
       "entity": "doc_page"
+    },
+    {
+      "path": "/setup-advanced",
+      "spa": true,
+      "legacy": false,
+      "title": "Advanced setup",
+      "chrome": "app",
+      "admin": false
     },
     {
       "path": "/admin/database",

@@ -780,3 +780,102 @@ describe('MyIssuesPage attachments', () => {
     )
   })
 })
+
+const THREAD = [
+  { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },
+  { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
+  { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
+  { ...COMMENT, id: 't4', author_kind: 'constructor', author_display_name: 'Who', body: 'Odd' },
+]
+
+function cardOf(panel: HTMLElement, body: string) {
+  return within(panel).getByText(body).closest('li') as HTMLElement
+}
+
+describe('MyIssuesPage thread', () => {
+  it('puts the reporter left and every answer right, tinting only Support', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Mine')
+    const mine = cardOf(panel, 'Mine')
+    const ours = cardOf(panel, 'Ours')
+    const theirs = cardOf(panel, 'Theirs')
+    const odd = cardOf(panel, 'Odd')
+    expect(mine).toHaveClass('tw:self-start')
+    for (const card of [ours, theirs, odd]) {
+      expect(card).toHaveClass('tw:self-end')
+    }
+    expect(theirs.style.boxShadow).toContain('var(--ds-support-line)')
+    expect(theirs.style.background).toContain('var(--ds-support-soft)')
+    for (const card of [mine, ours, odd]) {
+      expect(card.style.boxShadow).toBe('')
+    }
+    expect(within(mine).getByText('Reporter')).toBeInTheDocument()
+    expect(within(ours).getByText('Admin')).toBeInTheDocument()
+    expect(within(theirs).getByText('Support')).toBeInTheDocument()
+    expect(within(odd).getByText('Other')).toBeInTheDocument()
+  })
+
+  it('refreshes an open report every 10 s without losing a draft or a pending file', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            const reply = { ...COMMENT, id: 'c9', body: 'A new answer from support.' }
+            return json({ ...DETAIL, comments: served > 1 ? [COMMENT, reply] : [COMMENT] })
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await user.type(within(panel).getByLabelText('Add a comment'), 'Half a sentence')
+      await user.upload(
+        document.getElementById('iss-attach-input') as HTMLInputElement,
+        new File(['x'], 'pending.txt', { type: 'text/plain' }),
+      )
+      await within(panel).findByText('pending.txt')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await within(panel).findByText('A new answer from support.')
+      expect(served).toBeGreaterThan(1)
+      expect(within(panel).getByLabelText('Add a comment')).toHaveValue('Half a sentence')
+      expect(within(panel).getByText('pending.txt')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the last good report on screen when a refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            return served > 1 ? json({ detail: 'boom' }, 500) : json(DETAIL)
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      expect(
+        within(panel).getByText('Clicking Export shows a spinner forever.'),
+      ).toBeInTheDocument()
+      expect(within(panel).queryByText(/Failed to load/)).toBeNull()
+      expect(within(panel).getByLabelText('Add a comment')).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

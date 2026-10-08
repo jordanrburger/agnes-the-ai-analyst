@@ -27036,6 +27036,80 @@
         "title": "MaterializeRequest",
         "type": "object"
       },
+      "McpConnectConfig": {
+        "properties": {
+          "editors": {
+            "items": {
+              "$ref": "#/components/schemas/McpConnectEditor"
+            },
+            "title": "Editors",
+            "type": "array"
+          },
+          "endpoint_url": {
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "token_placeholder": {
+            "title": "Token Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_url",
+          "token_placeholder",
+          "editors"
+        ],
+        "title": "McpConnectConfig",
+        "type": "object"
+      },
+      "McpConnectEditor": {
+        "properties": {
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "bash",
+              "json"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "language",
+          "snippet",
+          "hint"
+        ],
+        "title": "McpConnectEditor",
+        "type": "object"
+      },
       "McpDraft": {
         "description": "The panel as it stands. Untrusted; used only to build the prompt.",
         "properties": {
@@ -37829,6 +37903,24 @@
           "explorer_url"
         ],
         "title": "SettlementView",
+        "type": "object"
+      },
+      "SetupAdvancedGuide": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "workspace_dir": {
+            "title": "Workspace Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown",
+          "workspace_dir"
+        ],
+        "title": "SetupAdvancedGuide",
         "type": "object"
       },
       "SetupCodeResponse": {
@@ -97964,6 +98056,62 @@
         ]
       }
     },
+    "/api/mcp-connect": {
+      "get": {
+        "description": "Editor setup for headless MCP clients: this instance's SSE endpoint and a\nready-to-paste config per editor, each holding ``token_placeholder`` where\nthe token from ``POST /api/mcp-connect/token`` goes. Never carries a token.",
+        "operationId": "get_mcp_connect_config_api_mcp_connect_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Connect Config",
+        "tags": [
+          "mcp-connect"
+        ]
+      }
+    },
     "/api/mcp-connect/token": {
       "post": {
         "description": "Create (or replace) a PAT for headless MCP editor access.\n\nIf the user already has a non-revoked PAT named ``mcp-headless``,\nit is revoked first so each call to this page always produces\nexactly one active token. The raw JWT is returned once \u2014 it is not\nstored and cannot be retrieved again.",
@@ -105276,6 +105424,62 @@
         "summary": "Update Dataset Setting",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/setup-advanced": {
+      "get": {
+        "description": "The advanced setup guide as Markdown, with this instance's brand and\nlocal workspace folder name filled in.",
+        "operationId": "get_setup_advanced_guide_api_setup_advanced_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupAdvancedGuide"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Setup Advanced Guide",
+        "tags": [
+          "setup"
         ]
       }
     },
@@ -123499,65 +123703,6 @@
         ]
       }
     },
-    "/documentation/{slug}": {
-      "get": {
-        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
-        "operationId": "documentation_page_documentation__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/first-time-setup": {
       "get": {
         "description": "First-time setup wizard. Redirects to login if users already exist.\n\nCounts users through the repo factory, not a raw ``_get_db`` connection:\non a Postgres instance the users live in PG, so a raw DuckDB count returned\n0 and the wizard stayed open forever even on a fully-provisioned instance.",
@@ -125238,56 +125383,6 @@
         ]
       }
     },
-    "/mcp-connect": {
-      "get": {
-        "description": "Headless MCP editor connect page \u2014 generates a PAT + config snippets\nfor Cursor, VS Code / GitHub Copilot, and any client accepting a URL.\n\nAny authenticated user (not admin-only) can reach this page.",
-        "operationId": "mcp_connect_page_mcp_connect_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mcp Connect Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/me/activity": {
       "get": {
         "description": "Unified personal-activity page \u2014 consolidated replacement for\nthe old ``/me/stats`` + ``/profile/sessions`` split.  Four tabs\n(Sessions / Token usage / Data access / Sync activity) backed by\n``/api/me/stats/*`` endpoints.  The Sessions tab merges usage\nmetrics with verification-pipeline status and download links.\n\n``last_session_upload_at`` is the only server-rendered datum: the Token\nusage tab's empty state needs to distinguish \"this account has never\npushed a session HERE\" (usually a workspace pointed at another instance)\nfrom \"pushed, not processed yet\", and the tokens API cannot see the audit\ntrail. Best-effort \u2014 a failing audit read must not take the page down.",
@@ -126160,56 +126255,6 @@
           }
         },
         "summary": "Setup Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/setup-advanced": {
-      "get": {
-        "description": "Advanced setup reference \u2014 VS Code layout, recommended plugins,\nmulti-model second opinions, custom skills, cost guidance.\n\nPulls the deeper Chief-of-Stuff guide content out of /home so /home\nstays scannable for first-hour onboarding. Linked from /home's\n\"Want to look around first?\" explore card and from any deep-link\nanchors emitted by other pages (e.g. /home's auto-mode block points\nat #yolo).",
-        "operationId": "setup_advanced_page_setup_advanced_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Advanced Page",
         "tags": [
           "web"
         ]

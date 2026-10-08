@@ -18495,6 +18495,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp-connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Mcp Connect Config
+         * @description Editor setup for headless MCP clients: this instance's SSE endpoint and a
+         *     ready-to-paste config per editor, each holding ``token_placeholder`` where
+         *     the token from ``POST /api/mcp-connect/token`` goes. Never carries a token.
+         */
+        get: operations["get_mcp_connect_config_api_mcp_connect_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp-connect/token": {
         parameters: {
             query?: never;
@@ -20962,6 +20984,27 @@ export interface paths {
          *     sync on tables they cannot read.
          */
         put: operations["update_dataset_setting_api_settings_dataset_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/setup-advanced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Setup Advanced Guide
+         * @description The advanced setup guide as Markdown, with this instance's brand and
+         *     local workspace folder name filled in.
+         */
+        get: operations["get_setup_advanced_guide_api_setup_advanced_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -26880,27 +26923,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/documentation/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Page
-         * @description One page of the user guide, rendered. 404 for an unknown slug or a
-         *     page whose feature is switched off on this instance.
-         */
-        get: operations["documentation_page_documentation__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/first-time-setup": {
         parameters: {
             query?: never;
@@ -27691,29 +27713,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/mcp-connect": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Mcp Connect Page
-         * @description Headless MCP editor connect page — generates a PAT + config snippets
-         *     for Cursor, VS Code / GitHub Copilot, and any client accepting a URL.
-         *
-         *     Any authenticated user (not admin-only) can reach this page.
-         */
-        get: operations["mcp_connect_page_mcp_connect_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/me/activity": {
         parameters: {
             query?: never;
@@ -28220,33 +28219,6 @@ export interface paths {
          *     setup_instructions.resolve_lines() is used.
          */
         get: operations["setup_page_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/setup-advanced": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Setup Advanced Page
-         * @description Advanced setup reference — VS Code layout, recommended plugins,
-         *     multi-model second opinions, custom skills, cost guidance.
-         *
-         *     Pulls the deeper Chief-of-Stuff guide content out of /home so /home
-         *     stays scannable for first-hour onboarding. Linked from /home's
-         *     "Want to look around first?" explore card and from any deep-link
-         *     anchors emitted by other pages (e.g. /home's auto-mode block points
-         *     at #yolo).
-         */
-        get: operations["setup_advanced_page_setup_advanced_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -37459,6 +37431,33 @@ export interface components {
             /** Tool Id */
             tool_id?: string | null;
         };
+        /** McpConnectConfig */
+        McpConnectConfig: {
+            /** Editors */
+            editors: components["schemas"]["McpConnectEditor"][];
+            /** Endpoint Url */
+            endpoint_url: string;
+            /** Token Placeholder */
+            token_placeholder: string;
+        };
+        /** McpConnectEditor */
+        McpConnectEditor: {
+            /** Hint */
+            hint: string;
+            /** Icon Url */
+            icon_url?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Language
+             * @enum {string}
+             */
+            language: "bash" | "json";
+            /** Snippet */
+            snippet: string;
+        };
         /**
          * McpDraft
          * @description The panel as it stands. Untrusted; used only to build the prompt.
@@ -41355,6 +41354,13 @@ export interface components {
             explorer_url: string | null;
             /** Tx Hash */
             tx_hash: string;
+        };
+        /** SetupAdvancedGuide */
+        SetupAdvancedGuide: {
+            /** Markdown */
+            markdown: string;
+            /** Workspace Dir */
+            workspace_dir: string;
         };
         /** SetupCodeResponse */
         SetupCodeResponse: {
@@ -78713,6 +78719,51 @@ export interface operations {
             };
         };
     };
+    get_mcp_connect_config_api_mcp_connect_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectConfig"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_mcp_headless_token_api_mcp_connect_token_post: {
         parameters: {
             query?: never;
@@ -83644,6 +83695,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_setup_advanced_guide_api_setup_advanced_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupAdvancedGuide"];
                 };
             };
             /** @description Not authenticated */
@@ -95770,39 +95866,6 @@ export interface operations {
             };
         };
     };
-    documentation_page_documentation__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     setup_wizard_first_time_setup_get: {
         parameters: {
             query?: never;
@@ -96745,37 +96808,6 @@ export interface operations {
             };
         };
     };
-    mcp_connect_page_mcp_connect_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     me_activity_page_me_activity_get: {
         parameters: {
             query?: never;
@@ -97302,37 +97334,6 @@ export interface operations {
         };
     };
     setup_page_setup_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    setup_advanced_page_setup_advanced_get: {
         parameters: {
             query?: never;
             header?: {
