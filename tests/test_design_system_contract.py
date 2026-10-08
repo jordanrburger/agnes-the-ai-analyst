@@ -65,14 +65,6 @@ DEPRECATED_CLASSES = {
 # mind — the #1207 bug: a `nav {}` rule written for the header's primary nav
 # silently turned `.sl-cat-nav` (the semantic-layer category sidebar) into a
 # horizontal row, clipped by its overflow:hidden parent, reading as blank.
-# `html`/`body`/`*` are foundational. `footer`/`code` are pre-#367 legacy
-# resets and are allowlisted as DEBT, not as innocents: they are the same bug
-# class as the `nav {}` rule this guard was written for, and they are live,
-# not dead. `footer {}` (margin + border-top) applies to base_ds.html's bare
-# `<footer>`, i.e. every design-system page. Unpicking them means auditing
-# each call site for a visual change and is out of scope for #1207 — but a
-# future `<footer>` that does not declare its own layout WILL inherit these
-# silently. Narrow the allowlist, don't grow it.
 _BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "footer", "code"}
 # Keyframe stop names, not element selectors — `@keyframes … { from { … } to { … } }`.
 _KEYFRAME_STOPS = {"from", "to"}
