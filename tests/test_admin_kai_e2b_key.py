@@ -117,3 +117,12 @@ def test_cli_round_trip(seeded_app, monkeypatch, capsys):
 
     monkeypatch.setattr("sys.stdin", io.StringIO("bad"))
     assert cli.main(["set"]) == 2
+
+
+def test_cli_get_fails_on_a_row_that_no_longer_decrypts(seeded_app, monkeypatch, capsys):
+    kai_e2b_key.store(VALUE)
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    capsys.readouterr()
+    assert cli.main(["get"]) == 1
+    assert capsys.readouterr().out == ""

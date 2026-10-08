@@ -12,6 +12,14 @@ def _get() -> int:
         print("kai_e2b_key: could not read the vault", file=sys.stderr)
         return 1
     if not value:
+        try:
+            stored = kai_e2b_key.has_value()
+        except Exception:
+            print("kai_e2b_key: could not read the vault", file=sys.stderr)
+            return 1
+        if stored:
+            print("kai_e2b_key: the stored key cannot be decrypted (vault key changed?)", file=sys.stderr)
+            return 1
         return 3
     sys.stdout.write(value)
     return 0
