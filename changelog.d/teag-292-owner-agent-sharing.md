@@ -1,44 +1,105 @@
 ### Added
 
-- **Owners can share their own agents from the Agents page.** "Share…" in a card's ⋮ menu, the sharing status in a card's footer, and the Share button in the builder header open the same dialog. It says that an admin approves each new group and that you'll be notified, that colleagues can chat with the agent and read how it's set up but can't change it, that it answers with your data access limited to what you attached, and warns when the agent is still a draft. For a new group that needs approval the button reads "Send request". You can share only with groups you're in. Fixes TEAG-292.
-- **Readable sharing status on agent cards and the Share button:** "Not shared", the group's name, "N groups" or "Everyone", plus "Waiting for approval" or "Declined" next to it when something needs the owner. A pending request for Everyone is marked as waiting in the dialog too.
-- **New Requests tab on Content → Agents (`/admin/agents/requests`).** One row per waiting request, oldest first, in the same table as All agents: the agent first (with its owner and Ready or Draft), then who would get it (group and how many people, or a globe and Everyone), what's new for that group ("4 new of 6", "Nothing new", "Nothing attached"), the risks as plain red text ("As Dana", "Changes data", "All data, all connections", "Owner deactivated", amber "Draft") and how long it has waited (amber after 2 days). On a phone each row is a card. The summary line ("7 waiting · oldest 3 days · 1 for everyone") sits in the section head, under it the same search and Filter toolbar as All agents: search agent, owner or group, and filter by Needs a closer look, Who, Waiting (over 2 days) and Owner. and the tab shows the number waiting. A row opens a review panel: who asked, how long it has waited, what the group would be able to use, what the agent reaches per area (data, tools, connections, memory: only what's attached, or everything the owner has), the agent's other waiting requests, who can already use it and its history. Decline (with an optional reason) and Approve live in the panel's footer; approving a share with everyone asks for confirmation. After a decision the panel moves to the agent's next waiting request. The admin home card and `#request-<id>` links open the review. `GET /api/admin/agents` rows carry `reach.tables_mode`, `plugins_mode`, `connections_mode` and `memory_mode` (`all` or `selected`). The rows also carry "Changes data" and "As <Owner>" chips, a "N new of M" or "Nothing new" (from new `new_count`, `total_count`, `acts_as_owner`, `can_change_data` on each pending request in `GET /api/admin/agents`, filled for the first 25 requests); those risks count under "Needs a closer look". Long agent names clamp to two lines.
-- **Slack and Google BigQuery logos in the MCP catalog.** Both connections now show their brand mark in the catalog and in the share review; a Google BigQuery catalog entry (`https://bigquery.googleapis.com/mcp`) is added next to the existing Slack one. Share-preview connection items carry `catalog_slug` and `has_icon`, and a connection without a catalog logo keeps the two-letter monogram. (Updated: a connection without a logo now gets a neutral plug tile, not a monogram.)
-- **Content → Agents shows "Share pending" on an agent with waiting requests** instead of Approve and Decline on the row; the chip leads to the request on the Requests tab. The "Waiting for approval" filter and `?pending=1` still work.
-- **Agent side panel on Content → Agents:** what the agent can reach (attached knowledge and tools by name), its waiting requests with Approve/Decline, who can use it and who granted each group and how, and a history of every request, addition, approval, decline (with its reason), withdrawal and removal (`GET /api/admin/agents/{id}/sharing-history`).
-- **In-app notifications for sharing:** the owner is notified when an admin approves or declines (from the request, the Access page, or the admin's own Share dialog). Email and Slack/Telegram still go out when configured.
-
-- **The share request review shows what the group would get.** The header leads with the agent's mark, "Let <Group> use <Agent>?" and who asked and when; a strip shows who would get it (the group and its size, or a globe and "everyone on the instance"). Risks are an attention list instead of a strip of red chips: one row per risk with a sentence and what it means ("Keboola runs with Dana's own login", "Opens 4 things Sales Ops doesn't have yet", "Everyone on the instance gets it", "Uses all of Dana's data and connections"), and an earlier decline is a quiet grey row beneath. What the group would get is one card grouped by kind with counts (Data, Skills, Connections, Memory); each row is compact (a 24px mark, name and one or two lines of detail) and leads with its kind mark or the connection's logo and shows what is inside (table names in mono, tools), a dot and a word for the group ("New", "Has it"), a small "4 new of 6" meter in the heading, a tag where a connection acts as the owner or can change data, and a group header that says when an area is open to everything ("All of Dana's data"). A row is a link when the item has a page. "About the agent" is a left-aligned list with the owner's avatar and an Active or Deactivated mark, the agent's other waiting requests are rows that switch the panel, and "Who can use it now" and "History" are folded rows that preview their answer ("Only Dana", "2 events"). Approve reads "Approve…" because it opens a confirmation. A deactivated owner shows a caution and blocks Approve. Backed by `GET /api/admin/agents/{id}/share-preview?group_id=`. The All agents side panel now links to the review ("Review request") instead of approving or declining in place, and "Needs a closer look" includes agents whose owner is deactivated. The approve-everyone confirmation says which areas use everything the owner can reach. A stale request (409) shows its reason without a retry hint. Approve always asks for confirmation with a summary of who gets what; the review also lists tables outside packages and the owner's Store skills, leaves out connections only the owner can sign in to, names other access the agent carries, shows past decline reasons, and the Requests list counts attachments by type. The inventory's `reach` gains `packages`, `collections`, `memory_domains`, `skills` and `connections` counts. The All agents page says "Deactivated" for an owner who left, like the People page. Risks read one line each, subject first, in a coloured tile ("HubSpot, Keboola act as Hugo"), with a summary line and meter under the list ("18 of 39 are new for Commercial Finance"; items that can't be checked stay out of the ratio). Nothing new shows a green all-clear; nothing attached shows an amber row. The audience strip opens to the group's people (full list up to 10, otherwise search and a link to the group on Access; Everyone links to People), counting active members without the owner. Each area folds: risky and new items first, a header that says what is inside, and "Show N more" for the rest. Counts use the full total when an open area is cut at 50 (the tail says "12 more, all new"; the cut rows are counted, not listed). A package shows "N tables" with the names on hover, skill descriptions are sent whole and clamp to two lines, a connection without a logo gets a neutral tile, and a deactivated owner is one blocking row with a reason on the disabled Approve. On a phone the title and group name clamp and the buttons are full width. Escape in the Approve or Decline dialog closes only the dialog.
-- **The share request review and the Requests list are rebuilt around one question: "what happens if I approve?"** The panel leads with the agent, one sentence ("Dana Novak wants to share it with Sales Ops") and a severity pill (High, Review, Low or Blocked). Under it sits the one shaded block, "If you approve", with four fixed lines: who gets it (with "See people"), whose login the connections use, what can change (write tools named, "HubSpot · update deal stage"), and what is new. Only the icon and key of a risky line are coloured. What is new is one flat list, risky first, with the type as a quiet word on the right ("What it reaches today" when the request is open-ended or for Everyone); "Already theirs", "Can't be checked", "Who uses it now" and "History" are plain folded lines with counts. A Low request shows one green "Nothing changes for <Group>" box; a request whose owner is deactivated shows a Blocked box and a disabled Approve. High requests get a danger-coloured Approve ("Approve for everyone…" for Everyone), and the confirm dialog repeats the same lines and asks you to type "everyone" (or the group's name) first. The grey audience strip, the attention list, the new/total meter and the per-area groups are gone. The Requests list groups by severity by default and shows Agent, Shared with (people bold), a plain "Why" line ("Keboola as Dana · 5 new", "Nothing changes") and Waiting. A new Display menu next to Filter groups by Severity, Date requested, Agent, Owner, Shared with or None and sorts oldest first, newest first or most people; both are remembered in the browser. Filters are Severity, Shared with, Agent owner and Waiting time; the Risk filter is gone.
+- **Owners can share their own agents from the Agents page.** "Share…" in a
+  card's ⋮ menu, the sharing status in a card's footer, and the Share button in
+  the builder header open the same dialog. It says that an admin approves each
+  new group and that you'll be notified, that colleagues can chat with the agent
+  and read how it's set up but can't change it, that it answers with your data
+  access limited to what you attached, and warns when the agent is still a
+  draft. For a new group the button reads "Send request". You can share only
+  with groups you're in. Fixes TEAG-292.
+- **Readable sharing status on agent cards and the Share button:** "Not
+  shared", the group's name, "N groups" or "Everyone", plus "Waiting for
+  approval" or "Declined" when something needs the owner.
+- **New Requests tab on Content → Agents (`/admin/agents/requests`).** Each
+  waiting request is one row: the agent and its owner, who would get it (people
+  count and group), a plain "Why" line ("Keboola as Dana · 5 new", "Updates
+  HubSpot deals as Hugo · 19 new", "Nothing changes") and how long it has
+  waited. Rows are grouped by severity (High, Review, Low, Blocked) by default.
+  A Display menu groups by severity, date requested, agent, owner, shared with
+  or none, and sorts oldest first, newest first or by most people; the choice
+  is remembered in the browser. Search covers agent, owner and group; filters
+  are Severity, Shared with, Agent owner and Waiting time.
+- **A review drawer built around "what happens if I approve?".** The header
+  names the agent, the severity and who asked ("High · Hugo Lindqvist wants to
+  share it with Commercial Finance · 3 hours ago"), with the agent's role under
+  it. One "If you approve" block lists who gets it (with the group's people),
+  whose login each connection uses, what can change (write tools by name,
+  "HubSpot · update deal stage") and, for open-ended requests, the scope. Below
+  it, what's new for the group, grouped by type (Connections, Data,
+  Collections, Memory, Skills) with logos and kind marks, risky items first; a
+  package's "16 tables" opens the full list on hover or tap. A request where
+  nothing changes shows one "Nothing changes for <Group>" box; a request whose
+  owner is deactivated is Blocked, with Decline as the only action. Approving
+  asks for confirmation with the same summary, and a High request also asks
+  you to type "everyone" or the group's name. Opening a review writes
+  `#request-<id>` into the URL so it can be shared.
+- **Slack and Google BigQuery logos in the MCP catalog,** with a Google
+  BigQuery catalog entry (`https://bigquery.googleapis.com/mcp`) next to the
+  existing Slack one.
+- **Agent side panel on Content → Agents:** what the agent can reach, a
+  "Review request" link for each waiting request, who can use it and how each
+  group was granted, and a history of every request, addition, approval,
+  decline (with its reason), withdrawal and removal.
+- **In-app notifications for sharing:** the owner is notified when an admin
+  approves or declines, from the request, the Access page or the admin's own
+  Share dialog. Email and Slack/Telegram still go out when configured.
 
 ### Changed
 
-- **The share request review drawer reads faster.** The severity ("High", "Review", "Low", "Blocked") now leads the subtitle ("High · Hugo wants to share it with Commercial Finance · 3 hours ago"), the agent's role sits under it, and the "{Owner} is notified either way." note moved next to the buttons. The "If you approve" block drops the "New access" line (the list heading carries the count; the Approve dialog still shows it). The list is grouped by type (Connections, Data, Collections, Skills), each group risky first then A to Z, with "Show N more" past five rows and a one-line composition under the heading ("3 connections · 9 data · 4 collections"). A request for Everyone, or one that opens a whole area, says "What <Group> could reach" and "62 today"; a narrowed one keeps "New for <Group>". Rows open their page in a new tab. A package says "16 tables · a, b, c"; "16 tables" opens the full sorted list in a popover on hover, focus or click (inline under the row on a touch screen), with a filter past 20. Risk chips follow the request's severity (amber for Review, red for High); "Changes data" is always red. Memory counts read "1 memory area", the unchecked fold reads "Not verified · 1 memory area", and History hides when it only holds the current request or repeats the "Also waiting" ones. A blocked request shows an amber box, hides the item list and the Approve button, and makes Decline the primary. Opening a review writes `#request-<id>` into the URL (cleared on close) so it can be shared. The drawer uses four type sizes.
-- `GET /api/admin/agents/{id}/share-preview` takes `all=1` to list every row of an open-ended area instead of the first 50, and sends every table name of a package; "Show all 62" in the review fetches the full list.
-
-- **A decline reason stays with the owner until they act.** The declined group shows who declined it, when and why, with "Dismiss"; ticking it again asks again. It is no longer cleared just by opening the dialog and no longer expires (`POST /api/sharing/agent/{id}/declines/seen` takes an optional `group_id`).
-- The agent builder header ranks its actions. Save is the one primary button, Mark ready shows only while the agent is a draft, and Delete and Revert to draft moved into a "⋮" menu.
-- Deleting an agent asks in the app's own confirmation dialog, names the groups that lose access, and says that waiting requests are withdrawn.
-- Share dialog toasts and errors say what happened ("Finance can use it now.", "Request sent for Finance. You'll be notified.", "You can only share with groups you're in.") instead of generic or raw API messages.
-- The Submissions page and its nav entry now say "agent templates", and the page points to Agents → Requests for share requests. The Agents nav entry says "Every agent people built, and requests to share one".
-- The user docs for agents describe sharing from the Agents page and the approval step.
+- **A decline reason stays with the owner until they act.** The declined group
+  shows who declined it, when and why, with "Dismiss"; ticking it again asks
+  again (`POST /api/sharing/agent/{id}/declines/seen` takes an optional
+  `group_id`).
+- The agent builder header ranks its actions: Save is the one primary button,
+  Mark ready shows only while the agent is a draft, and Delete and Revert to
+  draft moved into a "⋮" menu.
+- Deleting an agent asks in the app's own dialog, names the groups that lose
+  access, and says that waiting requests are withdrawn.
+- Share dialog toasts and errors say what happened ("Finance can use it now.",
+  "Request sent for Finance. You'll be notified.") instead of generic messages.
+- The Submissions page and its nav entry say "agent templates" and point to
+  Agents → Requests for share requests.
+- The user docs for agents describe sharing from the Agents page and the
+  approval step.
 
 ### Fixed
 
-- A request to share an agent no longer waits in a queue no admin can see. Requests used to appear only on the Moderation & Trust page, which is off by default.
-- Granting an agent to a group on the Access page (or with `agnes admin grant`) approves that group's waiting request, and the history records it as approved on the Access page. Adding or removing a group from Access or the Share dialog is recorded in the agent's history.
-- Unticking a group that is still waiting for approval withdraws the request; deleting an agent withdraws its waiting requests.
-- The ⋮ menu on agent cards and in the builder now always appears; it used to be missing when the page script ran before the menu component loaded, leaving no way to delete an agent.
-- Saving an agent no longer drops its sharing status from the card and Share button until the page is reloaded.
-- `/agents?open=<id>` explains when the agent can't be opened (not shared with you, or deleted) instead of silently showing the list.
+- A request to share an agent no longer waits in a queue no admin can see. It
+  used to appear only on the Moderation & Trust page, which is off by default.
+- Approving a request that went stale is refused with a reason, and the
+  request stays pending so it can be declined: the agent was deleted, the asker
+  no longer owns it, the owner is deactivated or gone, the group no longer
+  exists, or the asker left the group (Everyone is exempt).
+- Granting an agent to a group on the Access page (or with `agnes admin
+  grant`) approves that group's waiting request; adds and removes from every
+  path are recorded in the agent's history.
+- Unticking a group that is still waiting withdraws the request; deleting an
+  agent withdraws its waiting requests.
+- The ⋮ menu on agent cards and in the builder always appears; it could be
+  missing on a first load, leaving no way to delete an agent.
+- Saving an agent no longer drops its sharing status until a reload.
+- `/agents?open=<id>` explains when the agent can't be opened instead of
+  silently showing the list.
 - The onboarding tour no longer paints over the Share dialog.
-- The admin home's agent-share count is exact and no longer repeats its own title.
+- The admin home's agent-share count is exact.
 
 ### Internal
 
-- `GET /api/admin/agents/{id}/share-preview` returns `severity` (`high`, `review`, `low`, `blocked`), `severity_reasons` (stable codes), a plain `why` line and a structured `summary` (`who`, `whose_login`, `can_change`, `new_access`); `GET /api/admin/agents` pending requests carry the same `severity`, `severity_reasons`, `why` and `memory_count`. One function (`compute_severity`) rates both, so the list, the panel and the dialog agree. "New" is identity-aware: a connection that would run with the owner's login counts as new even where the group already holds it (`uses_own_login_today`), and memory is always counted on its own, never inside `new_count` or `total_count`. Connection details read "2 read tools, 1 write tool" and items carry `shared_login`. Requests past the summary cap are rated `review` from what the inventory already knows.
-
-- `GET /api/admin/agents/{id}/share-preview` adds `area_counts` (`total`/`new`/`has`/`unknown` per area, counted before the display cap), package `tables` and `table_count`; package detail is now "N tables", descriptions are not cut, and a connection that acts as the owner no longer says so in its detail. `member_count` on a pending request counts active members without the owner (new `list_active_member_ids_by_group` on both group-member repositories).
-- Migration `0223_share_requests_owner_seen` (Postgres only) adds `share_requests.owner_seen_at`; `share_requests.note` holds the decision reason. New audit action `agent.share_added`; `share_request.approved|rejected|withdrawn|acknowledged` and `agent.share_removed` are registered.
-- The admin-signal filter guard (`tests/test_admin_signals.py`) also accepts a query param read by a React route's `validateSearch`.
-- Approving an agent share request now re-checks it first and refuses with a 409 and a plain-English reason (the request stays pending so it can still be declined) when: the agent was deleted, the asker no longer owns it, the owner's account is deactivated or gone, the requested group no longer exists, or the asker has left the requested group (Everyone is exempt).
+- `GET /api/admin/agents/{id}/share-preview?group_id=` (admin) returns what a
+  group would get: typed items, whose login each connection uses, write tools,
+  `severity` (`high`, `review`, `low`, `blocked`), `severity_reasons`, a `why`
+  line and a structured `summary`; `all=1` lists every row of an open-ended
+  area. `GET /api/admin/agents` pending requests carry the same `severity`,
+  `why`, `new_count`, `total_count` and `memory_count`, rated by one function
+  (`compute_severity`) so the list, the drawer and the dialog agree. "New" is
+  identity-aware: a connection that would run with the owner's login counts as
+  new even where the group already has it. Memory is counted on its own.
+  `member_count` counts active members without the owner (new
+  `list_active_member_ids_by_group` on both group-member repositories).
+- `GET /api/admin/agents/{id}/sharing-history` (admin) returns the agent's
+  sharing history.
+- Migration `0230_share_requests_owner_seen` (Postgres only) adds
+  `share_requests.owner_seen_at`. New audit action `agent.share_added`;
+  `share_request.approved|rejected|withdrawn|acknowledged` and
+  `agent.share_removed` are registered.

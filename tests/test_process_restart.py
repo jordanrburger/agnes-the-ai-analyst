@@ -464,6 +464,7 @@ def test_every_restart_section_names_its_processes():
     restart_sections |= {
         sw.config_keys[0] for sw in SWITCHES if sw.editable and sw.config_keys and sw.effect == "restart"
     }
+    restart_sections |= {path[0] for path, effect in admin._KEY_EFFECT.items() if effect == "restart"}
     missing = restart_sections - set(admin._SECTION_RESTART_TARGETS)
     assert not missing, f"classify which processes {sorted(missing)} need restarted in _SECTION_RESTART_TARGETS"
     for targets in admin._SECTION_RESTART_TARGETS.values():

@@ -220,6 +220,7 @@ class WalletPurchase(Base):
         Index("ix_wallet_purchases_state_reserved", "state", "reserved_at"),
         Index("ix_wallet_purchases_reserved_id", text("reserved_at DESC"), text("id DESC")),
         Index("ix_wallet_purchases_amount_id", text("amount_atomic DESC"), text("id DESC")),
+        Index("ix_wallet_purchases_session_turn", "session_id", "turn_id"),
     )
 
 

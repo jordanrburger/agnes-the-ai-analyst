@@ -125,6 +125,103 @@ class TestServerConfigRestartRequiredHonesty:
         assert data["sections_effect"] == {"instance": "live", "chat": "restart"}
 
 
+def test_every_key_effect_names_an_editable_section_and_a_known_effect():
+    from app.api import admin
+
+    for path, effect in admin._KEY_EFFECT.items():
+        assert len(path) >= 2, path
+        assert path[0] in admin._EDITABLE_SECTIONS, path
+        assert effect in admin._EFFECT_RANK, (path, effect)
+
+
+class TestServerConfigRestartEffectIsPerKey:
+    def _save(self, seeded_app, sections):
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": sections},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def _isolate(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+
+    def test_live_key_in_a_section_with_a_startup_only_key_needs_no_restart(self, seeded_app, tmp_path, monkeypatch):
+        self._isolate(tmp_path, monkeypatch)
+        data = self._save(seeded_app, {"corporate_memory": {"sources": {"session_transcripts": {"enabled": False}}}})
+        assert data["restart_required"] is False, data
+        assert data["sections_effect"] == {"corporate_memory": "live"}
+        assert data["restart_targets"] == []
+
+    def test_startup_only_key_still_requires_a_restart(self, seeded_app, tmp_path, monkeypatch):
+        self._isolate(tmp_path, monkeypatch)
+        data = self._save(seeded_app, {"corporate_memory": {"confidence": {"decay": {"half_life_months": 6}}}})
+        assert data["restart_required"] is True, data
+        assert data["sections_effect"] == {"corporate_memory": "restart"}
+        assert data["restart_targets"] == ["worker", "api"]
+
+    def test_resending_an_unchanged_startup_only_key_does_not_require_a_restart(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        self._isolate(tmp_path, monkeypatch)
+        confidence = {"decay": {"half_life_months": 6}}
+        self._save(seeded_app, {"corporate_memory": {"confidence": confidence}})
+        data = self._save(
+            seeded_app,
+            {
+                "corporate_memory": {
+                    "confidence": confidence,
+                    "distribution_mode": "admin_curated",
+                }
+            },
+        )
+        assert data["restart_required"] is False, data
+        assert data["sections_effect"] == {"corporate_memory": "live"}
+
+    def test_chat_keys_read_per_call_need_no_restart(self, seeded_app, tmp_path, monkeypatch):
+        self._isolate(tmp_path, monkeypatch)
+        data = self._save(seeded_app, {"chat": {"concurrency_per_user": 7, "companion_copy_stale_after_seconds": 600}})
+        assert data["restart_required"] is False, data
+        assert data["sections_effect"] == {"chat": "live"}
+
+    def test_a_boot_only_chat_key_saved_alongside_still_requires_a_restart(self, seeded_app, tmp_path, monkeypatch):
+        self._isolate(tmp_path, monkeypatch)
+        data = self._save(seeded_app, {"chat": {"concurrency_per_user": 7, "rate_messages_per_hour": 40}})
+        assert data["restart_required"] is True, data
+        assert data["sections_effect"] == {"chat": "restart"}
+
+    def test_a_key_newly_written_to_the_overlay_counts_even_when_static_config_already_holds_it(
+        self, seeded_app, tmp_path, monkeypatch
+    ):
+        from pathlib import Path
+
+        import config.loader as loader_mod
+        from app.instance_config import reset_cache
+
+        self._isolate(tmp_path, monkeypatch)
+        static_dir = tmp_path / "static"
+        static_dir.mkdir()
+        (static_dir / "instance.yaml").write_text(
+            yaml.safe_dump({"instance": {"name": "Static"}, "chat": {"enabled": True}})
+        )
+        monkeypatch.setenv("CONFIG_DIR", str(static_dir))
+        monkeypatch.setattr(loader_mod, "CONFIG_DIR", Path(static_dir))
+        reset_cache()
+        data = self._save(seeded_app, {"chat": {"enabled": True}})
+        assert data["restart_required"] is True, data
+        assert data["sections_effect"] == {"chat": "restart"}
+
+    def test_a_save_that_changes_nothing_needs_no_restart(self, seeded_app, tmp_path, monkeypatch):
+        self._isolate(tmp_path, monkeypatch)
+        self._save(seeded_app, {"chat": {"enabled": True}})
+        data = self._save(seeded_app, {"chat": {"enabled": True}})
+        assert data["restart_required"] is False, data
+        assert data["sections_effect"] == {"chat": "live"}
+        assert data["restart_targets"] == []
+
+
 # --- Defect 2: /api/admin/configure preserves data_source siblings ----------
 
 

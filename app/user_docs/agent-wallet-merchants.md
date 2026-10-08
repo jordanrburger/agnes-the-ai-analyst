@@ -176,16 +176,22 @@ copies the option it accepted into it.
 ### Authorization window
 
 The wallet signs one authorization per purchase, valid from 5 seconds before
-signing until the **shorter** of:
+signing for `min(maxTimeoutSeconds, ceiling)`:
 
-- the instance's authorization validity, `wallet.authorization_validity_seconds`
-  (120 seconds unless an admin changed it), and
-- your `maxTimeoutSeconds`, or 60 seconds if your option does not set one.
+- your `maxTimeoutSeconds`, or 60 seconds if your option does not set one, up to
+- the instance's ceiling, `wallet.authorization_validity_seconds` (900 seconds,
+  15 minutes, unless an admin changed it).
 
-A larger `maxTimeoutSeconds` therefore cannot extend the window past the
-instance's setting. Your facilitator must settle the transfer inside the
-window; an authorization settled later is rejected on chain, the purchase is
-released and the buyer pays nothing.
+Set `maxTimeoutSeconds` to the time your settle-after-work needs; the wallet
+honours it up to the ceiling. A ceiling change applies to authorizations signed
+after it; earlier ones keep their window. Your facilitator must settle the
+transfer inside the window; an authorization settled later is rejected on
+chain, the purchase is released and the buyer pays nothing.
+
+The window is not the time you have to answer. The wallet still waits at most
+30 seconds for your answer to each request (see [Timeout](#timeout)), so a
+longer window helps only a merchant that answers early and settles later (see
+[Work that takes longer](#work-that-takes-longer)).
 
 ### What the wallet sends
 
@@ -241,13 +247,21 @@ is sent.
 
 ### Identical requests
 
-Within one Spending Mandate, a second request identical to one already
-reserved, signed or settled in the last 10 minutes is refused with
-`duplicate_intent` (an admin can change the window with
-`wallet.duplicate_window_seconds`). Identical means the same method, URL,
-headers and body. If you expect a buyer to pay twice for the same thing — a
-second order, a payment after an expired one — let the request differ, for
-example with a client reference in the body. A retry of the **same** purchase
+Within one Spending Mandate, a second request identical to an earlier one is
+refused with `duplicate_intent` while the earlier one:
+
+- is still signed, whatever its age: until the wallet sees it settled on
+  chain, or confirms it unused after its window, the authorization you hold
+  could still be collected, so a second one could charge the buyer twice;
+- or was reserved or settled in the last 10 minutes (an admin can change this
+  with `wallet.duplicate_window_seconds`).
+
+Identical means the same method, URL, headers and body. If you expect a buyer
+to pay twice for the same thing — a second order, a payment after an expired
+one — let the request differ, for example with a client reference in the body;
+a different request goes through at once. An identical repeat after an expired
+authorization waits until the wallet has confirmed the first one unused: its
+window plus the time the chain check takes. A retry of the **same** purchase
 by the agent, with its idempotency key, is not a new purchase and is not
 refused.
 
@@ -255,9 +269,10 @@ refused.
 
 The wallet waits at most 30 seconds for each step of a request (connecting,
 sending, waiting for the answer); an admin can change this with
-`wallet.request_timeout_seconds`. If you need longer to produce the answer,
-answer early and let the buyer fetch the result later (see
-[Work that takes longer](#work-that-takes-longer)). If the unpaid first
+`wallet.request_timeout_seconds`. This limit does not depend on the
+authorization window: a longer window never lets you answer later. If you need
+longer than 30 seconds to produce the answer, answer early and let the buyer
+fetch the result later (see [Work that takes longer](#work-that-takes-longer)). If the unpaid first
 request fails this way, the agent gets `merchant_unreachable` and nothing is
 paid.
 
@@ -295,23 +310,30 @@ never as a second one.
 
 ### Work that takes longer
 
-If you settle only after the work is done and the work can take longer than
-the authorization window, the authorization expires before you can settle,
-and getting paid then needs a new purchase by the agent. Patterns that work
-with the wallet:
+Synchronous work longer than the request timeout (30 seconds) does not work
+with the wallet, whatever the authorization window: the wallet stops waiting
+and the agent gets no answer. For anything longer, use **receipt then
+retrieval**:
 
-- **Keep paid work inside the window.** Answer the paid request with the
-  result within the timeout, and settle within the authorization window.
-- **Settle on order, deliver later.** Settle when you accept the paid
-  request, answer `2xx` with an order id and a status URL, and serve the
-  status and the result at that URL without a `402`. The agent fetches it
-  with the same wallet tool and pays nothing for it. Decide yourself how you
-  refund or credit an order you then cannot deliver.
-- **A second payment is a new purchase.** If an order needs another payment
-  (for example after an expired authorization), it is a new Wallet Purchase:
-  checked against the mandate and the intent check again, and refused as
-  `duplicate_intent` if its request is identical to the first one. The agent
-  has to notice it on its own, so say so plainly in the answer.
+1. Answer the paid request quickly with a `2xx` (`202` is fine), an order id
+   and a status URL. That answer is the delivered result.
+2. Do the work.
+3. Settle within the authorization window, before it ends. Set
+   `maxTimeoutSeconds` to cover the work; the wallet honours it up to the
+   instance's ceiling (15 minutes by default).
+4. Serve the status and the result at the status URL without a `402`. The
+   agent fetches it with the same wallet tool and pays nothing for it.
+
+If the work can outlast the window, settle when you accept the order instead,
+and decide yourself how you refund or credit an order you then cannot
+deliver.
+
+A second payment is a new purchase. If an order needs another payment (for
+example after an expired authorization), it is a new Wallet Purchase: checked
+against the mandate and the intent check again, and refused as
+`duplicate_intent` while an identical first one is still unresolved (see
+[Identical requests](#identical-requests)). The agent has to notice it on its
+own, so say so plainly in the answer.
 
 ## The intent check
 
@@ -397,11 +419,11 @@ on your side.
 | `over_instance_ceiling` | Your price is above the instance's limit for one purchase (`wallet.max_purchase_usd`, 5 USD unless an admin changed it). |
 | `merchant_blocked`, `merchant_budget_exhausted` | Finance on that instance blocked you, or the ceiling it set for you is reached. Only they can change it. |
 | `intent_rejected`, `intent_check_unavailable`, `mandate_task_not_actionable` | The purchase did not fit the agent's task, the check could not run, or the task authorizes nothing. Make your `service` name and URL say what you sell; the rest is on the buyer's side. |
-| `duplicate_intent` | The same request was paid in the last 10 minutes under the same mandate. Accept something that makes a deliberate repeat differ. |
+| `duplicate_intent` | The same request is still signed and unresolved, or was paid in the last 10 minutes, under the same mandate. Accept something that makes a deliberate repeat differ. |
 | `request_too_large` | The agent's request body is over 1 MB. |
 | `merchant_unreachable` | The unpaid first request did not get an answer: DNS, TLS, a private address, a refused connection or the 30-second timeout. |
 | Paid but not delivered | Your paid answer was not `2xx`: a `3xx`, a `4xx`, a `402` again, a `5xx` or a timeout on every send. |
-| Your facilitator reports the authorization expired | You settled after the window: the shorter of the instance's validity (120 seconds by default) and your `maxTimeoutSeconds` (60 seconds if unset). See [Work that takes longer](#work-that-takes-longer). |
+| Your facilitator reports the authorization expired | You settled after the window: your `maxTimeoutSeconds` (60 seconds if unset), up to the instance's ceiling (900 seconds by default). See [Work that takes longer](#work-that-takes-longer). |
 | Not found by `wallet_discover` | You are not in the catalog yet, the instance's hourly copy has not picked you up, your listing has no `exact` USDC option on that instance's network, or a query word is in neither your description nor your URL. |
 | Buyer's token never arrives | It was sent in `Authorization` or `Cookie`, which the wallet drops. Accept it in a header of your own or in the body. |
 

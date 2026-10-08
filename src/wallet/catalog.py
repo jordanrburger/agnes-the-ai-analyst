@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -26,6 +26,7 @@ MAX_RAW_BYTES = 16 * 1024
 MAX_DESCRIPTION_CHARS = 4000
 MAX_RESOURCE_CHARS = 2048
 MAX_AMOUNT_CHARS = 78
+CATALOG_SYNC_INTERVAL = timedelta(hours=1)
 
 
 class CatalogError(Exception):
@@ -40,6 +41,17 @@ class SyncReport:
     stored: int
     removed: int
     error: str | None = None
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def catalog_freshness(status: dict[str, Any] | None, now: datetime) -> tuple[bool, int]:
+    interval = CATALOG_SYNC_INTERVAL
+    last_success = (status or {}).get("last_success_at")
+    stale = last_success is None or _utc(now) - _utc(last_success) > 2 * interval
+    return stale, int(interval.total_seconds())
 
 
 def _client() -> httpx.Client:
