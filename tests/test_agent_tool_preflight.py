@@ -236,12 +236,12 @@ def test_the_section_is_empty_when_nothing_is_withheld():
 
 
 def test_the_cli_prints_the_warning_for_the_caller():
-    from typer.testing import CliRunner
+    import typer
 
     from cli.commands.agent import _print_tools_unavailable
+    from tests._cli import CliRunner
 
     runner = CliRunner()
-    import typer
 
     app = typer.Typer()
 
