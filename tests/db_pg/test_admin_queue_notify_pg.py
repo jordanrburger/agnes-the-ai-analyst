@@ -221,8 +221,8 @@ def test_a_new_item_gives_every_admin_one_unread_row_that_opens_it(env):
     assert report["queues"]["store_submissions"] == 1
     for admin in env.admins:
         row = env.item_row(admin, "store_submissions", sid)
-        assert row["title"] == "Sales Helper 1.2.0 failed the upload checks"
-        assert row["body"] == "plugin · submitted by analyst@test.com"
+        assert row["title"] == "Sales Helper 1.2.0"
+        assert row["body"] == "Failed upload checks · Analyst"
         assert row["url"] == f"/admin/store/submissions/{sid}"
         assert row["kind"] == "admin_queue"
         assert row["event_key"] == f"admin_queue:store_submissions:{sid}"
@@ -236,36 +236,36 @@ def test_a_new_item_gives_every_admin_one_unread_row_that_opens_it(env):
         (
             "store_verification",
             lambda e: e.verification(),
-            "Quarterly Report asks to be verified",
-            "skill · by analyst",
+            "Quarterly Report",
+            "Wants verification · Analyst",
             lambda i: f"/marketplace/flea/{i}?from=admin-moderation",
         ),
         (
             "agent_share_requests",
             lambda e: e.share(),
-            "Analyst wants to share agent{n} with Everyone",
-            "Please approve",
+            "agent{n}",
+            "Share with Everyone? · Analyst",
             lambda i: f"/admin/agents/requests#request-{i}",
         ),
         (
             "memory_items",
             lambda e: e.memory(),
-            "New Corporate Memory item: Use UTC everywhere",
-            "engineering · data",
+            "Use UTC everywhere",
+            "New memory item · Analyst",
             lambda i: f"/admin/corporate-memory#item-{i}",
         ),
         (
             "studio_suggestions",
             lambda e: e.suggestion(),
-            "Suggested data package: Finance pack",
-            "by analyst@test.com",
+            "Finance pack",
+            "Suggested data package · Analyst",
             lambda i: f"/admin/studio/suggestions?suggestion={i}",
         ),
         (
             "issue_reports",
             lambda e: e.issue()[0],
-            "#{n} Export fails",
-            "bug · reported by analyst@test.com",
+            "Export fails",
+            "Bug #{n} · Analyst",
             lambda i: None,
         ),
     ],
@@ -285,7 +285,7 @@ def test_every_queue_announces_its_own_items(env, queue_key, make, title, body, 
     else:
         assert row["url"] == url(item_id)
     assert row["title"] == title.format(n=number)
-    assert row["body"] == body
+    assert row["body"] == body.format(n=number)
 
 
 def test_running_again_adds_nothing_and_announces_nothing(env):
@@ -399,7 +399,7 @@ def test_a_waiting_item_follows_its_current_state_without_coming_back_as_new(env
     assert env.published == []
     for admin in env.admins:
         row = env.item_row(admin, "store_submissions", sid)
-        assert row["title"] == "Sales Helper 1.2.0 was blocked by review"
+        assert row["body"] == "Blocked by AI review · Analyst"
         assert row["read_at"] is not None and row["resolved_at"] is None
         assert env.inbox.unread_count(admin) == 0
 
@@ -468,22 +468,22 @@ def test_items_already_waiting_on_rollout_become_one_backlog_row_per_queue(state
     admin = e.admins[0]
     assert e.rows(admin, "memory_items") == []
     backlog = e.backlog_row(admin, "memory_items")
-    assert backlog["title"] == "3 Corporate Memory items were already waiting"
+    assert backlog["title"] == "3 Corporate Memory items from before the Inbox"
     assert backlog["url"] == "/admin/corporate-memory"
     assert backlog["read_at"] is None
     assert e.inbox.unread_count(admin) == 1
 
     fresh = e.memory(title="Fresh one")
     e.run()
-    assert e.item_row(admin, "memory_items", fresh)["title"] == "New Corporate Memory item: Fresh one"
-    assert e.backlog_row(admin, "memory_items")["title"] == "3 Corporate Memory items were already waiting"
+    assert e.item_row(admin, "memory_items", fresh)["title"] == "Fresh one"
+    assert e.backlog_row(admin, "memory_items")["title"] == "3 Corporate Memory items from before the Inbox"
     assert e.inbox.unread_count(admin) == 2
 
     e.inbox.mark_read(admin, e.backlog_row(admin, "memory_items")["id"])
     e.sql("UPDATE knowledge_items SET status = 'approved' WHERE id = :id", id=old[0])
     e.run()
     shrunk = e.backlog_row(admin, "memory_items")
-    assert shrunk["title"] == "2 Corporate Memory items were already waiting"
+    assert shrunk["title"] == "2 Corporate Memory items from before the Inbox"
     assert shrunk["read_at"] is not None
 
     e.sql("UPDATE knowledge_items SET status = 'approved' WHERE id = ANY(CAST(:ids AS text[]))", ids=old[1:])
@@ -497,7 +497,7 @@ def test_a_backlog_of_one_reads_in_the_singular(env):
     env.sql("UPDATE admin_queue_notification_state SET per_item_since = NULL")
     env.memory()
     env.run()
-    assert env.backlog_row(env.admins[0], "memory_items")["title"] == "1 Corporate Memory item was already waiting"
+    assert env.backlog_row(env.admins[0], "memory_items")["title"] == "1 Corporate Memory item from before the Inbox"
 
 
 def test_the_cutoff_is_recorded_once_and_kept(env):
@@ -617,14 +617,14 @@ def test_an_old_item_that_comes_back_gets_its_own_row_instead_of_folding_into_th
     old = env.memory(title="Old one")
     env.run()
     admin = env.admins[0]
-    assert env.backlog_row(admin, "memory_items")["title"] == "1 Corporate Memory item was already waiting"
+    assert env.backlog_row(admin, "memory_items")["title"] == "1 Corporate Memory item from before the Inbox"
     env.sql("UPDATE knowledge_items SET status = 'rejected' WHERE id = :id", id=old)
     env.run()
     assert env.backlog_row(admin, "memory_items")["resolution"] == "Queue cleared"
     env.sql("UPDATE knowledge_items SET status = 'pending' WHERE id = :id", id=old)
     env.run()
     row = env.item_row(admin, "memory_items", old)
-    assert row["resolved_at"] is None and row["title"] == "New Corporate Memory item: Old one"
+    assert row["resolved_at"] is None and row["title"] == "Old one"
     assert env.backlog_row(admin, "memory_items")["resolved_at"] is not None
 
 
@@ -652,7 +652,7 @@ def test_a_feature_switched_off_is_turned_off_and_comes_back_as_one_backlog_row(
     env.run()
     assert env.published == [(a, "admin_queue:issue_reports") for a in env.admins]
     backlog = env.backlog_row(admin, "issue_reports")
-    assert backlog["title"] == "3 issue reports were already waiting"
+    assert backlog["title"] == "3 issue reports from before the Inbox"
     assert backlog["resolved_at"] is None
     assert [r for r in env.rows(admin, "issue_reports") if r["resolved_at"] is None and r["id"] != backlog["id"]] == []
 
@@ -667,7 +667,7 @@ def test_turning_corporate_memory_notifications_back_on_gives_one_backlog_row(en
     env.run()
     admin = env.admins[0]
     backlog = env.backlog_row(admin, "memory_items")
-    assert backlog["title"] == "1 Corporate Memory item was already waiting"
+    assert backlog["title"] == "1 Corporate Memory item from before the Inbox"
     assert [r for r in env.rows(admin, "memory_items") if r["resolved_at"] is None and r["id"] != backlog["id"]] == []
 
 
@@ -720,3 +720,25 @@ def test_a_new_item_is_written_for_all_admins_in_one_call(env, monkeypatch):
     env.run()
     assert len(calls) == 2
     assert all(call["user_ids"] == env.admins for call in calls)
+
+
+def test_a_person_without_a_name_reads_as_a_humanised_email_never_the_address(env):
+    env.sql("UPDATE users SET name = NULL WHERE id = 'analyst1'")
+    env.sql("UPDATE users SET email = 'marek.svoboda@test.com' WHERE id = 'analyst1'")
+    sid = env.submission()
+    env.sql("UPDATE store_submissions SET submitter_email = NULL WHERE id = :id", id=sid)
+    env.run()
+    row = env.item_row(env.admins[0], "store_submissions", sid)
+    assert row["body"] == "Blocked by AI review \u00b7 Marek Svoboda"
+    assert "@" not in row["body"]
+
+
+def test_the_backlog_row_has_no_body_and_names_the_queue(env):
+    _unrolled(env)
+    env.issue()
+    env.issue()
+    env.run()
+    row = env.backlog_row(env.admins[0], "issue_reports")
+    assert row["title"] == "2 issue reports from before the Inbox"
+    assert row["body"] is None
+    assert row["target_type"] == "admin_queue"
