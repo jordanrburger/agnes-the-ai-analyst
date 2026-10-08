@@ -139,7 +139,21 @@ services:
       # Same convention the root docker-compose.yml uses for a real
       # deployment: instance.yaml lives at /app/config/instance.yaml.
       - ./instance.yaml:/app/config/instance.yaml:ro
+      # E2E-only: lets the app reach the `otlp-sink` service below through
+      # the SSRF guard (that one hostname only) — see otlp_sink/
+      # sitecustomize.py. Not part of the image; production has no bypass.
+      - ./otlp_sink/sitecustomize.py:/e2e-hooks/sitecustomize.py:ro
     environment:
+      PYTHONPATH: /e2e-hooks
+      # A fixed, test-only vault key: without one LOCAL_DEV_MODE falls back
+      # to an ephemeral per-process key, and a vault secret (the telemetry
+      # auth headers) saved by the server would be unreadable to a worker
+      # kind run with `docker compose exec app python ...`.
+      # THROWAWAY TEST KEY — public in this repo, protects nothing but this
+      # disposable e2e stack's own test secrets. Never use it (or copy this
+      # line) anywhere else: any real instance generates its own key.
+      AGNES_VAULT_KEY: "o1s0a0qGCle2se1z73azXinmOoKbmEHrgoGkwALO8lY="
+      AGNES_E2E_OTLP_SINK_HOST: otlp-sink
       DATABASE_URL: postgresql+psycopg://agnes:agnes-e2e-artifacts@postgres:5432/agnes
       DATA_DIR: /data
       # The main origin's own address, as seen from a BROWSER (not the
@@ -186,6 +200,20 @@ services:
       interval: 3s
       timeout: 2s
       retries: 40
+
+  # A tiny OTLP/HTTP receiver: stores every POST and returns them at
+  # `GET /received` (and on the host at http://localhost:4318/received).
+  # Point `artifacts.usage_telemetry.endpoint` — or an artifact webhook — at
+  # `https://otlp-sink:4318/v1/logs` — the harness in otlp_sink/
+  # sitecustomize.py delivers that one host over plain http; see
+  # otlp_sink/sink.py.
+  otlp-sink:
+    image: python:3.12-alpine
+    command: ["python", "/sink/sink.py"]
+    volumes:
+      - ./otlp_sink/sink.py:/sink/sink.py:ro
+    ports:
+      - "${AGNES_E2E_OTLP_SINK_PORT:-4318}:4318"
 
   # TLS termination for the reader host ONLY (see Caddyfile) — the instance
   # handoff redirects the browser to a hardcoded `https://<host>/_handoff`

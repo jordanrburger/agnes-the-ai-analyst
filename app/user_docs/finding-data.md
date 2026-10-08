@@ -1,0 +1,141 @@
+---
+title: Finding and adding data
+summary: Use the Library to see which data you can use, add what you need, and find out what to do when a table is missing.
+section: Working with data
+order: 10
+---
+
+The [Library](/library) is where you see everything your agents can draw on: data packages, files, memory, skills, plugins and more. This page covers the data side: finding a table, knowing whether you can use it, and getting access when you can't.
+
+## The Library in one minute
+
+Open [Library](/library). It has two tabs:
+
+- **Knowledge**: what {{ brand }} *knows*. That means data packages, recipes, your files and artifacts, memory domains and, if your instance has them turned on, hosted apps.
+- **Capabilities**: what your agents can *do*. That means skills, plugins, agent templates and connections to other systems (see [Skills and plugins](/documentation/skills-and-plugins)).
+
+Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
+
+Some instances give data packages and memory their own pages. [Data packages](/data-packages) and [Memory](/memory) always take you to the right place, whichever way your instance is set up.
+
+### What the Library rows mean
+
+Each row says whether your agents can use it:
+
+| The row shows | What it means |
+|---|---|
+| **Agents can query this** | Governed data your agents can already query. |
+| **Agents can use this** | Something already in use by your agents. Hover it to get a **Remove** option. |
+| **Add to my agents** | You can reach this, but your agents won't use it until you click the button. |
+
+The set of things your agents can use is sometimes called your **stack**, and the CLI's `agnes stack` commands use that word. To see only what's in it, turn on the **Agents use it** toggle. To see only what you could still add, open **Filter** and choose **Not added yet**.
+
+Your admin decides which data you can reach. You decide what your agents do with it.
+
+## Data packages
+
+Admins don't hand out tables one by one. They group tables into **data packages**, such as "Sales", "Finance" or "Web analytics", and grant each package to one or more groups. If a package is granted to one of your groups, you can use it.
+
+On most instances, a granted package is ready to use straight away. Its row says **Agents can query this** and there is nothing to click. Some instances are set up so that you add a granted package yourself. In that case the row shows **Add to my agents**. Click it, and your next session picks the package up.
+
+Open a package to see:
+
+- its tables, with a short description of each and, where the admin has added them, example questions and gotchas
+- when it was last updated and how large it is
+- its **Availability**, which says whether the package is also copied to your computer (see below)
+
+### Required and optional packages
+
+Admins grant each package at one of two levels:
+
+- **Automatic**: the package is always copied to the computer of anyone who uses the {{ brand }} CLI. Only an admin can change this.
+- **Optional**: you can use it now. If you use the CLI, click **Keep a local copy** on the package page to have it copied to your computer as well, or **Remove local copy** to stop.
+
+A package marked **Coming soon** is not published yet, so it cannot be copied to your computer until an admin publishes it.
+
+This choice only matters if you work with {{ brand }} from the command line or Claude Code, and it only affects speed, not access. In the web chat, your data is queried on the server either way.
+
+## Table detail pages
+
+To open a table, open its data package in the Library, expand the table's row and choose **Open table page**. A table page shows:
+
+- **Columns**: names, types, and whether a column can be empty. A **masked** label means an access policy hides that column's values from you.
+- **Preview data**: a small sample of real rows.
+- **Good to know** and **Example questions**, when an admin has written them.
+- **Query mode** and, where it applies, size, row count and when the table last synced.
+- **Ask {{ brand }}**: opens a chat that starts from this table.
+
+## Local, live and saved tables
+
+Tables don't all behave the same way. The **Query mode** on a table page tells you which kind you have:
+
+| Query mode | In plain terms |
+|---|---|
+| `local` | Data is copied from the source on a schedule. It is fast to query and can be copied to your computer. |
+| `remote` | A live query. The table is usually very large, so it stays in the source warehouse and is never copied. Every question is sent to the source. |
+| `materialized` | A saved query. {{ brand }} runs a prepared query on a schedule and keeps the result, which then behaves like a `local` table. |
+
+An admin can also mark a table as server-only. You can query it, but it is never copied to your computer.
+
+With live (`remote`) tables, the question you ask is what counts:
+
+- Give a time range and the columns you care about ("last 30 days, by country"). Don't ask for "everything".
+- Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
+- Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name.
+
+## Files and the knowledge graph
+
+Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:
+
+- the things the file mentions (clients, engagements, people and so on, depending on your instance), grouped by type, each with the values this file states
+- the relationships the file states, such as which client an engagement is for
+- **Quote** on each row: click the row to see the exact sentence from the file behind it
+
+Everything in this section comes from this file alone. When another document you can open gives a different value, the row says **differs elsewhere** and names that document, so you can check which one is right.
+
+If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
+
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether no vision model is configured or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+
+The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
+
+Some collections from a connected source keep their facts at several access levels, for example a full version and a redacted one. You then see the most detailed version your level allows. A higher level also sees facts that were written only for the levels below it, but a lower level never sees a version written for a level above it.
+
+### Spreadsheets and CSV files as tables
+
+A spreadsheet or CSV file uploaded to a collection becomes a table you can query. Anyone the table is granted to, and the person who uploaded the file, can query it under the name the catalog shows for it, in the chat or with `agnes query`. Access policies apply to it like to any other table.
+
+## When a table is missing
+
+If you can't find the data you expected, work through these steps:
+
+1. **Search by what the data is about, not the table name.** Search the [Library](/library), or ask in [chat](/chat): *"Which tables do we have about customer churn?"*
+2. **Check the packages you have.** Open [Data packages](/data-packages) and look inside each package. The table may sit in a package with a different name.
+3. **Check your groups.** Your [profile](/me/profile) lists the groups you belong to. Access comes through groups, so a colleague in another team may see packages you don't.
+4. **Ask your admin.** If the data isn't listed anywhere, either nobody has granted it to your group or it hasn't been connected to {{ brand }} yet. Tell your admin which data you need and why. They can grant an existing package to your group, or connect and register a new source.
+
+Every list in {{ brand }} shows only what you have access to. "I can't see it" usually means "not granted to me", not "doesn't exist". The agent follows the same rules and can't query data you haven't been granted.
+
+## Tips
+
+- **Start from the package page.** Its descriptions, example questions and gotchas are the fastest way to learn what a dataset can answer.
+- **Use the table page before asking a complex question.** Preview the data and check the columns so you can name the right fields in your prompt.
+- **Filter live tables early.** A date range and a short list of columns keep answers fast and within the cap.
+- **Check the definitions.** Before you calculate a business number, see whether a canonical definition exists. See [Metrics, definitions and the glossary](/documentation/metrics-and-definitions).
+- **Report gaps.** If a description is wrong or missing, tell your admin. Good descriptions make every agent's answers better.
+
+## From the command line
+
+If you use the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)), the same information is available in your terminal:
+
+```bash
+agnes library list --section data_package   # the data packages you can use
+agnes catalog                               # every table you can query, with its query mode
+agnes schema <table>                        # columns and types
+agnes describe <table> -n 5                 # a few real rows
+agnes stack browse                          # packages and memory domains granted to you
+agnes stack add data_package <id>           # keep a local copy of an optional package
+agnes pull                                  # download or refresh your local copies
+```
+
+`agnes query` runs on your computer when the table has been copied there. Otherwise it runs on the server automatically and prints a note saying where it ran. For large `remote` tables, `agnes snapshot create` copies a filtered subset that you can query locally.

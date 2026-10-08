@@ -47,10 +47,19 @@ def test_a_non_base_surface_says_planned_never_on(markup):
 
 
 def test_the_summary_and_the_card_count_only_the_surface_that_runs(markup):
+    """The builder's summary names web chat as the one surface that runs. The
+    CARD does not name it at all: it is true of every agent, so on a card it
+    said nothing. The card's footer is three fixed slots — knowledge, tools,
+    schedules — plus planned surfaces only when there are any, and a planned
+    surface is still "planned", never "on"."""
     assert "'Web chat' + (planned ? ' · ' + planned + ' planned' : '')" in _fn(markup, "surfaceSummary")
     counts = _fn(markup, "agentCounts")
-    assert "' · web chat'" in counts and "planned" in counts
+    assert "' · web chat'" not in counts, "the card restates a fact true of every agent"
+    for key in ("'knowledge'", "'tools'", "'schedules'", "'planned'"):
+        assert key in counts, f"the {key} slot is gone from the card footer"
+    assert "if (planned)" in counts, "planned surfaces are a slot only when there are any"
     assert "' surface'" not in counts
+    assert "is-zero" in counts, "a zero must stay visible, muted — not vanish"
 
 
 # ─── tone chips announce their state ─────────────────────────────────────────
@@ -85,12 +94,19 @@ def test_deleting_the_open_agent_leaves_no_history_entry_naming_it(markup):
 
     Delete goes out through `closeBuilder` now, and REPLACES rather than
     pushes: an agent that no longer exists is not a place to go back to."""
+    # Both doors — the builder's own Delete button and the card menu — go
+    # through ONE `deleteAgent`, so the history-aware exit is checked there.
     handler = markup.split("t.hasAttribute('data-ag-del')", 1)[1].split("} else if (", 1)[0]
-    assert "closeBuilder({ replaceUrl: true });" in handler, (
+    assert "deleteAgent(" in handler, "the builder's Delete no longer goes through the shared delete"
+    delete = _fn(markup, "deleteAgent")
+    assert "closeBuilder({ replaceUrl: true });" in delete, (
         "deleting the open agent must leave the builder through the history-aware path"
     )
-    assert "currentId = null; baseline = null; isNewAgent = false;" not in handler, (
+    assert "currentId = null; baseline = null; isNewAgent = false;" not in delete, (
         "the hand-rolled state clear is what skipped the URL update"
+    )
+    assert "deleteAgent(id, { confirm: true })" in _fn(markup, "wireCardMenus"), (
+        "the card menu's Delete must ask first and use the same function"
     )
     replace = _fn(markup, "replaceListUrl")
     assert "history.replaceState({ agOpen: null }" in replace

@@ -217,8 +217,14 @@ def test_off_the_checklist_module_is_not_even_imported(chat_rail, admin_cookie, 
 
 def test_off_the_admin_setup_chain_is_untouched(web_client, admin_cookie, monkeypatch):
     """The scope line that matters most: an operator silencing the ANALYST
-    walkthrough keeps their own instance-setup progress. Two different cards,
-    two different audiences, one switch that only owns the first."""
+    walkthrough keeps their own instance-setup progress. Two different
+    audiences, one switch that only owns the first.
+
+    The admin half no longer renders as a card in the rail — /admin already
+    shows that chain, and far better, so the rail keeps only the count of
+    what is left on the Admin row. The scope line is unchanged; what this
+    test looks for is.
+    """
     import app.web.router as _router
     from app.auth import access
 
@@ -227,11 +233,12 @@ def test_off_the_admin_setup_chain_is_untouched(web_client, admin_cookie, monkey
     monkeypatch.setitem(
         _router.templates.env.globals,
         "admin_setup_rail",
-        lambda: SimpleNamespace(done=1, total=4, complete=False, steps=[]),
+        lambda: SimpleNamespace(done=1, total=4, remaining=3, complete=False, steps=[]),
     )
     monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
     html = _rail(web_client, admin_cookie)
-    assert 'id="railSetupChain"' in html, "the admin setup chain is not part of this switch"
+    assert "rail-setup" in html, "the admin setup prompt is not part of this switch"
+    assert "Finish setup — 3 steps left" in html, "the prompt lost its accessible name"
 
 
 def test_the_journey_api_keeps_recording_while_the_ui_is_off(chat_rail, admin_cookie, monkeypatch):

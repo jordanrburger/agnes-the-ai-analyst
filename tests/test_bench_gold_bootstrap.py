@@ -257,3 +257,77 @@ def test_several_id_less_facts_from_one_model_stay_distinct():
     assert names == ["Acme Corp", "Beta Industries"]
     # And neither may claim corroboration it never received.
     assert all(n["_agreement"] == ["haiku"] for n in got["nodes"])
+
+
+def test_an_attribute_only_one_model_proposed_is_not_lost():
+    """Devin review: keeping only the first proposer's `attrs` dropped any
+    attribute a LATER model alone supplied -- absent from `attrs` (first
+    wins) and absent from `_attr_conflicts` (nothing to disagree with), so
+    it reached neither the reviewer nor gold. Distinct from a CONTESTED
+    attribute, which stays first-wins and is surfaced as a conflict."""
+    thin = _node("client:acme")
+    thin["attrs"] = {"name": "Acme"}
+    rich = _node("client:acme")
+    rich["attrs"] = {"name": "Acme", "industry": "Manufacturing"}
+
+    # 'gliner25' sorts before 'haiku', so the thin proposal supplies attrs.
+    got = bootstrap({"gliner25": [thin], "haiku": [rich]}, docs=_DOCS)
+
+    acme = next(n for n in got["nodes"] if n["id"] == "client:acme")
+    assert acme["attrs"]["industry"] == "Manufacturing"
+    assert "_attr_conflicts" not in acme, "complementary attrs are not a disagreement"
+
+
+def test_a_contested_attribute_is_still_not_silently_unioned():
+    """The guard on the fix above: where two models give the SAME attribute
+    different values, neither may quietly win -- that is the alphabetical
+    accident the conflict machinery exists to remove."""
+    a = _node("client:acme")
+    a["attrs"] = {"industry": "logistics"}
+    b = _node("client:acme")
+    b["attrs"] = {"industry": "manufacturing"}
+
+    got = bootstrap({"gliner25": [a], "haiku": [b]}, docs=_DOCS)
+    acme = got["nodes"][0]
+    assert acme["_attr_conflicts"]["industry"] == {"gliner25": "logistics", "haiku": "manufacturing"}
+
+
+def test_every_claim_row_a_model_emits_for_one_id_reaches_the_candidate():
+    """Review finding: a model's attrs were ASSIGNED per row, so of several
+    partial claim rows for one id only the last survived -- an attribute unique
+    to a middle row reached neither the reviewer nor gold. They now fold the way
+    score._entities folds them."""
+    rows = [_node("client:acme"), _node("client:acme"), _node("client:acme")]
+    rows[0]["attrs"] = {"name": "Acme"}
+    rows[1]["attrs"] = {"industry": "Manufacturing"}  # only the middle row has it
+    rows[2]["attrs"] = {"revenue_usd_estimate": 96_000_000}
+
+    got = bootstrap({"haiku": rows}, docs=_DOCS)
+    assert got["nodes"][0]["attrs"] == {"name": "Acme", "industry": "Manufacturing", "revenue_usd_estimate": 96_000_000}
+
+
+def test_within_one_model_the_later_row_wins_as_the_scorer_folds():
+    """Gold and scoring must agree on what one model's entity is: the scorer
+    folds a model's rows with dict.update, so the later row wins a clash."""
+    rows = [_node("client:acme"), _node("client:acme")]
+    rows[0]["attrs"] = {"industry": "logistics"}
+    rows[1]["attrs"] = {"industry": "manufacturing"}
+    got = bootstrap({"haiku": rows}, docs=_DOCS)
+    assert got["nodes"][0]["attrs"] == {"industry": "manufacturing"}
+    assert "_attr_conflicts" not in got["nodes"][0], "one model is not a disagreement between models"
+
+
+def test_bootstrap_does_not_rewrite_a_models_own_attributes():
+    """Review finding: the candidate is a shallow copy, so adding a later
+    model's attribute to its `attrs` wrote into the FIRST model's input dict --
+    crediting haiku's `industry` to gliner25's prediction."""
+    thin = _node("client:acme")
+    thin["attrs"] = {"name": "Acme"}
+    rich = _node("client:acme")
+    rich["attrs"] = {"name": "Acme", "industry": "Manufacturing"}
+
+    got = bootstrap({"gliner25": [thin], "haiku": [rich]}, docs=_DOCS)
+
+    assert got["nodes"][0]["attrs"]["industry"] == "Manufacturing", "the candidate still carries the union"
+    assert thin["attrs"] == {"name": "Acme"}, "gliner25's own prediction must be left as it was"
+    assert got["nodes"][0]["attrs"] is not thin["attrs"]

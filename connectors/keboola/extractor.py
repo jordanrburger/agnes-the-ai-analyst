@@ -760,13 +760,15 @@ def materialize_query(
                     # misdetect the escape char on cells holding embedded
                     # JSON/SQL text with their own quoting, producing a false
                     # `CSV Error on Line: N` — pinning removes the guesswork.
+                    # Sliced exports may mix a synthesized CRLF header with
+                    # LF data rows; strict sniffing rejects that valid content.
                     safe_csv = str(csv_path).replace("'", "''")
                     safe_tmp = str(tmp_parquet).replace("'", "''")
                     conv = _open_consolidation_conn()
                     try:
                         conv.execute(
                             f"COPY (SELECT * FROM read_csv('{safe_csv}', "
-                            f"all_varchar=true, max_line_size=67108864, "
+                            f"all_varchar=true, max_line_size=67108864, strict_mode=false, "
                             f"quote='\"', escape='\"')) "
                             f"TO '{safe_tmp}' (FORMAT PARQUET, "
                             f"ROW_GROUP_SIZE_BYTES '{_ROW_GROUP_TARGET_BYTES_SQL}')"
@@ -962,19 +964,10 @@ def _persist_materialized_inner_view(
       writes this file, so the row and view persist until the next materialize
       replaces them.
     - **Mixed local + materialized source**: :func:`run` rebuilds
-      ``extract.duckdb`` from scratch on a full-coverage pass — it writes a
-      fresh ``extract.duckdb.tmp`` and ``shutil.move``s it over the old file —
-      so a materialized row registered on an earlier tick is wiped by any later
-      FULL pass on which that table is not itself due (a scoped pass merges and
-      leaves it alone). In the same tick it is
-      harmless (the materialized pass runs after the subprocess and re-registers
-      what it just published); across ticks the master view is carried by the
-      orchestrator's pre-existing filesystem-fallback pass, which recreates it
-      from ``data/*.parquet`` when a registered materialized row has no ``_meta``
-      entry, until the next materialize restores this one. Making the
-      registration survive that rebuild means teaching :func:`run` to preserve
-      foreign ``_meta`` rows, which is a change to the whole-file swap and not
-      this fix's scope.
+      ``extract.duckdb`` from scratch on a full-coverage pass, but carries this
+      registration over (:func:`_carry_over_materialized`, #3077), so the row
+      and view survive until the next materialize replaces them. A pass that
+      extracted nothing keeps the previous file altogether.
     """
     safe_path = str(parquet_path).replace("'", "''")
     try:
@@ -1011,6 +1004,114 @@ def _persist_materialized_inner_view(
             extract_db_path,
             exc,
         )
+
+
+def _file_signature(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return (st.st_size, st.st_mtime_ns)
+
+
+def _snapshot_extract(previous_db: Path, snapshot: Path, attempts: int = 5) -> None:
+    """Copy ``previous_db`` and its WAL to ``snapshot`` as one consistent pair.
+
+    Committed changes of a writer that has not checkpointed live only in the
+    WAL, which DuckDB replays on open when it sits beside the database copy —
+    so both files are needed. They are two copies of files another process may
+    still change (a checkpoint folds the WAL into the database and deletes
+    it), so the pair is accepted only if neither file's signature moved while
+    copying, and retried otherwise.
+    """
+    import shutil
+
+    live_wal = Path(str(previous_db) + ".wal")
+    snap_wal = Path(str(snapshot) + ".wal")
+    for attempt in range(attempts):
+        before = (_file_signature(previous_db), _file_signature(live_wal))
+        shutil.copy2(str(previous_db), str(snapshot))
+        snap_wal.unlink(missing_ok=True)
+        if before[1] is not None:
+            try:
+                shutil.copy2(str(live_wal), str(snap_wal))
+            except FileNotFoundError:
+                continue  # checkpointed away mid-copy: take the folded database
+        if before == (_file_signature(previous_db), _file_signature(live_wal)):
+            return
+    logger.warning("extract %s kept changing while it was snapshotted; using the last copy", previous_db)
+
+
+def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path) -> int:
+    """Copy the previous extract's ``query_mode='materialized'`` ``_meta`` rows
+    into the extract being built and rebuild their inner views (#3077).
+
+    ``run(merge=False)`` builds ``extract.duckdb`` from scratch, which is what
+    prunes deleted/renamed ``local``/``remote`` rows. It must not also prune
+    the rows the materialize pass registered: ``run()`` never writes those
+    (it skips ``materialized`` rows), so nothing in the same call can restore
+    them, and until the next materialize each of them lost its master view to
+    the orchestrator's filesystem-fallback.
+
+    Only the ``_meta`` values are read from the old file. The view is rebuilt
+    here over ``data/<name>.parquet``, never by replaying the SQL stored in the
+    old file, which a connector-produced ``extract.duckdb`` does not vouch for.
+    A row whose parquet is gone (the table was unregistered, which deletes it)
+    or whose name fails the strict identifier check is not carried, so an
+    unregistered table cannot keep its master-view claim alive.
+
+    Fail-soft: the parquet stays the canonical artifact, so a problem here is
+    logged and the affected rows are skipped. The old file is attached
+    read-only in place; only when that is refused (a materialize in another
+    process holds it read-write and never takes the extractor's lock) is a
+    snapshot copy read instead, the same way the merge path seeds its build.
+    """
+    if not previous_db.exists():
+        return 0
+    data_dir = previous_db.parent / "data"
+    snapshot = previous_db.with_name(previous_db.name + ".carry")
+    carried = 0
+    attached = False
+
+    def _attach(path: Path) -> None:
+        conn.execute(f"ATTACH '{str(path).replace(chr(39), chr(39) * 2)}' AS _prev (READ_ONLY)")
+
+    try:
+        try:
+            _attach(previous_db)
+        except Exception:
+            _snapshot_extract(previous_db, snapshot)
+            _attach(snapshot)
+        attached = True
+        rows = conn.execute(
+            "SELECT table_name, description, rows, size_bytes, extracted_at "
+            "FROM _prev._meta WHERE query_mode = 'materialized'"
+        ).fetchall()
+        for name, description, n_rows, size_bytes, extracted_at in rows:
+            if not validate_identifier(name, "Keboola table_name"):
+                continue
+            pq = data_dir / f"{name}.parquet"
+            if not pq.is_file():
+                continue
+            safe_pq = str(pq).replace("'", "''")
+            conn.execute("DELETE FROM _meta WHERE table_name = ?", [name])
+            conn.execute(
+                "INSERT INTO _meta VALUES (?, ?, ?, ?, ?, 'materialized')",
+                [name, description, n_rows, size_bytes, extracted_at],
+            )
+            conn.execute(f"CREATE OR REPLACE VIEW {quote_ident(name)} AS SELECT * FROM read_parquet('{safe_pq}')")
+            carried += 1
+    except Exception as exc:
+        logger.warning("could not carry materialized _meta rows over from %s: %s", previous_db, exc)
+    finally:
+        if attached:
+            try:
+                conn.execute("DETACH _prev")
+            except Exception:
+                pass
+        snapshot.unlink(missing_ok=True)
+        Path(str(snapshot) + ".wal").unlink(missing_ok=True)
+    return carried
 
 
 def _create_meta_table(conn: duckdb.DuckDBPyConnection) -> None:
@@ -1256,6 +1357,7 @@ def _run_locked(
                 conn.execute("DELETE FROM _meta WHERE table_name = ?", [tc["name"]])
         else:
             _create_meta_table(conn)
+            _carry_over_materialized(conn, db_path)
 
         has_remote = any(tc.get("query_mode") == "remote" for tc in table_configs)
         # #2624: one `run()` call authenticates with exactly one credential
@@ -1615,6 +1717,20 @@ def _run_locked(
     finally:
         conn.execute("CHECKPOINT")
         conn.close()
+
+    # #3077: a pass that extracted nothing and failed at least one table has
+    # nothing worth publishing. Swapping its (empty) file in would replace a
+    # healthy extract, and with it every `_meta` row of the source, with a
+    # failure. Keep the previous file; the failure still reaches the caller
+    # through `stats` and the exit code, so the sync job stays visibly red.
+    if stats["tables_extracted"] == 0 and stats["tables_failed"] > 0 and db_path.exists():
+        logger.error(
+            "Keboola extraction produced no table (%d failed) — keeping the previous extract.duckdb untouched",
+            stats["tables_failed"],
+        )
+        tmp_db_path.unlink(missing_ok=True)
+        Path(str(tmp_db_path) + ".wal").unlink(missing_ok=True)
+        return stats
 
     # Atomic replace: swap temp DB into place, cleaning up any WAL files
     old_wal = Path(str(db_path) + ".wal")

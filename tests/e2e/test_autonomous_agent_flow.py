@@ -42,6 +42,7 @@ from typing import Any
 
 import pytest
 
+from src.agent_runs import TERMINAL_STATUSES
 from tests.e2e._helpers import (
     E2E_USER_EMAIL,
     E2E_USER_PASSWORD,
@@ -145,7 +146,7 @@ def _wait_for_run(owner: AgnesClient, slug: str, run_id: str) -> dict:
         status, body = owner.get(f"/api/v1/agents/{slug}/runs/{run_id}")
         if status == 200:
             last = body
-            if body.get("status") in ("succeeded", "failed", "cancelled", "expired"):
+            if body.get("status") in TERMINAL_STATUSES:
                 return body
         time.sleep(2)
     raise AssertionError(f"run {run_id} never reached a terminal status; last seen: {last!r}")
@@ -305,13 +306,16 @@ def test_signed_trigger_runs_the_agent_under_its_own_credential(world):
     assert len(_mock_calls()) == 1
 
     # (f) without the approval the same unattended call is denied: the card
-    # is answered `unattended`, the tool never reaches the upstream.
+    # is answered `unattended`, the tool never reaches the upstream, and the
+    # run closes `needs_attention` naming the denied tool.
     _ok(owner.put(f"/api/v1/agents/{agent['id']}/tool-approvals", {"approvals": []}))
     status, body2 = _fire(
         fire_url, trigger["secret"], {"title": "Second ticket"}, delivery_id=f"dlv-{secrets.token_hex(4)}"
     )
     assert status == 202 and body2["status"] == "accepted", body2
     run2 = _wait_for_run(owner, agent["slug"], body2["run_id"])
+    assert run2["status"] == "needs_attention", run2
+    assert world["sandbox_tool"] in (run2.get("attention_reason") or ""), run2
     assert len(_mock_calls()) == 1, _mock_calls()
     evidence = (run2.get("summary") or "") + _transcript(owner, run2.get("session_id") or "")
     assert "mcp_call denied" in evidence, run2

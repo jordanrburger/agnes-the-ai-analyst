@@ -7,7 +7,7 @@
 #
 # Stubs `curl` with a fake on PATH that records every invocation to a
 # transcript and answers from FAKE_* env vars, then drives the script
-# through eight scenarios:
+# through ten scenarios:
 #
 #   A. Laptop mode — no $AGNES_OPT_DIR/.env: host checks and the doctor are
 #      SKIPped (no token), the public checks pass, exit 0.
@@ -26,6 +26,11 @@
 #   H. Caddy + ACME — TLS_MODE=caddy with DOMAIN set and an empty certs
 #      directory (Let's Encrypt keeps its certs in caddy's own volume): the
 #      empty-certs FAIL must NOT fire, exit 0.
+#   I. With a PAT, the catalog and marketplace checks request the routes the
+#      app serves (/api/catalog/tables, /marketplace.zip) and pass on 200. The
+#      fake answers the stale /api/catalog and /api/marketplace.zip 404, as the
+#      real app's web catch-all does.
+#   J. A 404 from either route FAILs the run: it means the route is gone.
 #
 # Run with: bash tests/test_post_deploy_smoke_host_checks.sh
 set -euo pipefail
@@ -68,6 +73,18 @@ case "$url" in
         echo "$doctor_json" ;;
     */api/version)
         echo '{"version":"0.0.0-test"}' ;;
+    */api/query)
+        echo '{"rows":[[1]]}' ;;
+    # `/api/catalog` and `/api/marketplace.zip` are NOT routes: the app's web
+    # catch-all answers them 404. The fake does too, so a script that requests
+    # them cannot pass by luck. These arms must precede the real routes below
+    # (`*/marketplace.zip` also matches `.../api/marketplace.zip`).
+    */api/catalog|*/api/marketplace.zip)
+        if [ "$code_mode" = 1 ]; then echo "404"; fi ;;
+    */api/catalog/tables)
+        if [ "$code_mode" = 1 ]; then echo "${FAKE_CATALOG_HTTP:-200}"; fi ;;
+    */marketplace.zip)
+        if [ "$code_mode" = 1 ]; then echo "${FAKE_MARKET_HTTP:-200}"; fi ;;
     *)
         if [ "$code_mode" = 1 ]; then echo "200"; fi ;;
 esac
@@ -81,6 +98,9 @@ run_script() {
           TRANSCRIPT="$transcript" PATH="$fakebin:$PATH" \
           FAKE_WHEEL_HTTP="${FAKE_WHEEL_HTTP:-200}" \
           FAKE_DOCTOR_JSON="${FAKE_DOCTOR_JSON:-}" \
+          FAKE_CATALOG_HTTP="${FAKE_CATALOG_HTTP:-200}" \
+          FAKE_MARKET_HTTP="${FAKE_MARKET_HTTP:-200}" \
+          AGNES_PAT="${AGNES_PAT:-}" \
           DOCTOR_EMAIL_TO="${DOCTOR_EMAIL_TO:-}" \
           bash "$script" 2>&1)
     rc=$?
@@ -98,7 +118,7 @@ new_scenario() {
     transcript="$sandbox/$1/transcript"
     mkdir -p "$OPT_DIR" "$STATE_DIR"
     : > "$transcript"
-    unset FAKE_WHEEL_HTTP FAKE_DOCTOR_JSON DOCTOR_EMAIL_TO || true
+    unset FAKE_WHEEL_HTTP FAKE_DOCTOR_JSON FAKE_CATALOG_HTTP FAKE_MARKET_HTTP AGNES_PAT DOCTOR_EMAIL_TO || true
 }
 
 DOCTOR_ALL_OK='{"status":"ok","checks":[{"name":"login-door","status":"ok","audience":"operator","detail":"usable login door(s): password"}]}'
@@ -235,5 +255,38 @@ run_script
 echo "$out" | grep -q "FAIL tls:" && fail "H: empty-certs FAIL fired on a caddy+ACME instance"
 echo "$out" | grep -q "PASS tls: predicates agree" || fail "H: missing tls PASS"
 echo "scenario H ok"
+
+# --- I. With a PAT, catalog and marketplace hit routes the app serves ---------
+# `/api/catalog` and `/api/marketplace.zip` are not routes (the fake answers them
+# 404, as the real app's web catch-all does), and the checks used to accept that
+# 404, so they were green whatever the app served. The routes are
+# `/api/catalog/tables` and `/marketplace.zip`; the transcript proves which URLs
+# were requested and the verdict lines prove what was accepted.
+new_scenario I
+AGNES_PAT=pat-secret
+FAKE_DOCTOR_JSON="$DOCTOR_ALL_OK"
+run_script
+[ "$rc" -eq 0 ] || fail "I: expected exit 0, got $rc"
+echo "$out" | grep -q "PASS catalog endpoint (HTTP 200)" || fail "I: catalog check missing or not answered 200"
+echo "$out" | grep -q "PASS marketplace.zip (HTTP 200)" || fail "I: marketplace check missing or not answered 200"
+grep -q "smoke.test/api/catalog/tables" "$transcript" || fail "I: catalog check did not request /api/catalog/tables"
+grep -q "smoke.test/marketplace.zip" "$transcript" || fail "I: marketplace check did not request /marketplace.zip"
+if grep -qE "smoke\.test/api/catalog( |\$)" "$transcript"; then fail "I: a check still requests /api/catalog, which no route serves"; fi
+if grep -q "smoke.test/api/marketplace.zip" "$transcript"; then fail "I: a check still requests /api/marketplace.zip, which no route serves"; fi
+echo "scenario I ok"
+
+# --- J. A 404 from either route fails the run --------------------------------
+# A route that answers 404 has been removed or renamed; that is what the checks
+# exist to notice, so it must not read as a pass.
+new_scenario J
+AGNES_PAT=pat-secret
+FAKE_DOCTOR_JSON="$DOCTOR_ALL_OK"
+FAKE_CATALOG_HTTP=404
+FAKE_MARKET_HTTP=404
+run_script
+[ "$rc" -eq 1 ] || fail "J: expected exit 1, got $rc"
+echo "$out" | grep -q "FAIL catalog endpoint (HTTP 404)" || fail "J: a 404 from the catalog route was accepted"
+echo "$out" | grep -q "FAIL marketplace.zip (HTTP 404)" || fail "J: a 404 from the marketplace route was accepted"
+echo "scenario J ok"
 
 echo "ALL SCENARIOS PASSED"

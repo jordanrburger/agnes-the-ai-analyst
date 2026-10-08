@@ -36,13 +36,9 @@ fi
 git worktree add "$WT_DIR" -b "$BRANCH" "$BASE"
 
 # Symlink shared, single-writer state. Worktree gets isolated source files
-# but shares the heavy/stateful bits with the main checkout.
-for target in user .venv .env data; do
-  if [[ -e "$REPO_ROOT/$target" ]]; then
-    ln -s "$REPO_ROOT/$target" "$WT_DIR/$target"
-    echo "  linked $target"
-  fi
-done
+# but shares the heavy/stateful bits with the main checkout. The same script
+# runs from the SessionStart hook for worktrees Claude Code creates itself.
+"$REPO_ROOT/scripts/dev/worktree-link-shared.sh" "$WT_DIR"
 
 cat <<EOF
 

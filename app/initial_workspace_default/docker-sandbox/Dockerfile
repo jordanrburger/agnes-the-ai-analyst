@@ -43,7 +43,13 @@ FROM python:3.13-slim
 # before delivery. `soffice --headless --convert-to pdf` + `pdftoppm -png`
 # gives it the same self-review loop as the chart/document rules above; an
 # image still reporting "5" or earlier predates both binaries.
-LABEL agnes.chat-sandbox.contract="6"
+# v7: added `libreoffice-writer` / `libreoffice-calc` to the apt install below
+# (TEAG-220) — the same conversion binary (`soffice`) also drives `.docx`/
+# `.xlsx` self-review, but only the Impress component was installed, so a
+# `.docx` an agent authored with `python-docx` could not be converted for a
+# visual check the same way a `.pptx` can. An image still reporting "6" or
+# earlier has no Writer/Calc component and such a check silently fails.
+LABEL agnes.chat-sandbox.contract="8"
 
 # Node.js is required by claude-agent-sdk: it shells out to the
 # `@anthropic-ai/claude-code` CLI for its MCP handshake, and without that
@@ -76,8 +82,14 @@ LABEL agnes.chat-sandbox.contract="6"
 # the delivered deck actually will in Office — defeating the review it exists
 # for. `fonts-liberation` is metric-compatible with Calibri/Cambria/Arial, same
 # reason the main app image installs it for its own LibreOffice conversion.
+# libreoffice-writer / libreoffice-calc (TEAG-220): the same `soffice`
+# conversion the Impress component backs above also drives a `.docx`/`.xlsx`
+# self-review, but only Impress was installed — an agent authoring a `.docx`
+# with python-docx had no Writer component able to convert it, so the same
+# review loop that catches an overflowing slide silently could not run for a
+# document at all.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress poppler-utils fonts-liberation \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg git jq libreoffice-impress libreoffice-writer libreoffice-calc poppler-utils fonts-liberation \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
@@ -113,26 +125,16 @@ RUN npm install -g @anthropic-ai/claude-code
 # plugin asks for would let publishing a plugin change what code runs,
 # unreviewed, in every OTHER user's sandbox on their next spawn — a supply-
 # chain lever this image must not hand a plugin author.
-#
-# `mcp` is pinned here although claude-agent-sdk already requires it: the
-# SDK's requirement is a floor only, so left to it pip resolves mcp 2.x, which
-# removed `mcp.server.fastmcp` — the module the `agnes mcp` stdio server
-# (cli/mcp/server.py) is built on. That server is what the runner registers
-# as the sandbox agent's `agnes` MCP server; when it dies at import Claude
-# Code drops it without a word and the agent keeps only its built-in tools —
-# no Agnes foundation tools, no Universal-MCP passthrough tools. Same range as
-# pyproject; `tests/test_chat_answer_provenance_and_charts.py` keeps this pin
-# (and every other pyproject-capped pin below) identical to pyproject's.
 RUN pip install --no-cache-dir \
-    "claude-agent-sdk>=0.2.87,<0.3.0" \
-    "mcp>=1.28.1,<2" \
+    "claude-agent-sdk>=0.2.140,<0.3.0" \
+    "mcp>=2.3.0,<3" \
     "duckdb>=1.5.2" \
     "httpx>=0.27.0" \
     "pyyaml>=6.0" \
     "PyJWT>=2.13.0" \
     "typer>=0.12.0" \
     "rich>=13.0.0" \
-    "filelock>=3.13,<4" \
+    "filelock>=3.13,<3.30" \
     "pyarrow>=12.0.0" \
     "pandas>=2.0.0" \
     "numpy>=1.24.0" \

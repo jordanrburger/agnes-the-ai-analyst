@@ -8,9 +8,9 @@ the other secret-writing CLI commands follow (`agnes admin sso set-secret`,
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 _API = "/api/admin/support-secrets"

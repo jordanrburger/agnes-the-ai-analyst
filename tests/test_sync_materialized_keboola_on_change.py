@@ -25,9 +25,9 @@ import pytest
 
 from connectors.bigquery.access import BqAccess, BqProjects
 from connectors.keboola import change_detection as cd
-from src.db import _ensure_schema
 from src.repositories.sync_state import SyncStateRepository
 from src.repositories.table_registry import TableRegistryRepository
+from tests._system_db import migrated_system_db
 
 NOW = datetime.now(UTC)
 EXPORTED_AT = NOW - timedelta(hours=2)
@@ -66,8 +66,7 @@ def env(tmp_path, monkeypatch):
     """Registry + sync_state on a scratch DuckDB, one `on_change` materialized
     Keboola row exported two hours ago (parquet on disk, fingerprint
     recorded), the Storage client faked."""
-    conn = duckdb.connect(str(tmp_path / "system.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "fake-token")
     monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: TableRegistryRepository(conn))

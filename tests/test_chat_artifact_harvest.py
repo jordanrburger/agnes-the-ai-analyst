@@ -32,7 +32,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -44,7 +43,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 CHAT_ID = "chat_harvest0001"
@@ -58,9 +57,7 @@ OTHER = {"id": "user_other", "email": "other@test.com", "is_admin": False}
 
 
 class _FakeEntry:
-    def __init__(
-        self, name: str, is_dir: bool = False, size: int | None = None, mtime: int | None = None
-    ) -> None:
+    def __init__(self, name: str, is_dir: bool = False, size: int | None = None, mtime: int | None = None) -> None:
         self.name = name
         self.type = "DIR" if is_dir else "FILE"
         #: The sidecar reports a size AND an mtime on every listing entry (both
@@ -135,6 +132,7 @@ class _FakeArtifactsRepo:
         size_bytes,
         content_type,
         md5,
+        turn_id=None,
     ) -> None:
         self.rows[id] = {
             "id": id,
@@ -146,6 +144,7 @@ class _FakeArtifactsRepo:
             "size_bytes": size_bytes,
             "content_type": content_type,
             "md5": md5,
+            "turn_id": turn_id,
             "created_at": datetime.now(UTC),
         }
 
@@ -182,8 +181,7 @@ def fake_repo(monkeypatch: pytest.MonkeyPatch) -> _FakeArtifactsRepo:
 
 
 def _make_manager(tmp_path: Path, *, provider: str = "docker") -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir(exist_ok=True)
@@ -334,6 +332,81 @@ def test_turn_end_harvests_the_outputs_dir(
         assert [r["filename"] for r in rows] == ["report.docx"]
         key = f"agent-artifacts/{session.id}/{hashlib.md5(b'deliverable bytes').hexdigest()}/report.docx"
         assert fake_store.objects[key][0] == b"deliverable bytes"
+
+    asyncio.run(_run())
+
+
+def test_turn_end_harvest_stamps_the_live_turn_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+        live.turn_id = "turn-1"
+
+        await mgr._harvest_turn_artifacts(live)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r["turn_id"] for r in rows] == ["turn-1"]
+
+    asyncio.run(_run())
+
+
+def test_a_finished_turn_is_attributed_to_itself_not_to_a_queued_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        live = _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+        live.turn_id = "turn-queued"
+
+        await mgr._harvest_turn_artifacts(live, "turn-finished")
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r.get("turn_id") for r in rows] == ["turn-finished"]
+
+    asyncio.run(_run())
+
+
+def test_scripts_never_spend_the_file_budget_before_a_deliverable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    from app.chat.artifact_harvest import harvest_session_artifacts
+
+    async def _run() -> None:
+        files = _FakeFiles({"a.py": b"1", "b.py": b"2", "report.docx": b"deliverable", "c.sh": b"3"})
+        await harvest_session_artifacts(
+            "s1", None, OWNER["id"], SimpleNamespace(files=files), max_files=2, max_bytes=10_000
+        )
+        names = sorted(r["filename"] for r in fake_repo.list_for_session("s1"))
+        assert "report.docx" in names and len(names) == 2
+
+    asyncio.run(_run())
+
+
+def test_delete_path_harvest_carries_no_turn_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
+) -> None:
+    _stub_owner_lookup(monkeypatch)
+
+    async def _run() -> None:
+        mgr = _make_manager(tmp_path)
+        session = await mgr.create_session(user_email=OWNER["email"], surface=Surface.WEB)
+        files = _FakeFiles({"report.docx": b"deliverable bytes"})
+        _seat_live(mgr, session.id, OWNER["email"], FakeWS(), files)
+
+        await mgr.harvest_session_now(session.id)
+
+        rows = fake_repo.list_for_session(session.id)
+        assert [r["turn_id"] for r in rows] == [None]
 
     asyncio.run(_run())
 
@@ -1074,6 +1147,17 @@ def _dead_engine(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404)
 
 
+def test_saved_copy_lookup_prefers_the_newest_row(monkeypatch) -> None:
+    from app.api import chat_session_files as m
+
+    rows = [
+        {"filename": "deck.pptx", "object_key": "k/old", "created_at": "2026-09-01T00:00:00Z", "id": 1},
+        {"filename": "deck.pptx", "object_key": "k/new", "created_at": "2026-09-02T00:00:00Z", "id": 2},
+    ]
+    monkeypatch.setattr(m, "_harvested_rows", lambda chat_id: rows)
+    assert m._harvested_row_for_path("chat_x", "outputs/deck.pptx")["object_key"] == "k/new"
+
+
 def test_a_harvested_file_is_still_listed_after_the_sandbox_is_gone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1659,9 +1743,9 @@ def test_turn_end_harvest_still_goes_through_the_shared_helper(
         seen: list[str] = []
         real = mgr.harvest_session_now
 
-        async def _spy(session_id: str):
+        async def _spy(session_id: str, *, turn_id: str | None = None):
             seen.append(session_id)
-            return await real(session_id)
+            return await real(session_id, turn_id=turn_id)
 
         monkeypatch.setattr(mgr, "harvest_session_now", _spy)
 

@@ -25,6 +25,7 @@ from sqlalchemy import text as sa_text
 
 from app.worker import kinds_session_topics as worker
 from src.db_pg import get_engine
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,13 +34,12 @@ NOW = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
 
 def _make_pg_repos(pg_engine, monkeypatch):
     """Upgrade a fresh PG schema to head and point the factory at it."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg

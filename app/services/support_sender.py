@@ -50,6 +50,7 @@ import base64
 import logging
 import time
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from threading import Lock
@@ -58,7 +59,12 @@ from typing import Any
 import httpx
 
 from app import support_config
-from src.models.issue_reports import ATTACHMENT_ID_RE, OUTBOUND_AUTHOR_KINDS, TRACKER_ATTACHMENT_ID_RE
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    OUTBOUND_AUTHOR_KINDS,
+    TRACKER_ATTACHMENT_ID_RE,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -471,7 +477,16 @@ def post_file(row: dict[str, Any]) -> SendResult:
     return _delivered_id(_post(payload, op="file"), "issue_key", op="file", ref=row["id"])
 
 
-def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) -> SendResult:
+def _outbound_body(comment: dict[str, Any], link_lines: Sequence[str]) -> Any:
+    if not link_lines:
+        return comment.get("body")
+    links = "\n".join(link_lines)
+    return f"{links}\n\n{comment['body']}" if _has_words(comment) else links
+
+
+def post_comment(
+    comment: dict[str, Any], attachment_ids: Sequence[str] = (), link_lines: Sequence[str] = ()
+) -> SendResult:
     """Send one comment written here. Returns the tracker's comment id.
 
     **The author rides the payload**, since 2026-09-22, because the receiver
@@ -528,7 +543,7 @@ def post_comment(comment: dict[str, Any], attachment_ids: Sequence[str] = ()) ->
     """
     body: dict[str, Any] = {
         "id": comment["id"],
-        "body": comment.get("body"),
+        "body": _outbound_body(comment, link_lines),
         "created_at": _iso(comment.get("created_at")),
         "author_kind": comment.get("author_kind"),
         "author_display_name": comment.get("author_display_name") or comment.get("author_email"),
@@ -568,7 +583,7 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     **Missing bytes are permanent**: Agnes is the only place they ever were,
     so no retry brings them back. Any other read failure is transient.
     """
-    from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+    from app.api.issues import upload_dir
 
     upload_id = str(upload.get("id") or "")
     if not ATTACHMENT_ID_RE.match(upload_id):
@@ -583,12 +598,9 @@ def _upload_bytes(upload: dict[str, Any]) -> bytes | SendResult:
     except Exception:  # a read failure is this instance's, and may clear
         logger.warning("upload %s could not be read; will retry", upload_id, exc_info=True)
         return SendResult()
-    if len(data) > _MAX_UPLOAD_BYTES:
-        # Unreachable through the upload route, which refuses at the same
-        # number. The receiver would refuse it as `invalid_payload` anyway;
-        # this saves sending 4.7 MB of base64 to be told so.
+    if len(data) > WIRE_UPLOAD_MAX_BYTES:
         return SendResult(
-            permanent_error=f"{len(data)} bytes is over the {_MAX_UPLOAD_BYTES} byte limit", attempted=False
+            permanent_error=f"{len(data)} bytes is over the {WIRE_UPLOAD_MAX_BYTES} byte limit", attempted=False
         )
     return data
 
@@ -876,14 +888,20 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
     expected = int(comment.get("attachments_expected") or 0)
     if expected <= 0:
         return False
-    if not _within_send_grace(comment.get("created_at")):
-        return False
     try:
         landed = int(repo.count_uploads(str(comment["id"])))
+        latest = repo.latest_upload_at(str(comment["id"])) if 0 < landed < expected else None
     except Exception:
-        logger.exception("could not count uploads for comment %s; sending rather than deferring", comment.get("id"))
-        return False
-    return landed < expected
+        # Sending costs a comment with words at most a picture. One with none
+        # would be stamped as having nothing to send, over a blip, so it waits.
+        words = _has_words(comment)
+        logger.exception(
+            "could not count uploads for comment %s; %s",
+            comment.get("id"),
+            "sending rather than deferring" if words else "deferring: it has no text to send without them",
+        )
+        return not words
+    return landed < expected and _within_send_grace(latest or comment.get("created_at"))
 
 
 #: How many transient failures one file may cost before it stops holding its
@@ -902,7 +920,23 @@ def _uploads_still_coming(comment: dict[str, Any], repo: Any) -> bool:
 #: fails as well and nothing is stamped, so an outage alone never costs a
 #: picture; what costs one is a tracker that takes the words and keeps
 #: refusing the file.
+#:
+#: **A comment with no words is bounded by it too**, although there are no
+#: words to protect: an unbounded hold would keep it the thread's oldest
+#: unsent comment for ever, and every later reply behind it. Past the bound
+#: it is stamped rather than sent (:func:`_refuse_wordless_comment`), and that
+#: is the one case where an outage alone can cost a file.
 _UPLOAD_HOLD_ATTEMPTS = 5
+
+
+def _has_words(comment: dict[str, Any]) -> bool:
+    """Whether a comment says anything, as opposed to carrying only files.
+
+    ``add_comment`` stores blank text as ``""`` and accepts it only when files
+    were announced, so this is the one question that separates a reply that
+    is only a PDF from every other comment.
+    """
+    return bool(str(comment.get("body") or "").strip())
 
 
 def _send_upload(upload: dict[str, Any], repo: Any) -> tuple[SendResult, int]:
@@ -992,12 +1026,21 @@ def _near_deadline(deadline: float | None) -> bool:
     return deadline is not None and time.monotonic() >= deadline - _TIMEOUT_SECONDS
 
 
+@dataclass(frozen=True)
+class _CommentFiles:
+    named: list[str]
+    linked: list[dict[str, Any]]
+
+
+def _is_link_sized(upload: dict[str, Any]) -> bool:
+    return int(upload.get("size_bytes") or 0) > WIRE_UPLOAD_MAX_BYTES
+
+
 def _send_comment_files(
     comment: dict[str, Any], repo: Any, *, deadline: float | None, issue_key: str | None = None
-) -> list[str] | None:
+) -> _CommentFiles | None:
     """Phase 1: make sure the tracker holds every file this comment is owed.
 
-    Returns the tracker ids to name on the comment, or ``None`` to defer it.
 
     **What happens when ONE file fails for good: the comment goes anyway,
     with the files that worked.** A reporter's words are the thing support
@@ -1021,6 +1064,7 @@ def _send_comment_files(
     those on their own schedule.
     """
     sent: list[str] = []
+    linked: list[dict[str, Any]] = []
     attempted_any = False
     holding = False
     for upload in repo.list_comment_uploads(str(comment["id"])):
@@ -1029,6 +1073,9 @@ def _send_comment_files(
             continue
         if upload.get("external_error"):
             continue  # refused for good; the comment goes without it
+        if _is_link_sized(upload):
+            linked.append(upload)
+            continue
         attempts = int(upload.get("attempts") or 0)
         exhausted = attempts >= _UPLOAD_HOLD_ATTEMPTS
         if not upload.get("due") and not exhausted:
@@ -1063,7 +1110,28 @@ def _send_comment_files(
     # number under a row lock, so it is not expected to bite — but if it ever
     # does, naming five of six files beats a comment refused as
     # `invalid_payload`, which is permanent.
-    return sent[:_MAX_COMMENT_ATTACHMENTS]
+    return _CommentFiles(named=sent[:_MAX_COMMENT_ATTACHMENTS], linked=linked)
+
+
+def _hold_and_mint_links(linked: list[dict[str, Any]], repo: Any, held: ExitStack) -> list[tuple[str, str]] | None:
+    from app.services.issue_file_links import link_line, mint
+
+    minted: list[tuple[str, str]] = []
+    for upload in linked:
+        if not held.enter_context(repo.claim_upload_send(str(upload["id"]))):
+            return None
+        fresh = repo.get_upload(str(upload["issue_id"]), str(upload["id"]))
+        if fresh is None or fresh.get("removed_at"):
+            continue
+        link = mint(str(upload["issue_id"]), str(upload["id"]))
+        if link is None:
+            logger.warning(
+                "upload %s is too large to attach and this instance has no https public URL to link it from",
+                upload["id"],
+            )
+            continue
+        minted.append((str(upload["id"]), link_line(str(upload.get("filename") or ""), upload["size_bytes"], link)))
+    return minted
 
 
 def _record_comment_files(comment: dict[str, Any], repo: Any, named: list[str], result: SendResult) -> None:
@@ -1210,12 +1278,26 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
     # the ordering guard above on purpose: only the thread's oldest unsent
     # comment spends a single byte on the wire.
     issue_key = str(issue["external_key"])
-    named = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
-    if named is None:
+    files = _send_comment_files(comment, repo, deadline=deadline, issue_key=issue_key)
+    if files is None:
         logger.info("comment %s: its files are not all on the tracker yet; not sending", comment["id"])
         return False
+    with ExitStack() as held:
+        links = _hold_and_mint_links(files.linked, repo, held)
+        if links is None:
+            logger.info("comment %s: one of its linked files is held elsewhere; not sending", comment["id"])
+            return False
+        return _post_comment_with_files(comment, repo, issue_key=issue_key, named=files.named, links=links)
 
-    result = post_comment(comment, attachment_ids=named)
+
+def _post_comment_with_files(
+    comment: dict[str, Any], repo: Any, *, issue_key: str, named: list[str], links: list[tuple[str, str]]
+) -> bool:
+    if not named and not links and not _has_words(comment):
+        _refuse_wordless_comment(repo, str(comment["id"]), issue_key=issue_key)
+        return False
+
+    result = post_comment(comment, attachment_ids=named, link_lines=[line for _, line in links])
     if not result.ok and not result.permanent_error and result.attempted:
         # Transient. Back the THREAD off, for the same reason a report backs
         # off: the comment window is ordered with a LIMIT, so threads whose
@@ -1247,6 +1329,8 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         # next line, not an event. Logging one per comment would add the
         # feature's highest-volume write to the audit trail while recording
         # no decision anybody made.
+        if links:
+            repo.mark_uploads_linked(str(comment["id"]), [upload_id for upload_id, _ in links])
         if not repo.mark_comment_external(
             str(comment["id"]), external_comment_id=result.external_id, issue_key=issue_key
         ):
@@ -1275,6 +1359,34 @@ def _deliver_claimed_comment(comment: dict[str, Any], repo: Any, *, deadline: fl
         # Unlinking the report releases both stamps together.
         _stamp_refused_comment_files(repo, str(comment["id"]))
     return False
+
+
+#: What a comment with no words and no file that crossed is stamped with.
+_WORDLESS_COMMENT_ERROR = "not sent: it has no text, and none of its files reached the tracker"
+
+#: And each of its files, including one uploaded onto it afterwards.
+_WORDLESS_COMMENT_FILE_ERROR = "not in the thread: its comment had no text and was never sent"
+
+
+def _refuse_wordless_comment(repo: Any, comment_id: str, *, issue_key: str) -> None:
+    """Take a comment with no words and no file left out of the queue.
+
+    Its files were refused, withdrawn, never arrived inside the window, or
+    ran out their hold, so there is nothing to send: the receiver refuses a
+    blank body naming no file, permanently, and would be right to. Stamped
+    here rather than sent to be refused, and rather than left queued, where it
+    would hold every later reply on the thread behind it
+    (``oldest_pending_comment_id``).
+
+    The same clearable stamp a refusal leaves, and **guarded on the ticket the
+    same way**: an unlink while this held the claim has already released the
+    stamps, and an unguarded write would strand the comment for the next
+    filing.
+    """
+    if not repo.mark_comment_external_error(comment_id, error=_WORDLESS_COMMENT_ERROR, issue_key=issue_key):
+        return
+    logger.warning("comment %s has no text and no file that reached the tracker; not sending it", comment_id)
+    _stamp_refused_comment_files(repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR)
 
 
 #: What a file on a comment the tracker refused for good is stamped with.
@@ -1324,7 +1436,10 @@ def deliver_comment_after_upload(comment_id: str) -> bool:
         if comment.get("external_error"):
             # Refused for good: the same dead end as a sent comment, one
             # branch over, and nothing would ever send this file either.
-            _stamp_refused_comment_files(repo, comment_id)
+            wordless = comment["external_error"] == _WORDLESS_COMMENT_ERROR
+            _stamp_refused_comment_files(
+                repo, comment_id, error=_WORDLESS_COMMENT_FILE_ERROR if wordless else _REFUSED_COMMENT_FILE_ERROR
+            )
             return False
         return _deliver_comment(comment)
 

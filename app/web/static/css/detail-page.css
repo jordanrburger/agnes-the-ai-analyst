@@ -342,16 +342,16 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install {
     background: var(--ds-primary);
     border: 1px solid var(--ds-primary);
-    color: var(--ds-text-inverse);
+    color: var(--ds-primary-ink);
     box-shadow: none;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn.primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
-    color: var(--ds-text-inverse);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    color: var(--ds-primary-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary,
@@ -384,13 +384,13 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask {
     background: var(--ds-assistant-soft);
     border: 1px solid color-mix(in srgb, var(--ds-assistant) 34%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:hover {
     background: color-mix(in srgb, var(--ds-assistant) 18%, var(--ds-surface));
     border-color: color-mix(in srgb, var(--ds-assistant) 55%, transparent);
-    color: var(--ds-assistant-dark);
+    color: var(--ds-assistant-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .detail-ask:only-child {
@@ -662,14 +662,14 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install {
     background: var(--ds-primary);
     border-color: var(--ds-primary);
-    color: var(--ds-text-inverse);
+    color: var(--ds-primary-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn.primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
-    color: var(--ds-text-inverse);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    color: var(--ds-primary-ink);
 }
 
 /* The plugin page's own two spellings of the same pair — a Cowork export
@@ -1612,433 +1612,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__body { flex: 1; min-width: 0; }
 
 /* ══════════════════════════════════════════════════════════════════════
-   Data-package page — the tables accordion
-   ══════════════════════════════════════════════════════════════════════
-   Each table is an EXPANDABLE CARD: the row is a control that opens to reveal
-   documentation, so unlike the read-only lists elsewhere on a detail page it
-   has to look pressable and it has to show where its disclosed body ends. A
-   hairline-only rhythm gave it neither — an opened row bled into the next
-   row's rule, and on a page with no other borders the whole list read as flat
-   text. So: a quiet card per row, one radius, a real chevron instead of the
-   `▸` text glyph, and the accent arriving on hover and while open. */
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row {
-    margin: 0;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 12px;
-    transition: border-color var(--rdet-motion), box-shadow var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row + .pkg-table-row { margin-top: 10px; }
-
-/* Hover is the product's ONE card hover: the border holds and a soft shadow
-   lifts the card (the Agents page's `.ag-card` does exactly this). An accent
-   rim on hover would make a table row look like it had changed state, and the
-   accent is reserved for things that carry meaning — glyphs, badges, status. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row:hover,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row[open] {
-    border-color: var(--ds-border);
-    box-shadow: var(--ds-shadow-md);
-}
-
-/* No fill on hover. The CARD responds (see the shadow above) — filling the
-   summary as well greyed the row's own surface, which on a page whose every
-   other card stays white read as "this row is disabled" rather than "this row
-   is under the pointer". One card, one hover signal. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary {
-    align-items: flex-start;
-    gap: 11px;
-    padding: 13px 14px;
-    margin: 0;
-    border-radius: 12px;
-    background: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary:focus-visible {
-    outline: 2px solid var(--kind);
-    outline-offset: -2px;
-}
-
-/* A real chevron: a rotating box drawn from two borders, so it inherits ink
-   and needs no extra markup or SVG in the row. Aligned to the middle of the
-   glyph tile beside it rather than to the text, so the row's three leading
-   marks (chevron, tile, name) sit on one line however many lines of
-   description follow. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary::before {
-    content: "";
-    flex: none;
-    width: 6px;
-    height: 6px;
-    margin: 11px 1px 0 0;
-    border-right: 1.6px solid var(--ds-text-muted);
-    border-bottom: 1.6px solid var(--ds-text-muted);
-    transform: rotate(-45deg);
-    transition: transform var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row[open] > summary::before {
-    transform: rotate(45deg);
-}
-
-/* Table tile at row scale — a plain tinted square, no rim. At 30px a border
-   drawn in the accent doubles the glyph's own outline and reads as a second,
-   heavier icon; the tint alone is enough to hold the shape. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__glyph {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
-    background: var(--kind-soft);
-    border: 0;
-    color: var(--kind);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__glyph svg {
-    width: 16px;
-    height: 16px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    /* Matches the 30px glyph tile, so the name's cap-height lands on the
-       tile's centre line and the meta column can align to the same line. */
-    padding-top: 5px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__name {
-    font-family: var(--ds-font-mono);
-    font-size: 13.5px;
-    font-weight: 600;
-    color: var(--ds-text-primary);
-    text-decoration: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    transition: color var(--rdet-motion);
-}
-
-/* The name is a link to the table's own page, and it tints when the pointer is
-   on THE LINK — not when it is anywhere in the row. Row-wide, the tint made a
-   link look armed while the click would actually have opened the accordion. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__name:hover {
-    color: var(--kind);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-
-/* The description gets the full row width on its own line, and two lines of
-   it — it is the only part of a row that says what the table is FOR. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__desc {
-    display: block;
-    flex: none;
-    max-width: 76ch;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ds-text-muted);
-    white-space: normal;
-    overflow: visible;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__meta {
-    flex: none;
-    display: flex;
-    align-items: baseline;
-    gap: 18px;
-    /* On the name's line, not the row's middle: a two-line row would otherwise
-       float its numbers between the name and the description. */
-    padding-top: 7px;
-    font-size: 12px;
-    color: var(--ds-text-muted);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-/* Size right-aligns in its own fixed column so the numbers stack into a
-   readable column down the list instead of floating after each date. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__size {
-    display: inline-block;
-    min-width: 56px;
-    text-align: right;
-}
-
-/* Query-mode badge — `local` / `remote` / `materialized`. The page hardcodes
-   a green / blue / violet trio; under the resource palette that violet IS
-   the Skill colour and the blue is a step from the brand, so a storage
-   detail was wearing two meanings it does not have. All three go neutral:
-   the WORD is the information, and a mode is not a category. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .qm-badge {
-    padding: 2px 7px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-surface-dim);
-    border: 1px solid var(--ds-border);
-    color: var(--ds-text-secondary);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-}
-
-/* `remote` is the one mode with a cost consequence — the data is not on the
-   laptop — so it alone carries a tint, in the info vocabulary rather than a
-   resource hue. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .qm-badge.qm-remote {
-    background: var(--ds-accent-info-bg);
-    border-color: color-mix(in srgb, var(--ds-accent-info-line) 34%, transparent);
-    color: var(--ds-accent-info-ink);
-}
-
-/* The expanded body sits inside the card, as its own inset surface. It is a
-   different KIND of content from the row above it — reference documentation,
-   not a summary — and giving it a visible edge answers the two questions a
-   bare run of blocks left open: which row does this belong to, and where does
-   it stop. The dashed rule the scaffold drew is gone; the panel's own top edge
-   is the separator. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail {
-    padding: 0 14px 14px;
-    border-top: 0;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel {
-    padding: 15px 18px;
-    background: var(--ds-surface-dim);
-    border: 1px solid var(--ds-border-light);
-    border-radius: 10px;
-}
-
-/* Two readings side by side: what this table IS on the left, what you can ASK
-   it on the right, divided by one rule. They are independent — neither is a
-   continuation of the other — so stacking them made the questions look like a
-   fifth definition-list entry. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 0;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split > .pkg-table-panel__ask {
-    margin-left: 22px;
-    padding-left: 22px;
-    border-left: 1px solid var(--ds-border);
-}
-
-/* A caveat qualifies both columns, so it spans them. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__notes,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__empty {
-    grid-column: 1 / -1;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__empty {
-    padding: 0;
-    font-size: 13px;
-    font-style: normal;
-    color: var(--ds-text-muted);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail dl {
-    /* Narrower than the full-width version: the labels are short and the
-       column now lives in half a panel. */
-    grid-template-columns: 104px minmax(0, 1fr);
-    gap: 9px 14px;
-    margin: 0;
-}
-
-/* One column below the split's comfortable width — at half of a 640px panel
-   the questions wrap to three lines each and stop being scannable. */
-@media (max-width: 860px) {
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split {
-        grid-template-columns: minmax(0, 1fr);
-    }
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel--split > .pkg-table-panel__ask {
-        margin: 16px 0 0;
-        padding: 16px 0 0;
-        border-left: 0;
-        border-top: 1px solid var(--ds-border);
-    }
-}
-
-/* Narrow: the numbers move under the row's text rather than squeezing the
-   name into an ellipsis. */
-@media (max-width: 620px) {
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row > summary {
-        flex-wrap: wrap;
-    }
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__meta {
-        width: 100%;
-        padding: 2px 0 0 41px;
-        gap: 14px;
-    }
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-row__size {
-        min-width: 0;
-        text-align: left;
-    }
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail dt {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--ds-text-muted);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-detail dd {
-    font-size: 13.5px;
-    color: var(--ds-text-secondary);
-}
-
-/* Gotchas — a caveat is a note, not a slab. The generic one loses its fill
-   for a leading rule; the KEY one keeps a tint, because "this will make your
-   number wrong" is the single thing on the page worth an amber signal. */
-/* The notes strip carries its own separation from the columns above it, so the
-   first gotcha inside it does not need to add its own. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__notes {
-    margin-top: 15px;
-    padding-top: 14px;
-    border-top: 1px solid var(--ds-border);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-table-panel__notes > .pkg-gotcha:first-child { margin-top: 0; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-gotcha {
-    margin: 10px 0 0;
-    padding: 0 0 0 12px;
-    border-radius: 0;
-    border-left: 2px solid var(--ds-border);
-    background: none;
-    font-size: 13.5px;
-    line-height: 1.6;
-    color: var(--ds-text-secondary);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-gotcha[data-gotcha="key"] {
-    padding: 10px 14px;
-    border-radius: 10px;
-    border-left: 2px solid var(--ds-accent-warn-ink);
-    background: var(--ds-accent-warn-bg);
-    color: var(--ds-accent-warn-ink);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-gotcha__label {
-    display: block;
-    margin: 0 0 3px;
-    font-size: 10px;
-    letter-spacing: 0.06em;
-    color: var(--ds-accent-warn-ink);
-}
-
-/* Inside the panel the questions head their own column, so the eyebrow sits at
-   the top of it — level with GRAIN across the rule. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions { margin-top: 0; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions__label {
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--ds-text-muted);
-}
-
-/* Each question becomes its own card on the panel's tint. A question is a
-   thing you might pick up and use, and a bulleted list of them reads as prose
-   about the table; a surface per question makes them individually addressable
-   at a glance. The dot survives as the marker, drawn rather than listed, so no
-   list-style indent fights the card's padding. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions-list {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin: 8px 0 0;
-    padding: 0;
-    list-style: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions-list li {
-    position: relative;
-    padding: 8px 12px 8px 25px;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border-light);
-    border-radius: 8px;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--ds-text-secondary);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .pkg-questions-list li::before {
-    content: "";
-    position: absolute;
-    top: 15px;
-    left: 12px;
-    width: 4px;
-    height: 4px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-text-disabled);
-}
-
-/* ── Table page — the Columns table ───────────────────────────────────
-   `catalog_table_detail.html` styles this one itself, so it misses the
-   generic `.ds-table` treatment above. Same rhythm applied by hand: no
-   filled header band, a visible rule under the head, roomier rows, and a
-   wash on hover so a long column list stays trackable across three
-   columns. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th {
-    padding: 0 12px 10px;
-    background: none;
-    border-bottom: 1px solid var(--ds-border);
-    font-size: 11px;
-    letter-spacing: 0.06em;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td {
-    padding: 11px 12px;
-    border-bottom: 1px solid var(--ds-border-light);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th:first-child,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td:first-child { padding-left: 0; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns th:last-child,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns td:last-child { padding-right: 0; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns tbody tr {
-    transition: background var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns tbody tr:hover {
-    background: var(--ds-surface-dim);
-}
-
-/* The column name is the row's subject — mono, primary ink, no chip. The
-   `code` element inherits a filled box from the global stylesheet, which
-   at 10 rows turned the first column into a stack of grey pills. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns code {
-    padding: 0;
-    background: none;
-    border: 0;
-    color: var(--ds-text-primary);
-    font-weight: 500;
-}
-
-/* "not null" / "nullable" is a constraint, not a status — it stays the
-   quietest thing in the row. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .td-columns .td-null {
-    font-size: 11.5px;
-    color: var(--ds-text-muted);
-}
-
-/* ══════════════════════════════════════════════════════════════════════
    Collection page — upload zone + file rows
    ══════════════════════════════════════════════════════════════════════
    `library_detail.html` styles these itself, from `--kind`: a drop zone
@@ -2664,145 +2237,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-text-muted);
 }
 
-/* ── Table rows, inside a panel ───────────────────────────────────────
-   No longer cards. A card inside a panel is the nesting this variant exists
-   to remove — and once the panel holds them, a row needs no border to be a
-   row: the glyph tile anchors the left edge, the name sets the baseline, and
-   the numbers land in a fixed right-hand column. Density comes from losing
-   the borders and the 10px inter-card gaps. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row {
-    margin: 0;
-    background: none;
-    border: 0;
-    border-radius: var(--rdp-radius-inner);
-    box-shadow: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row + .pkg-table-row { margin-top: 2px; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row:hover,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row[open] {
-    border: 0;
-    box-shadow: none;
-}
-
-/* Negative margin so the row's own hit area reaches the panel's padding
-   edge, which is what makes a borderless list feel like rows rather than
-   floating text. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary {
-    gap: 12px;
-    padding: 11px 12px;
-    margin: 0 -12px;
-    border-radius: var(--rdp-radius-inner);
-    background: none;
-    transition: background var(--rdet-motion);
-}
-
-/* The whisper — `--ds-surface-dim` at 62%, the SAME wash the suggestion rows
-   in the panel below use, so every hoverable row on the page answers the
-   pointer identically. This is not the flat grey a bordered card used to take:
-   there the fill covered a framed object and read as "disabled", where here it
-   is what tells a borderless row apart from the text around it. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary:hover {
-    background: color-mix(in srgb, var(--ds-surface-dim) 62%, var(--ds-surface));
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary::before {
-    margin: 10px 0 0 0;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row[open] > summary::before,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row > summary:hover::before {
-    border-color: var(--ds-text-secondary);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__glyph {
-    width: 28px;
-    height: 28px;
-    border-radius: var(--rdp-radius-tile);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__glyph svg {
-    width: 15px;
-    height: 15px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__text {
-    gap: 2px;
-    padding-top: 4px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__name { font-size: 13px; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__desc {
-    max-width: 68ch;
-    font-size: 12.75px;
-    line-height: 1.5;
-}
-
-/* The numbers are a column, not a suffix: one tabular size, fixed widths,
-   right-aligned, so three rows of metadata scan vertically. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__meta {
-    gap: 20px;
-    padding-top: 6px;
-    font-size: 11.75px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__size {
-    min-width: 52px;
-}
-
-/* ── Expanded table body ──────────────────────────────────────────────
-   An inset surface on the panel's inner radius, no border — the tint alone
-   separates it, and a border here would be a box inside a box inside a
-   panel. Aligned to the row's TEXT column, so the documentation starts
-   where the name starts. */
-/* 60px is not a round number, it is a measured one: chevron + gap + 28px tile
-   + gap, i.e. exactly where the table's NAME starts. The documentation begins
-   on the same line as the thing it documents. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail {
-    padding: 0 0 6px 60px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel {
-    padding: 14px 16px;
-    background: color-mix(in srgb, var(--ds-surface-dim) 62%, var(--ds-surface));
-    border: 0;
-    border-radius: var(--rdp-radius-inner);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel--split > .pkg-table-panel__ask {
-    margin-left: 20px;
-    padding-left: 20px;
-    border-left: 1px solid var(--ds-border);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail dl {
-    grid-template-columns: 96px minmax(0, 1fr);
-    gap: 8px 12px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail dt { font-size: 10px; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail dd { font-size: 12.75px; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-questions-list li {
-    padding: 7px 11px;
-    padding-left: 23px;
-    background: var(--ds-surface);
-    border-color: var(--ds-border-light);
-    border-radius: 8px;
-    font-size: 12.5px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-questions-list li::before { top: 14px; left: 11px; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel__notes {
-    margin-top: 13px;
-    padding-top: 12px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-gotcha { font-size: 12.75px; }
-
 /* ── Suggested questions, inside a panel ──────────────────────────────
    Borderless rows — which is what they are on the chat home too, so inside
    a panel the component matches its origin exactly rather than approximating
@@ -2844,27 +2278,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     }
 }
 
-/* The split's divider has to be re-answered here: the base rule flips it from
-   a left border to a top one at this width, but the panels variant re-declares
-   `border-left` further down the sheet and at higher specificity, so without
-   this the stacked columns would carry both. */
-@media (max-width: 860px) {
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-panel--split > .pkg-table-panel__ask {
-        margin: 14px 0 0;
-        padding: 14px 0 0;
-        border-left: 0;
-    }
-}
-
-@media (max-width: 620px) {
-    /* Same measured indent as the expanded body: the numbers drop below the
-       row and line up under the name, not under the chevron. */
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-row__meta {
-        padding: 3px 0 0 60px;
-        gap: 14px;
-    }
-}
-
 @media (max-width: 560px) {
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels {
         --rdp-pad: 18px 16px;
@@ -2872,7 +2285,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-back,
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero { padding-left: 16px; padding-right: 16px; }
     html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .detail-hero__title-row h1 { font-size: 23px; }
-    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels .pkg-table-detail { padding-left: 0; }
+    html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions { justify-content: flex-start; }
 }
 
 /* ── The governance cluster (macros/_detail.html :: manage) ─────────────

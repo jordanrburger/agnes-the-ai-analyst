@@ -12,6 +12,7 @@
 {# The builder workspace: two panes, the shell header, the full-bleed
    breakout, the section cards, the picker modal. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# `.cc-btn` — the shell's markup uses it for the primary action, and it
    is defined here, not in builder.css. Without this the main button on
    this page renders as a bare browser button (admin_package_builder.html
@@ -31,6 +32,8 @@
 {% block scripts %}
 {# Not deferred: the builder mounts on boot, so BuilderShell has to exist
    before the script below runs. #}
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 {# The apps section is the same panel /admin/linked-apps renders, so the two
    cannot disagree about what reading a list writes. #}

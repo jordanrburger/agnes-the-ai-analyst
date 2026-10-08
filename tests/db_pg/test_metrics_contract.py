@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -30,13 +32,12 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -82,7 +83,6 @@ def test_grain_is_nullable_on_both_ladders(tmp_path, pg_engine):
     that hidden. Asserted on the column itself so a future ladder step that
     re-tightens one side fails here rather than in whichever backend an
     instance happens to run."""
-    from alembic import command
     from alembic.config import Config
 
     from src.db import _ensure_schema
@@ -101,7 +101,7 @@ def test_grain_is_nullable_on_both_ladders(tmp_path, pg_engine):
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     with pg_engine.connect() as pg_conn:
         pg_nullable = pg_conn.exec_driver_sql(
             "SELECT is_nullable FROM information_schema.columns "

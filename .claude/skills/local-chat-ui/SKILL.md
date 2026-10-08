@@ -1,5 +1,5 @@
 ---
-name: Local Agnes Chat UI testing
+name: local-chat-ui
 description: How to run the Agnes FastAPI server locally so the chat UI and onboarding rail render without real auth or LLM credentials.
 ---
 

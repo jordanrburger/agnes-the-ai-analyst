@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
 # ---------------------------------------------------------------------------
@@ -34,14 +36,13 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine, monkeypatch):
     from pathlib import Path
 
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
@@ -766,6 +767,70 @@ def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
     assert repo.delete_older_than(30) == 0
 
 
+def _event_ids(repo) -> set[str]:
+    cols, rows = repo.export_events({})
+    return {row[cols.index("id")] for row in rows}
+
+
+def _seed_aged_events(repo, *ages_in_days: tuple[str, int]) -> None:
+    now = datetime.now(UTC)
+    for event_id, days_old in ages_in_days:
+        _seed_event(
+            repo,
+            event_id=event_id,
+            username="alice",
+            session_file=f"retention/{event_id}.jsonl",
+            occurred_at=now - timedelta(days=days_old),
+        )
+
+
+def test_delete_older_than_limit_takes_the_oldest_expired_rows_first(usage_repo):
+    """``limit`` bounds one prune call and the OLDEST expired rows go first, so a later call carries on where this
+    one stopped. Breaks if the cap is ignored, takes an arbitrary subset (a newer expired row leaving before an
+    older one) or reaches an unexpired row."""
+    repo, _, _ = usage_repo
+    # Inserted in scrambled age order, so only an explicit ORDER BY takes the two OLDEST.
+    _seed_aged_events(repo, ("d38", 38), ("d40", 40), ("d5", 5), ("d37", 37), ("d39", 39))
+
+    assert repo.delete_older_than(30, limit=2) == 2
+    assert _event_ids(repo) == {"d38", "d37", "d5"}
+    assert repo.delete_older_than(30, limit=2) == 2
+    assert _event_ids(repo) == {"d5"}
+    assert repo.delete_older_than(30, limit=2) == 0
+    assert _event_ids(repo) == {"d5"}
+
+
+def test_delete_older_than_limit_above_the_backlog_deletes_all_of_it(usage_repo):
+    """A limit larger than the expired backlog is not a cap: every expired row goes and the count is exact."""
+    repo, _, _ = usage_repo
+    _seed_aged_events(repo, ("d40", 40), ("d39", 39), ("d5", 5))
+
+    assert repo.delete_older_than(30, limit=1000) == 2
+    assert _event_ids(repo) == {"d5"}
+
+
+def test_delete_older_than_limit_breaks_timestamp_ties_by_id(usage_repo):
+    """Rows with the same timestamp go in ``id`` order, bytewise on both backends, so the same rows are taken
+    whichever backend runs the prune. Breaks if a backend falls back to its locale collation ("a1" before "B2")."""
+    repo, _, _ = usage_repo
+    at = datetime.now(UTC) - timedelta(days=40)
+    for event_id in ("a1", "B2", "c3"):
+        _seed_event(
+            repo, event_id=event_id, username="alice", session_file=f"retention/{event_id}.jsonl", occurred_at=at
+        )
+
+    assert repo.delete_older_than(30, limit=1) == 1
+    assert _event_ids(repo) == {"a1", "c3"}  # "B2" sorts first bytewise; a locale collation would take "a1"
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1])
+def test_delete_older_than_rejects_a_limit_below_one(usage_repo, bad_limit):
+    """``limit=0`` would silently make a prune do nothing forever, so it is an error, on both backends."""
+    repo, _, _ = usage_repo
+    with pytest.raises(ValueError):
+        repo.delete_older_than(30, limit=bad_limit)
+
+
 # ---------------------------------------------------------------------------
 # rebuild_rollups (#728 — dual-backend marketplace usage rollup producer)
 # ---------------------------------------------------------------------------
@@ -1100,6 +1165,190 @@ def test_rebuild_rollups_30d_throttled_until_force(usage_repo):
 
     repo.rebuild_rollups(since_day=today.date(), force_30d=True)
     assert _tracker_ts(repo, conn, backend) > t1
+
+
+def _query(repo, conn, backend, sql):
+    if backend == "duckdb":
+        return [tuple(r) for r in conn.execute(sql).fetchall()]
+    with repo._engine.connect() as c:
+        return [tuple(r) for r in c.execute(sa.text(sql)).fetchall()]
+
+
+def test_rebuild_rollups_attributes_bare_skill_names_and_heals_history_once(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    skill_md = tmp_path / "marketplaces" / "mp" / "plugins" / "wallet" / "skills" / "agent-wallet" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: agent-wallet\n---\nbody\n", encoding="utf-8")
+    _seed_curated_plugin(repo, conn, backend, "wallet")
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    old_day = today - timedelta(days=20)
+    _seed_full_event(
+        repo, conn, backend, event_id="bare-old", occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet"
+    )
+    _seed_full_event(
+        repo,
+        conn,
+        backend,
+        event_id="bare-new",
+        occurred_at=today,
+        tool_name="Skill",
+        skill_name="agent-wallet",
+        user_id="uid-bob",
+    )
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    plugin_daily = (
+        "SELECT count FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet' ORDER BY day"
+    )
+    assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
+    assert _query(
+        repo,
+        conn,
+        backend,
+        "SELECT invocations, distinct_users FROM usage_marketplace_item_window "
+        "WHERE period_label = 'last_30d' AND type = 'plugin' AND name = 'wallet'",
+    ) == [(2, 2)]
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    from services.session_processors.usage_lib import MARKETPLACE_ATTRIBUTION_VERSION
+
+    assert _query(repo, conn, backend, marker) == [(MARKETPLACE_ATTRIBUTION_VERSION,)]
+
+    _seed_full_event(
+        repo, conn, backend, event_id="bare-old-2", occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet"
+    )
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
+
+
+def test_rebuild_rollups_does_not_stamp_history_marker_from_a_partial_index(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    skill_md = tmp_path / "marketplaces" / "mp" / "plugins" / "wallet" / "skills" / "agent-wallet" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: agent-wallet\n---\nbody\n", encoding="utf-8")
+    _seed_curated_plugin(repo, conn, backend, "wallet")
+    _insert(
+        repo,
+        conn,
+        backend,
+        "marketplace_plugins",
+        ["marketplace_id", "name"],
+        [{"marketplace_id": "mp", "name": "not-cloned"}],
+    )
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    _seed_full_event(
+        repo, conn, backend, event_id="partial-1", occurred_at=today, tool_name="Skill", skill_name="agent-wallet"
+    )
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    assert _query(repo, conn, backend, marker) == []
+    assert _query(
+        repo,
+        conn,
+        backend,
+        "SELECT SUM(count) FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet'",
+    ) == [(None,)]
+
+
+def test_rebuild_rollups_without_upgrade_flag_leaves_the_marker_unset(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=False)
+
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    assert _query(repo, conn, backend, marker) == []
+
+
+def _session_event(event_id: str, session_file: str, *, source: str = "builtin", ref_id: str | None = None) -> dict:
+    return {
+        "id": event_id,
+        "session_id": "s",
+        "session_file": session_file,
+        "username": "alice",
+        "event_type": "slash_command",
+        "command_name": "wallet",
+        "is_error": False,
+        "source": source,
+        "ref_id": ref_id,
+        "occurred_at": datetime(2026, 6, 1, tzinfo=UTC),
+        "user_id": "uid-alice",
+    }
+
+
+def test_replace_session_events_makes_the_session_equal_the_new_parse(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events(
+        [
+            _session_event("kept", "u/chat-1.jsonl"),
+            _session_event("dropped", "u/chat-1.jsonl"),
+            _session_event("unchanged", "u/chat-1.jsonl"),
+            _session_event("other-session", "u/chat-2.jsonl"),
+        ],
+        processor_version=14,
+    )
+
+    written = repo.replace_session_events(
+        "u/chat-1.jsonl",
+        [
+            _session_event("kept", "u/chat-1.jsonl", source="curated", ref_id="wallet"),
+            _session_event("unchanged", "u/chat-1.jsonl"),
+            _session_event("added", "u/chat-1.jsonl"),
+        ],
+        processor_version=14,
+    )
+
+    assert written == 3
+    assert _event_ids(repo) == {"kept", "unchanged", "added", "other-session"}
+    assert _query(repo, conn, backend, "SELECT source, ref_id FROM usage_events WHERE id = 'kept'") == [
+        ("curated", "wallet")
+    ]
+
+
+def test_replace_session_events_with_no_rows_clears_only_that_session(usage_repo):
+    repo, _, _ = usage_repo
+    repo.upsert_events(
+        [_session_event("a", "u/chat-1.jsonl"), _session_event("b", "u/chat-2.jsonl")],
+        processor_version=13,
+    )
+
+    assert repo.replace_session_events("u/chat-1.jsonl", [], processor_version=14) == 0
+
+    assert _event_ids(repo) == {"b"}
+
+
+def test_replace_session_events_restamps_rows_from_an_older_processor_version(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events([_session_event("a", "u/chat-1.jsonl")], processor_version=13)
+
+    repo.replace_session_events("u/chat-1.jsonl", [_session_event("a", "u/chat-1.jsonl")], processor_version=14)
+
+    assert _query(repo, conn, backend, "SELECT processor_version FROM usage_events WHERE id = 'a'") == [(14,)]
+
+
+def test_replace_session_events_refreshes_is_error_on_a_retained_event(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events([_session_event("a", "u/chat-1.jsonl")], processor_version=14)
+    failed = {**_session_event("a", "u/chat-1.jsonl"), "is_error": True}
+
+    repo.replace_session_events("u/chat-1.jsonl", [failed], processor_version=14)
+
+    assert _query(repo, conn, backend, "SELECT is_error FROM usage_events WHERE id = 'a'") == [(True,)]
 
 
 # ---------------------------------------------------------------------------
@@ -2917,3 +3166,340 @@ class TestBothBackendsCoverTheListingVocabulary:
         column, _, direction = DEFAULT_SESSION_SORT.partition(":")
         assert column in SESSION_SORT_KEYS
         assert direction in SESSION_SORT_DIRECTIONS
+
+
+def _seed_turns(repo, backend, session_file, turns):
+    if backend != "pg":
+        return
+    from src.repositories import usage_turns_repo
+
+    usage_turns_repo().insert_batch(
+        [
+            {
+                "session_file": session_file,
+                "turn_uuid": f"{session_file}#{n}",
+                "model": model,
+                "input_tokens": i,
+                "output_tokens": o,
+                "cache_read_tokens": cr,
+                "cache_creation_tokens": cc,
+            }
+            for n, (model, i, o, cr, cc) in enumerate(turns)
+        ]
+    )
+
+
+def _mixed_session(repo, backend, *, session_file="pm/mixed.jsonl", turn_key=None, turns=None, **seed):
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo,
+        session_file=session_file,
+        username="a@x",
+        started_at=now,
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+        cache_read_tokens=40,
+        cache_creation_tokens=8,
+        **seed,
+    )
+    _seed_turns(
+        repo,
+        backend,
+        turn_key or session_file,
+        turns
+        or [
+            ("claude-opus-4-7", 100, 10, 40, 0),
+            ("claude-haiku-4-5", 150, 15, 0, 8),
+            ("claude-haiku-4-5", 50, 5, 0, 0),
+        ],
+    )
+    return {"since": now - timedelta(days=1)}
+
+
+def _strip(groups):
+    return sorted(
+        (
+            g["model"],
+            g["basis"],
+            g["input_tokens"],
+            g["output_tokens"],
+            g["cache_read_tokens"],
+            g["cache_creation_tokens"],
+            g["measured_sessions"],
+        )
+        for g in groups
+    )
+
+
+def test_priced_groups_without_turns_price_each_session_at_its_primary_model(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(
+        repo, session_file="pg/a.jsonl", username="a@x", started_at=now, primary_model="claude-opus-4-7", input_tokens=5
+    )
+    _seed_summary(
+        repo,
+        session_file="pg/b.jsonl",
+        username="a@x",
+        started_at=now,
+        primary_model="claude-haiku-4-5",
+        output_tokens=7,
+    )
+    _seed_summary(repo, session_file="pg/blank.jsonl", username="a@x", started_at=now, primary_model="claude-haiku-4-5")
+    filters = {"since": now - timedelta(days=1)}
+
+    assert _strip(repo.sessions_priced_token_groups(filters)) == [
+        ("claude-haiku-4-5", "primary_model", 0, 7, 0, 0, 1),
+        ("claude-opus-4-7", "primary_model", 5, 0, 0, 0, 1),
+    ]
+    assert {g["bucket"] for g in repo.sessions_priced_token_groups(filters)} == {None}
+    daily = repo.sessions_priced_token_groups(filters, unit="day")
+    assert _strip(daily) == _strip(repo.sessions_priced_token_groups(filters))
+    assert {g["bucket"] for g in daily} == {g["bucket"] for g in repo.sessions_bucketed_series(filters, unit="day")}
+    assert repo.sessions_cost_basis_counts(filters, ["claude-haiku-4-5"]) == {
+        "per_model_sessions": 0,
+        "default_priced_sessions": 1,
+    }
+    assert repo.sessions_cost_basis_counts(filters, []) == {"per_model_sessions": 0, "default_priced_sessions": 0}
+    assert repo.sessions_model_split(["pg/a.jsonl", "pg/b.jsonl"]) == {}
+    assert repo.sessions_model_split([]) == {}
+
+
+def test_priced_groups_refuse_an_unknown_unit(usage_repo):
+    repo, _raw, _backend = usage_repo
+    with pytest.raises(ValueError):
+        repo.sessions_priced_token_groups({}, unit="fortnight")
+
+
+def test_a_reconciled_mixed_model_session_is_priced_per_model(usage_repo):
+    """Postgres holds the turns, so a session that switched models is billed
+    per model. DuckDB has no turns and keeps the whole session on its
+    primary model — the approximation the honesty marker names."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(repo, backend)
+
+    groups = _strip(repo.sessions_priced_token_groups(filters))
+    split = repo.sessions_model_split(["pm/mixed.jsonl"])
+    counts = repo.sessions_cost_basis_counts(filters, [])
+    if backend == "pg":
+        assert groups == [
+            ("claude-haiku-4-5", "per_model", 200, 20, 0, 8, 1),
+            ("claude-opus-4-7", "per_model", 100, 10, 40, 0, 1),
+        ]
+        assert [m["model"] for m in split["pm/mixed.jsonl"]] == ["claude-haiku-4-5", "claude-opus-4-7"]
+        assert split["pm/mixed.jsonl"][0] == {
+            "model": "claude-haiku-4-5",
+            "input_tokens": 200,
+            "output_tokens": 20,
+            "cache_read_tokens": 0,
+            "cache_creation_tokens": 8,
+        }
+        assert counts["per_model_sessions"] == 1
+    else:
+        assert groups == [("claude-opus-4-7", "primary_model", 300, 30, 40, 8, 1)]
+        assert split == {}
+        assert counts["per_model_sessions"] == 0
+
+
+def test_turns_that_do_not_add_up_keep_the_primary_model(usage_repo):
+    """A split that does not reconcile to the summary's own counters is a
+    partial record, and pricing it would bill a number nobody measured."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo,
+        backend,
+        turns=[("claude-opus-4-7", 100, 10, 40, 0), ("claude-haiku-4-5", 150, 15, 0, 8)],
+    )
+
+    assert _strip(repo.sessions_priced_token_groups(filters)) == [
+        ("claude-opus-4-7", "primary_model", 300, 30, 40, 8, 1)
+    ]
+    assert repo.sessions_model_split(["pm/mixed.jsonl"]) == {}
+    assert repo.sessions_cost_basis_counts(filters, [])["per_model_sessions"] == 0
+
+
+def test_a_chat_export_finds_its_turns_under_the_bare_file_name(usage_repo):
+    """The chat manager keys live turns `chat-<id>.jsonl`; the export's
+    summary is `<dir>/chat-<id>.jsonl`."""
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo, backend, session_file="dir/chat-abc.jsonl", turn_key="chat-abc.jsonl", session_id="abc"
+    )
+
+    bases = {g["basis"] for g in repo.sessions_priced_token_groups(filters)}
+    assert bases == ({"per_model"} if backend == "pg" else {"primary_model"})
+    assert bool(repo.sessions_model_split(["dir/chat-abc.jsonl"])) is (backend == "pg")
+
+
+def test_two_exports_of_one_chat_fall_back_even_when_only_one_is_in_view(usage_repo):
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo, backend, session_file="dir/chat-abc.jsonl", turn_key="chat-abc.jsonl", session_id="abc"
+    )
+    _seed_summary(
+        repo,
+        session_file="archive/chat-abc.jsonl",
+        username="a@x",
+        session_id="abc",
+        started_at=datetime.now(UTC) - timedelta(days=30),
+        primary_model="claude-opus-4-7",
+        input_tokens=300,
+        output_tokens=30,
+        cache_read_tokens=40,
+        cache_creation_tokens=8,
+    )
+
+    assert {g["basis"] for g in repo.sessions_priced_token_groups(filters)} == {"primary_model"}
+    assert repo.sessions_model_split(["dir/chat-abc.jsonl"]) == {}
+    assert repo.sessions_cost_basis_counts(filters, [])["per_model_sessions"] == 0
+
+
+def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
+    repo, _raw, backend = usage_repo
+    filters = _mixed_session(
+        repo,
+        backend,
+        turns=[("mystery-a", 100, 10, 40, 0), ("mystery-b", 200, 20, 0, 8)],
+    )
+    unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
+
+    assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1
+
+
+def _seed_ranking_audit(repo, conn, backend, *, user_id, resource, ts, result="success", action="query.local"):
+    import uuid as _uuid
+
+    row_id = str(_uuid.uuid4())
+    if backend == "duckdb":
+        conn.execute(
+            "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) VALUES (?, ?, ?, ?, ?, ?)",
+            [row_id, ts, user_id, action, resource, result],
+        )
+    else:
+        with repo._engine.begin() as c:
+            c.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) "
+                    "VALUES (:id, :ts, :uid, :action, :resource, :result)"
+                ),
+                {"id": row_id, "ts": ts, "uid": user_id, "action": action, "resource": resource, "result": result},
+            )
+
+
+def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+
+    def seed(**kw):
+        _seed_ranking_audit(repo, conn, backend, **kw)
+
+    for hours, result in ((1, "success"), (2, "success"), (3, "error.sql")):
+        seed(user_id="alice", resource="table:orders", ts=start - timedelta(hours=hours), result=result)
+    seed(user_id="alice", resource="table:sessions", ts=start - timedelta(hours=4))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=5))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=6), action="query.remote")
+    seed(user_id="alice", resource="table:late", ts=start + timedelta(minutes=1))
+    seed(user_id="alice", resource="table:old", ts=start - timedelta(days=91))
+    seed(user_id="alice", resource="adhoc", ts=start - timedelta(hours=1))
+    seed(user_id="alice", resource="table:snap", ts=start - timedelta(hours=1), action="snapshot.create")
+
+    mine = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+    assert [(r["table_id"], r["queries"], r["failed"]) for r in mine] == [("orders", 3, 1), ("sessions", 1, 0)]
+
+    everyone = repo.table_usage_ranking(since=since, until=until)
+    assert [(r["table_id"], r["queries"]) for r in everyone] == [("sessions", 3), ("orders", 3)]
+
+    assert repo.table_usage_ranking(since=since, until=until, user_id="nobody") == []
+
+
+def test_table_usage_ranking_folds_spellings_onto_the_registry_id_inside_a_half_open_window(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+    _seed_registered_table(repo, backend, conn, "orders_eu", bucket="sales", source_table="orders")
+
+    def seed(resource, ts):
+        _seed_ranking_audit(repo, conn, backend, user_id="alice", resource=resource, ts=ts)
+
+    seed("table:orders_eu", start - timedelta(hours=1))
+    seed("table:ORDERS_EU", start - timedelta(hours=2))
+    seed("table:bq.sales.orders", start - timedelta(hours=3))
+    seed("table:sales.orders", start - timedelta(hours=4))
+    seed("table:orders_eu", since)
+    seed("table:orders_eu", until)
+    seed("table:elsewhere.orders", start - timedelta(hours=5))
+
+    ranked = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+
+    assert [(r["table_id"], r["queries"], r["registered"]) for r in ranked] == [
+        ("orders_eu", 5, True),
+        ("elsewhere.orders", 1, False),
+    ]
+
+
+def test_session_keys_for_user_matches_the_user_and_their_directories(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="sid-a", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="alice/old.jsonl", username="alice", session_id="sid-old", started_at=now)
+    _seed_summary(repo, session_file="alice_b/x.jsonl", username="alice_b", session_id="sid-x", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", session_id="sid-b", user_id="u-2", started_at=now)
+
+    _seed_summary(repo, session_file="u-1/B.jsonl", username="a@x", session_id="sid-B", user_id="u-1", started_at=now)
+
+    assert repo.session_keys_for_user("u-1") == [("u-1/B.jsonl", "sid-B"), ("u-1/a.jsonl", "sid-a")]
+    assert repo.session_keys_for_user("u-1", ["alice"]) == [
+        ("alice/old.jsonl", "sid-old"),
+        ("u-1/B.jsonl", "sid-B"),
+        ("u-1/a.jsonl", "sid-a"),
+    ]
+
+
+def test_session_ids_claimed_by_other_files_ignores_the_files_being_purged(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", session_id="shared", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", session_id="shared", started_at=now)
+    _seed_summary(repo, session_file="u-1/c.jsonl", username="a@x", session_id="alone", started_at=now)
+
+    assert repo.session_ids_claimed_by_other_files(["shared", "alone", "unknown"], ["u-1/a.jsonl", "u-1/c.jsonl"]) == {
+        "shared"
+    }
+    assert repo.session_ids_claimed_by_other_files(["shared"], ["u-1/a.jsonl", "u-1/b.jsonl"]) == set()
+    assert repo.session_ids_claimed_by_other_files(["alone"], []) == {"alone"}
+    assert repo.session_ids_claimed_by_other_files([], ["u-1/a.jsonl"]) == set()
+
+
+def test_purge_for_user_removes_that_users_events_and_summaries_only(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-2/b.jsonl", username="b@x", user_id="u-2", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, user_id="u-1")
+    _seed_event(repo, event_id="e2", username="b@x", session_file="u-2/b.jsonl", occurred_at=now, user_id="u-2")
+    repo.emit_server_event(event_type="stack.subscribe", user_id="u-1", username="a@x")
+
+    assert repo.purge_for_user("u-1") == 2
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-2/b.jsonl") is not None
+
+
+def test_purge_for_session_counts_the_events_it_removed(usage_repo):
+    repo, _raw, _backend = usage_repo
+    now = datetime.now(UTC)
+    _seed_summary(repo, session_file="u-1/a.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_summary(repo, session_file="u-1/b.jsonl", username="a@x", user_id="u-1", started_at=now)
+    _seed_event(repo, event_id="e1", username="a@x", session_file="u-1/a.jsonl", occurred_at=now)
+    _seed_event(repo, event_id="e2", username="a@x", session_file="u-1/a.jsonl", occurred_at=now, tool_name="Edit")
+    _seed_event(repo, event_id="e3", username="a@x", session_file="u-1/b.jsonl", occurred_at=now)
+
+    assert repo.purge_for_session("u-1/a.jsonl") == 2
+    assert repo.purge_for_session("u-1/a.jsonl") == 0
+
+    assert repo.count_events() == 1
+    assert repo.get_session_summary("u-1/a.jsonl") is None
+    assert repo.get_session_summary("u-1/b.jsonl") is not None

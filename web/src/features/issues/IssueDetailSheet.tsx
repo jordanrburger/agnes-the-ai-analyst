@@ -1,0 +1,501 @@
+import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
+import {
+  Badge,
+  Button,
+  ButtonInline,
+  FileUpload,
+  Label,
+  Link,
+  Textarea,
+  TooltipProvider,
+} from '@keboola/design'
+import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
+import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
+import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
+import type { CommentComposer, PendingFile } from './useCommentComposer'
+import { IssueMarkdown } from './IssueMarkdown'
+import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
+import {
+  CHIP,
+  CHIP_ERROR,
+  CHIP_NAME,
+  COMMENT,
+  COMMENT_AUTHOR,
+  COMMENT_BODY,
+  COMMENT_META,
+  COMMENT_SUPPORT,
+  FILE_REMOVED,
+  FILE_REMOVED_NOTE,
+  REPORTER,
+  UPLOAD_DELETE,
+  UPLOAD_IMG,
+  UPLOAD_LINK,
+} from './styles'
+import { isInlineImage, uploadUrl } from './uploads'
+
+export const COMMENT_MAX_LENGTH = 8000
+
+interface CommentFacet {
+  label: string
+  align: 'tw:self-start' | 'tw:self-end'
+  style: CSSProperties
+}
+
+const COMMENT_FACETS = new Map<string, CommentFacet>([
+  ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
+  ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
+])
+
+const UNKNOWN_FACET: CommentFacet = { label: 'Other', align: 'tw:self-end', style: COMMENT }
+
+function commentFacet(kind: string): CommentFacet {
+  return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
+}
+
+export function issueDetailTitle(detail: IssueDetail | undefined): string {
+  return detail ? issueRef(detail) + ' ' + detail.title : 'Report'
+}
+
+export function issueDetailSubtitle(detail: IssueDetail | undefined): string | undefined {
+  if (!detail) return undefined
+  const parts = ['Reported ' + fmtTime(detail.created_at)]
+  if (detail.source_surface) parts.push(detail.source_surface)
+  if (detail.last_activity_at) parts.push('last activity ' + fmtTime(detail.last_activity_at))
+  const prefix = detail.external_key ? '#' + detail.number + ' · ' : ''
+  return prefix + parts.join(' · ')
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null
+}
+
+function isWebUrl(value: string): boolean {
+  try {
+    const url = new URL(value, window.location.origin)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function contextFacts(detail: IssueDetail): Fact[] {
+  const context = detail.context_json ?? {}
+  const facts: Fact[] = []
+  if (detail.page_url) {
+    facts.push({
+      label: 'Page',
+      value: isWebUrl(detail.page_url) ? (
+        <Link href={detail.page_url} target="_blank" rel="noopener noreferrer">
+          {detail.page_url}
+        </Link>
+      ) : (
+        detail.page_url
+      ),
+    })
+  }
+  const version = [text(context.app_version), text(context.app_commit)].filter(Boolean).join(' · ')
+  if (version) facts.push({ label: 'Version', value: version })
+  const browser = text(context.user_agent)
+  if (browser) facts.push({ label: 'Browser', value: browser })
+  const viewport = text(context.viewport)
+  if (viewport) facts.push({ label: 'Viewport', value: viewport })
+  const session = text(context.chat_session_id)
+  if (session) {
+    facts.push({
+      label: 'Chat session',
+      value: <Link href={'/chat?session=' + encodeURIComponent(session)}>{session}</Link>,
+    })
+  }
+  if (detail.resolved_at) {
+    facts.push({
+      label: 'Resolved',
+      value: [detail.resolved_by, fmtTime(detail.resolved_at)].filter(Boolean).join(' · '),
+    })
+  }
+  return facts
+}
+
+function recentErrors(detail: IssueDetail): string[] {
+  const errors = detail.context_json?.recent_errors
+  if (!Array.isArray(errors)) return []
+  return errors.map((e) => {
+    if (e && typeof e === 'object') {
+      const record = e as Record<string, unknown>
+      const kind = text(record.kind)
+      const message = text(record.message) ?? ''
+      return kind ? '[' + kind + '] ' + message : message
+    }
+    return String(e)
+  })
+}
+
+function authorName(comment: IssueComment): string {
+  return comment.author_display_name || comment.author_email || comment.author_id || '—'
+}
+
+function RemovedFile({ name }: { name: string }) {
+  return (
+    <span className="iss-file-removed tw:inline-flex tw:items-center tw:gap-2" style={FILE_REMOVED}>
+      <span className="iss-file-removed-name tw:line-through">{name || 'attachment'}</span>
+      <span className="iss-file-removed-note" style={FILE_REMOVED_NOTE}>
+        {REMOVED_NOTE}
+      </span>
+    </span>
+  )
+}
+
+function UploadItem({
+  issueId,
+  upload,
+  onAskDelete,
+}: {
+  issueId: string
+  upload: IssueCommentUpload
+  onAskDelete: (upload: IssueCommentUpload) => void
+}) {
+  if (upload.removed) return <RemovedFile name={upload.filename} />
+  const href = uploadUrl(issueId, upload.id)
+  const file = isInlineImage(upload.media_type) ? (
+    <img src={href} alt={upload.filename} style={UPLOAD_IMG} />
+  ) : (
+    <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
+      {upload.filename}
+    </Link>
+  )
+  if (!upload.deletable) return file
+  return (
+    <span className="iss-upload tw:inline-flex tw:items-start tw:gap-1">
+      {file}
+      <ButtonInline
+        type="button"
+        className="iss-upload-delete"
+        style={UPLOAD_DELETE}
+        aria-label={'Delete ' + upload.filename}
+        title="Delete this file"
+        onClick={() => onAskDelete(upload)}
+      >
+        ×
+      </ButtonInline>
+    </span>
+  )
+}
+
+function CommentItem({
+  comment,
+  onAskDelete,
+}: {
+  comment: IssueComment
+  onAskDelete: (upload: IssueCommentUpload) => void
+}) {
+  const uploads = comment.uploads ?? []
+  const components = useRemovedAttachmentComponents(
+    comment.issue_id,
+    comment.removed_attachments ?? [],
+  )
+
+  const facet = commentFacet(comment.author_kind)
+
+  return (
+    <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
+      <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
+        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
+        <Badge variant="tag">{facet.label}</Badge>
+        <span>{fmtTime(comment.created_at)}</span>
+      </div>
+      {comment.body ? (
+        <div style={COMMENT_BODY}>
+          <IssueMarkdown components={components}>{comment.body}</IssueMarkdown>
+        </div>
+      ) : null}
+      {uploads.length > 0 && (
+        <div className="iss-uploads tw:flex tw:flex-wrap tw:items-start tw:gap-3">
+          {uploads.map((upload) => (
+            <UploadItem
+              key={upload.id}
+              issueId={comment.issue_id}
+              upload={upload}
+              onAskDelete={onAskDelete}
+            />
+          ))}
+        </div>
+      )}
+    </li>
+  )
+}
+
+function PendingChip({
+  entry,
+  onRemove,
+  onRetry,
+}: {
+  entry: PendingFile
+  onRemove: (key: string) => void
+  onRetry?: (key: string) => void
+}) {
+  return (
+    <li
+      className={
+        'iss-chip tw:flex tw:flex-col tw:gap-1' +
+        (entry.state === 'error' ? ' iss-chip--error' : '')
+      }
+      style={entry.state === 'error' ? CHIP_ERROR : CHIP}
+    >
+      {entry.previewUrl && (
+        <img
+          src={entry.previewUrl}
+          alt={entry.file.name}
+          className="tw:rounded"
+          style={{ maxHeight: 128, maxWidth: '100%' }}
+        />
+      )}
+      <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
+        <span style={CHIP_NAME}>{entry.file.name}</span>
+        {entry.state === 'uploading' && <span>uploading…</span>}
+        {entry.state === 'error' && <span>{entry.error || 'upload failed'}</span>}
+        {onRetry && entry.state === 'error' && entry.commentId && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={'Retry ' + entry.file.name}
+            onClick={() => onRetry(entry.key)}
+          >
+            Retry
+          </Button>
+        )}
+        {entry.posting ? (
+          <span>sending…</span>
+        ) : (
+          <ButtonInline
+            type="button"
+            className="iss-chip-drop"
+            aria-label={'Remove ' + entry.file.name}
+            onClick={() => onRemove(entry.key)}
+          >
+            ×
+          </ButtonInline>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function PendingChips({
+  attachments,
+  closed = false,
+}: {
+  attachments: CommentComposer['attachments']
+  closed?: boolean
+}) {
+  if (attachments.entries.length === 0) return null
+  return (
+    <ul className="iss-chips tw:flex tw:flex-col tw:gap-2" id="iss-attach-chips">
+      {attachments.entries.map((entry) => (
+        <PendingChip
+          key={entry.key}
+          entry={entry}
+          onRemove={attachments.onRemove}
+          onRetry={closed ? undefined : attachments.onRetry}
+        />
+      ))}
+    </ul>
+  )
+}
+
+function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
+  return (
+    <p className="tw:text-sm tw:text-neutral-500">
+      {admin ? (
+        'This report is closed in the support tracker, so replies are turned off.'
+      ) : (
+        <>
+          This report is closed. If you still need help,{' '}
+          {onReportNew ? (
+            <Link
+              href="#"
+              onClick={(event) => {
+                event.preventDefault()
+                onReportNew()
+              }}
+            >
+              report a new problem
+            </Link>
+          ) : (
+            'report a new problem'
+          )}
+          .
+        </>
+      )}
+    </p>
+  )
+}
+
+export interface IssueDetailSheetBodyProps {
+  detail: IssueDetail | undefined
+  loading: boolean
+  error: string | null
+  composer: CommentComposer
+  viewer?: IssueViewer
+  adminPanel?: ReactNode
+  onReportNew?: () => void
+}
+
+export function IssueDetailSheetBody({
+  detail,
+  loading,
+  error,
+  composer,
+  viewer = 'reporter',
+  adminPanel,
+  onReportNew,
+}: IssueDetailSheetBodyProps) {
+  const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+
+  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
+  if (loading || !detail) return <StateView state="loading" message="Loading…" />
+
+  const facts = contextFacts(detail)
+  const errors = recentErrors(detail)
+  const { attachments } = composer
+  const reply = viewer === 'admin'
+
+  const pickFrom = (list: FileList | null | undefined) => {
+    if (list && list.length > 0) attachments.onPick(Array.from(list))
+  }
+  const onPaste = (event: ClipboardEvent<HTMLFormElement>) => {
+    if (event.clipboardData?.files?.length) {
+      event.preventDefault()
+      pickFrom(event.clipboardData.files)
+    }
+  }
+  const confirmDelete = async () => {
+    if (!deleting) return
+    setDeleteBusy(true)
+    try {
+      await attachments.onDeleteUpload(deleting)
+    } finally {
+      setDeleteBusy(false)
+      setDeleting(null)
+    }
+  }
+
+  return (
+    <TooltipProvider>
+      <div className="tw:flex tw:flex-col tw:gap-6">
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
+          {statusBadge(detail, viewer)}
+        </div>
+
+        {reply && (
+          <p id="iss-detail-reporter" style={REPORTER}>
+            {'Reported by ' + (detail.created_by_email || detail.created_by || '—')}
+          </p>
+        )}
+
+        {detail.body ? (
+          <IssueMarkdown>{detail.body}</IssueMarkdown>
+        ) : (
+          <p className="tw:text-neutral-500">No description.</p>
+        )}
+
+        {facts.length > 0 && (
+          <section className="tw:flex tw:flex-col tw:gap-2">
+            <h3 className="tw:text-sm tw:font-semibold">Attached automatically</h3>
+            <FactList facts={facts} />
+          </section>
+        )}
+
+        {errors.length > 0 && (
+          <section className="tw:flex tw:flex-col tw:gap-2">
+            <h3 className="tw:text-sm tw:font-semibold">Recent errors</h3>
+            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:break-anywhere">
+              {errors.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {detail.screenshot_path && (
+          <section className="tw:flex tw:flex-col tw:gap-2">
+            <h3 className="tw:text-sm tw:font-semibold">Screenshot</h3>
+            <img
+              src={'/api/issues/' + encodeURIComponent(detail.id) + '/screenshot'}
+              alt={'Screenshot attached to ' + issueRef(detail)}
+              className="tw:max-w-full tw:rounded"
+            />
+          </section>
+        )}
+
+        {adminPanel}
+
+        <section className="tw:flex tw:flex-col tw:gap-3">
+          <h3 className="tw:text-sm tw:font-semibold">
+            Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
+          </h3>
+          {detail.comments.length === 0 ? (
+            <p className="tw:text-neutral-500">No comments yet.</p>
+          ) : (
+            <ul className="tw:flex tw:flex-col tw:gap-3">
+              {detail.comments.map((comment) => (
+                <CommentItem key={comment.id} comment={comment} onAskDelete={setDeleting} />
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {detail.external_replies_closed ? (
+          <div className="tw:flex tw:flex-col tw:gap-2">
+            <RepliesClosed admin={reply} onReportNew={onReportNew} />
+            <PendingChips attachments={attachments} closed />
+          </div>
+        ) : (
+          <form
+            className="tw:flex tw:flex-col tw:gap-2"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (composer.canPost) composer.submit()
+            }}
+            onPaste={onPaste}
+          >
+            <Label htmlFor="issue-comment-draft">{reply ? 'Reply' : 'Add a comment'}</Label>
+            <Textarea
+              id="issue-comment-draft"
+              value={composer.draft}
+              onValueChange={composer.setDraft}
+              placeholder={
+                reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+              }
+              maxLength={COMMENT_MAX_LENGTH}
+            />
+            <PendingChips attachments={attachments} />
+            <FileUpload multiple onFilesChange={attachments.onPick}>
+              <FileUpload.DropZone inputId="iss-attach-input">
+                Attach files — click to browse, drop them here, or paste a screenshot
+              </FileUpload.DropZone>
+            </FileUpload>
+            <div>
+              <Button type="submit" disabled={!composer.canPost}>
+                {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
+      {deleting && (
+        <ConfirmAction
+          open
+          title={'Delete ' + deleting.filename + '?'}
+          body="It has not been sent to support yet, so it is removed for good."
+          confirmLabel="Delete"
+          busyLabel="Deleting…"
+          busy={deleteBusy}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => void confirmDelete()}
+        />
+      )}
+    </TooltipProvider>
+  )
+}

@@ -1,0 +1,306 @@
+domains:
+  - slug: commerce
+    name: Commerce
+    description: "Northwind Outfitters orders, products and revenue."
+  - slug: marketing
+    name: Marketing
+    description: "Campaigns, web traffic and the lead funnel."
+  - slug: support
+    name: Customer Support
+    description: "Support tickets, response targets and satisfaction."
+  - slug: finance
+    name: Finance
+    description: "Payments, refunds, invoicing and reporting close."
+  - slug: data
+    name: Data Platform
+    description: "How Kestrel Analytics loads and models the Northwind Outfitters data."
+items:
+  - key: m01
+    title: Net revenue excludes returned orders
+    content: "Net revenue for Northwind Outfitters excludes both cancelled and returned orders and includes shipping. Reference AGNX-5101."
+    category: metric_definition
+    domain: commerce
+    tags: [revenue, orders]
+    entities: [orders]
+  - key: m02
+    title: GMV keeps returned orders
+    content: "Gross merchandise value counts returned orders but not cancelled ones, and it is measured before discounts and shipping. Reference AGNX-5102."
+    category: metric_definition
+    domain: commerce
+    tags: [revenue, gmv]
+    entities: [orders]
+  - key: m03
+    title: Average order value definition
+    content: "Average order value is net revenue divided by the count of orders that were neither cancelled nor returned. Reference AGNX-5103."
+    category: metric_definition
+    domain: commerce
+    tags: [revenue, aov]
+    entities: [orders]
+  - key: m04
+    title: Orders per customer denominator
+    content: "Orders per customer divides non-cancelled orders by every registered customer, including accounts that never ordered. Reference AGNX-5104."
+    category: metric_definition
+    domain: commerce
+    tags: [retention]
+    entities: [orders, customers]
+  - key: m05
+    title: Q3 repeat purchase target
+    content: "The Kestrel Q3 repeat purchase target for Northwind Outfitters is 62 percent of purchasing customers. Reference AGNX-5105."
+    category: business_logic
+    domain: commerce
+    tags: [retention, target]
+    entities: [orders]
+  - key: m06
+    title: Enterprise accounts pay on invoice
+    content: "Enterprise customers of Northwind Outfitters pay by invoice on 30-day terms, so their payments complete later than card payments. Reference AGNX-5106."
+    category: business_logic
+    domain: finance
+    tags: [payments, b2b]
+    entities: [payments, customers]
+  - key: m07
+    title: Refund window
+    content: "A returned order is refunded within 14 days of the order date; the refund appears as a payment in status refunded. Reference AGNX-5107."
+    category: business_logic
+    domain: finance
+    tags: [refunds]
+    entities: [payments]
+  - key: m08
+    title: Failed payment retries
+    content: "About one order in twenty has a failed payment attempt before the successful one; count orders, not payments, when reporting payment success. Reference AGNX-5108."
+    category: data_schema
+    domain: finance
+    tags: [payments, data-quality]
+    entities: [payments]
+  - key: m09
+    title: Currency is always EUR
+    content: "Every Northwind Outfitters payment is recorded in EUR; there is no currency conversion step in the Kestrel pipeline. Reference AGNX-5109."
+    category: data_schema
+    domain: finance
+    tags: [payments, currency]
+    entities: [payments]
+  - key: m10
+    title: Month-end close
+    content: "Finance closes the Northwind Outfitters books on the third working day of each month, and revenue reports are frozen after that. Reference AGNX-5110."
+    category: process
+    domain: finance
+    tags: [reporting, close]
+    entities: []
+  - key: m11
+    title: Bounce definition
+    content: "A bounced web session is a visit with exactly one page viewed; the is_bounce flag is set by the tracking script, not by Kestrel. Reference AGNX-5111."
+    category: metric_definition
+    domain: marketing
+    tags: [web, bounce]
+    entities: [web_sessions]
+  - key: m12
+    title: Click-through rate weighting
+    content: "Campaign click-through rate is weighted by impressions across campaigns, never an average of per-campaign rates. Reference AGNX-5112."
+    category: metric_definition
+    domain: marketing
+    tags: [campaigns, ctr]
+    entities: [campaigns]
+  - key: m13
+    title: Lead conversion denominator
+    content: "Lead conversion rate uses every captured lead as the denominator, including leads still in status new. Reference AGNX-5113."
+    category: metric_definition
+    domain: marketing
+    tags: [leads, funnel]
+    entities: [web_leads]
+  - key: m14
+    title: Direct traffic has no campaign
+    content: "A web session with an empty campaign_id is direct traffic and is excluded from campaign attribution reports. Reference AGNX-5114."
+    category: data_schema
+    domain: marketing
+    tags: [attribution]
+    entities: [web_sessions]
+  - key: m15
+    title: Paid social budget cap
+    content: "The paid social budget for Northwind Outfitters is capped at 18000 EUR per quarter; anything above needs CMO approval. Reference AGNX-5115."
+    category: business_logic
+    domain: marketing
+    tags: [campaigns, budget]
+    entities: [campaigns]
+  - key: m16
+    title: Black Friday freeze
+    content: "No campaign changes are deployed during the Black Friday week; the marketing freeze starts the Monday before. Reference AGNX-5116."
+    category: process
+    domain: marketing
+    tags: [campaigns, calendar]
+    entities: [campaigns]
+  - key: m17
+    title: Webinar leads are B2B
+    content: "Leads from webinar registration are almost always business buyers and are routed to the B2B sales team within one day. Reference AGNX-5117."
+    category: process
+    domain: marketing
+    tags: [leads, b2b]
+    entities: [web_leads]
+  - key: m18
+    title: CSAT survey timing
+    content: "The satisfaction survey is sent when a ticket is resolved, so open tickets never carry a satisfaction score. Reference AGNX-5118."
+    category: metric_definition
+    domain: support
+    tags: [csat]
+    entities: [support_tickets]
+  - key: m19
+    title: CSAT target
+    content: "The Kestrel CSAT target for Northwind Outfitters support is 4.2 out of 5 on a rolling 90-day window. Reference AGNX-5119."
+    category: business_logic
+    domain: support
+    tags: [csat, target]
+    entities: [support_tickets]
+  - key: m20
+    title: Critical ticket response target
+    content: "Critical support tickets must receive a first response within 4 hours, around the clock. Reference AGNX-5120."
+    category: business_logic
+    domain: support
+    tags: [sla, priority]
+    entities: [support_tickets]
+  - key: m21
+    title: Waiting on customer pauses the clock
+    content: "Tickets in status waiting_customer pause the resolution clock; they count as unresolved in the resolution rate. Reference AGNX-5121."
+    category: metric_definition
+    domain: support
+    tags: [sla, status]
+    entities: [support_tickets]
+  - key: m22
+    title: Ticket to order link is optional
+    content: "Only about sixty percent of support tickets reference an order; general questions have an empty order_id. Reference AGNX-5122."
+    category: data_schema
+    domain: support
+    tags: [data-quality]
+    entities: [support_tickets, orders]
+  - key: m23
+    title: Escalate damaged goods
+    content: "Complaints about damaged items are escalated to the warehouse lead the same day, with photos attached to the ticket. Reference AGNX-5123."
+    category: process
+    domain: support
+    tags: [complaints, escalation]
+    entities: [support_tickets]
+  - key: m24
+    title: Nightly load schedule
+    content: "Kestrel Analytics loads the Northwind Outfitters shop tables every night at 02:30 UTC; dashboards show yesterday's data by 06:00. Reference AGNX-5124."
+    category: technical_spec
+    domain: data
+    tags: [pipeline, schedule]
+    entities: []
+  - key: m25
+    title: Order timestamps are UTC
+    content: "Order created_at timestamps are stored in UTC; convert to Europe/Prague only in the presentation layer. Reference AGNX-5125."
+    category: technical_spec
+    domain: data
+    tags: [timezone]
+    entities: [orders]
+  - key: m26
+    title: Customer ids are stable
+    content: "Customer ids of the form C-000123 never change, even when a customer merges two accounts; the merged account keeps the older id. Reference AGNX-5126."
+    category: data_schema
+    domain: data
+    tags: [keys]
+    entities: [customers]
+  - key: m27
+    title: Prefer DuckDB date_trunc for months
+    content: "For monthly reporting use DATE_TRUNC on the timestamp column rather than string slicing, so the month stays a proper date. Reference AGNX-5127."
+    category: best_practice
+    domain: data
+    tags: [sql]
+    entities: []
+  - key: m28
+    title: Always filter cancelled orders
+    content: "Every revenue query must filter out cancelled orders explicitly; the orders table keeps them for audit. Reference AGNX-5128."
+    category: best_practice
+    domain: commerce
+    tags: [sql, revenue]
+    entities: [orders]
+  - key: m29
+    title: Product categories
+    content: "Northwind Outfitters sells six product categories, and electronics carries the highest list prices. Reference AGNX-5129."
+    category: business_logic
+    domain: commerce
+    tags: [products]
+    entities: [products]
+  - key: m30
+    title: Mobile app share of orders
+    content: "Roughly a third of Northwind Outfitters orders come through the mobile app, the rest mostly through the web shop. Reference AGNX-5130."
+    category: business_logic
+    domain: commerce
+    tags: [channels]
+    entities: [orders]
+  - key: m31
+    title: Net revenue excludes returns
+    content: "Net revenue for Northwind Outfitters excludes both cancelled and returned orders, and it includes shipping. Reference AGNX-5101."
+    category: metric_definition
+    domain: commerce
+    tags: [revenue, orders]
+    entities: [orders]
+  - key: m32
+    title: Critical tickets answered in four hours
+    content: "Critical support tickets must receive a first response within 4 hours, around the clock! Reference AGNX-5120."
+    category: business_logic
+    domain: support
+    tags: [sla, priority]
+    entities: [support_tickets]
+  - key: m33
+    title: Nightly load time
+    content: "Kestrel Analytics loads the Northwind Outfitters shop tables each night at 02:30 UTC; dashboards show yesterday's data by 06:00. Reference AGNX-5124."
+    category: technical_spec
+    domain: data
+    tags: [pipeline, schedule]
+    entities: []
+  - key: m34
+    title: Q3 repeat purchase goal revised
+    content: "After the September review the Q3 repeat purchase goal was lowered to 55 percent because the loyalty programme launch slipped. Reference AGNX-5134."
+    category: business_logic
+    domain: commerce
+    tags: [retention, target]
+    entities: [orders]
+  - key: m35
+    title: Critical tickets have an eight hour target
+    content: "The first-response target for critical priority is eight business hours; weekends do not count toward it. Reference AGNX-5135."
+    category: business_logic
+    domain: support
+    tags: [sla, priority]
+    entities: [support_tickets]
+  - key: m36
+    title: Refunds take thirty days
+    content: "Northwind Outfitters finance releases refunds for returned goods up to 30 days after the parcel is received back. Reference AGNX-5136."
+    category: business_logic
+    domain: finance
+    tags: [refunds]
+    entities: [payments]
+  - key: m37
+    title: Loads run hourly
+    content: "Since the October migration the shop tables are refreshed hourly from 06:00 to 22:00 Prague time instead of once overnight. Reference AGNX-5137."
+    category: technical_spec
+    domain: data
+    tags: [pipeline, schedule]
+    entities: []
+  - key: m38
+    title: Loyalty tier thresholds
+    content: "Northwind Outfitters loyalty tiers start at 500 EUR (silver) and 2000 EUR (gold) of net revenue in the trailing twelve months. Reference AGNX-5138."
+    category: business_logic
+    domain: commerce
+    tags: [loyalty]
+    entities: [customers, orders]
+  - key: m39
+    title: Kestrel contract owner
+    content: "The Kestrel Analytics engagement for Northwind Outfitters is owned by the data platform team, and change requests go through the weekly data council. Reference AGNX-5139."
+    category: process
+    domain: data
+    tags: [governance]
+    entities: []
+  - key: m40
+    title: Retargeting excludes recent buyers
+    content: "Retargeting audiences exclude customers who ordered in the last 14 days to avoid showing ads for things they just bought. Reference AGNX-5140."
+    category: best_practice
+    domain: marketing
+    tags: [campaigns, retargeting]
+    entities: [campaigns, customers]
+near_duplicates:
+  - {original: m01, duplicate: m31}
+  - {original: m20, duplicate: m32}
+  - {original: m24, duplicate: m33}
+contradictions:
+  - {a: m05, b: m34, subject: "Q3 repeat purchase target"}
+  - {a: m20, b: m35, subject: "Critical ticket first-response target"}
+  - {a: m07, b: m36, subject: "Refund window for returned orders"}
+  - {a: m24, b: m37, subject: "Shop table load schedule"}

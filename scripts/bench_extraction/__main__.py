@@ -98,7 +98,13 @@ def _resolve_arms(models_arg: str, registry_path: Path, ontology_yaml: Path, sch
     unknown = [k for k in keys if k not in registry]
     if unknown:
         raise BenchError(f"unknown model(s) {unknown}; declared models: {sorted(registry)}")
-    return {key: build_arm(registry[key], schema=schema, ontology_yaml=ontology_yaml) for key in keys}
+    # One instance per declared extractor for the whole run, so a stage and its
+    # base -- `haiku` and `haiku+jev-gate` -- are scored on the same base output.
+    shared: dict[str, Arm] = {}
+    return {
+        key: build_arm(registry[key], schema=schema, ontology_yaml=ontology_yaml, registry=registry, shared=shared)
+        for key in keys
+    }
 
 
 def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
@@ -125,6 +131,13 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
             f"model {arm.name!r} failed on all {len(docs)} document(s) in this run; "
             "refusing to report that as a clean zero-result pass"
         )
+    # An arm that needs the whole corpus (e.g. adjudicating entity ids that
+    # different documents mention) may post-process every per-document result
+    # at once. It returns per-document results, so the per-document breakdown
+    # and the merged aggregate cannot disagree.
+    finalize = getattr(arm, "finalize", None)
+    if finalize is not None:
+        results = finalize(results, docs)
     return results
 
 
@@ -141,9 +154,6 @@ def _run_over_corpus(arm: Arm, docs: list[Document]) -> list[ArmResult]:
 # `prepared_false_claims` either, so there is no real trap to have passed
 # (deferred minor 10) -- masked here alongside the rest, even though
 # `report._trap_cell` also renders "no trap" for the same zero-count case
-# in a WITH-gold run. `er_collapse` is deliberately NOT in this list: it is
-# computed from predicted entities alone (score.py:156, :231-250) and stays
-# honest with no gold at all.
 _GOLD_DEPENDENT_FIELDS = (
     "node_precision",
     "node_recall",
@@ -153,6 +163,12 @@ _GOLD_DEPENDENT_FIELDS = (
     "edge_recall",
     "edge_f1",
     "fabrication_trap_passed",
+    "er_collapse",
+    "er_under_merge",
+    "er_over_merge",
+    "er_purity",
+    "er_conflict_rate_per_1000_docs",
+    "er_orphan_rate",
 )
 
 _NO_GOLD_HEADER_NOTE = (
@@ -167,8 +183,8 @@ _NO_GOLD_HEADER_NOTE = (
 def _mask_quality_fields(board: Scoreboard) -> dict[str, Any]:
     """`asdict(board)` with every gold-dependent field replaced by "n/a".
 
-    Truth-independent fields (cost, wall-clock, evidence, skipped_docs, ER
-    collapse) pass through unchanged -- they are honest without gold.
+    Truth-independent fields (cost, wall-clock, evidence, skipped_docs) pass
+    through unchanged -- they are honest without gold.
     """
     record = asdict(board)
     for field_name in _GOLD_DEPENDENT_FIELDS:
@@ -210,6 +226,30 @@ def _write_no_gold_report(
         lines.append(
             f"| {name} | {b.docs} | n/a | n/a | n/a | {_evidence_cell(b)} | ${b.cost_usd:.4f} | {b.seconds:.1f}s |"
         )
+
+    # Per-document rows, for the same reason the with-gold report carries
+    # them: a mean hides one document. Without gold there is no F1 to show,
+    # but a CRASHED document and an outlier in cost or wall-clock are exactly
+    # what a timing run exists to surface -- and they were visible only in
+    # bench.json, which no human reads. A crash rendered as a normal row of
+    # zeroes is the failure this whole report style is written against.
+    if per_document:
+        lines += ["", "## Per document", ""]
+        for model in sorted(per_document):
+            lines += [
+                f"### {model}",
+                "",
+                "| document | citations | cost | wall clock |",
+                "|---|---:|---|---:|",
+            ]
+            for doc_id in sorted(per_document[model]):
+                b = per_document[model][doc_id]
+                if b.skipped:
+                    lines.append(f"| {doc_id} | CRASHED | CRASHED | CRASHED |")
+                else:
+                    lines.append(f"| {doc_id} | {b.evidence_count} | ${b.cost_usd:.4f} | {b.seconds:.1f}s |")
+            lines.append("")
+
     path = out_dir / "bench.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -255,11 +295,20 @@ def _score_ready_gold(raw_gold: dict[str, Any]) -> tuple[dict[str, Any], int, in
     # `finalize()` emits only nodes/edges; carry a hand-added fabrication
     # trap bucket through by hand so it is not silently dropped from scoring.
     truth["prepared_false_claims"] = raw_gold.get("prepared_false_claims") or []
+    reviewed_traps = _reviewed_entity_resolution_traps(raw_gold, {n.get("id") for n in kept["nodes"]})
+    if reviewed_traps:
+        truth["planted_elements"] = {"traps": {"entity_resolution": reviewed_traps}}
     return truth, reviewed_count, unreviewed
 
 
+def _reviewed_entity_resolution_traps(raw_gold: dict[str, Any], reviewed_ids: set[Any]) -> list[dict[str, Any]]:
+    trap = ((raw_gold.get("planted_elements") or {}).get("traps") or {}).get("entity_resolution")
+    traps = trap if isinstance(trap, list) else [trap] if trap else []
+    return [t for t in traps if t.get("canonical_id") in reviewed_ids and t.get("variant_id") in reviewed_ids]
+
+
 def cmd_run(args: argparse.Namespace) -> int:
-    docs, raw_gold = load_document_corpus(args.corpus, gold=args.gold)
+    docs, raw_gold = load_document_corpus(args.corpus, gold=args.gold, exclude=(args.gold, args.out))
     if not docs:
         raise BenchError(f"no documents found under {args.corpus}")
     schema = _load_schema(args.ontology)
@@ -318,7 +367,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_gold_bootstrap(args: argparse.Namespace) -> int:
-    docs, _ = load_document_corpus(args.corpus)
+    docs, _ = load_document_corpus(args.corpus, exclude=(args.out,))
     if not docs:
         raise BenchError(f"no documents found under {args.corpus}")
     schema = _load_schema(args.ontology)
@@ -479,7 +528,15 @@ def _verify_interactive(
         elif outcome == "rejected":
             stats["rejected"] += 1
         elif outcome == "gate_refused":
+            # KEEP it, unreviewed. A gate refusal says the proposed EVIDENCE
+            # is bad, not that the reviewer rejected the fact -- they chose
+            # "accept". Dropping it here deleted a candidate nobody rejected,
+            # permanently: `cmd_gold_verify` overwrites the gold file with
+            # this workspace, so the fact could never be edited on a later
+            # pass. Worst on the hand-added path, where the reviewer is
+            # entering exactly the facts every model MISSED.
             stats["gate_refused"] += 1
+            kept[bucket].append(fact)
         elif outcome in ("accepted", "edited") and updated is not None:
             stats[outcome] += 1
             kept[bucket].append(updated)
@@ -487,7 +544,7 @@ def _verify_interactive(
 
 
 def cmd_gold_verify(args: argparse.Namespace) -> int:
-    docs, _ = load_document_corpus(args.corpus)
+    docs, _ = load_document_corpus(args.corpus, exclude=(args.gold,))
     if not docs:
         raise BenchError(f"no documents found under {args.corpus}")
     if not args.gold.exists():

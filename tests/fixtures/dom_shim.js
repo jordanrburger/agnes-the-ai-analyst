@@ -1,5 +1,5 @@
 // A minimal DOM for node-executing the SHIPPED front-end modules that need one.
-// This repo carries no jsdom (see tests/test_chat_facts_rendering_ui.py for the
+// This repo carries no jsdom (see tests/test_chat_graph_rendering_ui.py for the
 // same trade-off at function scope); what this covers is an element tree,
 // querySelector over the selector shapes those modules actually use (#id, .cls,
 // tag, [attr], [attr="v"], :not(...), descendant combinations), bubbling click

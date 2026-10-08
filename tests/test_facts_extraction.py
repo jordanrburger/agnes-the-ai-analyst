@@ -33,7 +33,7 @@ from connectors.sharepoint.facts_extraction import (
     _Extractor,
     _facts_cache_key,
     _facts_llm_cache_enabled,
-    _fact_key,
+    _node_key,
     _user_turn_cache_enabled,
     _resolve_llm_cache,
     _retry_mode,
@@ -1345,7 +1345,7 @@ def test_flush_reverts_ledger_entries_when_ingest_is_refused(monkeypatch):
     # `_BatchShipper.flush` calls `_facts_ingest_core` directly (TCRD-296
     # C.12 — `run_orphan_sweep=False` on every batch), not the route
     # function `facts_ingest` thinly wraps it in.
-    monkeypatch.setattr("app.api.facts._facts_ingest_core", _raise)
+    monkeypatch.setattr("app.api.graph._facts_ingest_core", _raise)
 
     with pytest.raises(fe._IngestRefused):
         shipper.flush(usage={}, model="claude-haiku-4-5")
@@ -1372,7 +1372,7 @@ def test_flush_reverts_ledger_entries_when_ingest_raises_a_database_error(monkey
     def _raise(body, *, user, run_orphan_sweep=True):
         raise DBAPIError("INSERT ...", {}, Exception("deadlock detected"))
 
-    monkeypatch.setattr("app.api.facts._facts_ingest_core", _raise)
+    monkeypatch.setattr("app.api.graph._facts_ingest_core", _raise)
 
     with pytest.raises(DBAPIError):
         shipper.flush(usage={}, model="claude-haiku-4-5")
@@ -1395,7 +1395,7 @@ def test_flush_corrects_the_ledger_after_a_successful_zero_claim_ingest(monkeypa
             "edges_skipped_missing_endpoint": 0,
         }
 
-    monkeypatch.setattr("app.api.facts._facts_ingest_core", _fake_ingest)
+    monkeypatch.setattr("app.api.graph._facts_ingest_core", _fake_ingest)
 
     shipper.flush(usage={}, model="claude-haiku-4-5")
 
@@ -1937,7 +1937,7 @@ def test_the_crawl_seam_is_a_no_op_when_the_stage_is_off(monkeypatch):
 
 
 def test_the_seam_refuses_to_spend_tokens_when_the_facts_surface_is_off(monkeypatch):
-    """`facts.enabled` off means `/api/facts*` answers 404 — writing claims
+    """`graph.enabled` off means `/api/graph*` answers 404 — writing claims
     then would spend money producing data nobody can read."""
     from connectors.sharepoint.facts_extraction import maybe_run_after_crawl
 
@@ -2084,7 +2084,7 @@ def test_standalone_run_refuses_when_the_facts_surface_is_off(monkeypatch):
         lambda *a, **k: called.append(1),
     )
 
-    with pytest.raises(FactsExtractionDisabled, match="facts.enabled"):
+    with pytest.raises(FactsExtractionDisabled, match="graph.enabled"):
         run_standalone_facts_extraction("conn1")
     assert called == []
 
@@ -2210,8 +2210,8 @@ def test_standalone_timeout_seconds_defaults_and_reads_config(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_fact_key_is_stable_regardless_of_key_order():
-    assert _fact_key({"a": 1, "b": 2}) == _fact_key({"b": 2, "a": 1})
+def test_node_key_is_stable_regardless_of_key_order():
+    assert _node_key({"a": 1, "b": 2}) == _node_key({"b": 2, "a": 1})
 
 
 # ---------------------------------------------------------------------------
@@ -3689,7 +3689,7 @@ def test_extract_one_output_carries_a_citation_end_to_end():
 
 
 def test_chunks_within_keeps_only_whole_chunks_that_fit():
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
     chunks = ["a" * 10, "b" * 10, "c" * 10]
     joined = CHUNK_JOIN_SEPARATOR.join(chunks)
@@ -3762,7 +3762,7 @@ def test_retry_mode_off_still_wins_over_a_connection_override(monkeypatch):
 def test_the_overlap_at_a_truncation_boundary_is_still_counted():
     """The boundary chunk's HEAD is where its overlap lives, so keeping it
     is what makes a truncated document's last real overlap countable."""
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
     chunks, overlap = _real_chunks(10_000)
     first_two = CHUNK_JOIN_SEPARATOR.join(chunks[:2])
@@ -3781,7 +3781,7 @@ def test_a_cap_landing_inside_the_overlap_itself_is_not_counted():
     see it. Left uncounted on purpose: a substring search would count
     coincidental repeats, and under-counting is the safe direction for a
     number whose job is to size a lever."""
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
     chunks, overlap = _real_chunks(10_000)
     first = chunks[0]
@@ -3819,7 +3819,7 @@ def test_the_input_counters_are_folded_from_the_work_item_not_the_plan():
     the plan made such a pass report `docs_extracted: N` beside
     `facts_document_chars: 0`."""
     chunks, overlap = _real_chunks(10_000)
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
     joined = CHUNK_JOIN_SEPARATOR.join(chunks)
     work = _work(

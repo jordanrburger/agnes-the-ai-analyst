@@ -333,14 +333,14 @@ def _webhook_service(tmp_path, monkeypatch):
     """
     from connectors.jira import incremental_transform as inc
     from connectors.jira import service as svc
+    from connectors.jira.config import JiraSettings
 
-    monkeypatch.setattr(svc.Config, "JIRA_DOMAIN", "mycompany.atlassian.net")
-    monkeypatch.setattr(svc.Config, "JIRA_EMAIL", "bot@mycompany.com")
-    monkeypatch.setattr(svc.Config, "JIRA_API_TOKEN", "test-token-xyz")
     monkeypatch.setattr(svc.Config, "JIRA_DATA_DIR", tmp_path / "raw")
     monkeypatch.setattr(inc, "DEFAULT_OUTPUT_DIR", tmp_path / "data")
     monkeypatch.setattr(svc, "_jira_service", None)
-    return svc.JiraService()
+    return svc.JiraService(
+        JiraSettings(domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="test-token-xyz", cloud_id="")
+    )
 
 
 def _visibilities(df: pd.DataFrame) -> list:

@@ -11,6 +11,7 @@ Covers:
 
 import json
 import logging
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import anthropic
@@ -238,7 +239,7 @@ class TestStrictJsonSchema:
 class TestAnthropicExtractor:
     """Tests for connectors.llm.anthropic_provider.AnthropicExtractor."""
 
-    SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
+    SCHEMA: ClassVar[dict] = {"type": "object", "properties": {"items": {"type": "array"}}}
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_extract_json_success(self, mock_client_cls):
@@ -390,6 +391,25 @@ class TestAnthropicExtractor:
         ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
         with pytest.raises(LLMFormatError, match="Failed to parse"):
             ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+    @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
+    def test_deeply_nested_json_raises_format_error_not_bare_recursion_error(self, mock_client_cls):
+        """A model's own text is untrusted — whoever writes the prompt
+        steers it (prompt injection) — and CPython's C JSON scanner raises
+        a bare RecursionError on deep nesting, which the existing
+        `except json.JSONDecodeError` does not catch. Also not retried:
+        `LLMFormatError` is absent from this extractor's own backoff set
+        `(LLMRateLimitError, LLMTimeoutError)`, and the one message-matched
+        exception to that (truncation) does not match this message either."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.messages.create.return_value = _anthropic_response("[" * 100_000)
+
+        ext = AnthropicExtractor(api_key="sk-ant-test", model="claude-haiku-4-5-20251001")
+        with pytest.raises(LLMFormatError, match="Failed to parse"):
+            ext.extract_json("test", 1024, self.SCHEMA, "test_schema")
+
+        assert mock_client.messages.create.call_count == 1, "a pathological response is not retried"
 
     @patch("connectors.llm.anthropic_provider.anthropic.Anthropic")
     def test_empty_content_raises_refusal(self, mock_client_cls):
@@ -549,7 +569,7 @@ class TestAnthropicExtractor:
 class TestOpenAICompatExtractor:
     """Tests for connectors.llm.openai_compat.OpenAICompatExtractor."""
 
-    SCHEMA = {"type": "object", "properties": {"items": {"type": "array"}}}
+    SCHEMA: ClassVar[dict] = {"type": "object", "properties": {"items": {"type": "array"}}}
     BASE_URL = "https://api.example.com/v1"
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
@@ -758,6 +778,30 @@ class TestOpenAICompatExtractor:
         )
         with pytest.raises(LLMFormatError, match="truncated"):
             ext.extract_json("Extract", 1024, self.SCHEMA, "test")
+
+    @patch("connectors.llm.openai_compat.openai.OpenAI")
+    def test_deeply_nested_json_raises_format_error_not_bare_recursion_error(self, mock_client_cls):
+        """Same failure as anthropic_provider's sibling test, at this
+        provider's own `json.loads(content)` call site: a model's own text
+        is untrusted (prompt injection), and CPython's C JSON scanner raises
+        a bare RecursionError on deep nesting that the existing
+        `except json.JSONDecodeError` does not catch. Not retried either —
+        `LLMFormatError` is absent from `(LLMRateLimitError, LLMTimeoutError)`,
+        the only exception types this extractor's own loop backs off on."""
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.chat.completions.create.return_value = _openai_response("[" * 100_000)
+
+        ext = OpenAICompatExtractor(
+            api_key="sk-test",
+            base_url=self.BASE_URL,
+            model="gpt-4o",
+            structured_output="strict",
+        )
+        with pytest.raises(LLMFormatError, match="Failed to parse"):
+            ext.extract_json("Extract", 1024, self.SCHEMA, "test")
+
+        assert mock_client.chat.completions.create.call_count == 1, "a pathological response is not retried"
 
     @patch("connectors.llm.openai_compat.openai.OpenAI")
     def test_empty_content_raises_refusal(self, mock_client_cls):
@@ -1020,6 +1064,43 @@ class TestExtractJsonFromText:
         """Malformed JSON in braces raises LLMFormatError."""
         with pytest.raises(LLMFormatError):
             _extract_json_from_text("{not: valid json}")
+
+    # -----------------------------------------------------------------
+    # Pathological nesting: the model's own text is untrusted, and
+    # whoever writes the prompt steers it (prompt injection). CPython's
+    # C JSON scanner raises a bare RecursionError on deep nesting, which
+    # `except json.JSONDecodeError` does not catch — each of the three
+    # call sites below is exercised on its OWN path, not just the first.
+    # -----------------------------------------------------------------
+
+    def test_deeply_nested_array_raises_format_error(self):
+        """Direct-parse site: a bare array nests validly at every level,
+        so the decoder recurses instead of hitting a syntax error."""
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text("[" * 100_000)
+
+    def test_deeply_nested_fenced_json_raises_format_error(self):
+        """Markdown-fence site: the whole text fails the direct parse fast
+        (it starts with a backtick, not a JSON token), so this reaches the
+        fence-extraction try/except specifically."""
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text("```json\n" + "[" * 100_000 + "\n```")
+
+    def test_deeply_nested_brace_fallback_raises_format_error(self):
+        """Brace-fallback site: a non-JSON prefix fails the direct parse
+        fast and there is no markdown fence, so only the first-brace/
+        last-brace slice — itself deeply nested — reaches this try/except."""
+        text = "prefix " + ('{"a":' * 50_000) + "0}"
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text(text)
+
+    def test_oversized_integer_literal_raises_format_error(self):
+        """CPython 3.11+ caps int-from-string conversion at
+        sys.get_int_max_str_digits() digits (default 4300); past it,
+        int() raises a bare ValueError that `except json.JSONDecodeError`
+        does not catch either — a different escape from the same call."""
+        with pytest.raises(LLMFormatError, match="Could not extract valid JSON"):
+            _extract_json_from_text("9" * 5000)
 
 
 # ===================================================================
@@ -1529,7 +1610,7 @@ class TestCollectorHelpers:
         result = _process_catalog_response(items, {"items": {}})
 
         assert len(result) == 1
-        item_id = list(result.keys())[0]
+        item_id = next(iter(result.keys()))
         assert item_id.startswith("km_")
         item = result[item_id]
         assert item["title"] == "New Knowledge"
@@ -1900,6 +1981,21 @@ class TestVertexProvider:
         client.messages.create.side_effect = DefaultCredentialsError("no ADC")
         ext._client = client
         with pytest.raises(LLMAuthError, match="GOOGLE_APPLICATION_CREDENTIALS"):
+            ext.extract_json(prompt="q", max_tokens=8, json_schema={"type": "object"}, schema_name="t")
+
+    def test_vertex_inherits_the_deep_nesting_fix(self):
+        """VertexExtractor does not override `_attempt_extraction`'s JSON-
+        parsing tail — it inherits AnthropicExtractor's wholesale — so the
+        fix for a bare RecursionError escaping `json.loads` must carry over
+        without a Vertex-specific change."""
+        from connectors.llm.vertex_provider import VertexExtractor
+
+        ext = VertexExtractor.__new__(VertexExtractor)
+        ext._model = "m"
+        client = MagicMock()
+        client.messages.create.return_value = _anthropic_response("[" * 100_000)
+        ext._client = client
+        with pytest.raises(LLMFormatError, match="Failed to parse"):
             ext.extract_json(prompt="q", max_tokens=8, json_schema={"type": "object"}, schema_name="t")
 
     @patch("connectors.llm.vertex_provider.anthropic.AnthropicVertex")

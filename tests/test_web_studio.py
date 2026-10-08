@@ -48,23 +48,6 @@ def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
     assert "Submit for approval" in body  # non-admin sees the suggestion action
 
 
-def test_studio_index_title_carries_instance_name(seeded_app):
-    """Regression: /admin/studio rendered ``<title>Studio — </title>`` — the
-    title template reads ``config.INSTANCE_NAME`` but ``_chrome_ctx`` didn't
-    provide ``config``, so Jinja rendered the undefined as empty. The title
-    must carry the instance name (default: "AI Harness")."""
-    import re
-
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    m = re.search(r"<title>(.*?)</title>", resp.text, re.S)
-    assert m is not None
-    title = m.group(1).strip()
-    assert title.startswith("Studio — ")
-    assert len(title) > len("Studio — "), f"empty instance name in title: {title!r}"
-
-
 def test_studio_requires_login(seeded_app):
     c = seeded_app["client"]
     # No auth header → redirect to login (don't follow it) or 401/403.
@@ -78,23 +61,6 @@ def test_studio_unknown_domain_404s(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/admin/studio/nope", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 404
-
-
-def test_suggestions_review_page_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/suggestions", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "/static/js/studio_suggestions.js" in resp.text
-    assert 'id="sug-list"' in resp.text
-    assert 'id="sug-run-mining"' in resp.text  # admin can trigger a mining run
-
-
-def test_memory_mining_consent_page_renders_for_user(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/me/memory-mining", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    assert 'id="mm-toggle"' in resp.text
-    assert "/static/js/me_memory_mining.js" in resp.text
 
 
 def test_suggestions_review_page_requires_admin(seeded_app):
@@ -406,16 +372,14 @@ def test_existing_domains_keep_suggestion_flow(seeded_app):
     assert "Submit for approval" in resp.text
 
 
-def test_studio_index_lists_every_domain(seeded_app):
-    from app.web.studio import STUDIO_DOMAINS
-
+def test_studio_canonical_paths_serve_the_spa_shell_and_no_legacy_page(seeded_app):
     c = seeded_app["client"]
-    resp = c.get("/admin/studio", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    for slug, domain in STUDIO_DOMAINS.items():
-        assert f"/admin/studio/{slug}" in body
-        assert domain.title in body
+    h = _auth(seeded_app["admin_token"])
+    for path in ("/admin/studio", "/admin/studio/suggestions"):
+        spa = c.get(path, headers=h)
+        assert spa.status_code == 200, path
+        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text, path
+        assert c.get(f"/_legacy{path}", headers=h).status_code == 404, path
 
 
 def test_studio_index_requires_login(seeded_app):
@@ -427,19 +391,6 @@ def test_studio_index_requires_login(seeded_app):
 
 
 def test_studio_is_reachable_from_the_admin_nav(seeded_app):
-    """Studio is linked from the admin inventory, gated on `can_studio`.
-
-    Replaces an assertion that the page links ITSELF (`href="/admin/studio"` on
-    /admin/studio), which said nothing about reachability — you are already
-    there — and, briefly, an assertion that Studio was in the nav guard's
-    KNOWN_UNLINKED list. That second one was worse: it was false (Studio has an
-    `app/web/admin_nav.py` row and three command-palette entries) and it could
-    not fail, because it tested a dict literal in a test file rather than the
-    app.
-
-    Its topnav row and rail dropdown are both gone — the rail's by IA choice —
-    but the admin nav is a real door, so this asserts that.
-    """
     from app.web.admin_nav import ADMIN_NAV_SECTIONS, _section_entries
 
     entries = [e for s in ADMIN_NAV_SECTIONS for e in _section_entries(s) if e["href"] == "/admin/studio"]
@@ -448,14 +399,9 @@ def test_studio_is_reachable_from_the_admin_nav(seeded_app):
         "the Studio row must stay gated on can_studio, or an opted-out instance shows a row that redirects home"
     )
 
-    # And a RENDERED door, not just an inventory entry: the command palette
-    # carries Studio on every authed page. (The sidebar renders only its active
-    # section's body server-side, so a row from another section is not in the
-    # HTML — see test_web_admin_nav.py::
-    # test_only_the_active_section_renders_expanded_server_side.)
     resp = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
-    assert "href: '/admin/studio'" in resp.text
+    assert '"href": "/admin/studio"' in resp.text
 
     # The page itself still renders for a signed-in caller.
     assert seeded_app["client"].get("/admin/studio", headers=_auth(seeded_app["analyst_token"])).status_code == 200
@@ -465,9 +411,12 @@ def test_studio_is_reachable_from_the_admin_nav(seeded_app):
 
 
 def test_studio_routes_redirect_when_disabled(seeded_app, monkeypatch):
+    from app.web import spa
+
     # get_studio_enabled is imported into the router namespace and consulted by
     # every studio handler + both chrome builders — patch it there.
     monkeypatch.setattr("app.web.router.get_studio_enabled", lambda: False)
+    monkeypatch.setitem(spa.GUARDS, "studio", lambda: False)
     c = seeded_app["client"]
     for path in ("/admin/studio", "/admin/studio/data-package", "/admin/studio/suggestions"):
         resp = c.get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
@@ -475,26 +424,17 @@ def test_studio_routes_redirect_when_disabled(seeded_app, monkeypatch):
         assert resp.headers.get("location", "") == "/", path
 
 
-def test_studio_palette_entries_hidden_when_disabled(seeded_app, monkeypatch):
-    """`can_studio` gates the command-palette rows, which are Studio's only
-    chrome-level trace now.
-
-    This used to check a `data-tour="nav-studio"` nav link on two pages as
-    well. Both premises are gone: `data-tour` anchors went with the guided tour
-    and the topnav chrome (Wave 0, 2026-08), and /dashboard is a redirect. The
-    palette half is the part that still exists, and it is the part the flag
-    actually drives.
-    """
+def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):
     c = seeded_app["client"]
-    page = "/me/memory-mining"
-    resp = c.get(page, headers=_auth(seeded_app["analyst_token"]))
+    page = "/library"
+    resp = c.get(page, headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
-    assert "Studio · Data package" in resp.text, "palette row missing while studio is enabled"
+    assert '"href": "/admin/studio"' in resp.text, "search entry missing while studio is enabled"
 
     monkeypatch.setattr("app.web.router.get_studio_enabled", lambda: False)
-    resp = c.get(page, headers=_auth(seeded_app["analyst_token"]))
+    resp = c.get(page, headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
-    assert "Studio · Data package" not in resp.text
+    assert '"href": "/admin/studio"' not in resp.text
 
 
 def test_studio_enabled_env_override(monkeypatch):

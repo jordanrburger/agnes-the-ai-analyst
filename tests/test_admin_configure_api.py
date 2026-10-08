@@ -295,11 +295,18 @@ class TestAdminConfigureSSRF:
         """A public URL should pass SSRF validation (connection test may still fail)."""
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/configure",
-            json={"data_source": "keboola", "keboola_token": "tok", "keboola_url": "https://connection.keboola.com"},
-            headers=_auth(token),
-        )
+        # A 200 writes KEBOOLA_STORAGE_TOKEN / KEBOOLA_STACK_URL straight into
+        # os.environ; patch.dict restores the process env when the block exits.
+        with patch.dict("os.environ"):
+            resp = c.post(
+                "/api/admin/configure",
+                json={
+                    "data_source": "keboola",
+                    "keboola_token": "tok",
+                    "keboola_url": "https://connection.keboola.com",
+                },
+                headers=_auth(token),
+            )
         # Should NOT be 400 with SSRF message — may be 400 from failed connection test, or 200
         if resp.status_code == 400:
             assert "private" not in resp.json()["detail"].lower()
@@ -708,7 +715,7 @@ class TestServerConfigAuthProvidersValidation:
 
     def test_null_providers_accepted_as_clear_override(self, seeded_app):
         """``providers: null`` is NOT rejected — the validator early-returns
-        on None, the overlay persists the null, and the allowlist reader
+        on None, the overlay drops the key, and the allowlist reader
         (`configured_allowlist`) treats it as unset = every provider."""
         import yaml
 
@@ -721,7 +728,7 @@ class TestServerConfigAuthProvidersValidation:
         )
         assert resp.status_code == 200, resp.text
         overlay = yaml.safe_load((seeded_app["env"]["data_dir"] / "state" / "instance.yaml").read_text())
-        assert overlay["auth"]["providers"] is None
+        assert "providers" not in (overlay.get("auth") or {})
         # And the reader side: null resolves to "no allowlist" (all providers).
         import app.instance_config as ic
 
@@ -1296,7 +1303,7 @@ class TestDocumentedServerConfigKeysAreWritable:
         assert kept == {"chat": {"max_session_tokens": 123456}}
         assert omitted == ["chat.api_token"]
 
-    def test_declared_defaults_match_the_registry(self):
+    def test_declared_defaults_match_the_registry(self, monkeypatch):
         """No second copy of a flag's default.
 
         `chat.approvals_enabled` was hand-declared as off while `FEATURE_FLAGS`
@@ -1304,18 +1311,45 @@ class TestDocumentedServerConfigKeysAreWritable:
         the system does — and the unset-boolean renderer then wrote that wrong
         default back on the next save. The declarations derive from the registry
         now; this fails if anyone re-introduces a literal (Devin Review on #1190).
+
+        A renamed knob (`LEGACY_CONFIG_KEYS`, e.g. `graph.enabled`) is the one
+        exception to the static dict: its declared default is resolved from the
+        environment — at import, and again per request by
+        `_known_fields_resolved` — so `_KNOWN_FIELDS` froze whatever an earlier
+        test in the worker had set when it first imported `app.api.admin`
+        (`AGNES_GRAPH_ENABLED=1` in `tests/db_pg/test_graph_ingest_pg.py`), and
+        this failed on test order alone. Those are checked against the
+        per-request declaration (`_known_fields_resolved`, the expressions the
+        panel actually renders), rebuilt with every current and retired env
+        spelling cleared, and compared to the registry as-is — so a wrong
+        declaration there fails instead of being replaced by the resolver's
+        value. A renamed knob must also be backed by a switch: without one the
+        declaration's literal fallback is what renders, and nothing checks it.
         """
-        from app.api.admin import _KNOWN_FIELDS
-        from app.instance_config import FEATURE_FLAGS
+        from app.api.admin import _KNOWN_FIELDS, _known_fields_resolved
+        from app.instance_config import FEATURE_FLAGS, LEGACY_CONFIG_KEYS, LEGACY_ENV_VARS
+        from app.switches import SWITCHES
+
+        for current, retired in LEGACY_ENV_VARS.items():
+            monkeypatch.delenv(current, raising=False)
+            monkeypatch.delenv(retired, raising=False)
+        resolved = _known_fields_resolved()
+        switch_keys = {tuple(sw.config_keys) for sw in SWITCHES}
 
         mismatched = []
         for flag in FEATURE_FLAGS:
             if not flag.config_keys:
                 continue
             section, key = flag.config_keys[0], flag.config_keys[-1]
-            spec = _KNOWN_FIELDS.get(section, {}).get(key)
-            if spec is not None and spec.get("default") != flag.default:
-                mismatched.append(f"{section}.{key}: registry={flag.default} declared={spec.get('default')}")
+            renamed = tuple(flag.config_keys) in LEGACY_CONFIG_KEYS
+            spec = (resolved if renamed else _KNOWN_FIELDS).get(section, {}).get(key)
+            if spec is None:
+                continue
+            if renamed and tuple(flag.config_keys) not in switch_keys:
+                mismatched.append(f"{section}.{key}: renamed knob has no switch, so its literal fallback renders")
+            declared = spec.get("default")
+            if declared != flag.default:
+                mismatched.append(f"{section}.{key}: registry={flag.default} declared={declared}")
         assert not mismatched, "declared default contradicts FEATURE_FLAGS:\n" + "\n".join(mismatched)
 
     def test_the_bool_renderer_falls_back_to_the_declared_default(self):
@@ -1417,3 +1451,64 @@ class TestBooleanConfigFieldsAreNeverMasked:
         ]
         assert bools, "no boolean fields in the registry — this guard would be vacuous"
         assert [b for b in bools if _is_secret_key(b)] == []
+
+
+class TestWalletNetworkSetting:
+    def _save(self, seeded_app, value):
+        return seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"wallet": {"network": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+
+    def test_network_is_declared_with_both_supported_values(self):
+        from app.api.admin import _KNOWN_FIELDS
+
+        spec = _KNOWN_FIELDS["wallet"]["network"]
+        assert spec["kind"] == "select"
+        assert spec["default"] == "base-sepolia"
+        assert spec["options"] == ["base-sepolia", "base"]
+
+    @pytest.mark.parametrize("value", ["base-sepolia", "base"])
+    def test_supported_network_is_saved(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize("value", ["ethereum", "eip155:8453", 8453])
+    def test_unknown_network_is_refused(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 422, resp.text
+        assert "wallet.network" in resp.json()["detail"]
+
+    @pytest.mark.parametrize("value", [None, ""])
+    def test_blank_network_falls_back_to_the_default(self, seeded_app, value):
+        resp = self._save(seeded_app, value)
+        assert resp.status_code == 200, resp.text
+
+    @pytest.mark.parametrize(
+        "sections",
+        [{}, {"wallet": None}, {"wallet": {}}, {"wallet": {"network": None}}, {"wallet": {"network": ""}}],
+    )
+    def test_validator_ignores_absent_or_blank_network(self, sections):
+        from app.api.admin import _validate_wallet_section
+
+        assert _validate_wallet_section(sections) is None
+
+
+class TestDataAppsSection:
+    def test_deploy_wait_is_editable_and_the_rest_is_refused(self):
+        from fastapi import HTTPException
+
+        from app.api.admin import _EDITABLE_SECTIONS, _validate_data_apps_section
+
+        assert "data_apps" in _EDITABLE_SECTIONS
+        _validate_data_apps_section({"data_apps": {"deploy_wait_seconds": 45}})
+        for bad in (
+            {"enabled": True},
+            {"allow_same_origin": True},
+            {"deploy_wait_seconds": 500},
+            {"deploy_wait_seconds": "x"},
+        ):
+            with pytest.raises(HTTPException) as exc:
+                _validate_data_apps_section({"data_apps": bad})
+            assert exc.value.status_code == 422

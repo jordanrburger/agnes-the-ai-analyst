@@ -86,7 +86,7 @@ def env(monkeypatch, svc, jobs, groups):
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
     monkeypatch.setenv("AGNES_ARTIFACTS_CODE_REVIEW_ENABLED", "1")
     notes: list[tuple[str, dict]] = []
-    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: notes.append((user, payload)))
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload, **_: notes.append((user, payload)))
     return svc, jobs, notes
 
 
@@ -187,6 +187,10 @@ def test_model_reject_flags_with_traced_findings_and_tells_the_owner(env, monkey
     hold = cr.viewer_hold(pub, 1, repo=svc.repo)
     assert hold["error"] == "code_review_flagged"
     assert notes and notes[0][0] == "u1" and notes[0][1]["state"] == "flagged"
+    note = notes[0][1]
+    assert note["title"].startswith("Live data held on “") and note["body"] == note["summary"]
+    assert note["event_key"].startswith(f"code_review:{note['artifact_id']}:")
+    assert note["target_type"] == "artifact" and note["target_id"] == note["artifact_id"]
 
 
 def test_model_unknown_holds_for_an_admin_never_approves(env, monkeypatch):
@@ -527,6 +531,23 @@ def test_admin_approve_anyway_needs_a_reason_and_is_bound_and_revocable(env, mon
     assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "code_review_needs_admin"
 
 
+def test_an_admin_revoke_tells_the_owner_and_closes_the_older_hold(env, monkeypatch):
+    svc, _jobs, notes = env
+    resolved: list[tuple] = []
+    monkeypatch.setattr(
+        "app.notifications.resolve_notifications", lambda key, outcome=None: resolved.append((key, outcome))
+    )
+    _model(monkeypatch, _FakeModel({"verdict": "reject", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    notes.clear()
+    resolved.clear()
+    cr.admin_decide(pub, number=1, decision="revoke", reason="needs a closer look", admin_id="u2", repo=svc.repo)
+    assert [(user, note["state"]) for user, note in notes] == [("u1", "needs_admin")]
+    assert (f"code_review:{pub['id']}:1:flagged", "Reviewed again") in resolved
+    assert all(not key.endswith(":needs_admin") for key, _ in resolved)
+
+
 # -- approved live-data authors -----------------------------------------------------
 
 U2 = {"id": "u2", "level": "manage"}
@@ -535,6 +556,10 @@ U2 = {"id": "u2", "level": "manage"}
 def test_an_unapproved_caller_cannot_switch_to_viewer(env, groups):
     svc, _jobs, _ = env
     pub = _create(svc, content={"html": SAFE})
+    # A real Editor grant: the data-settings write re-derives the caller's
+    # level under the reach lock rather than trusting the actor's "manage".
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
     with pytest.raises(ArtifactError) as exc:
         svc.set_data_settings(actor=U2, artifact_id=pub["id"], data_mode="viewer")
     assert exc.value.code == "viewer_data_author_not_approved" and exc.value.status == 403
@@ -569,6 +594,24 @@ def test_a_version_published_by_an_unapproved_editor_is_held(env, monkeypatch, g
     status = cr.status(pub, v2, repo=svc.repo)
     assert status["author"] == {"user_id": "u2", "approved": False, "group": "Artifact live-data authors"}
     assert status["data_released"] is False
+
+
+def test_an_approved_older_page_is_held_while_the_head_is_not_cleared(env, monkeypatch, groups):
+    """The data routes run the HEAD's queries. An approved v1 page must not
+    receive rows from a v2 an unapproved Editor published: v2's queries and
+    author were never checked."""
+    svc, _jobs, _ = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
+    _publish_as(svc, pub, "u2")
+    pub = svc.repo.get(pub["id"])
+    assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "viewer_data_author_not_approved"
+    # Once the head's author is approved and its check passes, v1 flows again.
+    groups["members"].add_member("u2", groups["authors"], source="admin")
+    cr.run_code_review_job(_pending_run(svc, pub, 2))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
 
 
 def test_removing_the_author_from_the_group_holds_their_versions_at_once(env, monkeypatch, groups):
@@ -704,7 +747,7 @@ def test_the_review_model_overrides_an_ai_block(monkeypatch):
 def test_the_review_model_applies_with_env_only_credentials(monkeypatch):
     # No `ai:` block: the factory falls back to env credentials, and the
     # override must still win over the factory's default model.
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
+    monkeypatch.setattr("app.instance_config.load_instance_config", dict)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert cr._extractor({"model": "claude-opus-5-5"})._model == "claude-opus-5-5"
 
@@ -712,6 +755,30 @@ def test_the_review_model_applies_with_env_only_credentials(monkeypatch):
 def test_no_review_model_keeps_the_default(monkeypatch):
     from connectors.llm.factory import DEFAULT_MODEL
 
-    monkeypatch.setattr("app.instance_config.load_instance_config", lambda: {})
+    monkeypatch.setattr("app.instance_config.load_instance_config", dict)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert cr._extractor({"model": None})._model == DEFAULT_MODEL
+
+
+def test_the_read_only_gate_never_requests_a_review(env):
+    """``schedule=False`` (PR review round 4): a document GET renders the
+    hold for the status bar but must not mutate review state, so it answers
+    the same hold without queueing a never-reviewed version."""
+    svc, jobs, _ = env
+    pub = _create(svc, content={"html": SAFE})
+    svc.repo.set_data_settings(pub["id"], data_mode="viewer")  # bypasses the service hook
+    pub = svc.repo.get(pub["id"])
+    hold = cr.viewer_hold(pub, 1, repo=svc.repo, schedule=False)
+    assert hold["error"] == "code_review_pending"
+    assert not [k for k, _p, _key in jobs.enqueued if k == cr.JOB_KIND]
+    assert svc.repo.get_version(pub["id"], 1).get("code_review_state") is None
+
+
+def test_the_read_only_gate_does_not_re_request_a_stale_approval(env, monkeypatch):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    monkeypatch.setattr(cr, "POLICY_VERSION", "2099-01-01.1")
+    monkeypatch.setattr(cr, "request_review", lambda *a, **k: pytest.fail("a read-only gate queued a review"))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo, schedule=False)["error"] == "code_review_pending"

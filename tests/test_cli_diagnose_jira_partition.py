@@ -18,10 +18,10 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.lib.jira_partition_check import detect_jira_partition_layout
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

@@ -15,7 +15,7 @@ import uuid
 
 import pytest
 
-from tests._template_assertions import assert_element, ElementNotFound
+from tests._template_assertions import assert_element, SubjectNotFound
 
 
 @pytest.fixture
@@ -215,7 +215,7 @@ def test_home_onboarded_user_sees_nav_hub(fresh_db):
     assert resp.status_code == 200
     body = resp.text
     # Install hero entirely absent for onboarded users.
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "div", class_="install-hero")
     # Offboard escape strip + its button replace the in-hero self-mark control.
     assert_element(body, "div", class_="offboard-strip")
@@ -313,7 +313,7 @@ def test_minimize_toggle_no_longer_rendered(fresh_db):
         c = _client()
         resp = c.get("/home", cookies={"access_token": sess})
         assert resp.status_code == 200
-        with pytest.raises(ElementNotFound):
+        with pytest.raises(SubjectNotFound):
             assert_element(resp.text, "button", attrs={"id": "setupMinimizeToggle"})
         assert 'class="setup-minimize"' not in resp.text
 
@@ -543,9 +543,9 @@ def test_setup_section_renders_for_not_onboarded(fresh_db):
         conn.close()
         close_system_db()
     body2 = _client().get("/home", cookies={"access_token": sess2}).text
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body2, "div", class_="install-hero")
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body2, "div", class_="setup-section-header")
 
 
@@ -603,7 +603,7 @@ def test_welcome_footnotes_render_overview_when_set(fresh_db, monkeypatch):
         conn.close()
         close_system_db()
     body = _client().get("/home", cookies={"access_token": sess}).text
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "section", class_="home-overview")
     assert_element(body, "div", class_="home-hero-footnotes")
     assert "OVERVIEW_TEST_MARKER" in body
@@ -623,7 +623,7 @@ def test_welcome_footnotes_hidden_when_overview_unset(fresh_db, monkeypatch):
         conn.close()
         close_system_db()
     body = _client().get("/home", cookies={"access_token": sess}).text
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "div", class_="home-hero-footnotes")
 
 
@@ -662,7 +662,7 @@ def test_welcome_support_hidden_when_unset(fresh_db, monkeypatch):
         conn.close()
         close_system_db()
     body = _client().get("/home", cookies={"access_token": sess}).text
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "div", class_="home-hero-support")
 
 
@@ -682,7 +682,7 @@ def test_welcome_support_independent_of_overview(fresh_db, monkeypatch):
         conn.close()
         close_system_db()
     body = _client().get("/home", cookies={"access_token": sess}).text
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "div", class_="home-hero-footnotes")
     assert_element(body, "div", class_="home-hero-support")
     assert "SUPPORT_ONLY_MARKER" in body

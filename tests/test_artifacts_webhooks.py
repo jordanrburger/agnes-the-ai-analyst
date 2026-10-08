@@ -141,6 +141,31 @@ def test_create_webhook_refuses_an_event_outside_the_vocabulary():
         svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["bogus"])
 
 
+def test_create_webhook_accepts_the_expiry_event():
+    """Expiry reminders (spec 2026-09-26 §1) reach URL webhooks subscribed
+    to ``expiry``."""
+    svc = _service(_pub())
+
+    row = svc.create_webhook(
+        actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["expiry", "version"]
+    )
+
+    assert row["events"] == ["expiry", "version"]
+
+
+def test_create_webhook_without_events_never_subscribes_to_expiry():
+    """Expiry reminders are opt-in: omitting ``events`` subscribes to every
+    kind except ``expiry``."""
+    from src.artifacts.service import DEFAULT_WEBHOOK_EVENTS
+
+    svc = _service(_pub())
+
+    row = svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=None)
+
+    assert row["events"] == ["read", "version", "comment"]
+    assert "expiry" not in DEFAULT_WEBHOOK_EVENTS
+
+
 def test_create_webhook_requires_at_least_one_event():
     svc = _service(_pub())
 
@@ -214,6 +239,20 @@ def test_notify_changed_enqueues_one_delivery_per_matching_active_webhook(monkey
     # The documented contract (docs/artifacts.md -> Webhooks), exactly: delivery
     # metadata only, never content or reader identity.
     assert set(body) == {"event", "artifact_id", "url", "kinds", "ts", "event_id"}
+
+
+def test_notify_changed_never_sends_the_expiry_kind(monkeypatch):
+    """``expiry`` is sent by the reminder job only, never as a change."""
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/hook", events=["expiry"])
+    jobs = _FakeJobs()
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+    monkeypatch.setattr(ArtifactsService, "_fan_out_watches", lambda *_a, **_kw: None)
+
+    svc.notify_changed("pub_1", "expiry")
+
+    assert jobs.enqueued == []
 
 
 def test_notify_changed_skips_inactive_webhooks(monkeypatch):

@@ -23,6 +23,7 @@ not what the source text contains.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import shutil
@@ -54,12 +55,40 @@ def _code_only(text: str) -> str:
     return text
 
 
+def _spa_bootstrap(page: str) -> dict:
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', page, re.DOTALL)
+    assert match, "the page is not the SPA shell"
+    return json.loads(html.unescape(match.group(1)))
+
+
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
 def _cite(client, token, kind, ref):
     return client.get("/api/chat/citation", params={"kind": kind, "ref": ref}, headers=_auth(token))
+
+
+@pytest.fixture
+def seeded_app(seeded_app):
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    group = UserGroupsRepository(conn).create(name="chat-users", description="chat", created_by="test")
+    UserGroupMembersRepository(conn).add_member("analyst1", group["id"], source="admin", added_by="test")
+    ResourceGrantsRepository(conn).create(
+        group_id=group["id"], resource_type="chat", resource_id="chat", assigned_by="test", requirement="required"
+    )
+    conn.close()
+    return seeded_app
+
+
+def test_a_caller_without_the_chat_grant_cannot_open_a_citation(seeded_app):
+    r = _cite(seeded_app["client"], seeded_app["viewer_token"], "glossary", "Burn")
+    assert r.status_code == 403, r.text
 
 
 # ── the glossary is open; the metric registry is not ────────────────────────
@@ -354,11 +383,11 @@ def test_the_panel_and_the_table_page_resolve_columns_through_one_helper(seeded_
     than on two rendered outputs — there is exactly one function."""
     import inspect
 
+    from app.api import catalog as catalog_api
     from app.api import chat_citation
-    from app.web import router as web_router
 
     assert "table_columns(conn, user, ref, table)" in inspect.getsource(chat_citation._table)
-    assert "table_columns(conn, user, table_id, table)" in inspect.getsource(web_router.catalog_table_detail)
+    assert "table_columns(conn, user, table_id, table)" in inspect.getsource(catalog_api.get_catalog_table_detail)
 
 
 def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
@@ -1076,8 +1105,8 @@ def test_deleting_the_open_conversation_takes_its_panel_with_it():
     active session ends. It left the panel standing beside a new-chat empty
     state with every door carrying the deleted chat's id. (Devin Review.)"""
     js = _read(CHAT_JS)
-    body = js[js.index("async function deleteSession(") :]
-    body = body[: body.index("Conversation deleted")]
+    body = js[js.index("async function archiveSession(") :]
+    body = body[: body.index("Conversation archived")]
     assert "closeCitationPanel(false);" in body and "setCitationReturn(null);" in body
 
 
@@ -1160,14 +1189,13 @@ def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
 
     table_registry_repo().register(id="orders", name="orders", source_type="keboola")
 
-    plain = c.get("/catalog/t/orders", headers=_auth(seeded_app["admin_token"])).text
-    assert "Back to the conversation" not in plain, "an ordinary visit keeps the page's own back link"
+    plain = _spa_bootstrap(c.get("/catalog/t/orders", headers=_auth(seeded_app["admin_token"])).text)
+    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
 
-    from_chat = c.get(
-        "/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])
-    ).text
-    assert "Back to the conversation" in from_chat
-    assert "/chat?session=chat_abc-1" in from_chat
+    from_chat = _spa_bootstrap(
+        c.get("/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])).text
+    )
+    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
 
     # …and on the list page the metric/glossary doors open, which draws its own
     # back link rather than going through the detail macro. Every destination

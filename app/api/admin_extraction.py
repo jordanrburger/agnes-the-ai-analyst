@@ -104,6 +104,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.admin_sharepoint import _require_sharepoint_enabled
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
 
@@ -690,9 +691,9 @@ def _run_total_cost_usd(run: Optional[Dict[str, Any]]) -> float:
     ``sharepoint-facts-extraction`` job (the normal production path for a
     streamed/partitioned pass) rather than inline inside this crawl run,
     its spend never reaches this ``usage`` block at all — it is persisted
-    on ``facts_ingest_runs.llm_usage`` instead, attributed back to this
+    on ``graph_ingest_runs.llm_usage`` instead, attributed back to this
     connection by ``corpus_ids`` overlap
-    (:meth:`~src.repositories.facts_ingest_runs_pg.FactsIngestRunsPgRepository
+    (:meth:`~src.repositories.graph_ingest_runs_pg.GraphIngestRunsPgRepository
     .llm_usage_rollup_by_corpus_ids`). :func:`fleet_extraction_runs` sums
     BOTH sources into each row's own ``estimated_cost_usd`` — see that
     function's docstring for how the two are combined without double
@@ -711,9 +712,9 @@ def _run_total_cost_usd(run: Optional[Dict[str, Any]]) -> float:
 
 
 #: The empty per-connection facts-ingest-ledger shape (see
-#: :meth:`~src.repositories.facts_ingest_runs_pg.FactsIngestRunsPgRepository
+#: :meth:`~src.repositories.graph_ingest_runs_pg.GraphIngestRunsPgRepository
 #: .llm_usage_rollup_by_corpus_ids`'s own return shape, which this mirrors)
-#: — a connection with no attributable ``facts_ingest_runs`` spend at all.
+#: — a connection with no attributable ``graph_ingest_runs`` spend at all.
 #: Never mutated in place; each use makes its own copy.
 _NO_FACTS_INGEST_USAGE: Dict[str, Any] = {
     "runs_with_usage": 0,
@@ -726,7 +727,7 @@ _NO_FACTS_INGEST_USAGE: Dict[str, Any] = {
     "models": [],
     "priced_runs": 0,
     "estimated_cost_usd": None,
-    # One entry per contributing `facts_ingest_runs` row — the
+    # One entry per contributing `graph_ingest_runs` row — the
     # de-duplication key `fleet_extraction_runs` uses to keep a shared
     # collection's spend out of the page TOTAL while still showing it in
     # full on every connection that can see it (never mutated in place).
@@ -739,7 +740,7 @@ _NO_FACTS_INGEST_USAGE: Dict[str, Any] = {
 
 #: Keys of the per-connection facts-ingest-ledger shape that are safe to
 #: ship to the browser — everything in :data:`_NO_FACTS_INGEST_USAGE`
-#: EXCEPT ``runs``. Payload-size fix: ``facts_ingest_runs`` is append-only
+#: EXCEPT ``runs``. Payload-size fix: ``graph_ingest_runs`` is append-only
 #: and only grows, a single connection's own collection can match a large
 #: share of it, and the fleet page polls every 5s — serializing a run-id
 #: list of that size on every poll ships identifiers the browser never
@@ -808,7 +809,7 @@ _EMPTY_FLEET_FACTS: Dict[str, Any] = {
     # complete shape of one row's `facts` object.
     "provider_limit": None,
     # Cost-truth fix — this connection's OWN attributable slice of
-    # `facts_ingest_runs.llm_usage`, resolved by `corpus_ids` overlap
+    # `graph_ingest_runs.llm_usage`, resolved by `corpus_ids` overlap
     # against its scope collections (:func:`fleet_extraction_runs`'s
     # single batched `llm_usage_rollup_by_corpus_ids` call for the whole
     # page). Connection-level, same "not read off the run row" reasoning
@@ -916,7 +917,7 @@ def _fleet_facts(
 
     ``facts_ingest_usage`` (cost-truth fix) is this connection's own SLICE
     of the caller's single, page-wide batched
-    :meth:`~src.repositories.facts_ingest_runs_pg.FactsIngestRunsPgRepository
+    :meth:`~src.repositories.graph_ingest_runs_pg.GraphIngestRunsPgRepository
     .llm_usage_rollup_by_corpus_ids` call — passed in, never resolved here,
     same "look it up ONCE for the whole page" discipline as
     ``provider_limit`` above. ``None`` (the default) renders as
@@ -986,9 +987,9 @@ def _crawl_run_models(run: Optional[Dict[str, Any]]) -> List[str]:
 
 def _fleet_row_cost(run: Optional[Dict[str, Any]], facts_ingest_usage: Dict[str, Any]) -> Dict[str, Any]:
     """Combine the crawl run's own inline cost (:func:`_run_total_cost_usd`)
-    with this connection's attributable slice of ``facts_ingest_runs``
+    with this connection's attributable slice of ``graph_ingest_runs``
     (``facts_ingest_usage`` — one entry of :meth:`~src.repositories.
-    facts_ingest_runs_pg.FactsIngestRunsPgRepository
+    graph_ingest_runs_pg.GraphIngestRunsPgRepository
     .llm_usage_rollup_by_corpus_ids`'s batched return) into ONE row figure,
     without double counting: these are genuinely two DIFFERENT usage
     sources — a crawl run's own inline ``usage`` block is written only when
@@ -1029,7 +1030,7 @@ def _fleet_row_cost(run: Optional[Dict[str, Any]], facts_ingest_usage: Dict[str,
     one connection) plus a SEPARATELY de-duplicated sum of the ledger
     portion, rather than summing this function's own combined
     ``estimated_cost_usd`` across rows, which double-counts a
-    ``facts_ingest_runs`` run two-or-more connections share (see this
+    ``graph_ingest_runs`` run two-or-more connections share (see this
     function's own note below, and ``llm_usage_rollup_by_corpus_ids``'s
     docstring).
 
@@ -1090,13 +1091,18 @@ def _fleet_row_cost(run: Optional[Dict[str, Any]], facts_ingest_usage: Dict[str,
     }
 
 
+def _require_admin_with_sharepoint(user: dict = Depends(require_admin)) -> dict:
+    _require_sharepoint_enabled()
+    return user
+
+
 @router.get("/extraction/runs")
 def fleet_extraction_runs(
     active: bool = Query(False, description="Only connections with a currently running run (the default scope)"),
     show_all: bool = Query(
         False, alias="all", description="Every SharePoint connection, running or not — wins over `active`"
     ),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(_require_admin_with_sharepoint),
 ):
     """One row per SharePoint connection — the fleet dashboard for an
     operator running several crawls at once: is it on pace, is anything
@@ -1160,11 +1166,11 @@ def fleet_extraction_runs(
     ``estimated_cost_usd``/``cost_status``/``cost_models``/``token_totals``
     on each row (cost-truth fix) come from :func:`_fleet_row_cost`, which
     combines the crawl run's own inline usage with this connection's
-    attributable slice of ``facts_ingest_runs`` — the SEPARATE ledger a
+    attributable slice of ``graph_ingest_runs`` — the SEPARATE ledger a
     standalone ``sharepoint-facts-extraction`` job writes to instead of the
     crawl's own row. That per-connection slice is resolved by ONE batched
-    call, :meth:`~src.repositories.facts_ingest_runs_pg
-    .FactsIngestRunsPgRepository.llm_usage_rollup_by_corpus_ids`, across
+    call, :meth:`~src.repositories.graph_ingest_runs_pg
+    .GraphIngestRunsPgRepository.llm_usage_rollup_by_corpus_ids`, across
     every connection this page is about to render — never one round trip
     per row, same discipline as ``children_for`` above — keyed by each
     connection's own scope collections
@@ -1188,7 +1194,7 @@ def fleet_extraction_runs(
     ``estimated_cost_usd`` — that would count a shared collection's run
     once per connection that can see it. It is each row's own crawl-run
     cost (never shared — one ``extraction_runs`` row belongs to exactly one
-    connection) plus the ``facts_ingest_runs`` ledger cost, de-duplicated
+    connection) plus the ``graph_ingest_runs`` ledger cost, de-duplicated
     by run id ONCE across every connection this page renders
     (``run_owner_connections``/``unique_facts_run_cost_by_id``, built from
     the SAME batched lookup, no second query). ``totals.cost_note`` states
@@ -1197,9 +1203,9 @@ def fleet_extraction_runs(
     "coverage, not a lie" reasoning :meth:`llm_usage_rollup` documents.
 
     ``llm_usage_totals`` (top-level, cost-truth fix) is the SAME
-    instance-wide cumulative rollup ``GET /api/facts/ingest-runs`` already
-    returns (:meth:`FactsIngestRunsPgRepository.llm_usage_rollup`) — every
-    ``facts_ingest_runs`` row this instance has EVER persisted, not scoped
+    instance-wide cumulative rollup ``GET /api/graph/ingest-runs`` already
+    returns (:meth:`GraphIngestRunsPgRepository.llm_usage_rollup`) — every
+    ``graph_ingest_runs`` row this instance has EVER persisted, not scoped
     to the connections rendered on this page. Distinct on purpose from
     ``totals`` (this page's own per-page aggregate): an operator must be
     able to tell "what this page shows" from "everything this instance has
@@ -1213,7 +1219,7 @@ def fleet_extraction_runs(
     """
     from src.repositories import (
         extraction_runs_repo,
-        facts_ingest_runs_repo,
+        graph_ingest_runs_repo,
         jobs_repo,
         source_connections_repo,
     )
@@ -1243,23 +1249,23 @@ def fleet_extraction_runs(
     conditions_by_provider = {str(c["provider"]): c for c in _active_provider_limit_conditions()}
 
     # Cost-truth fix — this connection's OWN attributable slice of
-    # `facts_ingest_runs.llm_usage`, ONE batched query for every connection
+    # `graph_ingest_runs.llm_usage`, ONE batched query for every connection
     # this page is about to render (never one round trip per row), keyed by
     # each connection's own scope collections. `_fleet_row_cost` combines
     # this with the crawl run's own inline usage per row below.
-    facts_usage_by_connection = facts_ingest_runs_repo().llm_usage_rollup_by_corpus_ids(
+    facts_usage_by_connection = graph_ingest_runs_repo().llm_usage_rollup_by_corpus_ids(
         {str(c["id"]): collection_ids_for(c) for c in connections}
     )
-    # The SAME instance-wide cumulative rollup `GET /api/facts/ingest-runs`
+    # The SAME instance-wide cumulative rollup `GET /api/graph/ingest-runs`
     # already exposes — see this function's own docstring for why it rides
     # alongside, not inside, this page's own per-page `totals`.
-    llm_usage_totals = facts_ingest_runs_repo().llm_usage_rollup()
+    llm_usage_totals = graph_ingest_runs_repo().llm_usage_rollup()
 
     # Shared-collection double-count fix — a SharePoint bulk-add's shared-
     # collection option, or collection consolidation, can legitimately
     # route more than one connection's scope at the SAME collection (see
     # `app/api/admin_sharepoint.py::_collection_still_referenced`), so one
-    # `facts_ingest_runs` row can appear in more than one connection's own
+    # `graph_ingest_runs` row can appear in more than one connection's own
     # `runs` list above. Built ONCE for the whole page from that SAME
     # batched lookup, never a second query: `run_owner_connections` maps a
     # run id to every connection id that saw it; `shared_facts_run_ids` is
@@ -1423,7 +1429,7 @@ def fleet_extraction_runs(
                 "cost_models": row_cost["cost_models"],
                 "token_totals": row_cost["token_totals"],
                 # `cost_shared`/`cost_shared_with` (shared-collection fix) —
-                # `True` when at least one `facts_ingest_runs` run counted
+                # `True` when at least one `graph_ingest_runs` run counted
                 # into THIS row's own `estimated_cost_usd` is ALSO
                 # attributed to another connection (a shared collection),
                 # naming which connection(s) — never left implicit: this
@@ -1449,7 +1455,7 @@ def fleet_extraction_runs(
 
     totals["files_per_min"] = round(totals["files_per_min"], 2)
     # De-duplicated page total (shared-collection fix): every RENDERED
-    # row's own crawl-run cost (never shared) plus the facts_ingest_runs
+    # row's own crawl-run cost (never shared) plus the graph_ingest_runs
     # ledger cost, counted ONCE per unique run id among the runs those
     # rendered rows actually carry (`rendered_facts_run_ids`, collected
     # during the loop above) — even when several connections share a
@@ -1464,7 +1470,7 @@ def fleet_extraction_runs(
     totals["estimated_cost_usd"] = round(crawl_cost_total + facts_ledger_total_cost, 4)
     totals["cost_note"] = (
         "sums each row's own crawl-run cost (never shared between connections) plus every "
-        "attributable facts_ingest_runs run, counted ONCE per run even when a collection is "
+        "attributable graph_ingest_runs run, counted ONCE per run even when a collection is "
         "shared across connections (see cost_shared/cost_shared_with on the affected rows) — "
         "this is NOT the sum of the rows' own estimated_cost_usd, which is each row's full, "
         "un-split attribution and would double-count a shared run"
@@ -1541,10 +1547,23 @@ def cancel_extraction_run(
        the per-item state on disk is durable as of the last checkpoint
        regardless of how the run ended.
 
-    ``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when
-    the run's STORED status is not ``running`` — a finished run (including
-    one already cancelled) is not cancellable again; the caller sees the
-    current state in the error body rather than a silent no-op. Returns
+    4. Before step 3 closes the row — for a top-level run (sharded or still
+       planning) — every queued/running
+       ``corpus-extraction-shard`` job naming it is force-finalized too and its
+       still-running child rows closed
+       (:func:`connectors.sharepoint.crawler.cancel_shard_children`, #2954) — a
+       shard stuck in one file otherwise keeps every later trigger refused.
+
+    ``404 run_not_found`` for an unknown run id. ``503
+    shard_cancel_incomplete`` when a shard job could not be cancelled: the
+    parent is left ``running`` so a repeat can finish the job. A run whose
+    STORED status is no longer ``running`` but that still owns live shard
+    jobs (a repeat after that 503, once the planner closed the parent on the
+    stop flag) has them swept and answers ``200`` (or ``503`` again).
+    ``409 run_not_active`` only when the run is closed AND nothing is left
+    to sweep — a finished run (including one already cancelled) is not
+    cancellable again; the caller sees the current state in the error body
+    rather than a silent no-op. Returns
     ``{connection_id, ...}`` where the rest is the run's new projection
     (:func:`_run_out`), the same shape every other run read in this module
     returns, so the caller can repaint immediately without a second fetch.
@@ -1561,6 +1580,42 @@ def cancel_extraction_run(
     if run is None:
         raise HTTPException(status_code=404, detail="run_not_found")
     stored_status = str(run.get("status") or "")
+    if stored_status != "running" and not run.get("parent_run_id") and run.get("connection_id"):
+        # A closed top-level run can still own live shard jobs: an earlier
+        # cancel answered 503 for one it could not reach, and the planner
+        # then closed the parent itself on the stop flag. Sweep them rather
+        # than answer 409 while they keep blocking every new trigger.
+        from connectors.sharepoint.crawler import cancel_shard_children
+
+        leftover = cancel_shard_children(str(run["connection_id"]), run_id)
+        if leftover["jobs_failed"]:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "shard_cancel_incomplete",
+                    "message": (
+                        f"cancelled {leftover['jobs_cancelled']} leftover shard job(s) but could not cancel "
+                        f"{leftover['jobs_failed']} — retry the cancel"
+                    ),
+                    "shard_jobs_cancelled": leftover["jobs_cancelled"],
+                    "shard_jobs_failed": leftover["jobs_failed"],
+                },
+            )
+        if leftover["jobs_cancelled"] or leftover["child_runs_closed"]:
+            log_safe(
+                user_id=user.get("id"),
+                action="sharepoint_extraction_run.cancel",
+                resource=f"extraction_run:{run_id}",
+                params={
+                    "connection_id": run.get("connection_id"),
+                    "job_id": run.get("job_id"),
+                    "job_cancelled": False,
+                    "leftover_sweep": True,
+                    "shard_jobs_cancelled": leftover["jobs_cancelled"],
+                    "shard_runs_closed": leftover["child_runs_closed"],
+                },
+            )
+            return {"connection_id": run.get("connection_id"), **_run_out(repo.get(run_id))}
     if stored_status != "running":
         raise HTTPException(
             status_code=409,
@@ -1587,6 +1642,34 @@ def cancel_extraction_run(
 
         job_cancelled = jobs_repo().cancel(str(job_id), error="cancelled_by_admin")
 
+    # A sharded parent's children are separate jobs: one stuck in a file
+    # keeps heartbeating and would block every later trigger for this
+    # connection (`_PreviousRunStillDraining`) unless cancelled with it.
+    # Any top-level run: a planner still enqueueing has no `shards_total`
+    # yet but may already have children (its own enqueue loop also fences
+    # on this row's status and sweeps what it created after the cancel).
+    shard_counts: Dict[str, int] = {"jobs_cancelled": 0, "jobs_failed": 0, "child_runs_closed": 0}
+    if connection_id and not run.get("parent_run_id"):
+        from connectors.sharepoint.crawler import cancel_shard_children
+
+        shard_counts = cancel_shard_children(connection_id, run_id)
+    if shard_counts["jobs_failed"]:
+        # Leave the parent open, so repeating the cancel can finish the job:
+        # a closed parent would answer 409 while the survivors keep blocking
+        # every new trigger for this connection.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "shard_cancel_incomplete",
+                "message": (
+                    f"cancelled {shard_counts['jobs_cancelled']} shard job(s) but could not cancel "
+                    f"{shard_counts['jobs_failed']}; the run is left open — retry the cancel"
+                ),
+                "shard_jobs_cancelled": shard_counts["jobs_cancelled"],
+                "shard_jobs_failed": shard_counts["jobs_failed"],
+            },
+        )
+
     existing_report = dict(run.get("report") or {})
     existing_report["interrupted"] = True
     existing_report["interrupted_reason"] = "cancelled"
@@ -1608,6 +1691,8 @@ def cancel_extraction_run(
             "job_id": job_id,
             "job_cancelled": job_cancelled,
             "stop_requested_at": stop_requested_at,
+            "shard_jobs_cancelled": shard_counts["jobs_cancelled"],
+            "shard_runs_closed": shard_counts["child_runs_closed"],
         },
     )
 
@@ -1801,7 +1886,7 @@ def _facts_jobs_in_flight(connection_id: str) -> List[Dict[str, Any]]:
 
 
 #: Trailing window (minutes) :func:`_facts_throughput_and_eta` sums
-#: ``facts_ingest_runs.documents_seen`` over — short enough that a fleet
+#: ``graph_ingest_runs.documents_seen`` over — short enough that a fleet
 #: view reflects the CURRENT pace of a multi-partition pass (not a
 #: multi-hour average that would hide a stalled partition), long enough to
 #: smooth over one connection's own batch-flush cadence
@@ -1815,16 +1900,16 @@ def _facts_throughput_and_eta(connection: Dict[str, Any], *, pending: int) -> Di
 
     Throughput is documents ingested in the trailing
     :data:`_FACTS_THROUGHPUT_WINDOW_MINUTES` minutes, summed across every
-    ``facts_ingest_runs`` row (any partition, any run) whose ``corpus_ids``
+    ``graph_ingest_runs`` row (any partition, any run) whose ``corpus_ids``
     overlaps this connection's OWN collections
     (``connectors.sharepoint.facts_extraction.collection_ids_for``) —
     connection-scoped the same way ``_sharepoint_pipeline_cell`` already
     resolves a connection's crawl/extract/facts counts, since a run report
     itself carries no connection id (see
-    :meth:`~src.repositories.facts_ingest_runs_pg.FactsIngestRunsPgRepository
+    :meth:`~src.repositories.graph_ingest_runs_pg.GraphIngestRunsPgRepository
     .documents_done_since`'s docstring). ``None`` for both fields when
     there is no throughput signal yet — no recent run, an unresolvable
-    connection, or a DuckDB-backed instance (``facts_ingest_runs_repo()``
+    connection, or a DuckDB-backed instance (``graph_ingest_runs_repo()``
     is PG-only, A3 ratchet) — never a fabricated ``0``/ETA. ``facts_eta_seconds``
     is additionally ``None`` whenever ``pending`` is already ``0`` (nothing
     left to estimate), even though throughput itself may still be
@@ -1835,13 +1920,13 @@ def _facts_throughput_and_eta(connection: Dict[str, Any], *, pending: int) -> Di
     """
     try:
         from connectors.sharepoint.facts_extraction import collection_ids_for
-        from src.repositories import facts_ingest_runs_repo
+        from src.repositories import graph_ingest_runs_repo
 
         corpus_ids = collection_ids_for(connection)
         if not corpus_ids:
             return {"facts_docs_per_hour": None, "facts_eta_seconds": None}
         since = datetime.now(timezone.utc) - timedelta(minutes=_FACTS_THROUGHPUT_WINDOW_MINUTES)
-        documents = facts_ingest_runs_repo().documents_done_since(corpus_ids, since)
+        documents = graph_ingest_runs_repo().documents_done_since(corpus_ids, since)
     except Exception:  # noqa: BLE001 — observability, never load-bearing
         return {"facts_docs_per_hour": None, "facts_eta_seconds": None}
     if documents <= 0:
@@ -2975,7 +3060,7 @@ def _extraction_config_rows(connection: Optional[Dict[str, Any]] = None) -> List
             note=(
                 "a real ceiling on one run: at expiry the crawl stops, persists its state and the "
                 "job fails. Nothing already ingested is lost and the next run resumes from the "
-                "persisted deltaLinks/cTags, so a timeout costs re-work, never coverage. 0 = unbounded."
+                "persisted deltaLinks/cTags, so a timeout costs re-work, never coverage."
             ),
         ),
         _config_row(

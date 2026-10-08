@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

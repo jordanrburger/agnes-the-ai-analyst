@@ -44,6 +44,7 @@ import logging
 import os
 import re
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -51,6 +52,7 @@ from typing import Any, Final
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from markupsafe import Markup
 
 from app import instance_config as _cfg
 
@@ -59,6 +61,8 @@ logger = logging.getLogger(__name__)
 _ASSETS_DIR: Final = Path(__file__).resolve().parent / "brand_assets"
 BRAND_SCHEMA_PATH: Final = _ASSETS_DIR / "brand.schema.json"
 DEFAULT_BRAND_PATH: Final = _ASSETS_DIR / "agnes-paper.json"
+NAVY_BRAND_PATH: Final = _ASSETS_DIR / "agnes-navy.json"
+BLUE_BRAND_PATH: Final = _ASSETS_DIR / "agnes-blue.json"
 BRAND_FILE_ENV: Final = "AGNES_BRAND_FILE"
 
 
@@ -339,14 +343,38 @@ BRAND_TO_DS_EXTRA: Final[dict[str, tuple[str, ...]]] = {
     # brand file had already stated the ink to use.
     "primaryForeground": ("--ds-primary-ink",),
 }
+# Registry typography → the chrome's font variables. Both families are set
+# because only the paper theme derives `--font-primary` from `--ds-font`; the
+# blue/navy/dark palettes (style-custom.css) declare it literally. There is no
+# display-font variable in the chrome, so `fontDisplay` reaches the SPA only.
+BRAND_TYPOGRAPHY_TO_CHROME: Final[dict[str, tuple[str, ...]]] = {
+    "fontFamily": ("--ds-font", "--font-primary"),
+    "fontMono": ("--ds-font-mono", "--font-mono"),
+}
+# Registry radii → style-custom.css's radius scale, one step each; `lg` also
+# sets the legacy `--radius` (what `theme.radius` sets), which most chrome rules
+# read. `--ds-radius-btn` (paper: 9px) is deliberately off-scale and stays out:
+# a brand that wants its buttons rounder says so in `extensions.agnes.tokens`.
+BRAND_RADII_TO_CHROME: Final[dict[str, tuple[str, ...]]] = {
+    "sm": ("--radius-sm",),
+    "md": ("--radius-md",),
+    "lg": ("--radius-lg", "--radius"),
+    "xl": ("--radius-xl",),
+    "2xl": ("--radius-2xl",),
+    "full": ("--radius-full",),
+}
+# brand.schema.json's `cssValue`: nothing that can end the declaration, the rule
+# or the `<style>` element. Re-checked at render time, next to the Markup below.
+_BRAND_CSS_VALUE_RE: Final = re.compile(r"^[A-Za-z0-9#(),.%'/ _-]{1,200}$")
 
 
 def brand_to_ds_overrides(brand: Brand) -> dict[str, str]:
-    """Every CSS variable ``brand`` recolors in the Jinja chrome, as ``{var: value}``.
+    """Every CSS variable ``brand`` sets in the Jinja chrome, as ``{var: value}``.
 
     Pure: does not consult which brand is active. Registry colours go through
-    THEME_CSS_VAR_MAP first, then ``extensions.agnes.tokens`` overlays verbatim
-    so a per-token value always wins over a derived one.
+    THEME_CSS_VAR_MAP first, typography and radii through their own maps
+    above, then ``extensions.agnes.tokens`` overlays verbatim so a per-token
+    value always wins over a derived one.
     """
     out: dict[str, str] = {}
     for color, theme_key in BRAND_TO_THEME_KEY.items():
@@ -361,6 +389,13 @@ def brand_to_ds_overrides(brand: Brand) -> dict[str, str]:
             continue
         for css_var in css_vars:
             out[css_var] = rgb_triplet_to_hex(triplet)
+    theme = brand.raw.get("theme", {})
+    for group, mapping in (("typography", BRAND_TYPOGRAPHY_TO_CHROME), ("radii", BRAND_RADII_TO_CHROME)):
+        for name, value in (theme.get(group) or {}).items():
+            if not (isinstance(value, str) and value.strip()):
+                continue
+            for css_var in mapping.get(name, ()):
+                out[css_var] = value
     out.update(brand.tokens)
     return out
 
@@ -375,11 +410,22 @@ def brand_css_overrides() -> dict[str, str]:
     brand = get_brand()
     if not is_operator_brand(brand):
         return {}
-    return brand_to_ds_overrides(brand)
+    # Marked safe so autoescape leaves a quoted font family (`'Inter', …`) as
+    # written: `_theme.html` renders into a `<style>` element, where `&#39;` is
+    # not decoded and would break the whole declaration. Safe because every
+    # value is either a derived hex or matches the schema's `cssValue`, which
+    # admits no `<`, `;`, `{`, `}` or `"` — re-checked here rather than trusted.
+    out: dict[str, str] = {}
+    for css_var, value in brand_to_ds_overrides(brand).items():
+        if _BRAND_CSS_VALUE_RE.match(value):
+            out[css_var] = Markup(value)
+        else:
+            logger.warning("brand %s: %s ignored, not a plain CSS value", brand.id, css_var)
+    return out
 
 
 # --------------------------------------------------------------------------
-# SPA mount: scoped "R G B" tokens (Plan C consumes these)
+# SPA mount: the brand's whole theme, scoped
 # --------------------------------------------------------------------------
 
 # Where the design system's own tokens land: web/src/build-plugins/scope-design-
@@ -392,11 +438,37 @@ SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight"
 # exactly what `#agnes-spa` matches, at twice the specificity. The bundle's
 # stylesheet loads from the body and this rule from the head, so a tie would hand
 # the tokens to the design system on document order alone.
-SPA_TOKEN_SELECTOR: Final = "#agnes-spa#agnes-spa, [data-agnes-spa-portal][data-agnes-spa-portal]"
+#
+# Plus every `.tailwindcss-preflight` under either of them: each @keboola/design
+# component puts that class on its own root, so the design system's stock tokens
+# are re-declared there, and a declaration on an element beats any value it would
+# inherit from the mount. The descendant branches outrank that bare class.
+SPA_TOKEN_SELECTOR: Final = (
+    "#agnes-spa#agnes-spa, #agnes-spa#agnes-spa .tailwindcss-preflight, "
+    "[data-agnes-spa-portal][data-agnes-spa-portal], "
+    "[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight"
+)
 
 
 def _kebab(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
+
+
+#: The registry's own vocabulary for non-colour groups doesn't kebab-case onto
+#: the same variable name @keboola/design writes (``typography.fontFamily``
+#: becomes ``--font-sans``, not ``--font-family``; ``radii.sm`` becomes
+#: ``--radius-sm``, not ``--sm``) — this is the same mapping the design
+#: system's own (unexported) ``tokensToCssVars`` uses, mirrored here because
+#: nothing importable does it for us. ``tests/test_branding.py`` and
+#: ``web/src/theme/spa-brand-css-vars.contract.test.tsx`` read the same JSON
+#: fixture and prove this mirror agrees with the real component, so a future
+#: @keboola/design upgrade that renames a token is caught here rather than
+#: drifting silently.
+_TYPOGRAPHY_VAR_NAMES: Final[dict[str, str]] = {
+    "fontFamily": "--font-sans",
+    "fontDisplay": "--font-display",
+    "fontMono": "--font-mono",
+}
 
 
 def brand_spa_tokens(brand: Brand) -> dict[str, str]:
@@ -406,14 +478,113 @@ def brand_spa_tokens(brand: Brand) -> dict[str, str]:
     return {f"--{_kebab(name)}": triplet for name, triplet in brand.colors.items()}
 
 
+def brand_spa_theme(brand: Brand) -> dict[str, Any]:
+    """``brand``'s ``theme`` object verbatim, filtered to the groups the SPA
+    consumes (colours, dark colours, typography, radii, shadows) — a
+    pass-through of the registry-shaped JSON, not a new derivation. ``chart``/
+    ``sidebar`` sub-palettes and ``spacing``/``motion``/``gradient`` are
+    accepted by the schema but not yet mapped to a CSS variable below; a brand
+    setting them sees no effect, same as it silently would for
+    :attr:`Brand.colors` today."""
+    theme = brand.raw.get("theme", {})
+    return {key: theme[key] for key in ("colors", "colorsDark", "typography", "radii", "shadows") if key in theme}
+
+
+def spa_theme_css_vars(theme: Mapping[str, Any], scheme: str = "light") -> dict[str, str]:
+    """The CSS custom properties for one colour scheme of ``theme`` (as returned
+    by :func:`brand_spa_theme`) — colours, typography, radii, shadows.
+
+    Mirrors @keboola/design's internal ``tokensToCssVars`` (in
+    ``ThemeProvider``), var-for-var. That function is not part of the
+    package's public export (only ``ThemeProvider``/``ThemeScope`` are), so it
+    cannot be called directly from Python or from a Python test; the contract
+    test mounts the real component instead and diffs its computed styles
+    against this function's output for a shared fixture.
+    """
+    colors: Mapping[str, Any] = (theme.get("colorsDark") if scheme == "dark" else theme.get("colors")) or {}
+    typography: Mapping[str, Any] = theme.get("typography") or {}
+    radii: Mapping[str, Any] = theme.get("radii") or {}
+    shadows: Mapping[str, Any] = theme.get("shadows") or {}
+
+    out: dict[str, str] = {}
+    for name, value in colors.items():
+        if isinstance(value, str) and value.strip():
+            out[f"--{_kebab(name)}"] = value
+    for name, value in typography.items():
+        var = _TYPOGRAPHY_VAR_NAMES.get(name)
+        if var is not None and isinstance(value, str) and value.strip():
+            out[var] = value
+    for name, value in radii.items():
+        if isinstance(value, str) and value.strip():
+            out[f"--radius-{_kebab(name)}"] = value
+    for name, value in shadows.items():
+        if isinstance(value, str) and value.strip():
+            out[f"--shadow-{_kebab(name)}"] = value
+    return out
+
+
+#: ``instance.theme`` → (bundled brand for light mode, bundled brand whose
+#: ``colorsDark`` paints dark mode), mirroring what `_theme_resolve.html` puts on
+#: ``<html>``: ``auto`` in light mode is the bare ``:root`` look (navy), and a
+#: ``dark`` instance a user flips to light gets ``blue`` while its dark mode is
+#: the plain dark palette, no variant.
+_BUNDLED_THEME_BRANDS: Final[dict[str, tuple[Path, Path]]] = {
+    "paper": (DEFAULT_BRAND_PATH, DEFAULT_BRAND_PATH),
+    "blue": (BLUE_BRAND_PATH, BLUE_BRAND_PATH),
+    "navy": (NAVY_BRAND_PATH, NAVY_BRAND_PATH),
+    "auto": (NAVY_BRAND_PATH, NAVY_BRAND_PATH),
+    "dark": (BLUE_BRAND_PATH, NAVY_BRAND_PATH),
+}
+
+
+def _bundled_brand(path: Path) -> Brand:
+    """A bundled brand file, or the bundled default when it cannot be read."""
+    if path == DEFAULT_BRAND_PATH:
+        return _default_brand()
+    try:
+        return _load_cached(path)
+    except BrandError as exc:
+        _warn_once(f"brand-bundled:{path}", f"{exc}; using the bundled default brand")
+        return _default_brand()
+
+
+def bundled_spa_theme(instance_theme: str) -> dict[str, Any]:
+    """The SPA theme an instance with no operator brand paints for its
+    ``instance.theme`` — the bundled brand generated from that theme's own
+    stylesheet blocks, so the SPA matches the Jinja chrome around it."""
+    light_path, dark_path = _BUNDLED_THEME_BRANDS.get(instance_theme, _BUNDLED_THEME_BRANDS["paper"])
+    theme = brand_spa_theme(_bundled_brand(light_path))
+    if dark_path != light_path:
+        dark = brand_spa_theme(_bundled_brand(dark_path)).get("colorsDark")
+        theme = {**theme, **({"colorsDark": dark} if dark else {})}
+    return theme
+
+
 def brand_spa_tokens_css(brand: Brand, selector: str = SPA_TOKEN_SELECTOR) -> str:
-    """One CSS rule scoping the SPA tokens to ``selector`` — never ``:root``, so the
-    Jinja chrome's own variables are untouched."""
-    tokens = brand_spa_tokens(brand)
-    if not tokens:
-        return ""
-    body = " ".join(f"{name}: {value};" for name, value in tokens.items())
-    return f"{selector} {{ {body} }}"
+    """CSS scoping ``brand``'s whole SPA theme — light and (if present) dark —
+    to ``selector``, never ``:root``, so the Jinja chrome's own variables are
+    untouched. Colour scheme follows ``<html data-theme="dark">``, matching
+    how the Jinja chrome itself switches (`design-tokens.css`)."""
+    return spa_theme_tokens_css(brand_spa_theme(brand), selector)
+
+
+def spa_theme_tokens_css(theme: Mapping[str, Any], selector: str = SPA_TOKEN_SELECTOR) -> str:
+    """:func:`brand_spa_tokens_css` for a theme object rather than a brand."""
+    light = spa_theme_css_vars(theme, "light")
+    dark = spa_theme_css_vars(theme, "dark")
+    parts = []
+    if light:
+        body = " ".join(f"{name}: {value};" for name, value in light.items())
+        parts.append(f"{selector} {{ {body} }}")
+    if dark:
+        body = " ".join(f"{name}: {value};" for name, value in dark.items())
+        # A prefix binds to one branch of a selector list, not to all of them, so
+        # each branch gets its own: prefixing the list whole would leave the
+        # portal branch unconditional and paint it dark in every theme.
+        branches = [b.strip() for b in selector.split(",") if b.strip()]
+        dark_selector = ", ".join(f'[data-theme="dark"] {b}' for b in branches)
+        parts.append(f"{dark_selector} {{ {body} }}")
+    return "\n".join(parts)
 
 
 # --------------------------------------------------------------------------

@@ -12,7 +12,7 @@ collection is re-pointed to the target, in ONE transaction.
 PG-first ratchet (A3): brand-new app-state surface, Postgres-only by
 construction — the tables this touches beyond the frozen ``file_corpora`` /
 ``corpus_files`` / ``corpus_chunks`` pair (``corpus_file_sources``,
-``corpus_file_events``, ``claims``, ``fact_alias_sources``) are themselves
+``corpus_file_events``, ``claims``, ``node_alias_sources``) are themselves
 PG-only (A3 ratchet, no DuckDB sibling), so the operation as a whole can
 never run against a DuckDB-backed instance. No matching DuckDB module is
 possible or intended — a DuckDB-backed instance never resolves this repo key
@@ -24,7 +24,7 @@ for ``corpus_files``/``corpus_chunks``/``corpus_file_events``/``claims`` (no
 unique constraint keyed on ``corpus_id`` alone survives the merge — see
 :meth:`consolidate`'s docstring for the one exception, ``corpus_files.path``,
 which IS pre-checked). ``corpus_file_sources`` (unique on ``(corpus_id,
-source_stable_id)``) and ``fact_alias_sources`` (PK ``(type, natural_key,
+source_stable_id)``) and ``node_alias_sources`` (PK ``(type, natural_key,
 corpus_id)``) can genuinely collide once merged — the former is pre-checked
 and refused (the same document identity present in two source scopes is a
 real, if rare, cross-scope duplicate an admin should investigate, not merge
@@ -173,7 +173,7 @@ class SharePointCollectionConsolidationPgRepository:
                 or 0
             )
 
-            # fact_alias_sources: PK (type, natural_key, corpus_id) — a
+            # node_alias_sources: PK (type, natural_key, corpus_id) — a
             # straight UPDATE can collide when a source and the target
             # already independently derived the SAME alias from their own
             # evidence (exactly what this table is designed to hold several
@@ -181,15 +181,15 @@ class SharePointCollectionConsolidationPgRepository:
             # so the merge dedups instead of failing.
             conn.execute(
                 sa.text(
-                    "INSERT INTO fact_alias_sources (type, natural_key, corpus_id) "
-                    "SELECT type, natural_key, :target FROM fact_alias_sources "
+                    "INSERT INTO node_alias_sources (type, natural_key, corpus_id) "
+                    "SELECT type, natural_key, :target FROM node_alias_sources "
                     "WHERE corpus_id = ANY(:sources) "
                     "ON CONFLICT DO NOTHING"
                 ),
                 {"target": target_id, "sources": source_ids},
             )
             conn.execute(
-                sa.text("DELETE FROM fact_alias_sources WHERE corpus_id = ANY(:sources)"),
+                sa.text("DELETE FROM node_alias_sources WHERE corpus_id = ANY(:sources)"),
                 {"sources": source_ids},
             )
 
@@ -259,13 +259,13 @@ class SharePointCollectionConsolidationPgRepository:
             )
 
         # TCRD-296 E.21: the re-pointed `claims.corpus_id` rows above leave
-        # `fact_collection_stats`/`*_collection_membership` stale for both
+        # `graph_collection_stats`/`*_collection_membership` stale for both
         # the (now-emptied) sources and the target — a scoped rebuild after
         # this transaction commits is the same one-line hook every other
-        # bulk claims-mutation path in `facts_pg.py` uses.
-        from src.repositories import facts_repo
+        # bulk claims-mutation path in `graph_pg.py` uses.
+        from src.repositories import graph_repo
 
-        facts_repo().rebuild_collection_stats(corpus_ids=[*source_ids, target_id])
+        graph_repo().rebuild_collection_stats(corpus_ids=[*source_ids, target_id])
 
         return {
             "files_moved": files_moved,

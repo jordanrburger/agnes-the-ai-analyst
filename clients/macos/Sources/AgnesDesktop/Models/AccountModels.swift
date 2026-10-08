@@ -45,17 +45,23 @@ public struct AccountFeatures: Decodable, Equatable, Sendable {
 
 public struct AccountBrand: Decodable, Equatable, Sendable {
   public let name: String
+  public let short: String
 
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     name = c.value(.name, default: "")
+    let wireShort: String = c.value(.short, default: "")
+    short = wireShort.isEmpty ? name : wireShort
   }
 
-  enum CodingKeys: String, CodingKey { case name }
+  enum CodingKeys: String, CodingKey { case name, short }
 
   public static let empty = AccountBrand(name: "")
 
-  init(name: String) { self.name = name }
+  init(name: String, short: String? = nil) {
+    self.name = name
+    self.short = short ?? name
+  }
 }
 
 public struct AccountInstance: Decodable, Equatable, Sendable {

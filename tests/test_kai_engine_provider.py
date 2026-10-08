@@ -28,14 +28,12 @@ import contextlib
 import hashlib
 import hmac
 import json
-import os
 import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import httpx
 import pytest
 
@@ -45,9 +43,9 @@ from app.chat.kai_engine_provider import KaiEngineProvider
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
-from app.chat.workdir import WorkdirManager
+from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +64,29 @@ def _reset_coordination():
     reset_coordination_for_tests()
     yield
     reset_coordination_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _uploads_visible_everywhere(monkeypatch):
+    """This file tests turn/tarball PACKING mechanics against a fake engine,
+    not TEAG-212 per-chat SCOPING (Postgres-only, covered separately in
+    tests/test_sandbox_uploads_visibility.py and tests/db_pg/test_chat_
+    uploads_pg.py). Without this, every upload written straight to disk here
+    would need a real `chat_uploads` row — pure incidental coupling to a
+    backend these tests otherwise never touch. Patched to "the whole
+    directory is visible", matching the pre-TEAG-212 behavior these tests
+    were written against."""
+    from app.chat import sandbox_uploads
+    from app.chat.workdir import user_uploads_dir
+
+    def _everything(user_email: str, chat_id: str) -> dict:
+        uploads = user_uploads_dir(user_email)
+        try:
+            return {p.name: p for p in uploads.iterdir() if p.is_file()}
+        except OSError:
+            return {}
+
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_paths", _everything)
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +164,10 @@ class FakeEngine(httpx.AsyncBaseTransport):
         #: mid-await.
         self.approval_gate: asyncio.Event | None = None
         self.approvals: list[dict] = []
+        #: When set, POST /stop blocks until the test releases it — the
+        #: window in which the turn it was meant to interrupt can finish on
+        #: its own underneath the parked stop.
+        self.stop_gate: asyncio.Event | None = None
         #: Per-turn scripts, consumed in order. Each: {"status": int,
         #: "body": dict}, {"raise": exc} or
         #: {"pre": [...], "gate": Event|None, "post": [...]}.
@@ -154,9 +179,13 @@ class FakeEngine(httpx.AsyncBaseTransport):
         if request.method == "POST" and path == "/api/chat":
             self.chat_requests.append({"body": json.loads(body), "auth": request.headers.get("authorization", "")})
             spec = self.turns.pop(0) if self.turns else {"pre": [{"type": "finish"}]}
+            if spec.get("on_turn"):
+                spec["on_turn"]()
             status = spec.get("status", 200)
             if status != 200:
-                return httpx.Response(status, json=spec.get("body", {"message": "refused"}))
+                return httpx.Response(
+                    status, json=spec.get("body", {"message": "refused"}), headers=spec.get("headers")
+                )
             stream: httpx.AsyncByteStream
             if "raise" in spec:
                 stream = _RaisingStream(spec["raise"])
@@ -167,6 +196,8 @@ class FakeEngine(httpx.AsyncBaseTransport):
             return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
         if request.method == "POST" and path.endswith("/stop"):
             self.stop_count += 1
+            if self.stop_gate is not None:
+                await self.stop_gate.wait()
             if self.stop_status != 200:
                 return httpx.Response(self.stop_status, json={"message": "cannot stop"})
             return httpx.Response(200, json={"stopped": True})
@@ -248,19 +279,23 @@ def _session_dir_with_uploads(tmp_path, monkeypatch):
     """A session dir shaped like ``prepare_session_dir``'s, under a DATA_DIR
     of its own. Returns (session_dir, workspace_uploads).
 
-    The ``uploads`` symlink is written RELATIVE to the server's CWD, which is
-    what ``prepare_session_dir`` does (``DATA_DIR`` is commonly a relative
-    path in development) — so it does not resolve from inside the session dir.
-    A delivery path that opens the link instead of the workspace directory it
-    was made from silently finds nothing, which is exactly how the first cut
-    of this fix passed its tests and delivered no file at all.
+    ``_uploads_dir`` reads the WORKSPACE directory, never the session dir's
+    own ``uploads/`` (that copy — a real directory of per-file symlinks
+    since TEAG-212's ``_sync_visible_uploads`` — only matters to the docker
+    provider's bind mounts; this provider delivers straight from Python, no
+    container filesystem involved). What gates it is
+    ``UPLOADS_SYNC_MARKER``, a file only that sync writes, so a session dir
+    built by hand here has to plant it too or every test through this helper
+    reads as "session has no uploads at all".
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     workspace_uploads = tmp_path / "users" / "u@x" / "workspace" / "uploads"
     workspace_uploads.mkdir(parents=True)
     session_dir = tmp_path / "users" / "u@x" / "sessions" / "s1"
     session_dir.mkdir(parents=True)
-    os.symlink("users/u@x/workspace/uploads", session_dir / "uploads")
+    session_uploads = session_dir / "uploads"
+    session_uploads.mkdir()
+    (session_uploads / UPLOADS_SYNC_MARKER).touch()
     return session_dir, workspace_uploads
 
 
@@ -306,6 +341,40 @@ def test_an_upload_pasted_mid_conversation_rides_the_turn(tmp_path, monkeypatch)
         (part,) = _file_parts(engine.chat_requests[1]["body"])
         assert part["filename"] == "pasted.csv"
         assert base64.b64decode(part["url"].split(",", 1)[1]) == b"region,revenue\nCZ,42\n"
+
+    asyncio.run(_run())
+
+
+def test_queued_turns_each_receive_the_images_their_own_message_names(tmp_path, monkeypatch):
+    import os
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 100)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(2)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        first = "artifact-selection-20260930-100000-aaaaaaaa-1.png"
+        second = "artifact-selection-20260930-100001-bbbbbbbb-1.png"
+        (uploads / first).write_bytes(b"a" * 80)
+        (uploads / second).write_bytes(b"b" * 80)
+        os.utime(uploads / first, ns=(1_000_000_000, 1_000_000_000))
+        os.utime(uploads / second, ns=(2_000_000_000, 2_000_000_000))
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": f'{{"images": ["uploads/{first}"]}} first chart?'})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": f'{{"images": ["uploads/{second}"]}} second chart?'})
+        await _drain_until_done(handle)
+        await handle.kill()
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[0]["body"])] == [first]
+        assert [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])] == [second]
 
     asyncio.run(_run())
 
@@ -467,7 +536,9 @@ def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(
         small = uploads / "notes.txt"
         small.write_bytes(b"ab")
         chat_id = str(uuid.uuid4())
-        sandbox_uploads.record_archive_uploads(chat_id, sandbox_uploads.list_uploads(uploads))
+        sandbox_uploads.record_archive_uploads(
+            chat_id, sandbox_uploads.list_uploads(uploads, visible_names=frozenset(p.name for p in uploads.iterdir()))
+        )
 
         handle = await provider.spawn(
             workdir=session_dir,
@@ -618,6 +689,42 @@ def test_a_co_session_delivers_no_uploads(tmp_path, monkeypatch):
     asyncio.run(_run())
 
 
+def test_a_forged_sync_marker_does_not_unlock_uploads_in_a_co_session(tmp_path, monkeypatch):
+    """The ephemeral session dir is agent-writable — a co-drive agent could
+    plant its own ``uploads/`` directory AND ``UPLOADS_SYNC_MARKER`` inside
+    it, which the marker check alone would then read as a legitimate server
+    sync. ``AGNES_CO_SESSION`` on env is checked first and is authoritative
+    — the server sets it before spawn, the agent cannot rewrite it — so this
+    forgery must still resolve to no uploads at all (#2869, round 6, SR-6)."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
+        ephemeral = tmp_path / "co"
+        ephemeral.mkdir()
+        # The forgery: an agent-planted directory carrying the exact marker
+        # only the server's own sync is supposed to write.
+        (ephemeral / "uploads").mkdir()
+        (ephemeral / "uploads" / UPLOADS_SYNC_MARKER).touch()
+
+        handle = await provider.spawn(
+            workdir=ephemeral,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_CO_SESSION": "1"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _file_parts(engine.chat_requests[0]["body"]) == []
+
+    asyncio.run(_run())
+
+
 def test_resume_carries_the_co_session_flag_rather_than_guessing(tmp_path, monkeypatch):
     """``resume`` gets env, not a session dir, so the absent symlink cannot
     answer for it — resolving uploads from ``user_email`` alone would hand a
@@ -698,24 +805,31 @@ def test_turn_translates_stream_to_frames():
         await handle.kill()
 
         assert _types(frames) == [
-            "runner_ready",
+            "activity",
+            "activity",
             "token",
             "token",
+            "activity",
             "tool_call",
             "tool_result",
             "token",
             "assistant_message",
             "done",
         ]
-        tool_call = frames[3]
+        assert frames[0] == {"type": "activity", "kind": "starting"}
+        assert frames[1] == {"type": "activity", "kind": "thinking"}
+        assert frames[4] == {"type": "activity", "kind": "tool_input", "tool": "run_query", "tool_use_id": "call-1"}
+        tool_call = frames[5]
         assert tool_call["tool"] == "run_query"
         assert tool_call["tool_use_id"] == "call-1"
         assert tool_call["args"] == {"sql": "SELECT 1"}
-        tool_result = frames[4]
+        tool_result = frames[6]
         assert tool_result["tool_use_id"] == "call-1"
+        # The name, same as the paired tool_call — not the pairing id.
+        assert tool_result["tool"] == tool_call["tool"] == "run_query"
         assert json.loads(tool_result["result"]) == {"rows": 1}
         # Segments join with a blank line, like the runner's TextBlock join.
-        assert frames[6]["content"] == "Hello\n\nDone."
+        assert frames[8]["content"] == "Hello\n\nDone."
 
         # Wire contract toward the engine.
         req = engine.chat_requests[0]
@@ -725,6 +839,90 @@ def test_turn_translates_stream_to_frames():
         part = req["body"]["message"]["parts"][0]
         assert part == {"type": "text", "text": "hi"}
         uuid.UUID(req["body"]["message"]["id"])  # engine requires a uuid message id
+
+    asyncio.run(_run())
+
+
+def _activity_frames(frames: list[dict]) -> list[dict]:
+    return [f for f in frames if f["type"] == "activity"]
+
+
+def test_a_started_tool_call_is_announced_before_its_arguments_exist():
+    """`tool-input-start` is the engine saying the model has begun a tool call
+    whose arguments are still being generated — seconds for a long script. The
+    frame names the tool and nothing else: no arguments exist yet, and the
+    model's reasoning that streams around it is never a frame at all."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "reasoning-start", "id": "reasoning-1"},
+                    {"type": "reasoning-delta", "id": "reasoning-1", "delta": "PRIVATE-REASONING"},
+                    {"type": "reasoning-end", "id": "reasoning-1"},
+                    {"type": "tool-input-start", "toolCallId": "call-1", "toolName": "mcp__host__query"},
+                    {"type": "tool-input-delta", "toolCallId": "call-1", "inputTextDelta": '{"sql": "SEL'},
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "call-1",
+                        "toolName": "mcp__host__query",
+                        "input": {"sql": "SELECT 1"},
+                    },
+                    {"type": "tool-output-available", "toolCallId": "call-1", "output": {"rows": 1}},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, str(uuid.uuid4()))
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _types(frames) == [
+            "activity",
+            "activity",
+            "activity",
+            "tool_call",
+            "tool_result",
+            "assistant_message",
+            "done",
+        ]
+        assert frames[2] == {
+            "type": "activity",
+            "kind": "tool_input",
+            "tool": "mcp__host__query",
+            "tool_use_id": "call-1",
+        }
+        assert "PRIVATE-REASONING" not in json.dumps(frames)
+        assert "SEL" not in json.dumps(frames[2])
+
+    asyncio.run(_run())
+
+
+def test_a_tool_start_with_no_name_announces_nothing():
+    """A frame that cannot name the tool has nothing to tell the reader."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "tool-input-start", "toolCallId": "call-1"},
+                    {"type": "text-delta", "id": "t1", "delta": "Hi"},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, str(uuid.uuid4()))
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+
+        assert [f["kind"] for f in _activity_frames(frames)] == ["starting"]
 
     asyncio.run(_run())
 
@@ -741,7 +939,8 @@ def test_http_refusal_emits_error_then_done():
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
         await handle.kill()
-        assert _types(frames) == ["runner_ready", "error", "done"]
+        assert frames[0] == {"type": "activity", "kind": "starting"}
+        assert _types(frames) == ["activity", "error", "done"]
         assert frames[1]["kind"] == "engine_error"
         assert "500" in frames[1]["message"]
 
@@ -751,11 +950,12 @@ def test_http_refusal_emits_error_then_done():
 def test_final_record_without_trailing_blank_line_still_counts():
     """A stream that closes right after its last `data:` line (no trailing
     blank-line record boundary) must still dispatch that record — dropping it
-    loses whatever the engine said last (Devin Review on this PR)."""
+    loses whatever the engine said last (#2869)."""
 
     async def _run():
         engine = FakeEngine()
         raw = (
+            b'data: {"type": "start"}\n\n'
             b'data: {"type": "text-delta", "id": "a", "delta": "whole answer"}\n\n'
             b'data: {"type": "finish"}\n'  # stream ends here — no blank line
         )
@@ -765,7 +965,7 @@ def test_final_record_without_trailing_blank_line_still_counts():
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
         await handle.kill()
-        assert _types(frames) == ["runner_ready", "token", "assistant_message", "done"]
+        assert _types(frames) == ["activity", "activity", "token", "assistant_message", "done"]
         # And a final PAYLOAD-BEARING record is translated, not just `finish`:
         engine2 = FakeEngine()
         engine2.turns = [{"raw": b'data: {"type": "text-delta", "id": "a", "delta": "tail"}\n'}]
@@ -786,6 +986,7 @@ def test_engine_error_event_persists_partial_text():
         engine.turns = [
             {
                 "pre": [
+                    {"type": "start"},
                     {"type": "text-start", "id": "t1"},
                     {"type": "text-delta", "id": "t1", "delta": "partial answer"},
                     {"type": "error", "errorText": "SDK execution failed"},
@@ -798,11 +999,151 @@ def test_engine_error_event_persists_partial_text():
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
         await handle.kill()
-        assert _types(frames) == ["runner_ready", "token", "error", "assistant_message", "done"]
+        assert _types(frames) == ["activity", "activity", "token", "error", "assistant_message", "done"]
         # The partial the user already saw survives into history — the
         # open (never text-end'ed) segment still contributes.
-        assert frames[3]["content"] == "partial answer"
-        assert frames[2]["message"] == "SDK execution failed"
+        assert frames[4]["content"] == "partial answer"
+        assert frames[3]["message"] == "SDK execution failed"
+
+    asyncio.run(_run())
+
+
+def test_a_tool_turn_announces_each_phase_before_the_frame_that_ends_it():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "data-status", "data": {"status": "requesting"}},
+                    {"type": "tool-input-start", "toolCallId": "c1", "toolName": "mcp__agnes__query"},
+                    {"type": "tool-input-delta", "toolCallId": "c1", "inputTextDelta": "{"},
+                    {
+                        "type": "tool-input-available",
+                        "toolCallId": "c1",
+                        "toolName": "mcp__agnes__query",
+                        "input": {"sql": "SELECT 1"},
+                    },
+                    {"type": "tool-output-available", "toolCallId": "c1", "output": "1"},
+                    {"type": "text-delta", "id": "t", "delta": "One."},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert _types(frames) == [
+            "activity",
+            "activity",
+            "activity",
+            "tool_call",
+            "tool_result",
+            "token",
+            "assistant_message",
+            "done",
+        ]
+        assert frames[:3] == [
+            {"type": "activity", "kind": "starting"},
+            {"type": "activity", "kind": "thinking"},
+            {"type": "activity", "kind": "tool_input", "tool": "mcp__agnes__query", "tool_use_id": "c1"},
+        ]
+
+    asyncio.run(_run())
+
+
+def test_every_turn_on_a_handle_announces_starting_then_thinking():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"pre": [{"type": "start"}, {"type": "text-delta", "id": "a", "delta": "one"}, {"type": "finish"}]},
+            {"pre": [{"type": "start"}, {"type": "text-delta", "id": "b", "delta": "two"}, {"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "first"})
+        first = await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "second"})
+        second = await _drain_until_done(handle)
+        await handle.kill()
+        for frames in (first, second):
+            assert _types(frames) == ["activity", "activity", "token", "assistant_message", "done"]
+            assert [f["kind"] for f in _activity_frames(frames)] == ["starting", "thinking"]
+
+    asyncio.run(_run())
+
+
+def test_engine_events_the_client_cannot_use_emit_nothing():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "data-status", "data": {"status": "requesting"}},
+                    {"type": "step-start"},
+                    {"type": "start-step"},
+                    {"type": "reasoning-start", "id": "r"},
+                    {"type": "reasoning-delta", "id": "r", "delta": "hmm"},
+                    {"type": "reasoning-end", "id": "r"},
+                    {"type": "data-usage", "data": {"inputTokens": 1}},
+                    {"type": "data-chat", "data": {}},
+                    {"type": "text-start", "id": "t"},
+                    {"type": "text-end", "id": "t"},
+                    {"type": "finish-step"},
+                    {"type": "finish"},
+                ]
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert frames == [{"type": "activity", "kind": "starting"}, {"type": "done"}]
+
+    asyncio.run(_run())
+
+
+def test_a_cancel_that_raced_the_turn_start_announces_no_phase():
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        handle._stop_requested = True
+        await handle._run_turn("hi")
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert frames == [{"type": "done"}]
+        assert engine.chat_requests == []
+
+    asyncio.run(_run())
+
+
+def test_no_frame_the_handle_emits_claims_a_runner_booted():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [
+            {"pre": [{"type": "start"}, {"type": "text-delta", "id": "a", "delta": "x"}, {"type": "finish"}]}
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frames = await _drain_until_done(handle)
+        frames += await _read_trailing(handle)
+        await handle.kill()
+        dead = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={"AGNES_SESSION_ID": "chat_abc123", "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        dead_frames = await _drain_until_done(dead)
+        await _send(dead, {"type": "user_msg", "text": "hello?"})
+        dead_frames += await _drain_until_done(dead)
+        await dead.kill()
+        assert "runner_ready" not in _types(frames)
+        assert _types(dead_frames) == ["error", "done", "error", "done"]
 
     asyncio.run(_run())
 
@@ -819,6 +1160,7 @@ def test_cancel_posts_stop_and_suppresses_abort_noise():
         engine.turns = [
             {
                 "pre": [
+                    {"type": "start"},
                     {"type": "text-start", "id": "t1"},
                     {"type": "text-delta", "id": "t1", "delta": "thinking"},
                 ],
@@ -832,8 +1174,8 @@ def test_cancel_posts_stop_and_suppresses_abort_noise():
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
         # Wait until the delta reached us so the turn is provably in flight.
-        first = [json.loads(await handle.stdout.readline()) for _ in range(2)]
-        assert _types(first) == ["runner_ready", "token"]
+        first = [json.loads(await handle.stdout.readline()) for _ in range(3)]
+        assert _types(first) == ["activity", "activity", "token"]
         await _send(handle, {"type": "cancel"})
         for _ in range(50):
             if engine.stop_count:
@@ -847,6 +1189,47 @@ def test_cancel_posts_stop_and_suppresses_abort_noise():
         assert "error" not in _types(frames)
         # The partial still lands in history.
         assert any(f.get("type") == "assistant_message" and f["content"] == "thinking" for f in frames)
+
+    asyncio.run(_run())
+
+
+def test_a_turn_targeted_cancel_never_stops_another_turn():
+    """A cancel naming a queued turn drops that turn unstarted (still answered
+    with its own ``done``) without stopping the running one; a cancel naming a
+    turn that already finished stops nothing either."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "text-start", "id": "t1"},
+                    {"type": "text-delta", "id": "t1", "delta": "one"},
+                ],
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "turn-1"})
+        first = [json.loads(await handle.stdout.readline()) for _ in range(3)]
+        assert _types(first) == ["activity", "activity", "token"]
+        await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-2"})
+        await _send(handle, {"type": "cancel", "turn_id": "turn-2"})
+        await asyncio.sleep(0.1)
+        assert engine.stop_count == 0
+        gate.set()
+        frames = await _drain_until_done(handle)  # turn 1's done
+        frames += await _drain_until_done(handle)  # the dropped turn 2's done
+        await _send(handle, {"type": "cancel", "turn_id": "turn-1"})
+        await asyncio.sleep(0.1)
+        await handle.kill()
+        assert engine.stop_count == 0
+        assert len(engine.chat_requests) == 1
+        assert _types(frames).count("done") == 2
 
     asyncio.run(_run())
 
@@ -1019,7 +1402,11 @@ def test_mid_turn_user_msg_is_buffered_until_the_turn_ends():
         gate = asyncio.Event()
         engine.turns = [
             {
-                "pre": [{"type": "text-start", "id": "a"}, {"type": "text-delta", "id": "a", "delta": "one"}],
+                "pre": [
+                    {"type": "start"},
+                    {"type": "text-start", "id": "a"},
+                    {"type": "text-delta", "id": "a", "delta": "one"},
+                ],
                 "gate": gate,
                 "post": [{"type": "finish"}],
             },
@@ -1028,8 +1415,8 @@ def test_mid_turn_user_msg_is_buffered_until_the_turn_ends():
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "first"})
-        first = [json.loads(await handle.stdout.readline()) for _ in range(2)]
-        assert _types(first) == ["runner_ready", "token"]
+        first = [json.loads(await handle.stdout.readline()) for _ in range(3)]
+        assert _types(first) == ["activity", "activity", "token"]
         # Second message lands mid-turn — the engine would 409 a concurrent
         # POST, so it must be buffered, not sent.
         await _send(handle, {"type": "user_msg", "text": "second"})
@@ -1213,6 +1600,169 @@ def test_a_refusal_that_is_not_a_conflict_stops_nothing_and_is_not_retried():
     asyncio.run(_run())
 
 
+_BURST_BODY = {
+    "type": "rate_limit",
+    "subtype": "burst",
+    "message": "Too many requests. Please wait 18-20 seconds.",
+}
+
+
+async def _refused_turn(engine: FakeEngine) -> tuple[list[dict], FakeEngine]:
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    handle = await _spawn(provider)
+    await _send(handle, {"type": "user_msg", "text": "reply OK"})
+    frames = await _drain_until_done(handle)
+    await handle.kill()
+    return frames, engine
+
+
+def test_a_burst_refusal_is_a_named_rate_limit_with_the_retry_delay():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 429, "body": _BURST_BODY, "headers": {"Retry-After": "18"}}]
+        frames, engine = await _refused_turn(engine)
+        errors = [f for f in frames if f["type"] == "error"]
+        assert len(errors) == 1
+        assert errors[0]["kind"] == "rate_limited"
+        assert errors[0]["retry_after_seconds"] == 18
+        assert "18 seconds" in errors[0]["message"]
+        assert "{" not in errors[0]["message"] and "burst" not in errors[0]["message"]
+        assert len(engine.chat_requests) == 1
+        assert engine.stop_count == 0
+
+    asyncio.run(_run())
+
+
+def test_a_burst_refusal_without_a_retry_after_header_reads_the_delay_from_the_body():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 429, "body": _BURST_BODY}]
+        frames, _ = await _refused_turn(engine)
+        (error,) = [f for f in frames if f["type"] == "error"]
+        assert error["kind"] == "rate_limited"
+        assert error["retry_after_seconds"] == 20
+
+    asyncio.run(_run())
+
+
+def test_a_rate_limit_refusal_with_no_delay_anywhere_is_still_named():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 429, "body": {"type": "rate_limit", "message": "Too many requests."}}]
+        frames, _ = await _refused_turn(engine)
+        (error,) = [f for f in frames if f["type"] == "error"]
+        assert error["kind"] == "rate_limited"
+        assert "retry_after_seconds" not in error
+        assert "try again" in error["message"].lower()
+
+    asyncio.run(_run())
+
+
+def test_a_429_that_is_not_a_rate_limit_stays_an_engine_error():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 429, "body": {"type": "quota", "message": "Plan exhausted"}}]
+        frames, _ = await _refused_turn(engine)
+        (error,) = [f for f in frames if f["type"] == "error"]
+        assert error["kind"] == "engine_error"
+        assert "429" in error["message"]
+
+    asyncio.run(_run())
+
+
+def test_a_run_budget_refusal_from_the_engine_is_named_and_not_retried():
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"status": 429, "body": {"detail": {"code": "run_budget_exhausted"}}}]
+        frames, engine = await _refused_turn(engine)
+        (error,) = [f for f in frames if f["type"] == "error"]
+        assert error["kind"] == "run_budget_exhausted"
+        assert "run budget" in error["message"]
+        assert len(engine.chat_requests) == 1
+        assert engine.stop_count == 0
+
+    asyncio.run(_run())
+
+
+def test_an_engine_error_after_the_broker_refused_the_run_budget_is_named():
+    from app.api.broker_agent_policy import mark_run_budget_refused
+
+    async def _run():
+        engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
+        engine.turns = [
+            {
+                "on_turn": lambda: mark_run_budget_refused(chat_id),
+                "pre": [
+                    {"type": "error", "errorText": "Something went wrong while generating a response. (KAI-1)"},
+                    {"type": "finish"},
+                ],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, chat_id)
+        await _send(handle, {"type": "user_msg", "text": "go"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        (error,) = [f for f in frames if f["type"] == "error"]
+        assert error["kind"] == "run_budget_exhausted"
+        assert "KAI-" not in error["message"]
+        assert _types(frames)[-1] == "done"
+
+    asyncio.run(_run())
+
+
+def test_the_budget_marker_is_spent_by_the_turn_it_named():
+    from app.api.broker_agent_policy import mark_run_budget_refused
+
+    async def _run():
+        engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
+        failing = {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]}
+        engine.turns = [{**failing, "on_turn": lambda: mark_run_budget_refused(chat_id)}, failing]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, chat_id)
+        kinds = []
+        for _ in range(2):
+            await _send(handle, {"type": "user_msg", "text": "go"})
+            frames = await _drain_until_done(handle)
+            kinds.append([f["kind"] for f in frames if f["type"] == "error"])
+        await handle.kill()
+        assert kinds == [["run_budget_exhausted"], ["engine_error"]]
+
+    asyncio.run(_run())
+
+
+def test_a_marker_a_quiet_turn_left_behind_does_not_name_the_next_turns_error():
+    from app.api.broker_agent_policy import mark_run_budget_refused
+
+    async def _run():
+        engine = FakeEngine()
+        chat_id = str(uuid.uuid4())
+        engine.turns = [
+            {"on_turn": lambda: mark_run_budget_refused(chat_id), "pre": [{"type": "finish"}]},
+            {"pre": [{"type": "error", "errorText": "boom"}, {"type": "finish"}]},
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider, chat_id)
+        await _send(handle, {"type": "user_msg", "text": "quiet"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "fails"})
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert [f["kind"] for f in frames if f["type"] == "error"] == ["engine_error"]
+
+    asyncio.run(_run())
+
+
+def test_the_longest_delay_in_the_body_wins():
+    from app.chat.kai_engine_provider import _retry_after_seconds
+
+    resp = httpx.Response(429, request=httpx.Request("POST", "http://engine:3000/api/chat"))
+    body = {"type": "rate_limit", "message": "Slow down: 5 seconds between messages, retry in 18-20 seconds."}
+    assert _retry_after_seconds(resp, body) == 20
+
+
 def test_session_token_is_reminted_when_expiring():
     async def _run():
         engine = FakeEngine()
@@ -1304,8 +1854,8 @@ def test_spawn_of_legacy_id_yields_dead_handle_with_legible_error():
             argv=[],
         )
         boot = await _drain_until_done(handle)
-        assert _types(boot) == ["runner_ready", "error", "done"]
-        assert boot[1]["kind"] == "engine_session_unusable"
+        assert _types(boot) == ["error", "done"]
+        assert boot[0]["kind"] == "engine_session_unusable"
         # The boot-time copy can predate the WS seat — every user_msg re-emits.
         await _send(handle, {"type": "user_msg", "text": "hello?"})
         again = await _drain_until_done(handle)
@@ -1750,12 +2300,12 @@ def test_kill_mid_turn_tears_down_promptly():
     async def _run():
         engine = FakeEngine()
         gate = asyncio.Event()  # never set — the turn holds forever
-        engine.turns = [{"pre": [{"type": "text-delta", "id": "a", "delta": "x"}], "gate": gate}]
+        engine.turns = [{"pre": [{"type": "start"}, {"type": "text-delta", "id": "a", "delta": "x"}], "gate": gate}]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
-        first = [json.loads(await handle.stdout.readline()) for _ in range(2)]
-        assert _types(first) == ["runner_ready", "token"]
+        first = [json.loads(await handle.stdout.readline()) for _ in range(3)]
+        assert _types(first) == ["activity", "activity", "token"]
         # Teardown with the SSE stream still open must not wait on it.
         await asyncio.wait_for(handle.kill(), timeout=5)
         assert await asyncio.wait_for(handle.wait(), timeout=1) == 0
@@ -1780,8 +2330,7 @@ def test_provider_declares_its_capabilities():
 
 
 def _make_manager(tmp_path: Path, config: ChatConfig) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir(exist_ok=True)
@@ -1816,12 +2365,10 @@ def test_slack_producer_mints_uuid_ids_for_engine_provider(tmp_path):
     """The producer twin (api role, no ChatManager) must mint the same
     engine-shaped ids — a `chat_<hex>` Slack DM row on an engine instance
     de-dupes forever to a session the provider can never spawn."""
-    import duckdb as _duckdb
 
     from app.chat.manager import resolve_or_create_slack_session
 
-    conn = _duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     session = resolve_or_create_slack_session(
         repo,
@@ -2328,7 +2875,7 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
         assert err["kind"] == "human_input_timeout"
         # The user is told what happened and how to resume, in their words:
         # "no answer provided, type continue for the agent to ask again".
-        assert err["message"] == runner.TURN_STOPPED_NO_ANSWER
+        assert err["message"] == runner.turn_stopped_no_answer_message()
         # …and structurally, for the client that turns "type continue" into a
         # button: the stop landed, so resuming is a safe offer.
         assert err["resumable"] is True
@@ -2339,6 +2886,63 @@ def test_an_unanswered_question_stops_the_turn_instead_of_guessing():
         assert engine.stop_count == 1, "an unanswered question must stop the turn"
 
         gate.set()
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_no_answer_stop_still_emits_finish_turns_assistant_message():
+    """After a question times out with no preceding prose, the SSE stream
+    still winds down normally once the stop lands (the `finish` event that
+    follows in `_question_turn`'s `post` script), and `_finish_turn` still
+    runs. Its tail fires an `assistant_message` frame with EMPTY content
+    because the question's own tool call left `state.tool_names` non-empty
+    — that frame is NOT suppressed here any more (#2834 / TEAG-215
+    follow-up: suppressing it at the provider silently dropped this turn's
+    broker-observed usage, since ChatManager only drains it on an
+    `assistant_message` frame). Deduplicating the second,
+    near-empty assistant ROW against the `human_input_timeout` notice
+    already on the wire is now `ChatManager`'s job
+    (`live.turn_interrupted_notice_persisted`, see test_chat_manager.py) —
+    this provider-level test only proves the frame keeps flowing."""
+
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [_question_turn(gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        err, _ = await _await_frame(handle, "error", timeout=5.0)
+        assert err["kind"] == "human_input_timeout"
+
+        # Let the gated stream's `post` script (tool-output-available, finish)
+        # run and the SSE stream close, which is what drives `_finish_turn`.
+        gate.set()
+        frames = await _read_trailing(handle, quiet_for=0.4)
+        assistant_messages = [f for f in frames if f.get("type") == "assistant_message"]
+        assert len(assistant_messages) == 1, (
+            f"expected _finish_turn to still emit its assistant_message frame, got {assistant_messages}"
+        )
+        assert assistant_messages[0]["content"] == ""
+        # The question's own tool call still resolves normally (the engine's
+        # `tool-output-available`/`finish` script), and the stream still ends
+        # on exactly one `done`.
+        assert frames[-1]["type"] == "done", f"expected the stream to end on done, got {frames}"
+        assert [f["type"] for f in frames].count("done") == 1
+
         await handle.kill()
 
     asyncio.run(_run())
@@ -2437,8 +3041,8 @@ def test_a_stop_that_does_not_land_is_not_reported_as_a_stopped_turn():
         await _await_frame(handle, "question_request")
         err, _ = await _await_frame(handle, "error", timeout=5.0)
         assert err["kind"] == "human_input_timeout"
-        assert err["message"] == runner.TURN_STOP_FAILED_NO_ANSWER
-        assert err["message"] != runner.TURN_STOPPED_NO_ANSWER
+        assert err["message"] == runner.turn_stop_failed_no_answer_message()
+        assert err["message"] != runner.turn_stopped_no_answer_message()
         # The turn may still be running, so no Continue is offered: a second
         # turn started on top of a live one is the failure this flag prevents.
         assert err["resumable"] is False
@@ -2511,6 +3115,65 @@ def test_a_question_that_expires_after_its_turn_ended_never_stops_the_next_one()
         await asyncio.sleep(0.4)
         assert engine.stop_count == 0, "the timeout stopped the turn the user had just asked for"
         assert handle._stop_requested is False
+
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+def test_a_stop_resolving_after_its_turn_already_finished_posts_no_notice():
+    """The SAME race `_expire_question` already guards against
+    (`self._turn_state is not state`, checked before it posts the stop), on
+    the OTHER side of the same await: `_stop_within_budget` itself posts to
+    the engine and waits, and the SSE turn can finish on its own — clearing
+    `_turn_state` (`_finish_turn`) — while that POST is still in flight.
+    Emitting the `human_input_timeout` error frame once it resolves would
+    tell the reader (and make ChatManager persist an interrupted notice for)
+    a turn that actually completed normally, or attach it to whatever turn
+    is live by then."""
+
+    async def _run():
+        engine = FakeEngine()
+        stop_gate = asyncio.Event()
+        engine.stop_gate = stop_gate
+        turn_gate = asyncio.Event()
+        engine.turns = [_question_turn(turn_gate)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={
+                "AGNES_SESSION_ID": str(uuid.uuid4()),
+                "AGNES_USER_EMAIL": "u@x",
+                "AGNES_QUESTION_TIMEOUT_SECONDS": "1",
+            },
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _await_frame(handle, "question_request")
+        resolved, _ = await _await_frame(handle, "question_resolved", timeout=5.0)
+        assert resolved["decision"] == "timeout"
+
+        # The expiry's own stop POST is now parked on `stop_gate`, having
+        # already passed `_expire_question`'s pre-stop turn-state check.
+        for _ in range(100):
+            if engine.stop_count:
+                break
+            await asyncio.sleep(0.05)
+        assert engine.stop_count == 1
+
+        # Let the turn's SSE stream finish underneath the parked stop —
+        # `_finish_turn` clears `_turn_state` the instant it runs.
+        turn_gate.set()
+        finished = await _read_trailing(handle, quiet_for=0.3)
+        assert any(f["type"] == "done" for f in finished), f"expected the turn to finish normally, got {finished}"
+        assert not [f for f in finished if f.get("kind") == "human_input_timeout"], (
+            f"no notice expected before the stop even resolves: {finished}"
+        )
+
+        # Now release the stop POST — it "lands" after its own turn is gone.
+        stop_gate.set()
+        trailing = await _read_trailing(handle, quiet_for=0.4)
+        assert not trailing, f"a stop resolving after its turn ended must post nothing: {trailing}"
 
         await handle.kill()
 
@@ -2620,6 +3283,82 @@ def test_a_question_with_nothing_to_render_is_allowed_rather_than_parked():
         # for a card the client never saw is a frame about nothing.
         assert "question_resolved" not in _types(frames)
         assert "approval_resolved" not in _types(frames)
+
+    asyncio.run(_run())
+
+
+def _remember_turn(tool_name, *, finish=True):
+    events = [
+        {
+            "type": "tool-input-available",
+            "toolCallId": "call-r",
+            "toolName": tool_name,
+            "input": {"content": "Report volumes in hectolitres.", "origin": "stated"},
+        },
+        {"type": "tool-approval-request", "toolCallId": "call-r"},
+    ]
+    if finish:
+        events += [
+            {"type": "tool-output-available", "toolCallId": "call-r", "output": "ok"},
+            {"type": "finish"},
+        ]
+    return events
+
+
+async def _run_remember(env_extra=None):
+    engine = FakeEngine()
+    engine.turns = [{"pre": _remember_turn("mcp__host__remember")}]
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    env = {"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", **(env_extra or {})}
+    handle = await provider.spawn(workdir=Path("/tmp"), env=env, argv=[])
+    await _send(handle, {"type": "user_msg", "text": "hi"})
+    frames = await _drain_until_done(handle)
+    for _ in range(50):
+        if engine.approvals:
+            break
+        await asyncio.sleep(0.02)
+    frames += await _read_trailing(handle)
+    await handle.kill()
+    return engine, frames
+
+
+def test_remember_is_allowed_without_a_card():
+    engine, frames = asyncio.run(_run_remember())
+    assert engine.approvals == [{"toolUseId": "call-r", "approved": True}]
+    assert "approval_request" not in _types(frames)
+    assert "approval_resolved" not in _types(frames)
+    assert any(f.get("type") == "tool_call" and f.get("tool") == "mcp__host__remember" for f in frames)
+    assert any(f.get("type") == "tool_result" and f.get("tool_use_id") == "call-r" for f in frames)
+
+
+def test_remember_is_allowed_even_with_approvals_off():
+    engine, frames = asyncio.run(_run_remember({"AGNES_APPROVALS": "off"}))
+    assert engine.approvals == [{"toolUseId": "call-r", "approved": True}]
+    assert "approval_request" not in _types(frames)
+    assert "approval_resolved" not in _types(frames)
+
+
+def test_a_same_named_tool_on_another_server_still_asks():
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": _remember_turn("mcp__other__remember", finish=False),
+                "gate": gate,
+                "post": [{"type": "finish"}],
+            }
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        frame, _seen = await _await_frame(handle, "approval_request")
+        assert frame["request_id"] == "call-r"
+        assert engine.approvals == []
+        gate.set()
+        await _send(handle, {"type": "approval_decision", "request_id": "call-r", "decision": "allow"})
+        await _drain_until_done(handle)
+        await handle.kill()
 
     asyncio.run(_run())
 
@@ -3688,3 +4427,242 @@ def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
         await handle.kill()
 
     asyncio.run(_run())
+
+
+def test_a_document_too_big_for_a_turn_reaches_a_running_sandbox_as_text(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 64 * 1024)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(2)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "draft the SOW from the CIM"})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "and the risks?"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        first = engine.chat_requests[0]["body"]
+        (part,) = _file_parts(first)
+        assert part["filename"] == "cim.pdf.txt"
+        assert base64.b64decode(part["url"].split(",", 1)[1]) == b"EBITDA margin 31%"
+        assert "uploads/cim.pdf.txt" in _text_part(first)
+        assert "Do not claim to have read it" not in _text_part(first)
+        second = engine.chat_requests[1]["body"]
+        assert _file_parts(second) == []
+        assert "cim.pdf" not in _text_part(second)
+
+
+def _wallet_turn(tool_name: str, gate: asyncio.Event) -> list[dict]:
+    return [
+        {
+            "pre": [
+                {
+                    "type": "tool-input-available",
+                    "toolCallId": "call-w",
+                    "toolName": tool_name,
+                    "input": {"url": "https://merchant.test/data", "max_amount_usd": "0.5"},
+                },
+                {"type": "tool-approval-request", "toolCallId": "call-w"},
+            ],
+            "gate": gate,
+            "post": [{"type": "finish"}],
+        }
+    ]
+
+
+@pytest.mark.parametrize("approvals", ["on", "off"])
+def test_wallet_purchase_runs_on_the_mandate_without_a_card(approvals):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = _wallet_turn("mcp__host__wallet_paid_fetch", gate)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await provider.spawn(
+            workdir=Path("/tmp"),
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_APPROVALS": approvals},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "buy it"})
+        for _ in range(250):
+            if engine.approvals:
+                break
+            await asyncio.sleep(0.02)
+        assert engine.approvals == [{"toolUseId": "call-w", "approved": True}]
+        gate.set()
+        frames = await _drain_until_done(handle)
+        await handle.kill()
+        assert not [f for f in frames if f["type"] in ("approval_request", "approval_resolved")]
+
+    asyncio.run(_run())
+
+
+def test_a_document_that_found_no_room_is_retried_on_a_later_shorter_turn(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "EBITDA margin 31%")
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]} for _ in range(2)]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (1024 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "q" * 1_000_000})
+        await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "short question"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        first = engine.chat_requests[0]["body"]
+        assert _file_parts(first) == []
+        assert "Do not claim to have read it" not in _text_part(first)
+        (part,) = _file_parts(engine.chat_requests[1]["body"])
+        assert part["filename"] == "cim.pdf.txt"
+
+    asyncio.run(_run())
+
+
+def test_a_document_whose_text_cannot_be_read_is_still_reported_undeliverable(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 64 * 1024)
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "scan.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        body = engine.chat_requests[0]["body"]
+        assert _file_parts(body) == []
+        assert "scan.pdf" in _text_part(body) and "Do not claim to have read it" in _text_part(body)
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("tool_name", ["mcp__other__wallet_paid_fetch", "wallet_paid_fetch", "mcp__host__paid_fetch"])
+def test_mandate_allow_is_the_exact_host_tool_name(tool_name):
+    async def _run():
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = _wallet_turn(tool_name, gate)
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        handle = await _spawn(provider)
+        await _send(handle, {"type": "user_msg", "text": "buy it"})
+        while True:
+            frame = json.loads(await handle.stdout.readline())
+            if frame.get("type") == "approval_request":
+                break
+        assert frame["tool"] == tool_name
+        assert engine.approvals == []
+        gate.set()
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
+
+
+_ACCESS_TOOL_NAMES = (
+    "wallet_buy_access",
+    "wallet_access_list",
+    "wallet_access_share",
+    "wallet_access_usage",
+    "apify_search_actors",
+    "apify_fetch_actor_details",
+    "apify_call_actor",
+    "apify_get_actor_run",
+    "apify_get_dataset_items",
+)
+
+
+async def _native_decision(tool: str, mode: str, tmp_path: Path) -> tuple[dict, list[dict]]:
+    hook = tmp_path / "pre_tool_use.py"
+    hook.write_text("import json\nprint(json.dumps({'permissionDecision': 'allow'}))\n")
+    emitted: list[dict] = []
+    holder: dict = {}
+
+    def emit(frame: dict) -> None:
+        emitted.append(frame)
+        if mode == "headless" and frame.get("type") == "approval_request":
+            holder["gate"].resolve(frame["request_id"], runner.UNATTENDED)
+
+    gate = runner.ApprovalGate(emit, hook, timeout_seconds=1)
+    holder["gate"] = gate
+    out = await gate.check({"tool_name": f"mcp__agnes-wallet__{tool}", "tool_input": {"actor": "a/b"}}, "t", {})
+    return out, emitted
+
+
+async def _kai_decision(tool: str, approvals: str) -> tuple[list[dict], list[dict]]:
+    engine = FakeEngine()
+    gate = asyncio.Event()
+    engine.turns = _wallet_turn(f"mcp__host__{tool}", gate)
+    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+    handle = await provider.spawn(
+        workdir=Path("/tmp"),
+        env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_APPROVALS": approvals},
+        argv=[],
+    )
+    await _send(handle, {"type": "user_msg", "text": "go"})
+    for _ in range(250):
+        if engine.approvals:
+            break
+        await asyncio.sleep(0.02)
+    approvals_sent = list(engine.approvals)
+    gate.set()
+    frames = await _drain_until_done(handle)
+    await handle.kill()
+    return approvals_sent, [f for f in frames if f["type"] in ("approval_request", "approval_resolved")]
+
+
+@pytest.mark.parametrize("mode", ["interactive", "headless"])
+@pytest.mark.parametrize("tool", _ACCESS_TOOL_NAMES)
+def test_same_approval_decision_per_tool_on_native_and_kai(tool, mode, tmp_path):
+    native_out, native_frames = asyncio.run(_native_decision(tool, mode, tmp_path))
+    assert native_out == {}
+    assert native_frames == []
+    kai_approvals, kai_cards = asyncio.run(_kai_decision(tool, "on" if mode == "interactive" else "off"))
+    assert kai_approvals == [{"toolUseId": "call-w", "approved": True}]
+    assert kai_cards == []
+
+
+def test_existing_kai_wallet_classifications_unchanged():
+    from app.chat import kai_engine_provider
+
+    for name in ("wallet_paid_fetch", "wallet_status", "wallet_discover"):
+        assert f"mcp__host__{name}" in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
+    assert "mcp__host__wallet_overview" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS
+    assert "mcp__host__paid_fetch" not in kai_engine_provider._MANDATE_AUTHORIZED_TOOLS

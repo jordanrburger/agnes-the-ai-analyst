@@ -1,5 +1,5 @@
 """``agnes_extraction_runs`` / ``agnes_facts_ingest_runs`` — the internal
-projections of ``extraction_runs`` and ``facts_ingest_runs`` — are
+projections of ``extraction_runs`` and ``graph_ingest_runs`` — are
 Postgres-only, ADMIN-ONLY internal tables in the seeded ``agnes-usage``
 package.
 
@@ -111,7 +111,7 @@ def booted(seeded_app):
 
 @pytest.mark.parametrize(
     "registry_id,source_table",
-    [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "facts_ingest_runs")],
+    [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "graph_ingest_runs")],
 )
 def test_declared_in_internal_tables(registry_id, source_table):
     table = INTERNAL_TABLES_BY_ID[registry_id]
@@ -173,7 +173,7 @@ def test_non_admin_where_false_even_with_an_unsafe_identity(registry_id):
 def test_duckdb_boot_does_not_register_either_table(booted):
     repo = table_registry_repo()
     assert repo.get(EXTRACTION_ID) is None, "extraction_runs does not exist on the DuckDB app-state backend"
-    assert repo.get(INGEST_ID) is None, "facts_ingest_runs does not exist on the DuckDB app-state backend"
+    assert repo.get(INGEST_ID) is None, "graph_ingest_runs does not exist on the DuckDB app-state backend"
     # The pre-A3 internal tables are unaffected.
     assert repo.get("agnes_sessions") is not None
     assert repo.get("agnes_telemetry") is not None
@@ -190,7 +190,7 @@ def test_duckdb_boot_leaves_both_out_of_the_package(booted):
 
 
 @pytest.mark.parametrize(
-    "registry_id,source_table", [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "facts_ingest_runs")]
+    "registry_id,source_table", [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "graph_ingest_runs")]
 )
 def test_duckdb_boot_prunes_a_pre_existing_row(seeded_app, registry_id, source_table):
     """Never a broken row: an id registered while the instance ran on

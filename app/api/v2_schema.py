@@ -255,19 +255,18 @@ def _apply_effective_schema(payload: dict, table_id: str, user: dict) -> dict:
     consumer of this shape, without either of them needing to learn about
     `hidden`.
     """
-    # KNOWN GAP (flagged, not fixed here): `effective_schema` builds its own
-    # column list independent of `build_schema_uncached`'s `description`
-    # merge, so a policied table's non-admin schema can lose a
-    # column_metadata/Ossie description that an unpolicied read of the same
-    # table would carry. `_apply_ossie_descriptions` still runs after this
-    # (see `build_schema`) and will fill any blank it finds, but a
-    # column-name mismatch between the two column lists is not guaranteed
-    # absent. Correctness follow-up, not a security issue (RBAC-scoped
-    # either way).
     columns = effective_schema(table_id, user)
     if columns is None:
         return payload
-    return {**payload, "columns": [c for c in columns if not c.get("hidden")]}
+    descriptions = {c["name"]: c.get("description") or "" for c in payload["columns"]}
+    return {
+        **payload,
+        "columns": [
+            {**c, "description": c.get("description") or descriptions.get(c["name"], "")}
+            for c in columns
+            if not c.get("hidden")
+        ],
+    }
 
 
 def build_schema_uncached(

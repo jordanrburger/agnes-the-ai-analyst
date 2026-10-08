@@ -8,7 +8,7 @@ terminal says what it did not read — on a hit and on a miss alike.
 
 from __future__ import annotations
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

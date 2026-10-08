@@ -125,6 +125,14 @@ def _locate(text: str, folded_needle: str) -> tuple[int, int] | None:
     return start, end
 
 
+def snippet_for(text: str, term: str) -> str:
+    folded = term.casefold()
+    found = _locate(text, folded) if folded else None
+    if found is None:
+        return _snippet(text, 0, 0)
+    return _snippet(text, found[0], found[1] - found[0])
+
+
 def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
     """`(role, text)` pairs a human would call the conversation.
 
@@ -133,6 +141,32 @@ def _texts(obj: Any) -> Iterable[tuple[str | None, str]]:
     `"type":"user"`, and a search for "error" hit half the tool plumbing.
     """
     if not isinstance(obj, dict):
+        return
+    if obj.get("type") == "response_item":
+        payload = obj.get("payload")
+        if isinstance(payload, dict) and payload.get("type") == "message":
+            role = payload.get("role")
+            content = payload.get("content")
+            if isinstance(content, list):
+                for item in content:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("type") in ("input_text", "output_text")
+                        and isinstance(item.get("text"), str)
+                    ):
+                        yield role, item["text"]
+        elif isinstance(payload, dict) and payload.get("type") in ("function_call_output", "custom_tool_call_output"):
+            output = payload.get("output")
+            if isinstance(output, dict):
+                output = output.get("content")
+            if isinstance(output, str):
+                yield "tool", output
+            elif isinstance(output, list):
+                for item in output:
+                    if isinstance(item, str):
+                        yield "tool", item
+                    elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                        yield "tool", item["text"]
         return
     message = obj.get("message")
     if isinstance(message, dict):

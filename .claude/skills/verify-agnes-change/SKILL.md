@@ -76,15 +76,20 @@ worktrees) and note it.
 
 ## Gate 3 — the tests for the behavior you changed
 
-A worktree the Claude Code harness creates under `.claude/worktrees/` has no
-`.venv` (only `scripts/dev/worktree-spawn.sh` symlinks one). Create it with the
-Setup commands in `CLAUDE.md` before running a lane. The post-edit quality hook
+A worktree the Claude Code harness creates under `.claude/worktrees/` gets the
+main checkout's `.venv` symlinked by the `SessionStart` hook
+(`scripts/dev/worktree-link-shared.sh`). If it is still missing — the main
+checkout has no `.venv` either, or the worktree predates the hook — run that
+script on the worktree, or create the venv with the Setup commands in
+`CLAUDE.md`, before running a lane. A stub `.venv` with no `bin/` (left by an
+earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The post-edit quality hook
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
-Two lanes, in order. **Neither of them is the full suite** — CI runs that on the
-push, across 16 parallel jobs, and running it locally as well is what turns a
-two-line fix into a two-hour merge.
+Two lanes, in order. **Neither of them is the full suite** — CI runs that in the
+merge queue (and on a PR that is too broad to target or carries the `full-ci`
+label), and running it locally as well is what turns a two-line fix into a
+two-hour merge.
 
 ```bash
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q
@@ -99,8 +104,9 @@ two-line fix into a two-hour merge.
   shows the selection and the reason without running anything.
 - **`--lane fast`** (2:57 for 12 989 tests; 1:59 with `AGNES_TEST_MAX_WORKERS=10`) is everything under the ~150 ms floor
   a test pays the moment it builds a `system.duckdb`, **plus every test with no
-  recorded duration** — so the test you just wrote is always in the lane, even
-  if it is slow.
+  recorded duration in a file your branch changed** — so the test you just wrote
+  is always in the lane, even if it is slow. An unrecorded test in a file you did
+  not touch is judged by its file's (or directory's) recorded tests.
 
 Both print the lane in the pytest header and a kept/deselected line in the
 summary. Quote that line, not just "green": a lane passing is a different claim

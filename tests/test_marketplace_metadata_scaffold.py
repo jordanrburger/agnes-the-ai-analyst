@@ -15,6 +15,11 @@ Covers the three things that matter:
 from __future__ import annotations
 
 import json
+import random
+import re
+import time
+
+import pytest
 
 from src.marketplace_listing import list_inner_agents, list_inner_skills
 from src.marketplace_metadata import (
@@ -415,12 +420,8 @@ def test_inner_names_match_marketplace_listing(tmp_path):
     request time, or the enrichment would never attach."""
     pdir = _make_dept_howto(tmp_path)
     doc, _ = scaffold_metadata(tmp_path, existing={}, generated_at=FIXED_TS)
-    assert sorted(doc["plugins"]["dept-howto"]["skills"]) == sorted(
-        list_inner_skills(pdir)
-    )
-    assert sorted(doc["plugins"]["dept-howto"]["agents"]) == sorted(
-        list_inner_agents(pdir)
-    )
+    assert sorted(doc["plugins"]["dept-howto"]["skills"]) == sorted(list_inner_skills(pdir))
+    assert sorted(doc["plugins"]["dept-howto"]["agents"]) == sorted(list_inner_agents(pdir))
 
 
 def test_output_round_trips_through_runtime_parser(tmp_path):
@@ -437,9 +438,7 @@ def test_output_round_trips_through_runtime_parser(tmp_path):
     assert skill_resolved["display_name"] == "Gws Onboarding"
     assert skill_resolved["when_to_use"].startswith("Guides a new team member")
 
-    agent_resolved = resolve_inner_metadata(
-        doc, "dept-howto", "agents", "onboarding-guide"
-    )
+    agent_resolved = resolve_inner_metadata(doc, "dept-howto", "agents", "onboarding-guide")
     assert agent_resolved["invocation"] == "@dept-howto:onboarding-guide"
 
 
@@ -481,9 +480,8 @@ def test_comparable_view_detects_out_of_sync_then_in_sync(tmp_path):
 
 
 def test_cli_dry_run_json_prints_document_and_writes_nothing(tmp_path):
-    from typer.testing import CliRunner
-
     from cli.commands.marketplace import marketplace_app
+    from tests._cli import CliRunner
 
     _make_dept_howto(tmp_path)
     result = CliRunner().invoke(
@@ -498,9 +496,8 @@ def test_cli_dry_run_json_prints_document_and_writes_nothing(tmp_path):
 
 
 def test_cli_write_then_check_roundtrip(tmp_path):
-    from typer.testing import CliRunner
-
     from cli.commands.marketplace import marketplace_app
+    from tests._cli import CliRunner
 
     runner = CliRunner()
     _make_dept_howto(tmp_path)
@@ -520,3 +517,186 @@ def test_cli_write_then_check_roundtrip(tmp_path):
     # A freshly-written file is in sync → --check exits 0 (timestamp ignored).
     post = runner.invoke(marketplace_app, ["scaffold-metadata", str(tmp_path), "--check"])
     assert post.exit_code == 0, post.output
+
+
+# --------------------------------------------------------------------------- #
+# Frontmatter matching stays linear-time
+#
+# ``_parse_frontmatter`` used ``_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)
+# \n---", re.DOTALL)``, the same pattern PR #3041 replaced at 8 other call
+# sites (see ``src.store_guardrails._frontmatter.match_frontmatter``) because
+# it is quadratic on a run of whitespace after the opener with no closing
+# ``---``. This module's own ``_enumerate_skills`` / ``_enumerate_agents``
+# feed it ``.read_text()`` off disk with no size cap, over content a curator
+# did not necessarily author themselves (SKILL.md / agent frontmatter from a
+# third-party-contributed marketplace repo).
+#
+# ``_match_frontmatter`` below mirrors ``match_frontmatter`` byte-for-byte
+# (see its docstring for why it is a local copy rather than an import). The
+# two test classes mirror ``tests/test_store_frontmatter.py``'s
+# ``TestFrontmatterMatchIsLinear`` / ``TestFrontmatterMatchReadsExactly
+# TheRegexDid`` from PR #3041, adapted to this module's vendored function.
+# --------------------------------------------------------------------------- #
+
+_FRONTMATTER_N = 100_000
+
+#: One hostile input per unbounded piece of the old pattern, each paired with
+#: the body the fix must still produce (or ``None`` when nothing should
+#: match).
+_HOSTILE_FRONTMATTER_INPUTS = {
+    "no newline anywhere after the opener": ("---" + " " * _FRONTMATTER_N, None),
+    "newlines after the opener, no closing --- anywhere": (
+        "---" + "\n" * _FRONTMATTER_N,
+        None,
+    ),
+    "one real newline, then an unclosed body": ("---\n" + "x" * _FRONTMATTER_N, None),
+    "whitespace-heavy opener before a real block": (
+        "---" + " \n" * (_FRONTMATTER_N // 2) + "name: x\n---",
+        "name: x",
+    ),
+    "long real body then a real closer": (
+        "---\n" + ("a" * _FRONTMATTER_N) + "\n---",
+        "a" * _FRONTMATTER_N,
+    ),
+}
+
+
+class TestFrontmatterMatchIsLinear:
+    """A curator's own local ``agnes marketplace scaffold`` run hangs — not a
+    shared server — but a curated marketplace repo is explicitly
+    third-party-contributable, so the content this walks is not necessarily
+    the curator's own. 100,000 chars of hostile input must still resolve in
+    well under the old pattern's multi-second-to-tens-of-seconds hang.
+    """
+
+    @pytest.mark.parametrize("case", sorted(_HOSTILE_FRONTMATTER_INPUTS))
+    def test_a_long_run_in_any_position_stays_linear(self, case):
+        from src.marketplace_metadata_scaffold import _match_frontmatter
+
+        text, expected_body = _HOSTILE_FRONTMATTER_INPUTS[case]
+
+        started = time.monotonic()
+        m = _match_frontmatter(text)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{case}: {elapsed:.1f}s"
+        if expected_body is None:
+            assert m is None, case
+        else:
+            body_start, body_end, _match_end = m
+            assert text[body_start:body_end] == expected_body, case
+
+
+# ── the replacement reads a document exactly as the regex did ───────────────
+
+_OLD_FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
+
+
+def _old_match_frontmatter(text: str):
+    """``(body_start, body_end, match_end)`` per the OLD regex, or ``None``.
+
+    Kept HERE, as the oracle the replacement is compared with — never
+    imported from the module under test (the old pattern no longer lives
+    there once the fix lands).
+    """
+    m = _OLD_FRONTMATTER_RE.match(text)
+    if not m:
+        return None
+    return (m.start(1), m.end(1), m.end())
+
+
+#: Edge cases proven by hand against the old regex's own backtracking order —
+#: identical to ``tests/test_store_frontmatter.py``'s set, since the pattern
+#: (and therefore its traps) is byte-for-byte the same one.
+_FRONTMATTER_EDGE_CASES = [
+    "",
+    "-",
+    "--",
+    "---",
+    "---\n",
+    "x---\nname: y\n---",
+    "x\n---\nname: y\n---",
+    " ---\nname: x\n---",
+    "---\n---",
+    "---\n\n---",
+    "---\n\n\n---",
+    "--- \n---",
+    "----\nname: x\n---",
+    "---\r\nname: x\r\n---",
+    "---  \n  \nname: x\n---",
+    "---\nname: x\n---",
+    "---\nname: x\n---\nbody",
+    "---\n\n---\n\n---",
+    "---\n---\n---",
+    "---\n\n\n\n\n---",
+    "---\n     \n---",
+    "---     \n---",
+    "---\t\n\t\n---",
+    "---\nname: x\n---\n---\nname: y\n---",
+    "---\n---x",
+    "---\nx\n---x",
+    "---\nx\n----",
+    "---\n---\n---\n---",
+    "---\n\n---\n---",
+    "---\n---\n\n---",
+    "---\n\n---\n\n---\n\n---",
+    "---" + "\n" * 5 + "---",
+    "---" + " " * 5 + "\n---",
+    "---\n" + "\xa0" * 3 + "\n---",
+]
+
+
+class TestFrontmatterMatchReadsExactlyAsTheRegexDid:
+    """Replacing the regex was a change of algorithm, not of behaviour, so
+    the OLD pattern is the oracle: the edge cases above plus seeded random
+    strings over the characters that matter — ``-``, ``\\n``, ``\\r``,
+    space, tab, another Unicode whitespace character, and ordinary letters —
+    including a corpus biased toward several ``---``-delimited blocks in a
+    row, the shape that distinguishes "the nearest closer" from "the RIGHT
+    one for this candidate to use".
+    """
+
+    def test_match_frontmatter_gives_the_span_the_regex_did(self):
+        from src.marketplace_metadata_scaffold import _match_frontmatter
+
+        rng = random.Random(20260929)
+        alphabet = ["-", "\n", "\r", " ", "\t", "\xa0", "\x1c", "a", "n", ":", "x"]
+        fuzz = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40))) for _ in range(20_000)]
+        biased = ["---" + "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 60))) for _ in range(20_000)]
+        block_alphabet = ["-", "\n", "-", "\n", " ", "\t", "a"]
+        multi_block = [
+            "---" + "".join(rng.choice(block_alphabet) for _ in range(rng.randint(0, 30))) for _ in range(20_000)
+        ]
+
+        with_match = 0
+        for case in _FRONTMATTER_EDGE_CASES + fuzz + biased + multi_block:
+            expected = _old_match_frontmatter(case)
+            with_match += expected is not None
+            assert _match_frontmatter(case) == expected, repr(case)
+        assert with_match > 500, "the generator stopped producing matches; the comparison proves little"
+
+
+class TestParseFrontmatterUnchanged:
+    """``_parse_frontmatter`` is the actual consumer — it must keep reading
+    every document the regex-backed version read, now routed through
+    ``_match_frontmatter``."""
+
+    def test_still_parses_simple_frontmatter(self):
+        from src.marketplace_metadata_scaffold import _parse_frontmatter
+
+        text = "---\nname: my-skill\ndescription: Something useful\n---\nBody"
+        assert _parse_frontmatter(text) == {
+            "name": "my-skill",
+            "description": "Something useful",
+        }
+
+    def test_no_frontmatter_returns_empty(self):
+        from src.marketplace_metadata_scaffold import _parse_frontmatter
+
+        assert _parse_frontmatter("Just a body, no fences.") == {}
+
+    def test_comments_and_blank_lines_ignored(self):
+        from src.marketplace_metadata_scaffold import _parse_frontmatter
+
+        fm = _parse_frontmatter("---\n# a comment\n\nname: x\n---\n")
+        assert fm == {"name": "x"}

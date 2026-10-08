@@ -101,25 +101,24 @@ def test_news_link_in_user_dropdown_for_non_admin(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     c = seeded_app["client"]
     body = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
-    assert 'href="/news">News</a>' in body
+    # In the `?` menu's product-help group, not the account dropdown. A
+    # changelog is a fact about the PRODUCT, not about the caller — filing it
+    # beside Profile and Change password is part of what made that menu a shelf
+    # for four unrelated jobs. The property this test defends is unchanged:
+    # wherever the page exists, a NON-ADMIN can reach it.
+    assert 'href="/news">' in body and "<span>News</span>" in body
+    rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+    help_panel = rail[rail.index('id="railHelpPanel"') :]
+    assert 'href="/news"' in help_panel
+    assert 'href="/news"' not in rail[rail.index('id="userMenuPanel"') : rail.index('id="railHelpMenu"')]
 
 
-def test_command_palette_is_admin_only_so_it_cannot_be_the_entry_point(seeded_app, monkeypatch):
-    """Pins WHY the dropdown entries above have to exist.
-
-    The palette is a convenience for admins, not a reachability guarantee: its
-    IIFE returns immediately when `#adminMenu` is absent. Asserting the palette
-    rows alone would pass for a non-admin — the `<script>` body is emitted for
-    everyone — while the surface never initializes, which is false assurance of
-    exactly the property these tests exist to defend."""
-    # Same reason as the test above — the /news row is behind `can_news`.
+def test_search_lists_these_pages_for_a_non_admin(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_NEWS_ENABLED", "1")
     c = seeded_app["client"]
     body = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
-    # the rows ship to everyone …
-    assert "href: '/agents'" in body
-    assert "href: '/mcp-connect'" in body
-    assert "href: '/news'" in body
-    # … behind a gate a non-admin never passes.
-    assert "if (!document.getElementById('adminMenu')) return;" in body
-    assert 'id="adminMenu"' not in body, "non-admin page must not carry the admin menu"
+    index = body.split('id="agnes-search-pages">', 1)[1].split("</script>", 1)[0]
+    assert '"href": "/agents"' in index
+    assert '"href": "/mcp-connect"' in index
+    assert '"href": "/news"' in index
+    assert '"where": "Admin"' not in index, "a non-admin must not be offered admin pages"

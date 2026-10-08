@@ -58,10 +58,10 @@ def _report(client, token: str, title: str = "The chart axis is inverted") -> di
     return r.json()
 
 
-def _comment(client, token: str, issue_id: str, *, expect: int = 1) -> dict:
+def _comment(client, token: str, issue_id: str, *, expect: int = 1, body: str = "here is what I see") -> dict:
     r = client.post(
         f"/api/issues/{issue_id}/comments",
-        json={"body": "here is what I see", "attachment_count": expect},
+        json={"body": body, "attachment_count": expect},
         headers=_auth(token),
     )
     assert r.status_code == 201, r.text
@@ -182,24 +182,71 @@ class TestTheContentTypeIsTheCsrfDefence:
 
 
 class TestTheLimits:
-    def test_a_file_over_the_cap_is_refused_and_points_at_email(
+    def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
+        from pathlib import Path
+
+        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES
+        from app.services.issue_file_links import size_in_mb
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
+
+        text = (Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md").read_text(
+            encoding="utf-8"
+        )
+        assert f"Each file can be up to {size_in_mb(_MAX_LINKED_UPLOAD_BYTES)} MB." in text
+        assert f"A file over {size_in_mb(_MAX_UPLOAD_BYTES)} MB reaches support as a" in text
+
+    def test_with_no_https_public_url_a_file_over_the_wire_cap_is_refused_naming_it(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
-        """The cap is the SUPPORT TRANSPORT's, not this instance's, and the
-        message says what to do rather than naming a number nobody can act
-        on. No address is named: this file ships to every customer."""
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _report(c, tok)
         comment = _comment(c, tok, row["id"])
-        from app.api.issues import _MAX_UPLOAD_BYTES
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
 
         r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
         assert r.status_code == 413, r.text
-        assert r.json()["detail"]["error"] == "upload_too_large"
-        assert "email" in r.json()["detail"]["hint"]
-        assert "@" not in r.json()["detail"]["hint"], "no customer's support address ships in this repo"
+        detail = r.json()["detail"]
+        assert detail["error"] == "upload_too_large"
+        assert detail["message"] == "that file is over 3.5 MB, too large to attach here"
+        assert "hint" not in detail
+
+    def test_an_http_public_url_does_not_raise_the_cap(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "http://agnes.example.com")
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"])
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
+
+        r = _upload(c, tok, row["id"], comment["id"], data=b"x" * (_MAX_UPLOAD_BYTES + 1))
+        assert r.status_code == 413, r.text
+
+    def test_with_an_https_public_url_a_file_up_to_50_mb_is_accepted_and_one_byte_more_is_refused(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setattr("app.instance_config.get_public_url", lambda: "https://agnes.example.com")
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"], expect=2)
+        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES
+
+        assert _MAX_LINKED_UPLOAD_BYTES == 50_000_000
+        at_cap = _upload(c, tok, row["id"], comment["id"], name="capture.mp4", data=b"x" * _MAX_LINKED_UPLOAD_BYTES)
+        assert at_cap.status_code == 201, at_cap.text
+        assert at_cap.json()["size_bytes"] == _MAX_LINKED_UPLOAD_BYTES
+
+        over = _upload(c, tok, row["id"], comment["id"], name="bigger.mp4", data=b"x" * (_MAX_LINKED_UPLOAD_BYTES + 1))
+        assert over.status_code == 413, over.text
+        detail = over.json()["detail"]
+        assert detail["error"] == "upload_too_large"
+        assert detail["message"] == "that file is over 50 MB, too large to attach here"
+        assert "hint" not in detail
 
     def test_the_sixth_file_on_one_comment_is_refused(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
         _pg_only(state_backend)
@@ -239,6 +286,71 @@ class TestTheLimits:
             headers=_auth(tok),
         )
         assert too_many.status_code == 422, too_many.text
+
+
+class TestACommentThatIsOnlyFiles:
+    """A reporter answering with nothing but a PDF: the file is the message.
+
+    What announces the file is ``attachment_count``, the same field the send
+    queue already reads, because the files arrive on later requests and this
+    route never sees them."""
+
+    def test_no_text_is_accepted_when_a_file_is_announced(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for body in ("", "   \n\t"):
+            # Stored empty, not as the whitespace that arrived.
+            assert _comment(c, tok, row["id"], body=body)["body"] == ""
+
+    def test_no_text_and_no_file_is_still_refused(self, state_backend, seeded_app_both):
+        """The CLI and MCP callers send ``{body}`` alone; for them nothing
+        changes."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for payload in ({"body": ""}, {"body": "  "}, {"body": "", "attachment_count": 0}):
+            r = c.post(f"/api/issues/{row['id']}/comments", json=payload, headers=_auth(tok))
+            assert r.status_code == 400, (payload, r.text)
+            assert r.json()["detail"]["error"] == "missing_body"
+
+    def test_a_stranger_gets_404_whatever_the_body(self, state_backend, seeded_app_both):
+        """The ownership check runs before the relaxed body check, so a blank
+        body cannot be used to tell a report that exists from one that does
+        not."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        from src.repositories import issue_reports_repo
+
+        theirs = issue_reports_repo().create(
+            title="somebody else's report",
+            body=None,
+            kind="bug",
+            created_by="other-user",
+            created_by_email=None,
+            source_surface="web",
+            page_url=None,
+            context=None,
+        )
+        for payload in ({"body": ""}, {"body": "", "attachment_count": 1}, {"body": "hi"}):
+            r = c.post(
+                f"/api/issues/{theirs['id']}/comments",
+                json=payload,
+                headers=_auth(seeded_app_both["analyst_token"]),
+            )
+            assert r.status_code == 404, (payload, r.text)
+
+    def test_the_thread_carries_it_with_its_file(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"], body="")
+        assert _upload(c, tok, row["id"], comment["id"], name="invoice.pdf", media="application/pdf").status_code == 201
+
+        (only,) = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]
+        assert only["body"] == ""
+        assert [u["filename"] for u in only["uploads"]] == ["invoice.pdf"]
 
 
 class TestWhoMayAttach:
@@ -518,7 +630,8 @@ class TestTheCapIsDecidedInTheDatabase:
         _pg_only(state_backend)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
-        from app.api.issues import _MAX_UPLOAD_BYTES, upload_dir
+        from app.api.issues import upload_dir
+        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
 
         row = _report(c, tok)
         comment = _comment(c, tok, row["id"])

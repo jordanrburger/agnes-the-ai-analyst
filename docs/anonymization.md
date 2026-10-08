@@ -58,7 +58,7 @@ Three moving parts:
    tenants. `app/worker/kinds.py::_resolve_anonymization_key` resolves it
    (see below), and only when at least one scope in the run needs it.
 
-An ingest that arrives through `POST /api/facts/ingest` from something
+An ingest that arrives through `POST /api/graph/ingest` from something
 other than this crawl still carries the caller's own `anonymization`
 declaration — see *What Agnes records* below; the declaration is a claim
 Agnes stores, not something it can verify.
@@ -316,7 +316,7 @@ used to render only the first as if it were the second:
 
 - **Requested** — the wizard checkbox is ticked (`anonymize=true` on the
   scope row). This is an admin's *intent*, nothing more.
-- **Declared** — the most recent `POST /api/facts/ingest` batch for this
+- **Declared** — the most recent `POST /api/graph/ingest` batch for this
   collection reported (via the optional `anonymization` block, see below)
   that documents actually went through the anonymizer.
 
@@ -339,7 +339,7 @@ already ingested, and there is no batch action that would (see design spec
 
 ## The `anonymization` ingest block
 
-A producer MAY include an optional block in its `POST /api/facts/ingest`
+A producer MAY include an optional block in its `POST /api/graph/ingest`
 body declaring what it anonymized in that batch:
 
 ```jsonc
@@ -354,8 +354,8 @@ body declaring what it anonymized in that batch:
 }
 ```
 
-This rides into the persisted run report (`facts_ingest_runs`,
-`GET /api/facts/ingest-runs`) — never into the ingest's own returned report
+This rides into the persisted run report (`graph_ingest_runs`,
+`GET /api/graph/ingest-runs`) — never into the ingest's own returned report
 — and is what flips a scope from "requested" to "declared" on the next
 page load. `scopes` is keyed by collection id; a key that does not match a
 real collection is kept, not rejected (a self-reported tally, not a join
@@ -365,7 +365,7 @@ optional — a producer that never anonymizes omits it.
 
 ## Ingest-time enforcement: undeclared is refused, not silently accepted
 
-`POST /api/facts/ingest` (spec §7.2/§9) **refuses** a batch that documents a
+`POST /api/graph/ingest` (spec §7.2/§9) **refuses** a batch that documents a
 corpus whose SharePoint scope is anonymize-marked (`config.scopes[]
 .anonymize`) when that same batch's `anonymization` block does not declare
 the corpus — `403`, `{"reason": "anonymization_not_declared", "corpus_ids":
@@ -404,7 +404,7 @@ declaration, persisted and surfaced, never independently checked against
 document content. For the built-in crawl the enforcement is real — an
 anonymize-marked scope's documents are pseudonymized before they are
 stored, and one that cannot be is dropped — but for a batch pushed in
-through `POST /api/facts/ingest` by anything else, Agnes's contribution is:
+through `POST /api/graph/ingest` by anything else, Agnes's contribution is:
 mark intent, refuse an ingest batch that skips the declaration entirely for
 a marked corpus (above), and honestly label the two states as *requested*
 and *declared* rather than collapsing them into one unverified "anonymized"

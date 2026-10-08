@@ -124,6 +124,16 @@ def test_a_co_session_never_owns_by_creation(no_human_grants):
     assert access.effective_level(_co_session(), _pub(created_by_agent_id="agent-1")) is None
 
 
+@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+def test_restricted_principal_ignores_direct_grant(make, no_human_grants, monkeypatch):
+    """The owner behind the principal has a direct ``manage`` grant on the
+    artifact — the principal must get only what ``_principal_level`` gives
+    today, never the human's own direct grant."""
+    monkeypatch.setattr(access, "_level_for_user", lambda pid, uid: "manage")
+    assert access.effective_level(make(), _pub()) is None
+    assert access.effective_level(make({"artifact": frozenset({"art-private"})}), _pub()) == "read"
+
+
 # ---------------------------------------------------------------------------
 # the routes (real routers, fake storage)
 # ---------------------------------------------------------------------------
@@ -133,6 +143,7 @@ class _FakeRepo:
     def __init__(self, rows: list[dict]):
         self.rows = {r["id"]: r for r in rows}
         self.list_calls: list[dict] = []
+        self.facet_calls: list[dict] = []
 
     def get(self, artifact_id: str):
         return self.rows.get(artifact_id)
@@ -143,6 +154,18 @@ class _FakeRepo:
     def list_view(self, user_id, **kw):
         self.list_calls.append({"user_id": user_id, **kw})
         return [], 0
+
+    def list_view_facets(self, user_id, **kw):
+        self.facet_calls.append({"user_id": user_id, **kw})
+        return {
+            "status": {"draft": 0, "final": 0, "trashed": 0},
+            "topics": [],
+            "owners": [],
+            "agents": [],
+            "made_by_my_agents": 0,
+            "my_labels": None if kw.get("principal_ids") is not None else [],
+            "total": 0,
+        }
 
 
 class _FakeService:
@@ -171,6 +194,7 @@ class _FakeService:
 def api(monkeypatch, no_human_grants):
     from app.api import artifact_comments, artifact_watches, artifacts, design_systems
 
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     repo = _FakeRepo([_pub(), _pub(id="art-by-agent", share_id="s2", created_by_agent_id="agent-1")])
     svc = _FakeService(repo)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
@@ -255,8 +279,66 @@ def test_a_principal_cannot_filter_by_the_humans_private_tags(api, make):
     # Round-3 review #1: a personal tag is the human's private state; a
     # restricted principal cannot use it as a filter (count/probe oracle).
     r = api.as_(make()).get("/api/artifacts", params={"tag": "secret-x"})
-    assert r.status_code == 400 and r.json()["detail"]["error"] == "tag_filter_person_only"
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "person_only_filter"
     assert api.repo.list_calls == []
+
+
+_REMINDER_FIELDS = {
+    "expiry_reminder_agent_id": "agt-r",
+    "expiry_remind_editors": True,
+    # Ask Agnes (spec §5.2): whose agent is pinned is a manager's detail;
+    # the opt-in and its availability stay reader-visible.
+    "chat_agent_id": "agt-c",
+    "chat_agent_name": "Companion",
+    "chat_enabled": True,
+    "chat_available": True,
+}
+_MANAGER_ONLY = ("expiry_reminder_agent_id", "expiry_remind_editors", "chat_agent_id", "chat_agent_name")
+
+
+@pytest.mark.parametrize(
+    ("make", "artifact_id", "sees"),
+    [
+        (lambda: _agent({"artifact": frozenset({"art-private"})}), "art-private", False),
+        (lambda: _co_session({"artifact": frozenset({"art-private"})}), "art-private", False),
+        (lambda: _viewer({"artifact": frozenset({"art-private"})}), "art-private", False),
+        (_agent, "art-by-agent", True),
+    ],
+    ids=["agent-read", "co-session-read", "viewer-read", "agent-owner"],
+)
+def test_reminder_fields_follow_the_principals_own_level_on_list_and_detail(api, monkeypatch, make, artifact_id, sees):
+    """Devin 4113353046: the person behind every principal is the owner
+    (``caller_edits`` true for the PERSON), yet a restricted principal sees
+    the manager-only reminder fields only at its OWN manage-or-better level
+    — identically in the list and on the detail."""
+    for row in api.repo.rows.values():
+        row.update(_REMINDER_FIELDS)
+    row = api.repo.rows[artifact_id]
+    monkeypatch.setattr(api.repo, "list_view", lambda uid, **kw: ([{**row, "caller_edits": True}], 1))
+    client = api.as_(make())
+    detail = client.get(f"/api/artifacts/{artifact_id}")
+    assert detail.status_code == 200, detail.text
+    (listed,) = client.get("/api/artifacts").json()["data"]
+    for body in (detail.json(), listed):
+        for key in _MANAGER_ONLY:
+            assert (key in body) is sees, key
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+
+
+def test_list_row_without_caller_edits_fails_closed(api, monkeypatch):
+    """A list row that does not say the caller edits it is treated as not
+    editable: the manager-only fields are dropped, never shown by default."""
+    row = {**api.repo.rows["art-private"], **_REMINDER_FIELDS}
+    monkeypatch.setattr(api.repo, "list_view", lambda uid, **kw: ([dict(row)], 1))
+    (listed,) = api.as_({"id": "u-reader", "email": "r@example.com"}).get("/api/artifacts").json()["data"]
+    assert not any(key in listed for key in _MANAGER_ONLY)
+    assert listed["chat_enabled"] is True and listed["chat_available"] is True
+
+
+def test_manager_only_fields_are_exactly_the_pinned_set():
+    from app.api.artifacts import _MANAGER_ONLY_FIELDS
+
+    assert tuple(_MANAGER_ONLY_FIELDS) == _MANAGER_ONLY
 
 
 def test_a_person_lists_unrestricted(api):
@@ -305,3 +387,26 @@ def test_design_system_catalogue_stays_readable(api):
     client = api.as_(_agent())
     assert client.get("/api/design-systems").status_code == 200
     assert client.get("/api/design-systems/alice-ds").status_code == 200
+
+
+@pytest.mark.parametrize("make", [_agent, _co_session, _viewer], ids=["agent", "co-session", "viewer"])
+@pytest.mark.parametrize("path", ["/api/artifacts", "/api/artifacts/facets"])
+@pytest.mark.parametrize("params", [{"tag": "x"}, {"watching": "true"}, {"made_by_agents": "true"}])
+def test_a_principal_cannot_use_person_only_filters(api, make, path, params):
+    r = api.as_(make()).get(path, params=params)
+    assert r.status_code == 400 and r.json()["detail"]["error"] == "person_only_filter"
+    assert api.repo.list_calls == [] and api.repo.facet_calls == []
+
+
+@pytest.mark.parametrize("make", [_agent, _co_session], ids=["agent", "co-session"])
+def test_facets_for_a_principal_are_narrowed_and_carry_no_labels(api, make):
+    r = api.as_(make({"artifact": frozenset({"art-x"})})).get("/api/artifacts/facets")
+    assert r.status_code == 200, r.text
+    assert r.json()["my_labels"] is None
+    (call,) = api.repo.facet_calls
+    assert call["principal_ids"] == ["art-x"]
+
+
+def test_an_agent_may_filter_by_agent(api):
+    r = api.as_(_agent()).get("/api/artifacts", params={"agent": "agent-9"})
+    assert r.status_code == 200 and api.repo.list_calls[0]["agent"] == "agent-9"

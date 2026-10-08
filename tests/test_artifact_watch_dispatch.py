@@ -26,7 +26,7 @@ class _FakeJobs:
     def __init__(self) -> None:
         self.rows: list[dict] = []
 
-    def enqueue(self, kind, payload, *, idempotency_key=None, **_kw):
+    def enqueue(self, kind, payload, *, idempotency_key=None, max_attempts=3, **_kw):
         if idempotency_key is not None:
             for row in self.rows:
                 if row["idempotency_key"] == idempotency_key and row["status"] in ("queued", "running"):
@@ -37,6 +37,7 @@ class _FakeJobs:
             "payload": payload,
             "status": "queued",
             "idempotency_key": idempotency_key,
+            "max_attempts": max_attempts,
             "created_at": datetime.now(UTC),
         }
         self.rows.append(row)
@@ -56,9 +57,23 @@ def jobs(monkeypatch):
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: fake)
     monkeypatch.setattr(w, "agent_profiles_enabled", lambda: True)
     monkeypatch.setattr(w, "agent_runs_available", lambda: True)
-    monkeypatch.setattr(w, "runnable_agent", lambda user_id, ref: {"id": "agent_1", "slug": "bot"})
+    monkeypatch.setattr(
+        w, "runnable_agent", lambda user_id, ref: {"id": "agent_1", "slug": "bot", "owner_user_id": "u1"}
+    )
     monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
-    monkeypatch.setattr(delivery, "_open_run", lambda *a, **k: "run_x")
+
+    def _create_legacy_job(payload, *, run, idempotency_key=None, **_kw):
+        from app.worker.registry import job_max_attempts
+
+        row = fake.enqueue(
+            "agent_response",
+            payload,
+            idempotency_key=idempotency_key,
+            max_attempts=job_max_attempts("agent_response", payload),
+        )
+        return {**row, "run_id": None if row.get("deduped") else "run_x"}
+
+    monkeypatch.setattr("app.chat.agent_jobs.create_legacy_job", _create_legacy_job)
     return fake
 
 
@@ -108,3 +123,9 @@ def test_no_key_never_looks_for_a_prior_run(jobs):
     _dispatch(None)
     _dispatch(None)
     assert len(jobs.rows) == 2
+
+
+def test_a_watch_run_is_never_resent_by_a_lease_reclaim(jobs):
+    _dispatch()
+    assert jobs.rows[0]["payload"]["mode"] == "fresh"
+    assert jobs.rows[0]["max_attempts"] == 1

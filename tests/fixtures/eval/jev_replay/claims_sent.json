@@ -1,0 +1,289 @@
+[
+ {
+  "key": "client:osprey-fulfillment-group|owned_by|sponsor:anchorstone-capital",
+  "type": "owned_by",
+  "meta": false,
+  "claim": "Osprey Fulfillment Group is owned by Anchorstone Capital",
+  "document": "# Osprey Fulfillment Group \u2014 Ownership Note\n\nOsprey Fulfillment Group is owned by Anchorstone Capital.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog|for_client|client:osprey-fulfillment-group",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement was carried out for the client Osprey Fulfillment Group",
+  "document": "# Osprey Fulfillment Group \u2014 AI Value Backlog Retrospective\n\nMeridian Peak Advisors and Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog|of_type|service_offering:ai-value-backlog",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement is an instance of the service offering AI Value Backlog",
+  "document": "# Osprey Fulfillment Group \u2014 AI Value Backlog Retrospective\n\nMeridian Peak Advisors and Osprey Fulfillment Group held a retrospective covering the AI Value Backlog engagement's outcomes.\n"
+ },
+ {
+  "key": "person:dax-okonkwo-reyes|worked_on|client:corundum-foods",
+  "type": "worked_on",
+  "meta": false,
+  "claim": "Dax Okonkwo-Reyes worked on the Corundum Foods engagement",
+  "document": "# Corundum Foods \u2014 Risk Note\n\nLegacy EDI integration remains a single point of failure through the transition period.\n\nDax Okonkwo-Reyes flagged the integration risk based on his Risk Assessment background.\n"
+ },
+ {
+  "key": "client:osprey-fulfillment-group|owned_by|sponsor:redwater-partners",
+  "type": "owned_by",
+  "meta": false,
+  "claim": "Osprey Fulfillment Group is owned by Redwater Partners",
+  "document": "# Osprey Fulfillment Group \u2014 Ownership Note (escalation)\n\nOsprey Fulfillment Group is a portfolio company of Redwater Partners.\n"
+ },
+ {
+  "key": "engagement:corundum-foods-sell-side-it-dd|for_client|client:corundum-foods",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the Corundum Foods Sell-side IT Due Diligence engagement was carried out for the client Corundum Foods",
+  "document": "# Corundum Foods DD \u2014 Status (January)\n\nThe Corundum Foods Sell-side IT Due Diligence engagement is currently active.\n"
+ },
+ {
+  "key": "engagement:corundum-foods-sell-side-it-dd|of_type|service_offering:sell-side-it-due-diligence",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the Corundum Foods Sell-side IT Due Diligence engagement is an instance of the service offering Sell-side IT Due Diligence",
+  "document": "# Corundum Foods DD \u2014 Status (January)\n\nThe Corundum Foods Sell-side IT Due Diligence engagement is currently active.\n"
+ },
+ {
+  "key": "client:corundum-foods|owned_by|sponsor:redwater-partners",
+  "type": "owned_by",
+  "meta": false,
+  "claim": "Corundum Foods is owned by Redwater Partners",
+  "document": "# Corundum Foods \u2014 Sell-side IT Due Diligence Summary\n\nMeridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods, a food manufacturer with roughly $96M in estimated revenue.\n\nCorundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing.\n\nCorundum Foods is owned by Redwater Partners.\n\nDax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement.\n\nDax Okonkwo-Reyes has hands-on NetSuite implementation experience.\n"
+ },
+ {
+  "key": "client:corundum-foods|in_industry|industry:food-manufacturing",
+  "type": "in_industry",
+  "meta": false,
+  "claim": "Corundum Foods operates in the Food Manufacturing industry",
+  "document": "# Corundum Foods \u2014 Sell-side IT Due Diligence Summary\n\nMeridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods, a food manufacturer with roughly $96M in estimated revenue.\n\nCorundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing.\n\nCorundum Foods is owned by Redwater Partners.\n\nDax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement.\n\nDax Okonkwo-Reyes has hands-on NetSuite implementation experience.\n"
+ },
+ {
+  "key": "industry:food-manufacturing|industry_parent_hierarchy|industry:manufacturing",
+  "type": "industry_parent_hierarchy",
+  "meta": false,
+  "claim": "Food Manufacturing industry parent hierarchy Manufacturing",
+  "document": "# Corundum Foods \u2014 Sell-side IT Due Diligence Summary\n\nMeridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods, a food manufacturer with roughly $96M in estimated revenue.\n\nCorundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing.\n\nCorundum Foods is owned by Redwater Partners.\n\nDax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement.\n\nDax Okonkwo-Reyes has hands-on NetSuite implementation experience.\n"
+ },
+ {
+  "key": "engagement:corundum-foods-sell-side-it-dd|of_type|service_offering:sell-side-it-dd",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the Corundum Foods Sell-side IT Due Diligence engagement is an instance of the service offering Sell-side IT Due Diligence",
+  "document": "# Corundum Foods \u2014 Sell-side IT Due Diligence Summary\n\nMeridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods, a food manufacturer with roughly $96M in estimated revenue.\n\nCorundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing.\n\nCorundum Foods is owned by Redwater Partners.\n\nDax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement.\n\nDax Okonkwo-Reyes has hands-on NetSuite implementation experience.\n"
+ },
+ {
+  "key": "person:dax-okonkwo-reyes|worked_on|engagement:corundum-foods-sell-side-it-dd",
+  "type": "worked_on",
+  "meta": false,
+  "claim": "Dax Okonkwo-Reyes worked on the Corundum Foods Sell-side IT Due Diligence engagement",
+  "document": "# Corundum Foods \u2014 Sell-side IT Due Diligence Summary\n\nMeridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods, a food manufacturer with roughly $96M in estimated revenue.\n\nCorundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing.\n\nCorundum Foods is owned by Redwater Partners.\n\nDax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement.\n\nDax Okonkwo-Reyes has hands-on NetSuite implementation experience.\n"
+ },
+ {
+  "key": "person:dax-okonkwo-reyes|has_skill|skill:netsuite-implementation",
+  "type": "has_skill",
+  "meta": false,
+  "claim": "Dax Okonkwo-Reyes has the skill NetSuite implementation",
+  "document": "# Corundum Foods \u2014 Sell-side IT Due Diligence Summary\n\nMeridian Peak Advisors completed a Sell-side IT Due Diligence engagement for Corundum Foods, a food manufacturer with roughly $96M in estimated revenue.\n\nCorundum Foods sits in the Food Manufacturing industry, a subsegment of Manufacturing.\n\nCorundum Foods is owned by Redwater Partners.\n\nDax Okonkwo-Reyes served as Senior Consultant on the Corundum Foods engagement.\n\nDax Okonkwo-Reyes has hands-on NetSuite implementation experience.\n"
+ },
+ {
+  "key": "person:dax-okonkwo-reyes|worked_on|engagement:halyard-precision-erp-rollout",
+  "type": "worked_on",
+  "meta": false,
+  "claim": "Dax Okonkwo-Reyes worked on the ERP Rollout engagement",
+  "document": "# Halyard Precision \u2014 ERP Rollout Kickoff Notes\n\nDax Okonkwo-Reyes is the lead consultant on the ERP Rollout engagement that began March 1, 2026.\n\nThis engagement follows Meridian Peak Advisors' ERP Rollout service offering.\n"
+ },
+ {
+  "key": "engagement:halyard-precision-erp-rollout|for_client|client:halyard-precision",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the ERP Rollout engagement was carried out for the client Halyard Precision",
+  "document": "# Halyard Precision \u2014 ERP Rollout Kickoff Notes\n\nDax Okonkwo-Reyes is the lead consultant on the ERP Rollout engagement that began March 1, 2026.\n\nThis engagement follows Meridian Peak Advisors' ERP Rollout service offering.\n"
+ },
+ {
+  "key": "engagement:halyard-precision-erp-rollout|of_type|service_offering:erp-rollout",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the ERP Rollout engagement is an instance of the service offering ERP Rollout",
+  "document": "# Halyard Precision \u2014 ERP Rollout Kickoff Notes\n\nDax Okonkwo-Reyes is the lead consultant on the ERP Rollout engagement that began March 1, 2026.\n\nThis engagement follows Meridian Peak Advisors' ERP Rollout service offering.\n"
+ },
+ {
+  "key": "engagement:vantable-systems-ai-value-backlog|for_client|client:vantable-systems",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement was carried out for the client Vantable Systems",
+  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems AI Value Backlog \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
+ },
+ {
+  "key": "engagement:vantable-systems-ai-value-backlog|used_tool|tool:keboola",
+  "type": "used_tool",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement used the tool Keboola",
+  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems AI Value Backlog \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
+ },
+ {
+  "key": "client:vantable-systems|uses_technology|tool:netsuite",
+  "type": "uses_technology",
+  "meta": false,
+  "claim": "Vantable Systems uses the technology NetSuite",
+  "document": "<!-- corpus_gen fallback: intended .docx, python-docx unavailable -->\n\n# Vantable Systems AI Value Backlog \u2014 Kickoff Notes\n\nThe delivery team will use Keboola to build the data pipelines for this engagement.\n\nVantable Systems already runs NetSuite as its core ERP platform.\n"
+ },
+ {
+  "key": "client:vantable-systems|in_industry|industry:manufacturing",
+  "type": "in_industry",
+  "meta": false,
+  "claim": "Vantable Systems operates in the Manufacturing industry",
+  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+ },
+ {
+  "key": "client:vantable-systems|owned_by|sponsor:anchorstone-capital",
+  "type": "owned_by",
+  "meta": false,
+  "claim": "Vantable Systems is owned by Anchorstone Capital",
+  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+ },
+ {
+  "key": "engagement:vantable-systems-ai-value-backlog|of_type|service_offering:ai-value-backlog",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement is an instance of the service offering AI Value Backlog",
+  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+ },
+ {
+  "key": "person:priya-shenvi|worked_on|engagement:vantable-systems-ai-value-backlog",
+  "type": "worked_on",
+  "meta": false,
+  "claim": "Priya Shenvi worked on the AI Value Backlog engagement",
+  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+ },
+ {
+  "key": "person:priya-shenvi|has_skill|skill:data-architecture",
+  "type": "has_skill",
+  "meta": false,
+  "claim": "Priya Shenvi has the skill Data Architecture",
+  "document": "# Vantable Systems \u2014 AI Value Backlog SOW\n\nMeridian Peak Advisors will deliver the AI Value Backlog engagement for Vantable Systems, with a signed SOW date of November 3, 2025.\n\nVantable Systems is a PE-owned industrial manufacturer with an estimated $210M in annual revenue.\n\nVantable Systems operates in the Manufacturing industry.\n\nVantable Systems is a portfolio company of Anchorstone Capital.\n\nThis engagement is scoped as an AI Value Backlog under Meridian Peak Advisors' standard service catalog.\n\nPriya Shenvi is the Engagement Lead on the Vantable Systems AI Value Backlog engagement.\n\nPriya Shenvi brings deep Data Architecture experience to the engagement.\n\nThe AI Value Backlog identified $1.4M in annualized automation opportunity across three business units.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog-osprey|for_client|client:osprey-fulfillment-group",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement was carried out for the client Osprey Fulfillment Group",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "client:osprey-fulfillment-group|owned_by|sponsor:meridian-peak-advisors",
+  "type": "owned_by",
+  "meta": false,
+  "claim": "Osprey Fulfillment Group is owned by Meridian Peak Advisors",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "client:osprey-fulfillment-group|in_industry|industry:logistics",
+  "type": "in_industry",
+  "meta": false,
+  "claim": "Osprey Fulfillment Group operates in the Logistics industry",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog-osprey|of_type|service_offering:ai-value-backlog",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement is an instance of the service offering AI Value Backlog",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog-osprey|has_finding|finding:consolidate-fulfillment-reporting-snowflake",
+  "type": "has_finding",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement produced the finding \"Consolidating fulfillment reporting onto Snowflake cut month-end close by four days\"",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog-osprey|used_tool|tool:snowflake",
+  "type": "used_tool",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement used the tool Snowflake",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog-osprey|used_tool|tool:keboola",
+  "type": "used_tool",
+  "meta": false,
+  "claim": "the AI Value Backlog engagement used the tool Keboola",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "engagement:ai-value-backlog-osprey|part_of|document:58910be38fe74735",
+  "type": "part_of",
+  "meta": false,
+  "claim": "the document AI Value Backlog belongs to the 58910be38fe74735 engagement",
+  "document": "<!-- corpus_gen fallback: intended .pptx, python-pptx unavailable -->\n\n# Osprey Fulfillment \u2014 AI Value Backlog Delivery\n\n## Slide 1\n\nMeridian Peak Advisors kicked off the AI Value Backlog engagement for Osprey Fulfillment Group in February 2026.\n\n## Slide 2\n\nOsprey Fulfillment Group operates in the Logistics industry.\n\n## Slide 3\n\nThis work follows Meridian Peak Advisors' standard AI Value Backlog service offering.\n\n## Slide 4\n\nConsolidating fulfillment reporting onto Snowflake cut month-end close by four days.\n\n## Slide 5\n\nThe delivery team used Keboola for the underlying data integration work.\n"
+ },
+ {
+  "key": "engagement:erp-rollout|for_client|client:halyard-precision-manufacturing",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the ERP Rollout engagement was carried out for the client Halyard Precision Manufacturing",
+  "document": "# Halyard Precision Manufacturing \u2014 Confidential Client Brief\n\nThe ERP Rollout engagement is being delivered for Halyard Precision Manufacturing.\n\nHalyard Precision Manufacturing has asked that its name not be shared outside the deal team until the transaction closes.\n"
+ },
+ {
+  "key": "engagement:erp-rollout|of_type|service_offering:erp-implementation",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the ERP Rollout engagement is an instance of the service offering ERP Rollout",
+  "document": "# Halyard Precision Manufacturing \u2014 Confidential Client Brief\n\nThe ERP Rollout engagement is being delivered for Halyard Precision Manufacturing.\n\nHalyard Precision Manufacturing has asked that its name not be shared outside the deal team until the transaction closes.\n"
+ },
+ {
+  "key": "engagement:vantable-systems-scope-extension|for_client|client:vantable-systems",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the Vantable Systems \u2014 Confidential Scope Extension engagement was carried out for the client Vantable Systems",
+  "document": "# Vantable Systems \u2014 Confidential Scope Extension\n\nThe confidential follow-on phase is internally codenamed Project Umbra-Kestrel.\n"
+ },
+ {
+  "key": "person:priya-shenvi|has_skill|skill:netsuite-configuration",
+  "type": "has_skill",
+  "meta": false,
+  "claim": "Priya Shenvi has the skill NetSuite configuration",
+  "document": "# Priya Shenvi \u2014 Confidential Performance Review\n\nPriya Shenvi also demonstrated strong NetSuite configuration skills during the review period.\n"
+ },
+ {
+  "key": "person:tomas-padrak|has_skill|skill:data-architecture",
+  "type": "has_skill",
+  "meta": false,
+  "claim": "Tom\u00e1\u0161 Pad\u00e1k has the skill Data Architecture",
+  "document": "# Intern\u00ed pozn\u00e1mka \u2014 datov\u00fd workshop\n\nTom\u00e1\u0161 Padr\u00e1k vedl intern\u00ed workshop o datov\u00e9 architektu\u0159e pro t\u00fdm Corundum Foods.\n"
+ },
+ {
+  "key": "engagement:osprey-fulfillment-group-ai-value-backlog|for_client|client:osprey-fulfillment-group",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the Osprey Fulfillment Group AI Value Backlog engagement was carried out for the client Osprey Fulfillment Group",
+  "document": "<!-- corpus_gen fallback: intended .xlsx, openpyxl unavailable -->\n\n# Osprey Fulfillment Group \u2014 AI Value Backlog Pricing\n\n| # | Line |\n|---|---|\n| 1 | The Osprey Fulfillment Group AI Value Backlog engagement is priced at $412,000. |\n"
+ },
+ {
+  "key": "engagement:corundum-foods-inc-phase-2|for_client|client:corundum-foods-inc",
+  "type": "for_client",
+  "meta": false,
+  "claim": "the Phase 2 Kickoff engagement was carried out for the client Corundum Foods, Inc.",
+  "document": "# Corundum Foods, Inc. \u2014 Phase 2 Kickoff\n\nCorundum Foods, Inc. engaged Meridian Peak Advisors for a second phase of NetSuite rollout work.\n"
+ },
+ {
+  "key": "engagement:corundum-foods-inc-phase-2|of_type|service_offering:netsuite-rollout",
+  "type": "of_type",
+  "meta": false,
+  "claim": "the Phase 2 Kickoff engagement is an instance of the service offering NetSuite rollout",
+  "document": "# Corundum Foods, Inc. \u2014 Phase 2 Kickoff\n\nCorundum Foods, Inc. engaged Meridian Peak Advisors for a second phase of NetSuite rollout work.\n"
+ },
+ {
+  "key": "engagement:corundum-foods-inc-phase-2|used_tool|tool:netsuite",
+  "type": "used_tool",
+  "meta": false,
+  "claim": "the Phase 2 Kickoff engagement used the tool NetSuite",
+  "document": "# Corundum Foods, Inc. \u2014 Phase 2 Kickoff\n\nCorundum Foods, Inc. engaged Meridian Peak Advisors for a second phase of NetSuite rollout work.\n"
+ }
+]

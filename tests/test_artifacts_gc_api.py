@@ -28,7 +28,7 @@ def _enable_artifacts(monkeypatch) -> None:
 
 
 class TestTriggerArtifactsGc:
-    def test_admin_enqueues_three_jobs(self, seeded_app, monkeypatch):
+    def test_admin_enqueues_the_gc_jobs(self, seeded_app, monkeypatch):
         _enable_artifacts(monkeypatch)
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -42,6 +42,7 @@ class TestTriggerArtifactsGc:
             "artifacts-blob-delete",
             "artifacts-reserved-expire",
             "artifacts-reconcile",
+            "artifacts-index",
         }
         assert all(isinstance(job_id, str) and job_id for job_id in body["jobs"].values())
 

@@ -562,3 +562,12 @@ class UserRepository:
         from src.repositories import RequiresPostgresBackend
 
         raise RequiresPostgresBackend("artifact_audience")
+
+    # People search for the artifact sharing "Add person" picker (spec §1)
+    # -- PG-only for the same reason: the exclusion rule needs `kind`,
+    # which lives only in the Postgres schema.
+
+    def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("artifact_people_search")

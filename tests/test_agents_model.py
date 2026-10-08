@@ -40,7 +40,7 @@ _ROW = {
 
 def test_counts_come_from_the_hydrated_axes():
     card = build_agent_card(_ROW, _auth())
-    assert card["counts"] == {"knowledge": 1, "tools": 2, "surfaces": 1}
+    assert card["counts"] == {"knowledge": 1, "tools": 2, "surfaces": 1, "schedules": 0}
 
 
 def test_status_and_role_ride_the_row():
@@ -109,7 +109,7 @@ def test_zero_tools_and_zero_knowledge_count_correctly():
     """Minor 5: the `c.tools === 1` singular/plural boundary in the
     template starts at 0, not 1 — pin the server side of that boundary."""
     empty = {**_ROW, "knowledge": [], "plugins": []}
-    assert build_agent_card(empty, _auth())["counts"] == {"knowledge": 0, "tools": 0, "surfaces": 1}
+    assert build_agent_card(empty, _auth())["counts"] == {"knowledge": 0, "tools": 0, "surfaces": 1, "schedules": 0}
 
 
 def test_a_list_shaped_surfaces_value_is_counted_by_length():

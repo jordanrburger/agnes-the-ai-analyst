@@ -78,17 +78,11 @@ final class NavigationTests: XCTestCase {
     XCTAssertFalse(RailModel.showsOnboardingCard(canChat: true, journey: nil))
   }
 
-  /// `_app_rail.html:964`: `{% if _journey.done %}Continue setup{% else %}Set
-  /// up {{ brand }}{% endif %}` — "done" is `completed_steps > 0`, not
-  /// `started`.
-  func testOnboardingTitleIsSetUpAtZeroStepsAndContinueOtherwise() {
-    XCTAssertEqual(
-      RailModel.onboardingTitle(completedSteps: 0, brand: "Agnes"),
-      Vocabulary.railSetUp(brand: "Agnes"))
-    XCTAssertEqual(
-      RailModel.onboardingTitle(completedSteps: 1, brand: "Agnes"), Vocabulary.railContinueSetup)
-    XCTAssertEqual(
-      RailModel.onboardingTitle(completedSteps: 3, brand: "Agnes"), Vocabulary.railContinueSetup)
+  /// `chat_onboarding.js:715-722`: the title is "Getting started"
+  /// unconditionally now — it no longer flips to "Continue setup" once a
+  /// step lands.
+  func testOnboardingTitleIsGettingStartedRegardless() {
+    XCTAssertEqual(RailModel.onboardingTitle, Vocabulary.railGettingStarted)
   }
 
   /// Task 3: the rail's expanded/collapsed widths and the collapse toggle

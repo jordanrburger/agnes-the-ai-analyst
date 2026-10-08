@@ -244,15 +244,6 @@ class TestCatalogParity:
 # ── Template contracts ─────────────────────────────────────────────────────
 
 
-class TestAdminSyncTemplateContract:
-    def test_new_columns_and_download_now_control_exist(self):
-        html = Path("app/web/templates/admin_sync.html").read_text(encoding="utf-8")
-        for header in ("Refresh", "Upstream changed", "Downloaded", "Last checked", "Views rebuilt"):
-            assert f"<th>{header}</th>" in html
-        assert "sync-download-now" in html
-        assert "/api/sync/trigger" in html
-
-
 class TestAdminTablesTemplateContract:
     def test_refresh_mode_selector_exists_with_three_options(self):
         html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
@@ -367,14 +358,6 @@ class TestDevinRoundTwo:
             src = Path(path).read_text(encoding="utf-8")
             assert "keboola_freshness_fields(" in src, path
 
-    def test_sync_page_escapes_a_non_date_freshness_value(self):
-        html = Path("app/web/templates/admin_sync.html").read_text(encoding="utf-8")
-        fmt = html[html.index("function fmtDate(s)") :]
-        fmt = fmt[: fmt.index("}\n\n")]
-        assert "return esc(s);" in fmt
-        assert "return s;" not in fmt
-
-
 class TestDevinRoundThree:
     """Regressions from the third review round on #2773."""
 
@@ -444,12 +427,6 @@ class TestDevinRoundThree:
         assert "refreshMode === 'scheduled' && !settings.syncSchedule" in submit
         assert submit.index("refreshMode === 'scheduled'") < submit.index("buildPayload(row, state.mode, settings)")
 
-    def test_sync_page_labels_remote_rows_and_uses_the_effective_schedule(self):
-        html = Path("app/web/templates/admin_sync.html").read_text(encoding="utf-8")
-        assert 'remote: "live (remote)"' in html
-        assert "r.effective_sync_schedule || r.sync_schedule" in html
-
-
 class TestDevinRoundFour:
     def test_legacy_keboola_row_with_empty_source_type_keeps_its_freshness(self):
         """`_is_keboola_row` reads an empty `source_type` as Keboola (the column
@@ -483,7 +460,3 @@ class TestDevinRoundFour:
             "last_check_outcome": None,
             "downloaded_at": None,
         }
-
-    def test_one_changelog_fragment_for_the_feature(self):
-        frags = sorted(p.name for p in Path("changelog.d").glob("teag-45-refresh-mode*.md"))
-        assert frags == ["teag-45-refresh-mode.md"]

@@ -19,6 +19,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 
 from connectors.jira import service as jira_service
+from connectors.jira.config import JiraSettings
 from connectors.jira.scripts import backfill_sla
 from connectors.jira.service import JiraService, refresh_fields
 from connectors.jira.transform import (
@@ -90,8 +91,8 @@ def _called_url(client: MagicMock) -> str:
 
 @pytest.fixture()
 def configured_service(monkeypatch: pytest.MonkeyPatch, clear_refresh_env: None) -> JiraService:
-    monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "", raising=False)
     svc = JiraService()
+    svc.cloud_id = ""
     svc.domain = "mycompany.atlassian.net"
     svc.email = "bot@mycompany.com"
     svc.api_token = "tok-123"
@@ -121,7 +122,7 @@ class TestFetchRefreshFields:
         self, configured_service: JiraService, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv(REFRESH_ENV, "customfield_1")
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        configured_service.cloud_id = "cloud-xyz"
         client = _mock_client(200, {"fields": {}})
         with patch.object(jira_service.httpx, "Client", return_value=client):
             configured_service.fetch_refresh_fields("SUPPORT-1")
@@ -129,8 +130,8 @@ class TestFetchRefreshFields:
 
     def test_none_when_service_unconfigured(self, monkeypatch: pytest.MonkeyPatch, clear_refresh_env: None) -> None:
         monkeypatch.setenv(REFRESH_ENV, "customfield_1")
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "", raising=False)
         svc = JiraService()
+        svc.cloud_id = ""
         svc.domain = ""
         svc.email = ""
         svc.api_token = ""
@@ -148,12 +149,10 @@ class TestFetchRefreshFields:
 def tmp_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clear_refresh_env: None) -> JiraService:
     data_dir = tmp_path / "jira_data"
     (data_dir / "issues").mkdir(parents=True)
-    monkeypatch.setattr(jira_service.Config, "JIRA_DOMAIN", "mycompany.atlassian.net", raising=False)
-    monkeypatch.setattr(jira_service.Config, "JIRA_EMAIL", "bot@mycompany.com", raising=False)
-    monkeypatch.setattr(jira_service.Config, "JIRA_API_TOKEN", "tok-123", raising=False)
     monkeypatch.setattr(jira_service.Config, "JIRA_DATA_DIR", data_dir, raising=False)
-    monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "", raising=False)
-    return JiraService()
+    return JiraService(
+        JiraSettings(domain="mycompany.atlassian.net", email="bot@mycompany.com", api_token="tok-123", cloud_id="")
+    )
 
 
 class TestSaveIssueOverlay:

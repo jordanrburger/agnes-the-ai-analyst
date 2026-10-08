@@ -82,11 +82,18 @@
               // survivor is a real outcome, so all of them travel with the
               // row and the panel offers the choice.
               var cands = window.LinkedAppsPanel.listerCandidates(full.tools || []);
+              /* A lister that exists but is switched off is a different fix from
+                 no lister at all — turn it on, not go looking for one. Ask the
+                 same question again as if every row were enabled. */
+              var switchedOff = !cands.length && window.LinkedAppsPanel.listerCandidates(
+                (full.tools || []).map(function (t) { return Object.assign({}, t, { enabled: true }); })
+              ).length > 0;
               return {
                 id: String(full.id), name: String(full.name || full.id),
                 url: String(full.url || full.command || ''),
                 listerToolId: cands.length ? cands[0].tool_id : '',
                 listerCandidates: cands,
+                listerSwitchedOff: switchedOff,
               };
             })
             // A source whose detail call failed is dropped, as before: nothing
@@ -182,7 +189,8 @@
     return '<div class="ag-rows">' + otherSources.map(function (s) {
       return '<div class="ag-row ag-row--off">' +
         '<div class="ag-row-body"><div class="ag-row-name">' + esc(s.name) +
-          '<span class="ag-row-meta">cannot list apps</span></div>' +
+          '<span class="ag-row-meta">' +
+            (s.listerSwitchedOff ? 'its app lister is switched off' : 'cannot list apps') + '</span></div>' +
           (s.url ? '<div class="ag-row-desc">' + esc(s.url) + '</div>' : '') + '</div>' +
         '<button type="button" class="ag-tglbtn" disabled>Choose</button>' +
       '</div>';
@@ -197,11 +205,17 @@
          Something IS connected → the gap is a lister tool on a server you
          already have, and the rows below name which ones. Nothing is → the
          gap is a server. */
+      var anySwitchedOff = otherSources.some(function (s) { return s.listerSwitchedOff; });
       var slot = otherSources.length
         ? '<p class="ag-slot-head">None of your connected servers can list apps.</p>' +
-          '<p class="ag-slot-body">A server has to expose a tool that lists apps before its apps can be ' +
-          'cataloged here. These are connected, but none of them do — add a lister tool to one of them, ' +
-          'or connect a server that has one.</p>'
+          (anySwitchedOff
+            ? '<p class="ag-slot-body">A server has to expose a tool that lists apps, and that tool has to be ' +
+              'switched on, before its apps can be cataloged here. These are connected, but none of them ' +
+              'qualifies — turn a lister back on from its server\'s page, add one to a server you have, or ' +
+              'connect a server that has one.</p>'
+            : '<p class="ag-slot-body">A server has to expose a tool that lists apps before its apps can be ' +
+              'cataloged here. These are connected, but none of them do — add a lister tool to one of them, ' +
+              'or connect a server that has one.</p>')
         : '<p class="ag-slot-head">No server is connected yet.</p>' +
           '<p class="ag-slot-body">Apps are cataloged from a connected tool server that can list ' +
           'them.</p>';

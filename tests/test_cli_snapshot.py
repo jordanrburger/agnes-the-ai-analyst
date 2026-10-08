@@ -7,7 +7,7 @@ The snapshot_app is registered under the "snapshot" sub-app.
 import json
 import pytest
 import typer
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from unittest.mock import patch
 import pyarrow as pa
 

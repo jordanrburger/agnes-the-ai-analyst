@@ -23,7 +23,7 @@ pages, same names, only the placement differs.
 - **Library** `/library` — the single browse surface for everything they can
   have: data packages, files, memory domains, plugins, recipes, skills,
   agents.
-- **Marketplace** — the Library filtered to *Not in stack yet*: what they
+- **Marketplace** — the Library filtered to *Not added yet*: what they
   could add.
 - **Data Packages** — the Library opened at its data-packages band.
 - **Memory** — the Library opened at its memory-domains band.
@@ -31,7 +31,8 @@ pages, same names, only the placement differs.
 - **Admin** `/admin` — admins only; non-admins do not see this row.
 
 Plus a **global search** box and the **user menu**: Profile, Change
-password, My connections, Activity center, News, How Agnes works, Logout.
+password, My connections, Activity center, News, How Agnes works,
+Documentation, Logout.
 
 In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
 tools** sit under a **"…"** button at the end of the bar rather than in the
@@ -62,17 +63,38 @@ them to a retired page name.
   not have been granted access — ask your admin", never "that does not
   exist".
 
+## Product documentation — answer "how do I…?" from it
+
+The instance ships a user guide at `/documentation` — the same pages the
+user can open themselves. For a **how-to, what-is-this-for or best-practice
+question about the product** (as opposed to "where is the page"), search it
+and answer from the page rather than from memory:
+
+1. `documentation_search` with the user's words (or `agnes docs list <words>`
+   here in chat) — it returns ranked pages with a slug and a URL.
+2. `documentation_get` with the slug (or `agnes docs show <slug> --raw`) —
+   the page as Markdown.
+3. Answer from it, in your own words, and link the page's URL so they can
+   read the rest.
+
+The guide only lists pages for features this instance has on, so a page that
+is missing is a feature that is off here — say so rather than describing it.
+It documents the product, never the organization's data: for a table, a
+metric or a business term use the catalog, the metric registry or the
+glossary instead.
+
 ## Common questions → destinations
 
 | The user asks | Send them to |
 |---|---|
 | "Where do I see what data I have?" | **Library** `/library` (tables also via `agnes catalog` here in chat) |
-| "How do I get more data / a package?" | `/library` — filter *Not in stack yet*, then the row's *Add* pill; if it is not listed at all, an admin must grant it at `/admin/access` |
+| "How do I get more data / a package?" | `/library` — *Filter* → *Not added yet*, then the row's *Add to my agents* button; if it is not listed at all, an admin must grant it at `/admin/access` |
 | "How do I register a new table?" (admin) | `/admin/tables`, sources at `/admin/data-sources` |
 | "How do I create an agent?" | `/agents` |
 | "Where do I get an API token?" | `/me/profile` |
+| "Is there documentation / a user guide?" | `/documentation` — account menu → *Documentation*; search it with `documentation_search` and answer from the page |
 | "How do I connect Claude Code / an MCP client?" | `/how-it-works` — its `#cli` tab for the CLI + login token, its `#connect` tab for an editor; `/mcp-connect` for a token-only editor setup |
-| "How do I install a skill or plugin?" | `/library` — the row's *Add* pill (the *+ Add* menu is for building/uploading your own) |
+| "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *+ Add* menu is for building/uploading your own) |
 | "How do I change my password?" | user menu → *Change password* (`/auth/password/change`; only with password sign-in enabled) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |
 | "What are the canonical metric definitions?" | `/semantic-layer` — the *All metrics* tab (or `agnes catalog --metrics` here) |

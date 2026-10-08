@@ -1,13 +1,3 @@
-"""Web surfaces for the skill linter (v89, Task 7):
-
-* ``/admin/store/lint`` admin curator page (server-rendered findings + audit)
-* owner-visible findings on ``/marketplace/flea/{id}/edit``
-* the skill-author chat profile advertising the dry-run/lint step
-
-Reuses the ``web_client`` + ``_make_admin`` fixtures from
-``test_store_lint_api`` (fresh app per test, no LLM key → degraded lint).
-"""
-
 from __future__ import annotations
 
 from tests.test_store_api import _create_user
@@ -71,23 +61,23 @@ class TestLintIsReachable:
 
 
 class TestAdminLintPage:
-    def test_admin_sees_findings_and_audit_button(self, web_client):  # noqa: F811
+    def test_admin_gets_the_spa_shell(self, web_client):  # noqa: F811
+        _, admin_cookies = _make_admin(web_client, "admin@x.com")
+        resp = web_client.get("/admin/store/lint", cookies=admin_cookies, headers={"Accept": "text/html"})
+        assert resp.status_code == 200, resp.text
+        assert 'id="agnes-spa"' in resp.text
+        assert 'id="agnes-bootstrap"' in resp.text
+
+    def test_admin_lists_seeded_findings_through_the_api(self, web_client):  # noqa: F811
         _, cookies = _create_user(web_client, "alice@x.com")
         entity_id = _publish(web_client, cookies).json()["id"]
         _seed_finding(entity_id, message="This skill body is unusually large.")
 
         _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        resp = web_client.get("/admin/store/lint", cookies=admin_cookies, headers={"Accept": "text/html"})
+        resp = web_client.get("/api/admin/store/lint-findings", cookies=admin_cookies)
         assert resp.status_code == 200, resp.text
-        body = resp.text
-        assert "Audit now" in body
-        assert "This skill body is unusually large." in body
-        # base_ds chrome actually rendered (the _chrome_ctx regression guard):
-        # the shared nav and a real stylesheet href must be present. The
-        # markers are the rail's since Wave 0 (2026-08) retired the topnav.
-        assert 'class="rail' in body
-        assert "rail-i" in body
-        assert ".css" in body
+        messages = {f["message"] for f in resp.json()["findings"] if f["entity_id"] == entity_id}
+        assert "This skill body is unusually large." in messages
 
     def test_dismissed_finding_hidden_by_default(self, web_client):  # noqa: F811
         _, cookies = _create_user(web_client, "bob@x.com")
@@ -99,10 +89,10 @@ class TestAdminLintPage:
         store_lint_repo().dismiss(entity_id, "SL011", "admin@x.com", h)
 
         _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        default_view = web_client.get("/admin/store/lint", cookies=admin_cookies)
-        assert "Dismiss-me finding." not in default_view.text
-        shown = web_client.get("/admin/store/lint?include_dismissed=true", cookies=admin_cookies)
-        assert "Dismiss-me finding." in shown.text
+        default_view = web_client.get("/api/admin/store/lint-findings", cookies=admin_cookies)
+        assert "Dismiss-me finding." not in {f["message"] for f in default_view.json()["findings"]}
+        shown = web_client.get("/api/admin/store/lint-findings?include_dismissed=true", cookies=admin_cookies)
+        assert "Dismiss-me finding." in {f["message"] for f in shown.json()["findings"]}
 
     def test_non_admin_blocked(self, web_client):  # noqa: F811
         _, cookies = _create_user(web_client, "carol@x.com")

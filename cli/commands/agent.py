@@ -9,12 +9,13 @@ with either a session token or an agent PAT scoped to that agent). READ-only
 management routes (`list`, `show`, `schedule list`, `memory list`) accept a
 user PAT as well as a session token (`require_session_or_user_pat`) so a
 normally-logged-in analyst can discover their own agents without a fresh
-interactive session; every mutating route stays session-token only.
+interactive session. ``update`` also accepts a full-surface user PAT.
 
 Each subcommand maps 1:1 to one HTTP endpoint:
 
   - ``list``      -> ``GET  /api/v1/agents``
   - ``create``     -> ``POST /api/v1/agents``
+  - ``update``     -> ``PUT  /api/v1/agents/{id}``
   - ``show``       -> ``GET  /api/v1/agents`` (list + filter by slug — the
                        management API only supports lookup by id, and an
                        extra id-lookup round trip buys nothing the list
@@ -49,15 +50,20 @@ renders a 401/403 the same way as any other error.
 from __future__ import annotations
 
 import json
+import shlex
+import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
+import click
 import typer
 from typer.core import TyperGroup
 
-from cli.client import api_delete, api_get, api_patch, api_post, api_put
-from cli.error_render import render_error
+from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
+from cli.error_render import agent_not_found_access_hint, render_error
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
 scope_app = typer.Typer(help="Manage an agent's resource scope grants")
@@ -116,7 +122,7 @@ _POLL_INTERVAL_S = 2.0
 _TERMINAL_JOB_STATUSES = ("completed", "failed")
 
 
-def _fail(resp) -> None:
+def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
     """Render an HTTP error response and exit non-zero.
 
     Uses the shared ``cli.error_render`` formatter so ``{"detail": {"code":
@@ -128,7 +134,10 @@ def _fail(resp) -> None:
         body = resp.json()
     except Exception:
         body = resp.text
-    typer.echo(render_error(resp.status_code, body), err=True)
+    typer.echo(render_error(resp.status_code, body, web_path="/agents"), err=True)
+    hint = agent_not_found_access_hint(resp.status_code, body) if agent_not_found_hint else None
+    if hint is not None:
+        typer.echo(hint, err=True)
     raise typer.Exit(1)
 
 
@@ -151,12 +160,91 @@ def _resolve_agent(slug: str) -> dict:
     raise typer.Exit(1)
 
 
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _list_accessible_agents() -> list[dict] | None:
+    rows: list[dict] = []
+    params: dict = {}
+    for _ in range(50):
+        resp = api_get("/api/v1/agents", params=params or None)
+        if resp.status_code != 200:
+            return None
+        body = resp.json()
+        rows.extend(body.get("data") or [])
+        cursor = body.get("next_cursor")
+        if not (body.get("has_more") and cursor):
+            break
+        params = {"cursor": cursor}
+    return rows
+
+
+def _segment(value: str, what: str) -> str:
+    value = value.strip()
+    if not value or value in (".", "..") or "/" in value or "\\" in value:
+        typer.echo(f"Invalid {what}: {value!r}. It must be a single name or id, not a path.", err=True)
+        raise typer.Exit(2)
+    return quote(value, safe="")
+
+
+def _resolve_runtime_ref(ref: str) -> str:
+    ref = ref.strip()
+    segment = _segment(ref, "agent reference")
+    if _is_uuid(ref):
+        return segment
+    rows = _list_accessible_agents()
+    if rows is None:
+        return segment
+    matches = [r for r in rows if ref in (r.get("id"), r.get("slug"), r.get("owner_slug"))]
+    if not matches:
+        return segment
+    owned = [r for r in matches if r.get("mine")]
+    others = [r for r in matches if not r.get("mine")]
+    if len(owned) == 1:
+        if others:
+            ids = ", ".join(str(r.get("id")) for r in others)
+            typer.echo(
+                f"Note: using your own agent '{ref}'. An agent shared with you has the same slug (id: {ids}); "
+                "pass that id to use it instead.",
+                err=True,
+            )
+        return segment
+    if len(matches) > 1:
+        typer.echo(f"'{ref}' matches {len(matches)} agents you can use. Pass the id of the one you mean:", err=True)
+        for r in matches:
+            owner = "you" if r.get("mine") else (r.get("owner_name") or "another owner")
+            typer.echo(f"  {r.get('id')}  {r.get('name')}  (owner: {owner})", err=True)
+        raise typer.Exit(2)
+    match = matches[0]
+    if not match.get("id"):
+        return segment
+    return quote(str(match["id"]), safe="")
+
+
 def _print_agent(row: dict) -> None:
     typer.echo(f"id:                {row.get('id')}")
     typer.echo(f"slug:              {row.get('slug')}")
     typer.echo(f"name:              {row.get('name')}")
     if row.get("description"):
         typer.echo(f"description:       {row['description']}")
+    for field in ("status", "role", "tone", "greeting"):
+        if row.get(field):
+            typer.echo(f"{field + ':':<19}{row[field]}")
+    binding = row.get("prompt_binding")
+    typer.echo("system_prompt:")
+    if binding:
+        git_path = binding.get("git_path") if isinstance(binding, dict) else None
+        typer.echo(f"  bound to the template repo file {git_path or '(unknown path)'}; the agent runs that file")
+        typer.echo("  Edit it in the template repo; agnes agent update --prompt-file cannot change it.")
+    else:
+        prompt = row.get("system_prompt") or row.get("instructions") or "(none)"
+        for line in prompt.splitlines():
+            typer.echo(f"  {line}")
     typer.echo(f"model:             {row.get('model') or 'server default (no model policy)'}")
     typer.echo(
         f"token_budget:      {row.get('token_budget_monthly') if row.get('token_budget_monthly') is not None else '(unbounded)'}"
@@ -166,6 +254,9 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"tables_mode:       {row.get('tables_mode')}")
     typer.echo(f"memory_mode:       {row.get('memory_mode')}")
     typer.echo(f"memory_write_mode: {row.get('memory_write_mode')}")
+    typer.echo(
+        f"sign_in_modes:     {', '.join(f'{k}={v}' for k, v in sorted((row.get('sign_in_modes') or {}).items())) or '(each person)'}"
+    )
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
@@ -213,7 +304,9 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         return
     typer.echo(f"Agents: {len(rows)}")
     if not rows:
-        typer.echo("No agents yet. Create one with: agnes agent create <name> --slug <slug>")
+        from cli.config import get_server_url
+
+        typer.echo(f"No agents yet. Create one in the web UI: {get_server_url().rstrip('/')}/agents")
         return
     slug_w = max(len("SLUG"), max((len(r.get("slug", "")) for r in rows), default=4))
     name_w = max(len("NAME"), max((len(r.get("name", "")) for r in rows), default=4))
@@ -225,17 +318,31 @@ def list_agents(as_json: bool = typer.Option(False, "--json")):
         )
 
 
+def _read_prompt_file(prompt_file: str) -> str:
+    if prompt_file == "-":
+        return sys.stdin.read().strip()
+    path = Path(prompt_file)
+    if not path.exists():
+        typer.echo(f"Error: prompt file not found: {path}", err=True)
+        raise typer.Exit(2)
+    return path.read_text(encoding="utf-8").strip()
+
+
 @agent_app.command("create")
 def create_agent(
     name: str = typer.Argument(..., help="Display name"),
-    slug: str = typer.Option(..., "--slug", help="Lowercase kebab-case unique id (immutable after creation)"),
-    prompt_file: Optional[str] = typer.Option(
-        None, "--prompt-file", help="Path to a file containing the system prompt"
-    ),
-    model: Optional[str] = typer.Option(
+    slug: str | None = typer.Option(None, "--slug", help="Lowercase kebab-case unique id (auto-derived when omitted)"),
+    description: str | None = typer.Option(None, "--description", help="Agent description"),
+    prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
+    model: str | None = typer.Option(
         None, "--model", help="Model override (omit for server default — no model policy)"
     ),
-    budget: Optional[int] = typer.Option(None, "--budget", help="Monthly token budget"),
+    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    role: str | None = typer.Option(None, "--role", help="Agent role"),
+    tone: str | None = typer.Option(None, "--tone", help="Response tone"),
+    greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
+    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
+    template: str | None = typer.Option(None, "--template", help="Library Agent Template entity id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a new agent.
@@ -243,18 +350,24 @@ def create_agent(
     New agents default all four scope modes (plugins/connections/tables/
     memory) to `selected` server-side — use `agnes agent scope set` to grant
     specific resources.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
-    payload: dict = {"name": name, "slug": slug}
-    if prompt_file:
-        path = Path(prompt_file)
-        if not path.exists():
-            typer.echo(f"Error: prompt file not found: {path}", err=True)
-            raise typer.Exit(2)
-        payload["system_prompt"] = path.read_text(encoding="utf-8").strip()
-    if model is not None:
-        payload["model"] = model
-    if budget is not None:
-        payload["token_budget_monthly"] = budget
+    payload: dict = {"name": name}
+    fields = {
+        "slug": slug,
+        "description": description,
+        "model": model,
+        "token_budget_monthly": budget,
+        "role": role,
+        "tone": tone,
+        "greeting": greeting,
+        "status": status,
+        "template_entity_id": template,
+    }
+    payload.update({key: value for key, value in fields.items() if value is not None})
+    if prompt_file is not None:
+        payload["system_prompt"] = _read_prompt_file(prompt_file)
 
     resp = api_post("/api/v1/agents", json=payload)
     if resp.status_code != 201:
@@ -264,6 +377,79 @@ def create_agent(
         typer.echo(json.dumps(row, indent=2))
         return
     typer.echo(f"Created agent id={row.get('id')} slug={row.get('slug')} name={row.get('name')}")
+
+
+@agent_app.command("update")
+def update_agent(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str | None = typer.Option(None, "--name", help="Display name"),
+    description: str | None = typer.Option(None, "--description", help="Agent description (empty clears it)"),
+    prompt_file: str | None = typer.Option(None, "--prompt-file", help="System prompt file (- reads stdin)"),
+    model: str | None = typer.Option(None, "--model", help="Model override"),
+    clear_model: bool = typer.Option(False, "--clear-model", help="Use the server default model"),
+    budget: int | None = typer.Option(None, "--budget", help="Monthly token budget"),
+    clear_budget: bool = typer.Option(False, "--clear-budget", help="Remove the monthly token budget"),
+    role: str | None = typer.Option(None, "--role", help="Agent role"),
+    tone: str | None = typer.Option(None, "--tone", help="Response tone"),
+    greeting: str | None = typer.Option(None, "--greeting", help="Agent greeting"),
+    status: str | None = typer.Option(None, "--status", click_type=click.Choice(["draft", "ready"])),
+    memory_write_mode: str | None = typer.Option(
+        None, "--memory-write-mode", click_type=click.Choice(["off", "propose", "auto"])
+    ),
+    plugins_mode: str | None = typer.Option(None, "--plugins-mode", click_type=click.Choice(["all", "selected"])),
+    connections_mode: str | None = typer.Option(
+        None, "--connections-mode", click_type=click.Choice(["all", "selected"])
+    ),
+    tables_mode: str | None = typer.Option(None, "--tables-mode", click_type=click.Choice(["all", "selected"])),
+    memory_mode: str | None = typer.Option(None, "--memory-mode", click_type=click.Choice(["all", "selected"])),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Update an agent's settings using an interactive session or your own full-surface personal token."""
+    for value, clear, option in ((model, clear_model, "model"), (budget, clear_budget, "budget")):
+        if value is not None and clear:
+            typer.echo(f"Error: --{option} and --clear-{option} cannot be used together.", err=True)
+            raise typer.Exit(2)
+    fields = {
+        "name": name,
+        "description": description,
+        "model": model,
+        "token_budget_monthly": budget,
+        "role": role,
+        "tone": tone,
+        "greeting": greeting,
+        "status": status,
+        "memory_write_mode": memory_write_mode,
+        "plugins_mode": plugins_mode,
+        "connections_mode": connections_mode,
+        "tables_mode": tables_mode,
+        "memory_mode": memory_mode,
+    }
+    payload = {key: value for key, value in fields.items() if value is not None}
+    if description == "":
+        payload["description"] = None
+    if clear_model:
+        payload["model"] = None
+    if clear_budget:
+        payload["token_budget_monthly"] = None
+    if prompt_file is not None:
+        payload["system_prompt"] = _read_prompt_file(prompt_file)
+    if not payload:
+        typer.echo(
+            "Error: supply at least one change: --name, --description, --prompt-file, --model, --clear-model, "
+            "--budget, --clear-budget, --role, --tone, --greeting, --status, --memory-write-mode, "
+            "--plugins-mode, --connections-mode, --tables-mode, --memory-mode.",
+            err=True,
+        )
+        raise typer.Exit(2)
+    agent = _resolve_agent(slug)
+    resp = api_put(f"/api/v1/agents/{agent['id']}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2))
+        return
+    _print_agent(row)
 
 
 @agent_app.command("show")
@@ -286,7 +472,10 @@ def delete_agent(
 ):
     """Delete an agent (and revoke every PAT minted for it). The
     default agent cannot be deleted — the server rejects that with
-    `default_agent_undeletable`."""
+    `default_agent_undeletable`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     if not yes:
         confirm = typer.confirm(f"Delete agent '{slug}' ({row['id']})?")
@@ -296,6 +485,47 @@ def delete_agent(
     if resp.status_code != 204:
         _fail(resp)
     typer.echo(f"Deleted agent {slug}")
+
+
+_SIGN_IN_MODE_TEXT = {
+    "each_person": "each person signs in with their own login",
+    "owner": "people you share it with act with your sign-in",
+    "owner_only": "only you get its tools, unless you gave the agent a token of its own",
+}
+
+
+@agent_app.command("sign-ins")
+def agent_sign_ins(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    each_person: list[str] = typer.Option(
+        [], "--each-person", help="Connection (MCP source id) where each person signs in with their own login"
+    ),
+    mine: list[str] = typer.Option(
+        [], "--mine", help="Connection where people you share the agent with act with your sign-in"
+    ),
+    only_me: list[str] = typer.Option(
+        [],
+        "--only-me",
+        help="Connection whose tools only you get in this agent (a token you gave the agent itself still works for everyone)",
+    ),
+):
+    """Show or set how each connection signs in when someone else chats with this agent."""
+    row = _resolve_agent(slug)
+    if each_person or mine or only_me:
+        modes = dict(row.get("sign_in_modes") or {})
+        for mode, ids in (("each_person", each_person), ("owner", mine), ("owner_only", only_me)):
+            for source_id in ids:
+                modes[source_id] = mode
+        resp = api_put(f"/api/v1/agents/{row['id']}", json={"sign_in_modes": modes})
+        if resp.status_code != 200:
+            _fail(resp)
+        row = resp.json()
+    modes_now = row.get("sign_in_modes") or {}
+    typer.echo(
+        f"{slug}: on a connection that signs in per person, {_SIGN_IN_MODE_TEXT['each_person']} unless set below."
+    )
+    for source_id, mode in sorted(modes_now.items()):
+        typer.echo(f"  {source_id}: {_SIGN_IN_MODE_TEXT.get(mode, mode)}")
 
 
 @scope_app.command("set")
@@ -324,6 +554,8 @@ def scope_set(
     Every item passed here is a `(item_type, item_id)` pair PUT in a single
     call — the server replaces the full grant set, it does not merge. At
     least one of the repeatable options is required.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     items: list[dict] = []
     items += [{"item_type": "plugin", "item_id": v} for v in plugin]
@@ -397,6 +629,8 @@ def create_token(
     `selected` — the server 403s with `agent_not_selected_mode` for an
     `all`-mode agent (including the default agent). Run `agnes agent scope
     set` first.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
     payload = {"name": name, "expires_in_days": None if expires_days == 0 else expires_days}
@@ -424,9 +658,7 @@ def create_token(
 @agent_app.command("usage")
 def agent_usage(
     slug: str = typer.Argument(..., help="Agent slug"),
-    period: Optional[str] = typer.Option(
-        None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"
-    ),
+    period: str | None = typer.Option(None, "--period", help="Month to report, YYYY-MM (default: current UTC month)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show one agent's monthly token usage against its budget.
@@ -438,7 +670,7 @@ def agent_usage(
     params: dict = {}
     if period is not None:
         params["period"] = period
-    resp = api_get(f"/api/v1/agents/{slug}/usage", params=params)
+    resp = api_get(f"/api/v1/agents/{_segment(slug, 'agent reference')}/usage", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -514,10 +746,10 @@ def _run_row_text(row: dict) -> str:
 
 @agent_app.command("runs")
 def agent_runs(
-    slug: str = typer.Argument("", help="Agent slug (omit with --attention to span every agent)"),
+    slug: str = typer.Argument("", help="Agent slug or id (omit with --attention to span every agent)"),
     attention: bool = typer.Option(False, "--attention", help="Only runs waiting on you, across every agent you own"),
-    status: Optional[str] = typer.Option(None, "--status", help="Filter by run status"),
-    trigger: Optional[str] = typer.Option(None, "--trigger", help="Filter by trigger kind"),
+    status: str | None = typer.Option(None, "--status", help="Filter by run status"),
+    trigger: str | None = typer.Option(None, "--trigger", help="Filter by trigger kind"),
     limit: int = typer.Option(20, "--limit", help="Max runs to show"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -541,7 +773,7 @@ def agent_runs(
             params["status"] = status
         if trigger:
             params["trigger_kind"] = trigger
-        resp = api_get(f"/api/v1/agents/{slug}/runs", params=params)
+        resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs", params=params)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -555,7 +787,9 @@ def agent_runs(
     # never synced to a laptop), so there is no local/server fork to choose
     # — but silence would leave the reader to assume, which is the thing the
     # standard exists to prevent. stderr, so `--json` stays pipeable.
-    typer.echo("[scope] server — run history is server-side only", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
     if not rows:
         if attention:
             typer.echo("Nothing is waiting on you.")
@@ -564,7 +798,9 @@ def agent_runs(
             typer.echo(f"Try: agnes agent ask {slug} '<prompt>'   |   agnes agent schedule list {slug}")
         return
     if attention:
-        typer.echo(f"{body.get('count', len(rows))} run(s) waiting on you:")
+        # `count` is SCHEDULES with something waiting (distinct causes), the
+        # badge's number; the rows below are every run behind them.
+        typer.echo(f"{body.get('count', len(rows))} schedule(s) need you — {len(rows)} run(s):")
     for row in rows:
         _print_run_row(row)
     if body.get("has_more"):
@@ -601,7 +837,7 @@ _RUN_OUTCOME_RESULTS = ("success", "failure")
 
 @run_app.command("show")
 def agent_run_show(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument(..., help="Agent slug or id"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -609,14 +845,16 @@ def agent_run_show(
 
     Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
     """
-    resp = api_get(f"/api/v1/agents/{slug}/runs/{run_id}")
+    resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}")
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo("[scope] server — run history is server-side only", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
     typer.echo(f"id:          {body.get('id')}")
     typer.echo(f"status:      {body.get('status')}")
     typer.echo(
@@ -679,7 +917,9 @@ def agent_run_outcome(
         payload["url"] = url
     if note:
         payload["note"] = note
-    resp = api_post(f"/api/v1/agents/{slug}/runs/{run_id}/outcome", json=payload)
+    resp = api_post(
+        f"/api/v1/agents/{_segment(slug, 'agent reference')}/runs/{_segment(run_id, 'run id')}/outcome", json=payload
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -703,6 +943,9 @@ def _render_ask_answer(body: dict, as_json: bool) -> None:
 
 def _render_job_result(job: dict, as_json: bool) -> None:
     if job.get("status") == "failed":
+        if as_json:
+            typer.echo(json.dumps(job, indent=2))
+            raise typer.Exit(1)
         err = job.get("error")
         if isinstance(err, dict):
             typer.echo(f"Job failed: {err.get('code', 'error')}: {err.get('message', '')}", err=True)
@@ -716,7 +959,11 @@ def _render_job_result(job: dict, as_json: bool) -> None:
     typer.echo(result.get("answer") or "(no answer)")
 
 
-def _poll_job(job_id: str, timeout_s: float) -> dict:
+def _skip_maintenance_wait(_client) -> None:
+    return None
+
+
+def _poll_job(job_id: str, timeout_s: float, *, budget_s: int | None = None) -> dict:
     """Poll `GET /api/v1/jobs/{job_id}` until it reaches a terminal status or
     `timeout_s` elapses.
 
@@ -730,22 +977,51 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
     deadline = time.monotonic() + timeout_s
     max_attempts = max(1, int(timeout_s // _POLL_INTERVAL_S) + 1)
     job: dict = {}
+    last_error: str | None = None
     for attempt in range(max_attempts):
-        resp = api_get(f"/api/v1/jobs/{job_id}")
-        if resp.status_code != 200:
-            _fail(resp)
-        job = resp.json()
+        get_timeout = max(1.0, min(30.0, deadline - time.monotonic()))
+        try:
+            resp = api_get(
+                f"/api/v1/jobs/{_segment(job_id, 'job id')}", timeout=get_timeout, on_client=_skip_maintenance_wait
+            )
+        except AgnesTransportError as exc:
+            resp = None
+            last_error = str(exc)
+        except KeyboardInterrupt:
+            typer.echo(
+                f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
+                f"Check it later with: agnes agent job {job_id} --wait",
+                err=True,
+            )
+            raise typer.Exit(130)
+        if resp is not None:
+            if resp.status_code != 200:
+                _fail(resp)
+            job = resp.json()
+            last_error = None
         if job.get("status") in _TERMINAL_JOB_STATUSES:
             return job
         if time.monotonic() >= deadline:
             break
         if attempt < max_attempts - 1:
-            time.sleep(_POLL_INTERVAL_S)
+            try:
+                time.sleep(_POLL_INTERVAL_S)
+            except KeyboardInterrupt:
+                typer.echo(
+                    f"Stopped waiting for job {job_id}. The run keeps going server-side and is not cancelled. "
+                    f"Check it later with: agnes agent job {job_id} --wait",
+                    err=True,
+                )
+                raise typer.Exit(130)
+    if last_error:
+        typer.echo(f"The last status check failed: {last_error}", err=True)
+    waited = (
+        f"Timed out after {timeout_s:.0f}s" if budget_s is None else f"Wait budget exhausted (--timeout={budget_s}s)"
+    )
     typer.echo(
-        f"Timed out after {timeout_s:.0f}s waiting for job {job_id} "
+        f"{waited} waiting for job {job_id} "
         f"(status={job.get('status')}). The run keeps going server-side — "
-        f"it is not cancelled by this timeout. Check it later with a fresh "
-        f"`agnes agent ask` call, or inspect `GET /api/v1/jobs/{job_id}` directly.",
+        f"it is not cancelled by this timeout. Check it later with: agnes agent job {job_id} --wait",
         err=True,
     )
     raise typer.Exit(1)
@@ -753,9 +1029,18 @@ def _poll_job(job_id: str, timeout_s: float) -> dict:
 
 @agent_app.command("ask")
 def ask(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument(..., help="Agent slug, or the id of an agent shared with you"),
     prompt: str = typer.Argument(..., help="Prompt to send"),
-    timeout: Optional[int] = typer.Option(
+    background: bool = typer.Option(
+        False, "--background", help="Start the run, print its job and run ids and exit without waiting"
+    ),
+    idempotency_key: str | None = typer.Option(
+        None,
+        "--idempotency-key",
+        help="Reuse the key a previous attempt printed to retry without starting another run "
+        "(send the same prompt and timeout)",
+    ),
+    timeout: int | None = typer.Option(
         None,
         "--timeout",
         help=(
@@ -780,21 +1065,72 @@ def ask(
     start = time.monotonic()
     total_timeout = _DEFAULT_ASK_TIMEOUT_S if timeout is None else max(1, timeout)
     server_timeout = min(total_timeout, _MAX_ASK_TIMEOUT_S)
+    target = _resolve_runtime_ref(slug)
+    key = idempotency_key or str(uuid.uuid4())
+    payload: dict = {"input": prompt, "timeout_s": server_timeout}
+    if background:
+        payload["background"] = True
+    retry = f"agnes agent ask {shlex.quote(slug)} <the same message> --idempotency-key {key}"
+    if timeout is not None:
+        retry += f" --timeout {timeout}"
+    if background:
+        retry += " --background"
+    typer.echo(f"idempotency key: {key}. If the connection drops, rerun with the same message: {retry}", err=True)
     resp = api_post(
-        f"/api/v1/agents/{slug}/responses",
-        json={"input": prompt, "timeout_s": server_timeout},
+        f"/api/v1/agents/{target}/responses",
+        json=payload,
+        headers={"Idempotency-Key": key},
         timeout=server_timeout + _HTTP_TIMEOUT_MARGIN_S,
     )
     if resp.status_code == 200:
         _render_ask_answer(resp.json(), as_json)
         return
     if resp.status_code == 202:
-        job_id = resp.json()["job_id"]
+        accepted = resp.json()
+        job_id = accepted["job_id"]
+        run_id = accepted.get("run_id")
+        typer.echo(f"job id: {job_id}" + (f"  run id: {run_id}" if run_id else ""), err=True)
+        if background:
+            if as_json:
+                typer.echo(json.dumps({"job_id": job_id, "run_id": run_id, "idempotency_key": key}, indent=2))
+            else:
+                typer.echo(f"Started. Check it with: agnes agent job {job_id} --wait")
+            return
         remaining = max(1, total_timeout - int(time.monotonic() - start))
-        job = _poll_job(job_id, remaining)
+        job = _poll_job(job_id, remaining, budget_s=total_timeout)
         _render_job_result(job, as_json)
         return
-    _fail(resp)
+    _fail(resp, agent_not_found_hint=True)
+
+
+@agent_app.command("job")
+def agent_job(
+    job_id: str = typer.Argument(..., help="Job id (printed by `agnes agent ask`)"),
+    wait: bool = typer.Option(False, "--wait", help="Poll until the job finishes"),
+    timeout: int = typer.Option(
+        _DEFAULT_ASK_TIMEOUT_S, "--timeout", help="With --wait, seconds to wait; the run itself is never cancelled"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Fetch a background run's status and answer (`GET /api/v1/jobs/{id}`).
+
+    Without `--wait` it reads the job once. A `--wait` timeout stops this
+    command waiting; the run keeps going on the server.
+    """
+    if wait:
+        job = _poll_job(job_id, max(1, timeout))
+    else:
+        resp = api_get(f"/api/v1/jobs/{_segment(job_id, 'job id')}")
+        if resp.status_code != 200:
+            _fail(resp)
+        job = resp.json()
+    if job.get("status") in _TERMINAL_JOB_STATUSES:
+        _render_job_result(job, as_json)
+        return
+    if as_json:
+        typer.echo(json.dumps(job, indent=2))
+        return
+    typer.echo(f"job {job_id}: {job.get('status')}. Wait for it with: agnes agent job {job_id} --wait")
 
 
 # ---------------------------------------------------------------------------
@@ -817,7 +1153,10 @@ def webhooks_list(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """List an agent's outbound webhook registrations. Never includes the
-    signing secret — that is shown once, at `webhooks add` time only."""
+    signing secret — that is shown once, at `webhooks add` time only.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     resp = api_get(f"/api/v1/agents/{slug}/webhooks")
     if resp.status_code != 200:
         _fail(resp)
@@ -853,6 +1192,8 @@ def webhooks_add(
     result afterward via `GET /api/v1/jobs/{id}`. The HMAC signing secret
     is printed exactly ONCE below and cannot be retrieved again; store it
     to verify the `x-agnes-signature` header on each delivery.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     payload: dict = {"url": url}
     if event:
@@ -880,7 +1221,10 @@ def webhooks_delete(
     webhook_id: str = typer.Argument(..., help="Webhook id (from `agnes agent webhooks list`)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Delete one of an agent's outbound webhook registrations."""
+    """Delete one of an agent's outbound webhook registrations.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if not yes:
         confirm = typer.confirm(f"Delete webhook '{webhook_id}' from agent '{slug}'?")
         if not confirm:
@@ -924,7 +1268,7 @@ def _print_memory(row: dict) -> None:
 @memory_app.command("list")
 def memory_list(
     slug: str = typer.Argument(..., help="Agent slug"),
-    status: Optional[str] = typer.Option(
+    status: str | None = typer.Option(
         None, "--status", help=f"Filter by status: {'|'.join(_MEMORY_STATUS_VALUES)} (default: all)"
     ),
     as_json: bool = typer.Option(False, "--json"),
@@ -961,15 +1305,21 @@ def memory_list(
 def memory_approve(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str | None = typer.Option(None, "--content", help="Store this text instead of the proposed one"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Approve a pending memory, promoting it to active.
 
     A no-op (still `200`) if the memory isn't currently `pending` — mirrors
     the server's `agent_memories_repo().approve` semantics.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     row = _resolve_agent(slug)
-    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "approve"})
+    payload: dict[str, str] = {"action": "approve"}
+    if content is not None:
+        payload["content"] = content
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json=payload)
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -979,6 +1329,29 @@ def memory_approve(
     typer.echo(f"Memory {memory_id} approved (status={body.get('status')})")
 
 
+@memory_app.command("revert")
+def memory_revert(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Return an approved (active) memory to a pending proposal.
+
+    A note it replaced when it was approved becomes active again.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "revert"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} reverted (status={body.get('status')})")
+
+
 @memory_app.command("archive")
 def memory_archive(
     slug: str = typer.Argument(..., help="Agent slug"),
@@ -986,7 +1359,10 @@ def memory_archive(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Archive a memory (pending or active), removing it from what
-    materializes into future runs."""
+    materializes into future runs.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "archive"})
     if resp.status_code != 200:
@@ -998,13 +1374,80 @@ def memory_archive(
     typer.echo(f"Memory {memory_id} archived (status={body.get('status')})")
 
 
+@memory_app.command("add")
+def memory_add(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    content: str = typer.Argument(..., help="The note text"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Add a note to the agent's notebook. It is active at once.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_post(f"/api/v1/agents/{row['id']}/memories", json={"content": content})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {body.get('id')} added (status={body.get('status')})")
+
+
+@memory_app.command("edit")
+def memory_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str = typer.Argument(..., help="The new text"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change the text of an active memory.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "edit", "content": content})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} edited")
+
+
+@memory_app.command("restore")
+def memory_restore(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list --status archived`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Bring a removed memory back into use.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": "restore"})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} restored (status={body.get('status')})")
+
+
 @memory_app.command("delete")
 def memory_delete(
     slug: str = typer.Argument(..., help="Agent slug"),
     memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Permanently delete one of an agent's memories."""
+    """Permanently delete one of an agent's memories.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     if not yes:
         confirm = typer.confirm(f"Delete memory '{memory_id}' from agent '{slug}'?")
@@ -1095,6 +1538,8 @@ def credential_set(
 
     MCP source: the agent's passthrough calls to that source forward this
     credential. Git host: used by the git broker, limited to --allow-repo.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
     """
     kind, ref = _credential_target(mcp_source, git_host)
     repos = list(allow_repo or [])
@@ -1126,7 +1571,10 @@ def credential_remove(
     git_host: Optional[str] = typer.Option(None, "--git-host", help="Git host alias (github.com)"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Remove one of the agent's credentials; its calls fall back to yours."""
+    """Remove one of the agent's credentials; its calls fall back to yours.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     kind, ref = _credential_target(mcp_source, git_host)
     row = _resolve_agent(slug)
     if not yes and not typer.confirm(f"Remove agent '{slug}' credential for {kind} {ref}?"):
@@ -1150,11 +1598,40 @@ def credential_remove(
 def _print_schedule(row: dict) -> None:
     typer.echo(f"id:          {row.get('id')}")
     typer.echo(f"name:        {row.get('name')}")
-    typer.echo(f"schedule:    {row.get('schedule')}")
+    # Only the owner-wide listing joins the agent in; the per-agent one is
+    # already scoped to it, so printing "agent: None" there would be noise.
+    if row.get("agent_name"):
+        typer.echo(f"agent:       {row.get('agent_name')} ({row.get('agent_slug')})")
+    label = row.get("schedule_label")
+    raw = row.get("schedule")
+    # The cadence the way a person says it, with the stored expression beside
+    # it when they differ — the expression is what `schedule edit` takes.
+    typer.echo(f"schedule:    {label} ({raw})" if label and label != raw else f"schedule:    {raw}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
+    if "next_run_at" in row:
+        # Two different reasons for no next run, and they have different fixes.
+        # "(paused)" over a draft agent would send someone to the schedule's own
+        # switch, which is already on and cannot help.
+        held = "(agent is a draft)" if row.get("agent_is_draft") else "(paused)"
+        typer.echo(f"next_run:    {row.get('next_run_at') or held}")
     typer.echo(f"last_run_at: {row.get('last_run_at') or '(never)'}")
-    typer.echo(f"last_status: {row.get('last_status') or '-'}")
+    # Two different facts, never collapsed: dispatch says whether Agnes queued
+    # a job, the run says whether the agent succeeded.
+    dispatch = row.get("last_dispatch_status") or row.get("last_status")
+    typer.echo(f"last_queued: {dispatch or '-'}")
+    last_run = row.get("last_run")
+    if last_run:
+        summary = last_run.get("summary") or last_run.get("error_message") or ""
+        typer.echo(f"last_run:    {last_run.get('status')}{(' — ' + summary) if summary else ''}")
+    elif "last_run" in row:
+        typer.echo("last_run:    (no run recorded)")
+    # Unseen failures, HOWEVER old — the newest run above may well have
+    # succeeded since, which is exactly when a reader could not otherwise
+    # tell this schedule is what the rail badge is counting.
+    if row.get("attention_count"):
+        n = row["attention_count"]
+        typer.echo(f"needs_you:   {n} run{'s' if n != 1 else ''} not yet dismissed")
     typer.echo(f"last_job_id: {row.get('last_job_id') or '-'}")
 
 
@@ -1175,24 +1652,43 @@ def _resolve_schedule(slug: str, name: str) -> dict:
 
 @schedule_app.command("list")
 def schedule_list(
-    slug: str = typer.Argument(..., help="Agent slug"),
+    slug: str = typer.Argument("", help="Agent slug. Omit for every agent you own."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List an agent's scheduled runs."""
-    resp = api_get(f"/api/v1/agents/{slug}/schedules")
+    """List scheduled runs — every agent you own, or just one.
+
+    Default scope is EVERYWHERE, per the command-UX standard: "what have I got
+    scheduled" is the question people arrive with, and answering it used to
+    mean running this command once per agent. Naming a slug narrows it.
+
+    The owner-wide form also carries what the per-agent one cannot: when each
+    schedule next runs, and how its last run actually went (as opposed to
+    whether Agnes managed to queue it).
+    """
+    if slug:
+        resp = api_get(f"/api/v1/agents/{slug}/schedules")
+    else:
+        resp = api_get("/api/v1/agent-schedules")
     if resp.status_code != 200:
         _fail(resp)
-    rows = resp.json().get("data", [])
+    body = resp.json()
+    rows = body.get("data", [])
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
-    typer.echo(f"Schedules: {len(rows)}")
+    scope = f"for {slug}" if slug else "across every agent you own"
+    typer.echo(f"Schedules {scope}: {len(rows)}")
     if not rows:
+        target = slug or "<agent-slug>"
         typer.echo(
-            f"No schedules yet. Add one with: agnes agent schedule add {slug} "
+            f"No schedules yet. Add one with: agnes agent schedule add {target} "
             f'--name <name> --schedule "cron 0 7 * * 1-5" --prompt <prompt>'
         )
         return
+    # Outcomes need Postgres (`agent_runs` is PG-only). Say so once, rather
+    # than printing "-" on every row and letting it read as "nothing ran".
+    if not slug and body.get("runs_available") is False:
+        typer.echo("Run outcomes are unavailable on this instance (they need the Postgres backend).")
     for i, row in enumerate(rows):
         if i:
             typer.echo("")
@@ -1244,17 +1740,35 @@ def _skill_templated_prompt(skill: str) -> str:
     return f"Run the {label} skill" + (f": {description}" if description else ".")
 
 
+def _fail_schedule_write(resp) -> None:
+    """`_fail` for a schedule CHANGE. Every one of them (add, edit, run,
+    remove, enable, disable) needs an interactive session and the server
+    refuses a personal access token, which is what `agnes auth login` stores
+    — so the bare 403 left a CLI user with nothing to do. Say where the
+    change can be made instead."""
+    if resp.status_code == 403 and "interactive session" in (resp.text or ""):
+        from cli.config import get_server_url
+
+        typer.echo(
+            "Error: changing a schedule needs a browser sign-in; the CLI's token can only read schedules.\n"
+            f"Make this change on the Schedules tab: {get_server_url().rstrip('/')}/agents/schedules",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
 @schedule_app.command("add")
 def schedule_add(
     slug: str = typer.Argument(..., help="Agent slug"),
-    name: str = typer.Option(..., "--name", help="Run-type label, unique per agent (e.g. morning-briefing)"),
+    name: str = typer.Option(..., "--name", help="What you call it, unique per agent (e.g. 'Morning briefing')"),
     schedule: str = typer.Option(
         ...,
         "--schedule",
         help="'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
     ),
-    prompt: Optional[str] = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
-    skill: Optional[str] = typer.Option(
+    prompt: str | None = typer.Option(None, "--prompt", help="Prompt sent to the agent on each fire"),
+    skill: str | None = typer.Option(
         None,
         "--skill",
         help="Template the prompt from a marketplace skill ('<name>' or '<plugin>:<skill>'); "
@@ -1263,7 +1777,10 @@ def schedule_add(
     disabled: bool = typer.Option(False, "--disabled", help="Create the schedule disabled"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Add a scheduled run for an agent."""
+    """Add a scheduled run for an agent.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     if (prompt is None) == (skill is None):
         typer.echo(
             "Provide exactly one of --prompt or --skill (--skill only templates a starting prompt; "
@@ -1276,12 +1793,86 @@ def schedule_add(
     payload = {"name": name, "schedule": schedule, "prompt": prompt, "enabled": not disabled}
     resp = api_post(f"/api/v1/agents/{slug}/schedules", json=payload)
     if resp.status_code != 201:
-        _fail(resp)
+        _fail_schedule_write(resp)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2))
         return
     typer.echo(f"Created schedule id={row.get('id')} name={row.get('name')} schedule={row.get('schedule')}")
+
+
+@schedule_app.command("edit")
+def schedule_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    new_name: str | None = typer.Option(None, "--name", help="Rename the schedule"),
+    schedule: str | None = typer.Option(
+        None,
+        "--schedule",
+        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+    ),
+    prompt: str | None = typer.Option(None, "--prompt", help="New prompt sent to the agent on each run"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change a scheduled run's name, cadence or prompt — its run history stays.
+
+    A changed cadence counts from now: the next run is the new cadence's next
+    tick, never an immediate catch-up. Maps to
+    `PATCH /api/v1/agents/{slug}/schedules/{id}`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
+    if not payload:
+        typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
+        typer.echo(f"Try: agnes agent schedule edit {slug} '{name}' --prompt '<new prompt>'", err=True)
+        raise typer.Exit(2)
+    row = _resolve_schedule(slug, name)
+    resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json=payload)
+    if resp.status_code != 200:
+        _fail_schedule_write(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    changed = ", ".join(sorted(payload))
+    typer.echo(f"Updated schedule {out.get('name')} ({changed}).")
+    if "schedule" in payload:
+        typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
+
+
+@schedule_app.command("run")
+def schedule_run(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Run a scheduled run once, now — to test it without waiting for its tick.
+
+    The next scheduled run is not moved, and a failure here does not count
+    towards what needs you: you are watching this one. Works on a paused
+    schedule and on a draft agent. Maps to
+    `POST /api/v1/agents/{slug}/schedules/{id}/runs`.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_schedule(slug, name)
+    resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/runs", json={})
+    if resp.status_code == 409:
+        detail = (resp.json() or {}).get("detail") or {}
+        typer.echo(f"{name} is already running. Wait for it to finish.", err=True)
+        if detail.get("run_id"):
+            typer.echo(f"Follow it: agnes agent run {slug} {detail['run_id']}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 202:
+        _fail_schedule_write(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    typer.echo(f"Started {name}.")
+    if out.get("run_id"):
+        typer.echo(f"Follow it: agnes agent run {slug} {out['run_id']}")
 
 
 @schedule_app.command("remove")
@@ -1290,7 +1881,10 @@ def schedule_remove(
     name: str = typer.Argument(..., help="Schedule name"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
-    """Remove a scheduled run."""
+    """Remove a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_schedule(slug, name)
     if not yes:
         confirm = typer.confirm(f"Delete schedule '{name}' from agent '{slug}'?")
@@ -1298,7 +1892,7 @@ def schedule_remove(
             raise typer.Abort()
     resp = api_delete(f"/api/v1/agents/{slug}/schedules/{row['id']}")
     if resp.status_code != 204:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Deleted schedule {name}")
 
 
@@ -1306,7 +1900,7 @@ def _set_schedule_enabled(slug: str, name: str, enabled: bool) -> None:
     row = _resolve_schedule(slug, name)
     resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json={"enabled": enabled})
     if resp.status_code != 200:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Schedule {name} {'enabled' if enabled else 'disabled'}")
 
 
@@ -1315,7 +1909,10 @@ def schedule_enable(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Argument(..., help="Schedule name"),
 ):
-    """Enable a scheduled run."""
+    """Enable a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     _set_schedule_enabled(slug, name, True)
 
 
@@ -1324,7 +1921,10 @@ def schedule_disable(
     slug: str = typer.Argument(..., help="Agent slug"),
     name: str = typer.Argument(..., help="Schedule name"),
 ):
-    """Disable a scheduled run."""
+    """Disable a scheduled run.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     _set_schedule_enabled(slug, name, False)
 
 
@@ -1411,7 +2011,10 @@ def approvals_set(
     keys: Optional[list[str]] = typer.Argument(None, help="Grant keys; none clears every approval"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Replace the agent's unattended approvals with exactly KEYS."""
+    """Replace the agent's unattended approvals with exactly KEYS.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     body = _put_approvals(row["id"], list(keys or []))
     if as_json:
@@ -1426,7 +2029,10 @@ def approvals_add(
     keys: list[str] = typer.Argument(..., help="Grant keys to approve (see `approvals list --available`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Approve more tools for unattended runs."""
+    """Approve more tools for unattended runs.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     current = list(_get_approvals(row["id"]).get("approvals") or [])
     body = _put_approvals(row["id"], current + [k for k in keys if k not in current])
@@ -1442,7 +2048,10 @@ def approvals_remove(
     keys: list[str] = typer.Argument(..., help="Grant keys to withdraw"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Withdraw unattended approvals."""
+    """Withdraw unattended approvals.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
     row = _resolve_agent(slug)
     current = list(_get_approvals(row["id"]).get("approvals") or [])
     missing = [k for k in keys if k not in current]

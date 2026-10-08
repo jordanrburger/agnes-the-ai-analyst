@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Drive one eval round from a YAML run-config, or ingest an operator-pasted
-manual transcript (A1/A2, or A3 as a fallback). Fact-graph build-order step
+manual transcript (A1/A2, or A3 as a fallback). Node-graph build-order step
 5 -- design spec Sec 16, EQ0 (Sec 15.3).
 
 API-driven arms: A0 (bare Anthropic), A3 (Anthropic + the context pack as a

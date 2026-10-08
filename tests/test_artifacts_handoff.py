@@ -24,6 +24,11 @@ from app.artifacts.reader_auth import HANDOFF_NONCE_COOKIE, VIEWER_COOKIE
 from src.artifacts.secrets import handoff_key, nonce_hash
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+HANDOFF_NONCE_COOKIE = "__Host-" + HANDOFF_NONCE_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL
@@ -231,7 +236,10 @@ def test_revoked_access_mid_session_stops_the_next_request(hosts):
     # Ownership moves away. Nothing about the browser's cookie changes: the
     # next request re-derives the level and finds none.
     _revoke()
-    assert reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False).status_code == 404
+    after = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert after.status_code == 302
+    assert after.headers["location"].endswith(f"/artifacts-access?share={SHARE}")
+    assert reader.get(f"/p/{SHARE}/raw", follow_redirects=False).status_code == 404
 
 
 def _revoke() -> None:
@@ -241,11 +249,17 @@ def _revoke() -> None:
     artifacts_repo().artifact["owner_user_id"] = "somebody-else"
 
 
-def test_main_handoff_refuses_a_artifact_the_user_cannot_read(hosts):
-    """404, not 403 — the existence non-leak of the rest of the API."""
+def test_main_handoff_sends_a_person_without_access_to_the_request_page(hosts):
     _revoke()
     signed_in = hosts["signed_in"]
     response = signed_in.get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"/artifacts-access?share={SHARE}"
+
+
+def test_main_handoff_refuses_an_unknown_share(hosts):
+    signed_in = hosts["signed_in"]
+    response = signed_in.get("/artifacts/handoff?share=nope&n=abc", follow_redirects=False)
     assert response.status_code == 404
     assert response.json()["detail"]["error"] == "artifact_not_found"
 
@@ -273,6 +287,27 @@ def test_handoff_is_unavailable_without_a_public_url(hosts, monkeypatch):
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.setattr("app.instance_config.get_public_url", lambda: "")
     response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser())
+    assert response.status_code == 503
+    assert response.json()["error"] == "artifacts_handoff_unconfigured"
+
+
+def test_handoff_uses_server_url_when_public_url_is_unset(hosts, monkeypatch):
+    """A fleet instance gets SERVER_URL from its boot script and neither
+    PUBLIC_URL nor server.public_url; the reader host must still hand off."""
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.setenv("SERVER_URL", MAIN_URL)
+    response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert response.status_code == 401
+    assert _sign_in_url(response).startswith(f"{MAIN_URL}/artifacts/handoff?share=")
+
+
+def test_handoff_is_unavailable_for_a_schemeless_server_url(hosts, monkeypatch):
+    """Never a relative sign-in link: a bare ``host:port`` fails loud like unset."""
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.setenv("SERVER_URL", MAIN_URL.removeprefix("https://"))
+    response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
     assert response.status_code == 503
     assert response.json()["error"] == "artifacts_handoff_unconfigured"
 
@@ -379,3 +414,72 @@ def test_the_reader_session_never_outlives_the_main_session(hosts):
     main = verify_token(hosts["token"])
     assert cookie["exp"] <= main["exp"]
     assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"]}
+
+
+# -- __Host- cookies: a sibling subdomain cannot plant a reader-host cookie ------
+
+
+def _cookie_headers(response) -> list[str]:
+    return response.headers.get_list("set-cookie")
+
+
+def test_reader_cookies_are_host_prefixed_over_https(hosts):
+    reader, signed_in = hosts["reader"], hosts["signed_in"]
+    first = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    location = _sign_in_url(first)
+    for header in _cookie_headers(first):
+        assert header.startswith("__Host-pub_"), header
+        assert "Secure" in header and "Path=/;" in header and "Domain" not in header
+    code_url = signed_in.get(location, follow_redirects=False).headers["location"]
+    third = reader.get(_path_of(code_url), follow_redirects=False)
+    session = [h for h in _cookie_headers(third) if h.startswith("__Host-pub_session=")]
+    assert session and "Secure" in session[0] and "Path=/;" in session[0] and "Domain" not in session[0]
+    # The spent nonce is expired with the attributes a __Host- delete needs.
+    spent = [h for h in _cookie_headers(third) if h.startswith("__Host-pub_hs=")]
+    assert spent and "Secure" in spent[0] and "Path=/;" in spent[0]
+
+
+def test_unprefixed_planted_cookies_are_ignored_over_https(hosts):
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    reader = hosts["reader"]
+    # A sibling-subdomain app plants the bare names with Domain=<parent>.
+    reader.cookies.set("pub_session", mint_viewer_cookie(OWNER, HOST), domain=HOST)
+    reader.cookies.set("pub_hs", "attacker-known-nonce", domain=HOST)
+    response = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert response.status_code == 401  # not signed in: the planted session counts for nothing
+    # ...and a fresh nonce was minted rather than the planted one adopted.
+    assert reader.cookies.get("__Host-pub_hs") not in (None, "", "attacker-known-nonce")
+
+
+def test_bare_cookie_names_still_work_over_plain_http(
+    shared_app, seeded_app, artifacts_on, reader_state, instance_artifact
+):
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    client = TestClient(shared_app, base_url=BASE_URL.replace("https://", "http://"))
+    client.cookies.set("pub_session", mint_viewer_cookie(OWNER, HOST), domain=HOST)
+    assert client.get(f"/p/{SHARE}").status_code == 200
+    first = TestClient(shared_app, base_url=BASE_URL.replace("https://", "http://")).get(
+        f"/p/{SHARE}", headers=_browser(), follow_redirects=False
+    )
+    assert any(h.startswith("pub_hs=") for h in _cookie_headers(first))
+
+
+@pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
+def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
+    from app.auth.jwt import create_access_token
+
+    reader = hosts["reader"]
+    reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    sandbox_token = create_access_token(
+        "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
+    )
+    sandbox = TestClient(hosts["main"].app, base_url=MAIN_URL)
+    response = sandbox.get(
+        f"/artifacts/handoff?share={SHARE}&n={nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])}",
+        headers={"Authorization": f"Bearer {sandbox_token}"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "handoff_needs_session"

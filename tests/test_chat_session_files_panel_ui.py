@@ -1,6 +1,6 @@
 """Session-files drawer: instant tooltips and a durable save outcome (TCRD-212).
 
-Follows tests/test_chat_facts_rendering_ui.py: the pure geometry is sliced
+Follows tests/test_chat_graph_rendering_ui.py: the pure geometry is sliced
 out of the SHIPPED chat.js and node-executed (no copies, no jsdom), while the
 DOM-building and markup decisions are pinned structurally — the same
 trade-off the pre-existing chat UI suite already makes.
@@ -89,14 +89,85 @@ def test_tooltip_is_centred_on_the_trigger_when_unclamped():
 # ── the native-title regression this ticket exists to fix ──────────────────
 
 
-def test_the_drawer_actions_no_longer_rely_on_native_title():
-    """`title` has a ~1s delay, cannot be styled and never appears on
-    keyboard focus — which is why nobody saw what these buttons did."""
+def _row_js() -> str:
     js = _read(CHAT_JS)
-    row = js[js.index("function renderFileRow") : js.index("function updateFilesBadge")]
+    return js[js.index("function fileDetail") : js.index("function updateFilesBadge")]
+
+
+def test_the_drawer_actions_no_longer_rely_on_native_title():
+    row = _row_js()
     assert ".title = " not in row, "a drawer action fell back to a native title tooltip"
-    for tip in ("Download a copy", "Save to Library", "Open in your Library"):
-        assert tip in row, f"missing data-tip copy: {tip}"
+    assert 'setAttribute("data-tip", "Download")' in row
+
+
+def test_every_drawer_action_is_reachable_by_a_text_label():
+    row = _row_js()
+    for label in ('label: "Preview"', 'label: "Download"', '"Save to Library"', 'label: "Open in Library"'):
+        assert label in row, f"missing menu item: {label}"
+    assert "window.chatRowMenu.trigger(" in row
+    assert "heading: () => ({ title: f.name, subtitle: fileDetail(f) })" in row
+    assert 'publishable ? { id: "publish"' in row
+
+
+def _file_detail(files: list) -> list:
+    js = _read(CHAT_JS)
+    size = js[js.index("function fmtSize") : js.index("// ── \"+\" button")]
+    detail = js[js.index("function fileDetail") : js.index("function sessionFileUrl")]
+    script = size + detail + f"\nprocess.stdout.write(JSON.stringify({json.dumps(files)}.map(fileDetail)));\n"
+    return json.loads(_node_run(script))
+
+
+def test_the_detail_line_drops_a_path_that_only_repeats_the_name():
+    out = _file_detail(
+        [
+            {"name": "SOW brief.docx", "path": "outputs/SOW brief.docx", "size_bytes": 48200, "modified_at": None},
+            {"name": "clean.py", "path": "work/scratch/clean.py", "size_bytes": 2100, "modified_at": None},
+            {"name": "notes.md", "path": "notes.md", "size_bytes": 10, "modified_at": None},
+        ]
+    )
+    assert out == ["47.1\u00a0KB", "work/scratch/ · 2.1\u00a0KB", "10\u00a0B"]
+
+
+def test_an_older_file_shows_its_date_without_a_time():
+    out = _file_detail([{"name": "a.csv", "path": "outputs/a.csv", "size_bytes": 1, "modified_at": "2020-03-04T10:05:00Z"}])
+    assert out == ["1\u00a0B · Mar\u00a04,\u00a02020"]
+
+
+def test_a_file_from_today_shows_its_time():
+    script_files = [{"name": "a.csv", "path": "outputs/a.csv", "size_bytes": 1, "modified_at": "__NOW__"}]
+    js = _read(CHAT_JS)
+    size = js[js.index("function fmtSize") : js.index("// ── \"+\" button")]
+    detail = js[js.index("function fileDetail") : js.index("function sessionFileUrl")]
+    script = (
+        size
+        + detail
+        + f"\nconst files = {json.dumps(script_files)}.map((f) => ({{...f, modified_at: new Date().toISOString()}}));"
+        + "\nprocess.stdout.write(JSON.stringify(files.map(fileDetail)));\n"
+    )
+    out = json.loads(_node_run(script))
+    assert out[0].startswith("1\u00a0B · Today,\u00a0")
+
+
+def test_focus_shows_a_tooltip_only_when_focus_is_keyboard_visible():
+    js = _read(CHAT_JS)
+    tip = js[js.index("const Tip = (() => {") : js.index("Tip.bind();")]
+    assert 'e.target.matches(":focus-visible")' in tip
+    shared = Path("app/web/static/js/components/tooltip.js").read_text(encoding="utf-8")
+    assert "matches(':focus-visible')" in shared
+
+
+def test_file_names_wrap_to_two_lines_instead_of_one_truncated_line():
+    css = _read(CHAT_CSS)
+    block = css[css.index(".cloud-chat-files-name {") :]
+    block = block[: block.index("}")]
+    assert "-webkit-line-clamp: 2" in block
+    assert "white-space: nowrap" not in block
+
+
+def test_the_row_menu_trigger_stays_visible_without_hover():
+    css = _read(CHAT_CSS)
+    block = css[css.index(".cloud-chat-files-actions .cloud-chat-files-more {") :]
+    assert "opacity: 1" in block[: block.index("}")]
 
 
 def test_drawer_header_buttons_carry_tips_and_keep_their_labels():
@@ -114,13 +185,10 @@ def test_drawer_header_buttons_carry_tips_and_keep_their_labels():
 
 
 def test_saving_records_the_outcome_in_the_row_not_only_in_a_toast():
-    js = _read(CHAT_JS)
-    row = js[js.index("function renderFileRow") : js.index("function updateFilesBadge")]
+    row = _row_js()
     assert "cloud-chat-files-saved" in row
     assert "Saved to Library" in row
     assert 'li.classList.add("is-saved")' in row
-    # The toast stays — it is the immediate acknowledgement — but it is no
-    # longer the only record.
     assert 'showToast("Saved to your Library"' in row
 
 
@@ -153,3 +221,17 @@ def test_tooltip_colour_is_an_inversion_of_the_theme_pair():
     assert "background: var(--ds-text-primary)" in block
     assert "color: var(--ds-surface)" in block
     assert "#" not in block, "a raw hex would reintroduce a per-theme guess"
+
+
+def test_a_save_outlives_a_re_render_of_the_list():
+    row = _row_js()
+    assert "const _fileSaves = new Map();" in _read(CHAT_JS)
+    assert 'const saveKey = pathKey + "\\n" + (saveStamp(f) || "");' in row
+    assert "_fileSavesPending.has(pathKey)" in row
+    assert "saveState().libraryUrl" in row
+
+
+def test_only_a_visible_modal_keeps_escape_from_closing_the_drawer():
+    js = _read(CHAT_JS)
+    assert "m.getClientRects().length" in js
+    assert '[aria-modal="true"]:not([hidden])' not in js

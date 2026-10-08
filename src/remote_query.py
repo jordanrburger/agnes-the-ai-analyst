@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any
 
 import duckdb
 
+from src.source_access.refusals import SourceAccessRefusal
+from src.sql_safe import SQL_INTROSPECTION_RE
 
 if TYPE_CHECKING:
     from connectors.bigquery.access import BqAccess
@@ -43,7 +45,7 @@ logger = logging.getLogger(__name__)
 # SQL blocklist — based on app/api/query.py, extended with additional DuckDB metadata tables
 # ---------------------------------------------------------------------------
 
-_BLOCKED_KEYWORDS: List[str] = [
+_BLOCKED_KEYWORDS: list[str] = [
     "drop ",
     "delete ",
     "insert ",
@@ -134,7 +136,7 @@ class RemoteQueryError(Exception):
         self,
         message: str,
         error_type: str,
-        details: Optional[Dict[str, Any]] = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.error_type = error_type
@@ -217,11 +219,11 @@ def _mask_comments_duckdb(body: str, *, mask_literals: bool) -> str:
     comment: whatever follows the opener must never be silently treated as
     commented out.
     """
-    from app.api.query import _scan_and_mask_sql, _UnterminatedSqlLiteralError
+    from app.api.query import _AmbiguousSqlQuotingError, _scan_and_mask_sql, _UnterminatedSqlLiteralError
 
     try:
         return _scan_and_mask_sql(body, mask_comments=True, strict=True, mask_literals=mask_literals)
-    except _UnterminatedSqlLiteralError as exc:
+    except (_UnterminatedSqlLiteralError, _AmbiguousSqlQuotingError) as exc:
         raise RemoteQueryError(
             f"Malformed SQL: {exc}",
             error_type="query_error",
@@ -260,6 +262,11 @@ def _mask_comments_bigquery(body: str) -> str:
         ) from None
 
 
+_SQL_STRING_FUNCTION_CALL = re.compile(
+    r"""["`\[]?\b(?P<name>bigquery_query|bigquery_scan|bigquery_execute|bigquery_jobs|query_table|query)\b["`\]]?\s*\("""
+)
+
+
 def _validate_sql(sql: str) -> None:
     """Raise RemoteQueryError if *sql* contains blocked patterns.
 
@@ -288,6 +295,27 @@ def _validate_sql(sql: str) -> None:
                 error_type="query_error",
                 details={"blocked_keyword": keyword},
             )
+    blocked_call = _SQL_STRING_FUNCTION_CALL.search(_mask_comments_duckdb(body, mask_literals=True))
+    if blocked_call:
+        raise RemoteQueryError(
+            f"Blocked SQL pattern: {blocked_call.group('name')!r}",
+            error_type="query_error",
+            details={"blocked_keyword": blocked_call.group("name")},
+        )
+    from app.api.query import (
+        _CATALOG_METADATA_MESSAGE,
+        _has_embedded_catalog_statement,
+        _has_introspection_table_source,
+        _mask_sql_for_guard,
+    )
+
+    if (
+        SQL_INTROSPECTION_RE.search(_mask_sql_for_guard(body, mask_comments=False))
+        or _has_introspection_table_source(body)
+        or _has_embedded_catalog_statement(body)
+    ):
+        raise RemoteQueryError(_CATALOG_METADATA_MESSAGE, error_type="query_error")
+
     if _STATEMENT_SEPARATOR_TOKEN in body and _STATEMENT_SEPARATOR_TOKEN in _mask_comments_duckdb(
         body, mask_literals=True
     ):
@@ -384,7 +412,7 @@ def _validate_bq_sql(sql: str) -> None:
         )
 
 
-def load_config() -> Dict[str, Any]:
+def load_config() -> dict[str, Any]:
     """Load the ``remote_query:`` section from instance.yaml.
 
     Returns an empty dict if the section is missing or config cannot be loaded.
@@ -422,7 +450,7 @@ class RemoteQueryEngine:
         self,
         conn: duckdb.DuckDBPyConnection,
         *,
-        bq_access: "BqAccess | None" = None,
+        bq_access: BqAccess | None = None,
         max_bq_registration_rows: int = 500_000,
         max_memory_mb: float = 2048.0,
         max_result_rows: int = 100_000,
@@ -436,13 +464,15 @@ class RemoteQueryEngine:
         self.timeout_seconds = timeout_seconds
 
         # Track which aliases have been registered in this session
-        self._registered: Dict[str, Dict[str, Any]] = {}
+        self._registered: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     # Phase 1
     # ------------------------------------------------------------------
 
-    def register_bq(self, alias: str, bq_sql: str, *, job_labels: dict[str, str] | None = None) -> Dict[str, Any]:
+    def register_bq(
+        self, alias: str, bq_sql: str, *, job_labels: dict[str, str] | None = None, principal: Any = None
+    ) -> dict[str, Any]:
         """Register a BigQuery query result as a DuckDB view.
 
         Steps:
@@ -488,6 +518,10 @@ class RemoteQueryEngine:
         bq_sql = _strip_bq_trailing_terminator(bq_sql)
 
         client = self._get_bq_client()
+
+        from src.source_access.bq_references import assert_service_statement
+
+        assert_service_statement(principal, self._bq, bq_sql, labels=job_labels, refuse_information_schema=True)
 
         # Tag the BQ jobs for per-user/workload cost attribution.
         from google.cloud import bigquery
@@ -556,7 +590,7 @@ class RemoteQueryEngine:
         # --- Phase 1d: Register in DuckDB ---
         self._conn.register(alias, arrow_table)
 
-        info: Dict[str, Any] = {
+        info: dict[str, Any] = {
             "alias": alias,
             "rows": arrow_table.num_rows,
             "columns": arrow_table.schema.names,
@@ -575,7 +609,7 @@ class RemoteQueryEngine:
     # Phase 2
     # ------------------------------------------------------------------
 
-    def execute(self, sql: str) -> Dict[str, Any]:
+    def execute(self, sql: str) -> dict[str, Any]:
         """Execute SQL against DuckDB (which may reference registered BQ views).
 
         Args:
@@ -588,11 +622,12 @@ class RemoteQueryEngine:
             RemoteQueryError: If SQL is blocked or a DuckDB error occurs.
         """
         _validate_sql(sql)
+        self._run_sql_gate(sql)
 
         try:
             result = self._conn.execute(sql).fetchmany(self.max_result_rows + 1)
             columns = [desc[0] for desc in self._conn.description] if self._conn.description else []
-        except RemoteQueryError:
+        except (RemoteQueryError, SourceAccessRefusal):
             raise
         except Exception as exc:
             raise RemoteQueryError(
@@ -626,6 +661,39 @@ class RemoteQueryEngine:
     # Internal helpers
     # ------------------------------------------------------------------
 
+    def _run_sql_gate(self, sql: str) -> None:
+        from src.sql_gate import (
+            CatalogSnapshotUnavailable,
+            CatalogView,
+            GatePrincipal,
+            Refusal,
+            catalog_unavailable_refusal,
+            check_sql,
+        )
+
+        principal = GatePrincipal(
+            is_admin=True,
+            readable_views=frozenset(),
+            internal_readable=lambda name: False,
+            source_path_refusal=lambda catalog, schema, name: None,
+        )
+        try:
+            view = CatalogView.from_connection(self._conn, extra_default_names=list(self._registered))
+        except CatalogSnapshotUnavailable:
+            refusal = catalog_unavailable_refusal()
+            raise RemoteQueryError(
+                refusal.message,
+                error_type=refusal.code,
+                details={"error": refusal.code, "status": refusal.status},
+            ) from None
+        result = check_sql(sql, view=view, principal=principal)
+        if isinstance(result, Refusal):
+            raise RemoteQueryError(
+                result.message,
+                error_type="query_error",
+                details={"error": result.code, "status": result.status},
+            )
+
     def _get_bq_client(self):
         """Lazy-resolve BqAccess on first use. Many tests construct RemoteQueryEngine
         for DuckDB-only paths and never touch BQ — those must not fail with not_configured.
@@ -635,7 +703,7 @@ class RemoteQueryEngine:
         contract with its callers.
         """
         if self._bq is None:
-            from connectors.bigquery.access import get_bq_access, BqAccessError
+            from connectors.bigquery.access import BqAccessError, get_bq_access
 
             try:
                 self._bq = get_bq_access()

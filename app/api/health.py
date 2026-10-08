@@ -379,6 +379,17 @@ def _cached_db_schema() -> dict:
     return result
 
 
+def _check_artifacts_store() -> dict | None:
+    from app.instance_config import artifacts_config
+
+    if not artifacts_config()["enabled"]:
+        return None
+    from src.artifacts.store_probe import cached_probe_store
+
+    probe = cached_probe_store()
+    return {"status": "ok" if probe["ok"] else "warning", **probe}
+
+
 @router.get("/api/health")
 async def health_check():
     """Minimal health check for load balancers / compose healthcheck. No auth required.
@@ -494,9 +505,13 @@ async def health_check_detailed(
     # Session pipeline (#176): warn when uploaded jsonls aren't getting
     # processed by the verification-detector cadence.
     try:
-        checks["session_pipeline"] = _check_session_pipeline()
+        checks["session_pipeline"] = await asyncio.to_thread(_check_session_pipeline)
     except Exception as e:
         checks["session_pipeline"] = {"status": "unknown", "detail": str(e)}
+
+    artifacts_check = await asyncio.to_thread(_check_artifacts_store)
+    if artifacts_check is not None:
+        checks["artifacts_store"] = artifacts_check
 
     # Per-check audience tagging (issue #345 B): which checks does an
     # analyst care about vs. which are operator-only? An analyst seeing

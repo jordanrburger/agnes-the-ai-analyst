@@ -39,6 +39,7 @@ import pytest
 
 from app.chat import agent_profile
 from app.chat.sources import parse_claims
+from app.chat.types import Surface
 from tests.test_agent_profile_spawn import _agent_row
 from tests.test_chat_answer_provenance_and_charts import (
     SERVER_DEFAULT_TEMPLATE,
@@ -204,7 +205,7 @@ def test_the_persona_rail_is_appended_to_every_persona(monkeypatch):
     something else. Ordered after the document rails (it is their exception)
     and before the file rails (which it does not change)."""
     monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
-    md = agent_profile.build_profile(_agent_row(system_prompt="You write poems.")).claude_md
+    md = agent_profile.build_profile(_agent_row(system_prompt="You write poems."), surface=Surface.WEB).claude_md
     assert agent_profile.GENERAL_QUESTION_RAILS in md
     assert md.index(agent_profile.DOCUMENT_SEARCH_RAILS) < md.index(agent_profile.GENERAL_QUESTION_RAILS)
     assert md.index(agent_profile.GENERAL_QUESTION_RAILS) < md.index(agent_profile.FILE_DELIVERY_RAILS)

@@ -12,16 +12,15 @@ from src.claude_md import (
     compute_default_claude_md,
     render_claude_md,
 )
-from src.db import _ensure_schema
 from src.repositories.claude_md_template import ClaudeMdTemplateRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     db_path = tmp_path / "system.duckdb"
-    c = duckdb.connect(str(db_path))
-    _ensure_schema(c)
+    c = migrated_system_db(str(db_path))
     # RBAC reads that go through the repository factory (e.g.
     # get_accessible_tables → data_packages_repo()) resolve their connection
     # via src.repositories.get_system_db, NOT the conn passed in here. Redirect
@@ -309,7 +308,7 @@ def test_context_exposes_all_documented_keys(conn):
         "user",
         "now",
         "today",
-        "facts",
+        "graph",
     ):
         assert key in ctx, f"missing context key: {key}"
 
@@ -815,38 +814,38 @@ class TestSemanticLayerSection:
         assert "ttl_seconds" in out
 
 
-class TestFactsSection:
-    """`facts.enabled` — CLAUDE.md section steering entity/relationship/
+class TestGraphSection:
+    """`graph.enabled` — CLAUDE.md section steering entity/relationship/
     aggregation questions to the fact tools BEFORE SQL or document search
     (Run P ablation finding, docs/superpowers/runs/2026-08-28-run-p-planted.md:
     facts-on never fabricated but stalled on an aggregation question by
     reaching for SQL-table tools instead of the readable graph data)."""
 
     def test_absent_by_default(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         ctx = build_claude_md_context(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert ctx["facts"]["enabled"] is False
+        assert ctx["graph"]["enabled"] is False
 
     def test_present_when_flag_on(self, conn, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         ctx = build_claude_md_context(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert ctx["facts"]["enabled"] is True
+        assert ctx["graph"]["enabled"] is True
 
     def test_rendered_section_present_when_flag_on(self, conn, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert "## Facts" in out
-        assert "fact_search" in out
-        assert "fact_neighbors" in out
-        assert "fact_claims" in out
-        assert "agnes facts search" in out
+        assert "## Knowledge graph" in out
+        assert "graph_search" in out
+        assert "graph_neighbors" in out
+        assert "graph_claims" in out
+        assert "agnes graph search" in out
         assert "agnes collections search" in out
 
     def test_rendered_section_absent_by_default(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
         assert "## Facts" not in out
-        assert "fact_search" not in out
+        assert "graph_search" not in out
 
 
 # ---------------------------------------------------------------------------
@@ -1209,7 +1208,7 @@ class TestDocumentsCollectionsInventory:
         assert f"{PROMPT_COLLECTIONS_LIMIT} of {PROMPT_COLLECTIONS_LIMIT + 2}, `collections_list` names them all" in out
 
     def test_fact_graph_route_is_gated_on_the_switch(self, conn, monkeypatch):
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         off = _collapse_ws(
             _section(
                 compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
@@ -1217,7 +1216,7 @@ class TestDocumentsCollectionsInventory:
             )
         )
         assert "and through the fact graph" not in off
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "true")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
         on = _collapse_ws(
             _section(
                 compute_default_claude_md(conn, user=_user(), server_url="https://example.com"),
@@ -1225,3 +1224,35 @@ class TestDocumentsCollectionsInventory:
             )
         )
         assert "and through the fact graph" in on
+
+
+def _render(conn, **kw):
+    return render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True, **kw)
+
+
+def test_without_the_overview_the_engine_render_is_byte_identical_to_before(conn):
+    assert _render(conn, has_cli=False) == _render(conn, has_cli=False, data_overview=False)
+
+
+def test_with_the_overview_the_agent_is_told_to_plan_from_it(conn):
+    out = _render(conn, has_cli=False, data_overview=True)
+    assert ".claude/rules/agnes_data.md" in out
+    assert "Plan from it" in out
+    assert "when a query fails on a missing table or column" in _collapse_ws(out)
+
+
+def test_with_the_overview_the_always_rediscover_rule_is_gone_for_the_engine(conn):
+    without = _render(conn, has_cli=False)
+    with_it = _render(conn, has_cli=False, data_overview=True)
+    assert "Always re-discover from the live server" in without
+    assert "Always re-discover from the live server" not in with_it
+
+
+def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_forbidden(conn):
+    out = _render(conn, has_cli=False, data_overview=True)
+    assert "never invent metric calculations" in out
+    assert "is the canonical definition as of the start of this conversation" in out
+
+
+def test_the_cli_branch_ignores_the_flag_entirely(conn):
+    assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)

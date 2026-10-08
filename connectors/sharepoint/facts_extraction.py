@@ -1,4 +1,4 @@
-"""Fact extraction — the LLM stage of the built-in document pipeline.
+"""Node extraction — the LLM stage of the built-in document pipeline.
 
 Owner decision 2026-09-01: the whole SharePoint pipeline lives in Agnes, so
 the external producer's extraction runner is ported here rather than
@@ -35,14 +35,14 @@ What one pass does, per connection:
    differs only in wall clock.
 4. **Verbatim-check every emitted quote IN PROCESS**, against the same
    haystack the server-side gate will use — the document's own chunk texts
-   and its stored filename/path (:mod:`src.repositories.facts_pg`'s own
+   and its stored filename/path (:mod:`src.repositories.graph_pg`'s own
    helpers, imported rather than re-implemented, so the two can never
    disagree). Facts that fail get ONE corrective retry showing the model
    exactly which quotes failed; whatever still fails is DROPPED and
    COUNTED (``facts_quotes_dropped``), never quietly shipped for the
    server to reject.
 5. Ship accepted facts in batches through
-   ``app.api.facts._facts_ingest_core`` — the SAME function the HTTP
+   ``app.api.graph._facts_ingest_core`` — the SAME function the HTTP
    route's ``facts_ingest`` thinly wraps, called in process, not over HTTP.
    That is deliberate: the verbatim gate (§8), the anonymization
    declaration (§9.2), the audience validation and the producer scope rules
@@ -725,19 +725,19 @@ def facts_extraction_enabled() -> bool:
 
 
 def facts_surface_enabled() -> bool:
-    """``facts.enabled`` — the feature flag guarding the fact graph itself.
+    """``graph.enabled`` — the feature flag guarding the fact graph itself.
 
     Checked separately from the cost switch above: writing claims into an
-    instance whose whole ``/api/facts*`` surface answers 404 would spend
+    instance whose whole ``/api/graph*`` surface answers 404 would spend
     money producing data nobody can read. Public (not ``_``-prefixed): both
     ``maybe_run_after_crawl`` (this module) and
     :func:`run_standalone_facts_extraction` below gate on it, and
     ``app.api.admin_sharepoint``'s standalone-trigger readiness check reads
     it too, before a job is even enqueued.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    return bool(feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False))
+    return bool(feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False))
 
 
 def facts_extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
@@ -778,9 +778,9 @@ def facts_extraction_readiness() -> Tuple[bool, Optional[Dict[str, str]]]:
     if not facts_surface_enabled():
         return False, {
             "error": "facts_extraction_disabled",
-            "switch": "facts.enabled",
+            "switch": "graph.enabled",
             "message": (
-                "facts.enabled is off — turn it on before running a facts-extraction pass "
+                "graph.enabled is off — turn it on before running a facts-extraction pass "
                 "(writing claims into a surface nothing can read is never useful)."
             ),
         }
@@ -907,7 +907,7 @@ def _token_char_budget(system_prompt_tokens: int, max_prompt_tokens: int, *, tab
 class FactsExtractionDisabled(RuntimeError):
     """Raised by :func:`run_standalone_facts_extraction` when either of the
     two gates ``maybe_run_after_crawl`` already enforces for the
-    crawl-chained pass (``extraction.facts.enabled``, ``facts.enabled``) is
+    crawl-chained pass (``extraction.facts.enabled``, ``graph.enabled``) is
     off. Loud, unlike the crawl seam's silent ``None``: a standalone
     trigger only ever runs because an admin (or a script calling
     ``agnes admin sharepoint facts-extract``) explicitly asked for it, so a
@@ -1298,7 +1298,9 @@ def _vertex_region_setting() -> str:
     return ""
 
 
-def resolve_vertex_region(connection: Optional[Dict[str, Any]] = None) -> Tuple[Optional[str], str]:
+def resolve_vertex_region(
+    connection: Optional[Dict[str, Any]] = None, *, model: Optional[str] = None
+) -> Tuple[Optional[str], str]:
     """``(region, source)`` for a PASS's Vertex AI region — THREE levels,
     one more than :func:`resolve_transport`/:func:`resolve_provider`: a
     per-connection override (``connection.config.extraction.facts.
@@ -1324,9 +1326,6 @@ def resolve_vertex_region(connection: Optional[Dict[str, Any]] = None) -> Tuple[
     :func:`_build_facts_client` already turns into a loud
     :class:`FactsExtractionUnavailable` for a pass actually resolved to
     ``provider: vertex``, so a caller here never needs to guess a default.
-    ``source`` is ``"connection"``, ``"instance"`` (the
-    ``extraction.facts.vertex_region`` setting won), ``"instance:ai.vertex"``
-    (both above were unset — ``ai.vertex.region`` won), or ``"none"``.
     """
     if connection:
         raw = (((connection.get("config") or {}).get("extraction") or {}).get("facts") or {}).get("vertex_region")
@@ -1347,6 +1346,19 @@ def resolve_vertex_region(connection: Optional[Dict[str, Any]] = None) -> Tuple[
 
     vertex = vertex_config_or_none()
     if vertex is not None:
+        from connectors.llm.vertex_provider import vertex_region_for_model
+
+        try:
+            pass_model = model or _model()
+        except ValueError:
+            return vertex[1], "instance:ai.vertex"
+        try:
+            mapped = vertex_region_for_model(pass_model, vertex[1])
+        except ValueError as exc:
+            logger.warning("facts extraction: %s", exc)
+            return None, "invalid:ai.vertex.model_regions"
+        if mapped != vertex[1]:
+            return mapped, "instance:ai.vertex.model_regions"
         return vertex[1], "instance:ai.vertex"
     return None, "none"
 
@@ -1848,8 +1860,8 @@ def reset_no_claims_ledger_entries(connection_id: str, *, dry_run: bool = False)
     earlier call to this same action) is checked against the REAL fact
     graph, since the ledger itself never recorded a claim count:
 
-    * The file already has a claim (:meth:`~src.repositories.facts_pg
-      .FactsPgRepository.claims_count_by_file`) — nothing to do.
+    * The file already has a claim (:meth:`~src.repositories.graph_pg
+      .GraphPgRepository.claims_count_by_file`) — nothing to do.
     * No claim on THIS file, but a SIBLING anchored to the same
       ``(corpus_id, doc_id)`` has one — a TCRD-241 duplicate copy, by
       design (the loader collapses every byte-identical copy onto one
@@ -1881,7 +1893,7 @@ def reset_no_claims_ledger_entries(connection_id: str, *, dry_run: bool = False)
     protect from itself.
     """
     from connectors.sharepoint.state_store import FactsPassLocked, any_facts_pass_running
-    from src.repositories import corpus_file_sources_repo, facts_repo
+    from src.repositories import corpus_file_sources_repo, graph_repo
 
     if any_facts_pass_running(connection_id):
         raise FactsPassLocked(f"a facts-extraction pass is already running for connection {connection_id!r}")
@@ -1899,7 +1911,7 @@ def reset_no_claims_ledger_entries(connection_id: str, *, dry_run: bool = False)
     ]
 
     sources_repo = corpus_file_sources_repo()
-    facts = facts_repo()
+    facts = graph_repo()
 
     mapping: Dict[str, Dict[str, Any]] = {}
     siblings_by_file: Dict[str, List[str]] = {}
@@ -2208,7 +2220,7 @@ def _normalize_evidence_doc_ids(nodes: List[dict], edges: List[dict], doc_id: st
 def quote_is_verbatim(quote: str, *, chunk_texts: Sequence[str], filename: Optional[str], path: Optional[str]) -> bool:
     """The server-side gate, evaluated here BEFORE the claim is shipped.
 
-    Both halves come straight from :mod:`src.repositories.facts_pg` — the
+    Both halves come straight from :mod:`src.repositories.graph_pg` — the
     meaningfulness floor, the whole-unit identity candidates, and the
     chunk-join separator — imported rather than re-implemented, so this
     pre-check can never disagree with the gate that will actually judge it.
@@ -2222,7 +2234,7 @@ def quote_is_verbatim(quote: str, *, chunk_texts: Sequence[str], filename: Optio
     byte-exact either way: this widens WHERE the gate looks, never WHAT
     counts as a match.
     """
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR, _identity_candidates, _is_meaningful_quote
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR, _identity_candidates, _is_meaningful_quote
 
     if not quote or not _is_meaningful_quote(quote):
         return False
@@ -2334,7 +2346,7 @@ def chunks_within(chunk_texts: Sequence[str], sent_chars: int) -> List[str]:
     overlap over every chunk would count duplication in a tail the model
     never saw.
     """
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
     kept: List[str] = []
     used = 0
@@ -2411,7 +2423,7 @@ def duplicated_overlap_chars(chunk_texts: Sequence[str]) -> int:
     return total
 
 
-def _fact_key(fact: dict) -> str:
+def _node_key(fact: dict) -> str:
     try:
         return json.dumps(fact, sort_keys=True, ensure_ascii=False)
     except (TypeError, ValueError):
@@ -2516,7 +2528,7 @@ def snap_quote_to_source(quote: str, *, document_text: str) -> Optional[str]:
     DISTINCT matching span — an ambiguous quote is left for the corrective
     retry, never guessed at.
     """
-    from src.repositories.facts_pg import _is_meaningful_quote
+    from src.repositories.graph_pg import _is_meaningful_quote
 
     if not quote or not _is_meaningful_quote(quote):
         return None
@@ -2624,7 +2636,7 @@ def _build_facts_client(
     """
     if provider == "vertex":
         from connectors.llm.factory import vertex_config_or_none
-        from connectors.llm.vertex_provider import create_vertex_client
+        from connectors.llm.vertex_provider import create_vertex_client, vertex_region_for_model
 
         vertex = vertex_config_or_none()
         if vertex is None:
@@ -2634,7 +2646,10 @@ def _build_facts_client(
                 "ai.vertex.region) in instance.yaml, or the ANTHROPIC_VERTEX_PROJECT_ID env var"
             )
         project_id, default_region = vertex
-        region = vertex_region or default_region
+        try:
+            region = vertex_region or vertex_region_for_model(model, default_region)
+        except ValueError as exc:
+            raise FactsExtractionUnavailable(str(exc)) from exc
         return create_vertex_client(project_id=project_id, region=region, timeout=timeout_s), _vertex_model_id(model)
 
     from src.anonymization_ner import DetectionUnavailable, build_client
@@ -2995,7 +3010,7 @@ def _deadline_expired(deadline: Any) -> bool:
 def _retry_message(base_user_message: str, failures: Sequence[Tuple[dict, str]]) -> str:
     """The ONE corrective retry: the model is shown exactly which quotes
     failed, and asked to re-emit only those facts."""
-    listing = "\n".join(f"- {_fact_key(fact)[:200]}\n  failing quote: {quote[:120]!r}" for fact, quote in failures)
+    listing = "\n".join(f"- {_node_key(fact)[:200]}\n  failing quote: {quote[:120]!r}" for fact, quote in failures)
     return (
         base_user_message + "\n\nYour previous output contained facts whose evidence quotes were NOT verbatim "
         "substrings of the document text (or of one whole component of its path/filename), "
@@ -3027,7 +3042,7 @@ def _bound_failures_for_retry(
     overflow: List[Tuple[dict, str]] = []
     used = 0
     for fact, quote in failures:
-        entry_len = len(f"- {_fact_key(fact)[:200]}\n  failing quote: {quote[:120]!r}\n")
+        entry_len = len(f"- {_node_key(fact)[:200]}\n  failing quote: {quote[:120]!r}\n")
         if included and used + entry_len > char_budget:
             overflow.append((fact, quote))
             continue
@@ -3094,7 +3109,7 @@ def _document_text(file_id: str) -> Tuple[List[str], str]:
     produce quotes the gate then rejects for whitespace it never saw.
     """
     from src.repositories import corpus_chunks_repo
-    from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+    from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
     chunks = [
         (c.get("text") or "") for c in corpus_chunks_repo().list_for_file(file_id) if (c.get("text") or "").strip()
@@ -3205,7 +3220,7 @@ class _Report:
         #: Edges the ingest chokepoint skipped because their src/dst fact
         #: was gone by the time it tried to write them — a race between
         #: concurrent facts-extraction passes sharing one fact graph
-        #: (`EdgeEndpointMissing` in `src/repositories/facts_pg.py`), never
+        #: (`EdgeEndpointMissing` in `src/repositories/graph_pg.py`), never
         #: a fault in what THIS pass produced.
         self.edges_skipped_missing_endpoint = 0
         self.ingest_batches = 0
@@ -3361,9 +3376,9 @@ class _Report:
 class _BatchShipper:
     """Accumulates rows and ships them through the ingest chokepoint.
 
-    ``app.api.facts._facts_ingest_core`` — the SAME function the HTTP
+    ``app.api.graph._facts_ingest_core`` — the SAME function the HTTP
     route's ``facts_ingest`` thinly wraps — is used deliberately instead of
-    ``facts_repo().ingest_batch`` directly: the audience validation, the
+    ``graph_repo().ingest_batch`` directly: the audience validation, the
     anonymize-fail-closed declaration gate and the producer scope rules
     live in that handler, and an in-process producer that skipped them
     would be held to a weaker contract than an external one for no reason
@@ -3454,7 +3469,7 @@ class _BatchShipper:
         #62; see the class docstring's "Ledger correction" section).
 
         ``usage`` must be THIS BATCH's spend, not the run's running total:
-        ``GET /api/facts/ingest-runs``'s rollup sums every persisted run's
+        ``GET /api/graph/ingest-runs``'s rollup sums every persisted run's
         block, so a cumulative figure sent with each of a pass's batches
         would report a multi-batch pass as several times its real cost.
         :func:`run_facts_extraction` computes the delta."""
@@ -3463,24 +3478,24 @@ class _BatchShipper:
         from fastapi import HTTPException
         from sqlalchemy.exc import DBAPIError
 
-        from app.api.facts import (
-            FactsIngestAnonymizationReport,
-            FactsIngestAnonymizationScope,
-            FactsIngestLlmUsage,
-            FactsIngestRequest,
+        from app.api.graph import (
+            GraphIngestAnonymizationReport,
+            GraphIngestAnonymizationScope,
+            GraphIngestLlmUsage,
+            GraphIngestRequest,
             _facts_ingest_core,
         )
 
         anonymization = None
         if self._anonymized_counts:
-            anonymization = FactsIngestAnonymizationReport(
+            anonymization = GraphIngestAnonymizationReport(
                 declared=True,
                 scopes={
-                    corpus_id: FactsIngestAnonymizationScope(docs_anonymized=count, docs_skipped=0)
+                    corpus_id: GraphIngestAnonymizationScope(docs_anonymized=count, docs_skipped=0)
                     for corpus_id, count in self._anonymized_counts.items()
                 },
             )
-        body = FactsIngestRequest(
+        body = GraphIngestRequest(
             documents=list(self._documents),
             # Replace mode: a re-extraction REPLACES a document's claims.
             # Without this a second pass over an edited document would leave
@@ -3489,7 +3504,7 @@ class _BatchShipper:
             nodes=list(self._nodes),
             edges=list(self._edges),
             anonymization=anonymization,
-            llm_usage=FactsIngestLlmUsage(
+            llm_usage=GraphIngestLlmUsage(
                 input_tokens=usage.get("input_tokens", 0),
                 output_tokens=usage.get("output_tokens", 0),
                 cache_read_input_tokens=usage.get("cache_read_input_tokens", 0),
@@ -4059,7 +4074,7 @@ def extract_one(
     failures = pre_repair_failures
     repaired = 0
     if failures:
-        from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+        from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
         # Zero-token repair BEFORE the corrective retry (cost-levers spec
         # §2.2): most first-attempt failures are a byte-level artifact, not
@@ -4133,9 +4148,9 @@ def extract_one(
         retry_nodes, retry_edges, retry_parse_errors = parse_streams(retry_reply)
         evidence_doc_id_rewritten += _normalize_evidence_doc_ids(retry_nodes, retry_edges, work.doc_id)
         parse_errors += retry_parse_errors
-        failed_keys = {_fact_key(fact) for fact, _ in retry_failures}
-        nodes = [n for n in nodes if _fact_key(n) not in failed_keys]
-        edges = [e for e in edges if _fact_key(e) not in failed_keys]
+        failed_keys = {_node_key(fact) for fact, _ in retry_failures}
+        nodes = [n for n in nodes if _node_key(n) not in failed_keys]
+        edges = [e for e in edges if _node_key(e) not in failed_keys]
         recovered = 0
         for fact in [*retry_nodes, *retry_edges]:
             if verbatim_failures([fact], **kwargs):
@@ -4154,9 +4169,9 @@ def extract_one(
     # for the server to reject, which would show up as somebody else's
     # problem in the ingest report.
     still_bad = verbatim_failures([*nodes, *edges], **kwargs)
-    dropped_keys = {_fact_key(fact) for fact, _ in still_bad}
-    nodes = [n for n in nodes if _fact_key(n) not in dropped_keys]
-    edges = [e for e in edges if _fact_key(e) not in dropped_keys]
+    dropped_keys = {_node_key(fact) for fact, _ in still_bad}
+    nodes = [n for n in nodes if _node_key(n) not in dropped_keys]
+    edges = [e for e in edges if _node_key(e) not in dropped_keys]
     dropped += len(still_bad)
 
     if evidence_doc_id_rewritten:
@@ -4200,10 +4215,10 @@ def _filter_kept(
     """``(nodes, edges)`` with every fact named in ``failures`` removed —
     the same by-key filter `extract_one`'s own retry branch applies before
     merging in what the retry recovers."""
-    failed_keys = {_fact_key(fact) for fact, _ in failures}
+    failed_keys = {_node_key(fact) for fact, _ in failures}
     return (
-        [n for n in nodes if _fact_key(n) not in failed_keys],
-        [e for e in edges if _fact_key(e) not in failed_keys],
+        [n for n in nodes if _node_key(n) not in failed_keys],
+        [e for e in edges if _node_key(e) not in failed_keys],
     )
 
 
@@ -4239,9 +4254,9 @@ def _merge_retry_reply(
     dropped = max(0, failed_count - recovered)
 
     still_bad = verbatim_failures([*nodes, *edges], **kwargs)
-    dropped_keys = {_fact_key(fact) for fact, _ in still_bad}
-    nodes = [n for n in nodes if _fact_key(n) not in dropped_keys]
-    edges = [e for e in edges if _fact_key(e) not in dropped_keys]
+    dropped_keys = {_node_key(fact) for fact, _ in still_bad}
+    nodes = [n for n in nodes if _node_key(n) not in dropped_keys]
+    edges = [e for e in edges if _node_key(e) not in dropped_keys]
     dropped += len(still_bad)
     return nodes, edges, dropped, parse_errors
 
@@ -4267,9 +4282,9 @@ def _finalize_gate(
     if retry_reply is None:
         kwargs = {"chunk_texts": work.chunk_texts, "filename": work.filename, "path": work.path}
         still_bad = verbatim_failures([*kept_nodes, *kept_edges], **kwargs)
-        dropped_keys = {_fact_key(f) for f, _ in still_bad}
-        kept_nodes = [n for n in kept_nodes if _fact_key(n) not in dropped_keys]
-        kept_edges = [e for e in kept_edges if _fact_key(e) not in dropped_keys]
+        dropped_keys = {_node_key(f) for f, _ in still_bad}
+        kept_nodes = [n for n in kept_nodes if _node_key(n) not in dropped_keys]
+        kept_edges = [e for e in kept_edges if _node_key(e) not in dropped_keys]
         return kept_nodes, kept_edges, len(failures) + len(still_bad), False, parse_errors
     final_nodes, final_edges, dropped, parse_errors2 = _merge_retry_reply(
         work=work,
@@ -4754,7 +4769,7 @@ def _run_end_of_pass_orphan_sweep(report: "_Report") -> None:
     :attr:`_Report.orphans_swept`'s docstring for the live finding this
     replaces the per-batch sweep for).
 
-    The DEFAULT grace period (``FactsPgRepository.sweep_orphans``'s own
+    The DEFAULT grace period (``GraphPgRepository.sweep_orphans``'s own
     ``_ORPHAN_SWEEP_GRACE_S``), not an immediate delete: this pass's fact
     graph is SHARED with any sibling pass running concurrently, exactly the
     condition that grace period exists for — unlike
@@ -4768,10 +4783,10 @@ def _run_end_of_pass_orphan_sweep(report: "_Report") -> None:
     ``_sweep_facts_orphans_after_delete`` already takes for the identical
     call on the file-delete path.
     """
-    from src.repositories import facts_repo
+    from src.repositories import graph_repo
 
     try:
-        result = facts_repo().sweep_orphans()
+        result = graph_repo().sweep_orphans()
     except Exception:
         logger.warning("facts extraction: end-of-pass orphan sweep failed (non-fatal)", exc_info=True)
         return
@@ -4941,7 +4956,7 @@ def run_facts_extraction(
     # pass, resolved and reported regardless so the run report always shows
     # what THIS pass would have used had it been vertex.
     resolved_vertex_region, vertex_region_source = (
-        (vertex_region, "caller") if vertex_region is not None else resolve_vertex_region(connection)
+        (vertex_region, "caller") if vertex_region is not None else resolve_vertex_region(connection, model=model)
     )
 
     # Transport dispatch — the ONE branch point between the two transports.
@@ -5040,7 +5055,7 @@ def run_facts_extraction(
         return dict(getattr(extractor, "usage", {}) or {})
 
     # Tokens already attributed to a SHIPPED batch. Each flush reports only
-    # what it added, because `GET /api/facts/ingest-runs` sums every
+    # what it added, because `GET /api/graph/ingest-runs` sums every
     # persisted run's `llm_usage`: sending the running total with each of a
     # pass's batches would report a 4-batch pass as roughly 2.5x its real
     # cost. Advanced only after a batch actually lands, so tokens spent on
@@ -5507,7 +5522,7 @@ def _run_batch_pass(
         failures = verbatim_failures([*nodes, *edges], **kwargs)
         repaired = 0
         if failures:
-            from src.repositories.facts_pg import CHUNK_JOIN_SEPARATOR
+            from src.repositories.graph_pg import CHUNK_JOIN_SEPARATOR
 
             repaired = repair_verbatim_failures(failures, document_text=CHUNK_JOIN_SEPARATOR.join(work.chunk_texts))
             if repaired:
@@ -5942,8 +5957,8 @@ def maybe_run_after_crawl(
     OR when a facts-extraction pass is already running for this connection.
 
     Two switches, both of which must be on: ``extraction.facts.enabled``
-    (the cost gate for this stage) and ``facts.enabled`` (the fact graph
-    itself — writing claims into an instance whose ``/api/facts*`` surface
+    (the cost gate for this stage) and ``graph.enabled`` (the fact graph
+    itself — writing claims into an instance whose ``/api/graph*`` surface
     answers 404 would spend money producing data nobody can read).
 
     Takes ``connectors.sharepoint.state_store.facts_pass_lock`` for the
@@ -5961,7 +5976,7 @@ def maybe_run_after_crawl(
         return None
     if not facts_surface_enabled():
         logger.info(
-            "facts extraction: extraction.facts.enabled is on but facts.enabled is off — "
+            "facts extraction: extraction.facts.enabled is on but graph.enabled is off — "
             "skipping the pass rather than writing claims no surface can serve"
         )
         return None
@@ -6043,7 +6058,7 @@ def run_standalone_facts_extraction(
         )
     if not facts_surface_enabled():
         raise FactsExtractionDisabled(
-            "facts.enabled is off — turn it on before running a standalone facts-extraction pass "
+            "graph.enabled is off — turn it on before running a standalone facts-extraction pass "
             "(writing claims into a surface nothing can read is never useful)"
         )
 

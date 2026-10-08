@@ -1,0 +1,103 @@
+version: '0.2.0.dev0'
+semantic_model:
+  - name: northwind_support
+    description: "Northwind Outfitters customer support: tickets linked to customers and orders, modeled by Kestrel Analytics."
+    ai_context:
+      instructions: "Use this model for support volume, response time and satisfaction questions."
+      synonyms: ["helpdesk", "customer care"]
+    datasets:
+      - name: support_tickets
+        source: kestrel.support_tickets
+        description: "One row per support ticket."
+        primary_key: [ticket_id]
+        ai_context:
+          synonyms: ["tickets", "cases"]
+        fields:
+          - name: ticket_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: ticket_id}]}
+          - name: customer_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+          - name: order_id
+            datatype: String
+            description: "Related order, empty for general questions."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: order_id}]}
+          - name: category
+            datatype: String
+            description: "question, complaint, return_request, shipping, technical_issue or refund."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: category}]}
+          - name: priority
+            datatype: String
+            description: "low, medium, high or critical."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: priority}]}
+          - name: status
+            datatype: String
+            description: "open, in_progress, waiting_customer, resolved or closed."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: status}]}
+          - name: created_at
+            datatype: DateTime
+            dimension: {is_time: true}
+            expression: {dialects: [{dialect: ANSI_SQL, expression: created_at}]}
+          - name: satisfaction_score
+            datatype: Integer
+            description: "Survey score 1 to 5 on resolved tickets."
+            expression: {dialects: [{dialect: ANSI_SQL, expression: satisfaction_score}]}
+      - name: customers
+        source: kestrel.customers
+        description: "Customer accounts referenced by tickets."
+        primary_key: [customer_id]
+        fields:
+          - name: customer_id
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: customer_id}]}
+          - name: segment
+            datatype: String
+            expression: {dialects: [{dialect: ANSI_SQL, expression: segment}]}
+    relationships:
+      - name: support_tickets_to_customers
+        from: support_tickets
+        to: customers
+        from_columns: [customer_id]
+        to_columns: [customer_id]
+    metrics:
+      - name: ticket_count
+        description: "Number of support tickets."
+        datatype: Integer
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "COUNT(*)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.support_tickets"}'
+      - name: resolution_rate
+        description: "Share of tickets that reached resolved or closed."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(COUNT(*) FILTER (WHERE status IN ('resolved', 'closed')) / COUNT(*), 4)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.support_tickets"}'
+      - name: csat
+        description: "Mean satisfaction score on resolved tickets."
+        datatype: Decimal
+        expression:
+          dialects:
+            - {dialect: ANSI_SQL, expression: "ROUND(AVG(satisfaction_score), 4)"}
+        custom_extensions:
+          - vendor_name: AGNES
+            data: '{"dataset": "kestrel.support_tickets", "display_name": "CSAT"}'
+    custom_extensions:
+      - vendor_name: AGNES
+        data: |
+          {
+            "glossary": [
+              {"term": "CSAT", "definition": "Customer satisfaction score from 1 to 5, collected when a ticket is resolved. The Kestrel target for Northwind Outfitters is 4.2, reference AGNX-4204."},
+              {"term": "First Response Time", "definition": "Hours between a ticket being opened and the first agent reply."},
+              {"term": "Waiting on Customer", "definition": "Ticket status waiting_customer: the agent asked a question and the clock is paused."},
+              {"term": "Critical Ticket", "definition": "A ticket with priority critical; the response target is 4 hours."},
+              {"term": "Ticket Resolution Rate", "definition": "Share of tickets in status resolved or closed."},
+              {"term": "Return Request", "definition": "A ticket asking to send goods back; it becomes a returned order once the parcel arrives."}
+            ]
+          }

@@ -3,7 +3,7 @@ extraction-observability-ui design §7.1).
 
 There is no DuckDB half to parametrize against (PG-first ratchet, A3) — see
 ``docs/migrations.md`` -> "Adding a PG-only feature". Pattern follows
-``tests/db_pg/test_facts_ingest_runs_pg.py``.
+``tests/db_pg/test_graph_ingest_runs_pg.py``.
 
 The table is created from ``Base.metadata`` for the single model under test
 rather than by running the whole Alembic ladder: this file is about the
@@ -660,6 +660,28 @@ def test_last_completed_and_last_failed_never_include_shard_children(pg_engine, 
     assert repo.last_completed("conn_a") is None
     failed = repo.last_failed("conn_a")
     assert failed["id"] == parent
+
+
+def test_last_finished_includes_a_failed_run_and_skips_live_ones(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    done = repo.start(connection_id="conn_a")
+    repo.finish(done, status="done", report={"new": 5})
+    failed = repo.start(connection_id="conn_a")
+    repo.finish(failed, status="failed", error="boom")
+    repo.start(connection_id="conn_a")
+
+    assert repo.last_finished("conn_a")["id"] == failed
+    assert repo.last_finished("conn_b") is None
+
+
+def test_last_finished_never_returns_a_shard_child(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    parent = repo.start(connection_id="conn_a", shards_total=1)
+    repo.finish(parent, status="done", report={})
+    child = repo.start(connection_id="conn_a", parent_run_id=parent, shard_key="drv1")
+    repo.finish(child, status="failed", error="boom")
+
+    assert repo.last_finished("conn_a")["id"] == parent
 
 
 def test_bump_parent_checkpoint_advances_the_parents_checkpoint_at(pg_engine, monkeypatch):

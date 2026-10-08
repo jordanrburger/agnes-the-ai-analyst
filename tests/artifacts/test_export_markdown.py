@@ -9,9 +9,13 @@ against a bare ``(title, html, markdown_source)`` triple, since this port has
 no ``Envelope`` record to read them off of).
 """
 
+import random
+import re
+import time
+
 import pytest
 
-from src.artifacts.export_markdown import head_source, markdown_of_html, slugify
+from src.artifacts.export_markdown import _tidy, head_source, markdown_of_html, slugify
 
 TITLE = "Příliš: žluťoučký kůň"
 ROOT = "prilis-zlutoucky-kun"
@@ -196,3 +200,132 @@ def test_slugify_never_ends_with_a_dash_after_capping():
     slug = slugify("x" * 59 + " tail")
     assert not slug.endswith("-")
     assert len(slug) <= 60
+
+
+# --------------------------------------------------------------------------
+# _tidy is linear (ReDoS hardening)
+# --------------------------------------------------------------------------
+#
+# `_TRAILING_WS_RE` (`[ \t]+\n`) goes quadratic on a long run of trailing
+# spaces/tabs not immediately followed by a newline: `.sub()` tries matching
+# starting at EVERY position within the run (each one greedily consuming to
+# the run's end, then backtracking looking for the "\n" that never comes at
+# that offset either), so a single N-character run costs O(N^2). markdownify
+# converts an author's WHOLE HTML document (up to 30 MiB) on every export
+# with no ``markdown_source``, reachable anonymously on a public artifact
+# (GET /p/{share_id}/export/markdown, rate-limited to 20/hour/artifact but
+# not by size).
+
+_N = 100_000
+
+
+class TestTidyIsLinear:
+    def test_a_long_trailing_run_with_no_newline_at_all_stays_linear(self):
+        hostile = "x" + " " * _N + "y"
+        started = time.monotonic()
+        result = _tidy(hostile)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == hostile + "\n"
+
+    def test_a_long_trailing_run_before_prose_that_follows_a_real_newline_stays_linear(self):
+        # Real newlines elsewhere in the document (the common case) plus one
+        # long run that is not immediately followed by one.
+        hostile = "line1\n" + "x" + " " * _N + "y" + "\nline3\n"
+        started = time.monotonic()
+        result = _tidy(hostile)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == hostile
+
+    def test_many_separate_bounded_runs_are_correctly_left_untouched(self):
+        # Not independently hostile in the old pattern either (splitting one
+        # long run into many bounded ones only reduces its cost, it does not
+        # compound), but a correctness check worth keeping: many runs whose
+        # trailing spaces are followed by "b", not a newline, so nothing
+        # should be stripped anywhere.
+        unit = "a" + " " * 200 + "b\n"
+        hostile = unit * (_N // 200)
+        started = time.monotonic()
+        result = _tidy(hostile)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == hostile
+
+
+# --------------------------------------------------------------------------
+# The replacement tidies every document exactly as the old regex did
+# --------------------------------------------------------------------------
+
+_OLD_BLANK_RUN_RE = re.compile(r"\n{3,}")
+_OLD_TRAILING_WS_RE = re.compile(r"[ \t]+\n")
+
+
+def _old_tidy(markdown: str) -> str:
+    text = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    text = _OLD_TRAILING_WS_RE.sub("\n", text)
+    text = _OLD_BLANK_RUN_RE.sub("\n\n", text)
+    text = text.strip("\n")
+    return text + "\n" if text else ""
+
+
+_TIDY_EDGE_CASES = [
+    "",
+    "\n",
+    "\n\n",
+    "\n\n\n",
+    "a",
+    "a\n",
+    "a ",
+    "a \n",
+    "a\t\n",
+    "a  \t \n",
+    "a\nb",
+    "a \nb",
+    "a\nb ",
+    "a \n\n\nb",
+    "a\r\nb",
+    "a\rb",
+    "a \r\n",
+    "a\t\r\n",
+    " \n",
+    "\t\n",
+    "  \n  \n",
+    "a\n\n\n\n\nb",
+    "a   b\n",
+    "a\tb\n",
+    "a\x0b\nb",  # vertical tab: whitespace per str.isspace(), but not in [ \t]
+    "a\x0c\nb",  # form feed: same
+    "a\xa0\nb",  # non-breaking space: same
+    "a \nb",  # line separator: same
+    "a\x0b\x0c\xa0\n",
+]
+
+
+class TestTidyMatchesTheOldRegex:
+    """Replacing `[ \\t]+\\n` with a per-line `str.rstrip` was a change of
+    algorithm, not of behaviour, so the OLD pattern is the oracle: the edge
+    cases above, plus 10,000 mostly-well-formed multi-line documents (some
+    lines with trailing whitespace, some without, mixed line endings) and
+    4,000 pure-soup ones."""
+
+    def test_tidy_matches_the_old_regex(self):
+        rng = random.Random(90441)
+        structured = [_tidy_candidate(rng) for _ in range(10_000)]
+        soup_alphabet = [" ", "\t", "\n", "\r", "a", "b", "\x0b", "\x0c", "\xa0", " "]
+        soup = ["".join(rng.choice(soup_alphabet) for _ in range(rng.randint(0, 25))) for _ in range(4_000)]
+
+        for markdown in _TIDY_EDGE_CASES + structured + soup:
+            assert _tidy(markdown) == _old_tidy(markdown), repr(markdown)
+
+
+def _tidy_candidate(rng: random.Random) -> str:
+    """A handful of lines, each with optional trailing whitespace, joined by
+    a mix of line endings, plus an occasional run of blank lines."""
+    lines = []
+    for _ in range(rng.randint(0, 5)):
+        content = "".join(rng.choice(["a", "b", " "]) for _ in range(rng.randint(0, 5)))
+        trailing = rng.choice(["", " ", "\t", "  \t ", "\x0b", "\xa0", " \x0c\t"])
+        lines.append(content + trailing)
+    sep = rng.choice(["\n", "\r\n", "\r", "\n\n\n", "\n\n\n\n"])
+    return sep.join(lines)

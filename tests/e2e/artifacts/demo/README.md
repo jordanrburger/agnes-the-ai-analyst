@@ -107,11 +107,12 @@ with the view-as ticket (30 minutes). Make those writes as yourself (the admin).
 
 **Anonymous:** open the reader link with no reader-host session. Private
 windows of one browser share their cookies until the LAST one is closed, so a
-session from an earlier test may still be there: open the reader menu (the
-`?` button) and choose **Sign out of the reader host** (or go to
-`https://hub.localhost/_signout`). A public artifact then reads as an
-anonymous visitor; an instance-only one sends you to sign in, which in dev
-mode lands as the admin.
+session from an earlier test may still be there: go directly to
+`https://hub.localhost/_signout` and confirm. (The reader menu no longer
+carries a sign-out row — spec §8.5 v2 redesign, product decision — so
+`/_signout` is reached directly rather than through the menu's hamburger
+button.) A public artifact then reads as an anonymous visitor; an
+instance-only one sends you to sign in, which in dev mode lands as the admin.
 
 **From a script:** `demo_common.mint_user_pat("bob@example.com")` mints a
 7-day PAT for a demo user through the app's own PAT code, via `docker compose
@@ -128,9 +129,12 @@ configure.
 
 Agnes delivers artifact webhooks only to a **public `https`** URL: every
 resolved address must be public (`app/chat/webhook_delivery.py::validate_and_resolve`,
-the same SSRF guard as agent webhooks). There is no dev bypass, and this kit
-does not add one. So `http://host.docker.internal:8765` is refused; the seed
-shows that refusal when `DEMO_WEBHOOK_URL` is not set.
+the same SSRF guard as agent webhooks). There is no dev bypass in Agnes.
+So `http://host.docker.internal:8765` is refused; the seed shows that refusal
+when `DEMO_WEBHOOK_URL` is not set. The one exception is the stack's own
+`otlp-sink` service: the E2E harness lets `https://otlp-sink:4318/<path>`
+through (see `../README.md` → "The OTLP sink"), so a webhook pointed there is
+received and shown at `http://localhost:4318/received` with no tunnel.
 
 To receive real deliveries, put any HTTPS tunnel (for example `cloudflared
 tunnel --url http://localhost:8765` or `ngrok http 8765`) in front of the

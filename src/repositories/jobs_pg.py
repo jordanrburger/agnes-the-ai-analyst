@@ -74,6 +74,78 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 
+def insert_job_row(
+    conn: sa.engine.Connection,
+    *,
+    kind: str,
+    payload: Optional[dict],
+    priority: int,
+    run_after: Optional[datetime],
+    max_attempts: int,
+    idempotency_key: Optional[str],
+    created_at: datetime,
+    guard_where: str = "",
+    guard_params: Optional[dict] = None,
+) -> Optional[Any]:
+    params = {
+        "id": uuid.uuid4().hex,
+        "kind": kind,
+        "payload_json": json.dumps(payload or {}),
+        "priority": priority,
+        "run_after": run_after,
+        "max_attempts": max_attempts,
+        "idempotency_key": idempotency_key,
+        "created_at": created_at,
+        **(guard_params or {}),
+    }
+    return (
+        conn.execute(
+            sa.text(
+                f"""INSERT INTO jobs
+                   (id, kind, payload_json, status, priority, run_after,
+                    attempts, max_attempts, idempotency_key, created_at)
+                   SELECT :id, :kind, :payload_json, 'queued', :priority, :run_after,
+                          0, :max_attempts, :idempotency_key, :created_at
+                   {guard_where}
+                   ON CONFLICT (idempotency_key)
+                       WHERE idempotency_key IS NOT NULL AND status IN ('queued', 'running')
+                   DO NOTHING
+                   RETURNING *"""
+            ),
+            params,
+        )
+        .mappings()
+        .first()
+    )
+
+
+def select_live_job_by_key(conn: sa.engine.Connection, idempotency_key: str) -> Optional[Any]:
+    return (
+        conn.execute(
+            sa.text(
+                """SELECT * FROM jobs
+                   WHERE idempotency_key = :key AND status IN ('queued', 'running')
+                   ORDER BY created_at LIMIT 1"""
+            ),
+            {"key": idempotency_key},
+        )
+        .mappings()
+        .first()
+    )
+
+
+def notify_job_waiters(engine: Engine) -> None:
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text("NOTIFY agnes_jobs"))
+    except Exception:
+        pass
+
+
+def decode_job_row(d: Dict[str, Any]) -> Dict[str, Any]:
+    return JobsPgRepository._decode(d)
+
+
 class JobsPgRepository:
     #: Worker-runtime lane identifiers — see ``JobsRepository.HEAVY_LANE``
     #: for why these are duplicated rather than imported from the DuckDB
@@ -81,6 +153,8 @@ class JobsPgRepository:
     HEAVY_LANE = "heavy"
     LIGHT_LANE = "light"
     EXTRACTION_LANE = "extraction"
+    AGENT_LANE = "agent"
+    DURABLE_AGENT_JOB_KIND = "agent_run"
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -103,7 +177,10 @@ class JobsPgRepository:
         run_after: Optional[datetime] = None,
         max_attempts: int = 3,
         idempotency_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        require_sql: Optional[str] = None,
+        require_params: Optional[dict] = None,
+        lock_key: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Insert a queued job and return its row.
 
         If ``idempotency_key`` matches an existing job whose status is
@@ -118,65 +195,92 @@ class JobsPgRepository:
         for a brand-new row. This is response metadata added on the way
         out, NOT a ``jobs`` table column — see ``JobsRepository.enqueue``
         for why callers should branch on it instead of a racy pre-check.
+
+        ``require_sql``, when given, is a boolean SQL expression (bound
+        against ``require_params``) that gates the insert: the row is only
+        created while the expression is true, evaluated in the SAME
+        statement as the INSERT so no window is left between checking it
+        and writing for a concurrent transaction to invalidate the check.
+        This is for a caller fencing this enqueue against another table's
+        state it does not own here (e.g. "is my claim on that row still the
+        current one") — a plain check-then-insert two round trips apart
+        would leave exactly that window open. Returns ``None`` when the
+        guard is false; the caller lost a race for whatever the guard
+        checks, not for the idempotency key, and must not treat this as an
+        enqueue failure.
+
+        ``require_sql`` MUST be a fixed, server-authored SQL fragment — a
+        constant string the caller wrote in code, never request/user-
+        supplied text — interpolated directly into the statement text.
+        Only the VALUES in ``require_params`` are safe to take from
+        untrusted input; they are always passed as bind parameters, never
+        interpolated. Same convention (``:name`` placeholders) as the
+        DuckDB sibling's ``require_sql``, so one fragment written against
+        it works unchanged against either backend.
+
+        ``lock_key``, when given, is hashed into a
+        ``pg_advisory_xact_lock`` held for this call's whole transaction,
+        taken BEFORE the guard is evaluated. A ``require_sql`` guard alone
+        is a plain snapshot read: under READ COMMITTED, a concurrent writer
+        elsewhere could still be mid-transaction (its update uncommitted)
+        at the instant the guard's snapshot is taken, so the guard could
+        observe stale (pre-update) state. Passing the SAME lock key that
+        writer takes for its own update (e.g. the per-trigger key
+        ``AgentTriggersPgRepository.claim_guard_sql`` returns) makes the
+        guard-check-and-insert mutually exclusive with it: the writer's
+        transaction is either fully committed (so the guard correctly sees
+        it) or blocked from starting until this transaction releases the
+        lock.
         """
         now = datetime.now(timezone.utc)
+        guard_where = f"WHERE ({require_sql})" if require_sql else ""
 
         def _try_insert(conn: sa.engine.Connection) -> Optional[Any]:
-            return (
-                conn.execute(
-                    sa.text(
-                        """INSERT INTO jobs
-                           (id, kind, payload_json, status, priority, run_after,
-                            attempts, max_attempts, idempotency_key, created_at)
-                           VALUES (:id, :kind, :payload_json, 'queued', :priority, :run_after,
-                                   0, :max_attempts, :idempotency_key, :created_at)
-                           ON CONFLICT (idempotency_key)
-                               WHERE idempotency_key IS NOT NULL AND status IN ('queued', 'running')
-                           DO NOTHING
-                           RETURNING *"""
-                    ),
-                    {
-                        "id": uuid.uuid4().hex,
-                        "kind": kind,
-                        "payload_json": json.dumps(payload or {}),
-                        "priority": priority,
-                        "run_after": run_after,
-                        "max_attempts": max_attempts,
-                        "idempotency_key": idempotency_key,
-                        "created_at": now,
-                    },
-                )
-                .mappings()
-                .first()
+            return insert_job_row(
+                conn,
+                kind=kind,
+                payload=payload,
+                priority=priority,
+                run_after=run_after,
+                max_attempts=max_attempts,
+                idempotency_key=idempotency_key,
+                created_at=now,
+                guard_where=guard_where,
+                guard_params=require_params,
             )
+
+        def _guard_holds(conn: sa.engine.Connection) -> bool:
+            if not require_sql:
+                return True
+            return conn.execute(sa.text(f"SELECT 1 WHERE ({require_sql})"), require_params or {}).first() is not None
 
         # Bounds the fallback-miss retry loop below (see comment inline for
         # why a retry — rather than the miss being a hard failure — is
         # correct here).
         max_fallback_retries = 3
         with self._engine.begin() as conn:
+            if lock_key is not None:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": lock_key})
             row = _try_insert(conn)
             deduped = False
             attempt = 0
             while row is None:
+                if not _guard_holds(conn):
+                    # The guard, not the idempotency key, is why nothing was
+                    # inserted — e.g. a caller's claim on some other row was
+                    # taken over while we were mid-flight. Not an enqueue
+                    # failure and not an idempotency race: tell the caller to
+                    # look at what the new claim holder produced instead,
+                    # never retry the insert (retrying would just re-lose to
+                    # the same false guard, or worse, race the new holder).
+                    return None
                 # Lost the INSERT race: another transaction holds a
                 # queued/running row for this key (NULL keys never
                 # conflict — the partial index excludes them — so this
                 # only happens when idempotency_key is not None). Look up
                 # the winner's row to return it unchanged.
                 assert idempotency_key is not None
-                row = (
-                    conn.execute(
-                        sa.text(
-                            """SELECT * FROM jobs
-                               WHERE idempotency_key = :key AND status IN ('queued', 'running')
-                               ORDER BY created_at LIMIT 1"""
-                        ),
-                        {"key": idempotency_key},
-                    )
-                    .mappings()
-                    .first()
-                )
+                row = select_live_job_by_key(conn, idempotency_key)
                 if row is not None:
                     deduped = True
                     break
@@ -538,6 +642,20 @@ class JobsPgRepository:
             ).first()
         return mutated is not None
 
+    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+        with self._engine.begin() as conn:
+            mutated = conn.execute(
+                sa.text(
+                    """UPDATE jobs
+                       SET status = 'queued', run_after = :run_after, attempts = GREATEST(attempts - 1, 0),
+                           lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                       WHERE id = :id AND lease_token = :lease_token AND status = 'running'
+                       RETURNING id"""
+                ),
+                {"run_after": run_after, "id": job_id, "lease_token": lease_token},
+            ).first()
+        return mutated is not None
+
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'``.
         Mirrors ``JobsRepository.cancel`` — see that module's docstring for
@@ -597,9 +715,10 @@ class JobsPgRepository:
                            WHERE status = 'running'
                              AND lease_expires_at < :now
                              AND attempts >= max_attempts
+                             AND kind <> :durable_kind
                            RETURNING *"""
                     ),
-                    {"now": now},
+                    {"now": now, "durable_kind": self.DURABLE_AGENT_JOB_KIND},
                 )
                 .mappings()
                 .all()

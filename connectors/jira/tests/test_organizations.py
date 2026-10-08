@@ -109,8 +109,8 @@ def _called_url(client: MagicMock) -> str:
 
 @pytest.fixture()
 def svc(monkeypatch: pytest.MonkeyPatch, clear_org_env: None) -> JiraService:
-    monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "", raising=False)
     s = JiraService()
+    s.cloud_id = ""
     s.domain = "mycompany.atlassian.net"
     s.email = "bot@mycompany.com"
     s.api_token = "tok-123"
@@ -119,7 +119,7 @@ def svc(monkeypatch: pytest.MonkeyPatch, clear_org_env: None) -> JiraService:
 
 class TestResolveCloudId:
     def test_config_value_wins_without_a_request(self, svc: JiraService, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         with patch.object(jira_service.httpx, "Client") as mock_cls:
             assert svc.resolve_cloud_id() == "cloud-xyz"
         mock_cls.assert_not_called()
@@ -150,7 +150,7 @@ class TestResolveCloudId:
 
 class TestFetchOrganization:
     def test_uses_csm_gateway_url_and_primary_auth(self, svc: JiraService, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         body = {"id": "325", "name": "Acme", "details": []}
         client = _mock_client(200, body)
         with patch.object(jira_service.httpx, "Client", return_value=client):
@@ -160,7 +160,7 @@ class TestFetchOrganization:
         assert kwargs["auth"] == ("bot@mycompany.com", "tok-123")
 
     def test_returns_none_on_404(self, svc: JiraService, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         client = _mock_client(404, {})
         with patch.object(jira_service.httpx, "Client", return_value=client):
             assert svc.fetch_organization("999") is None
@@ -171,14 +171,14 @@ class TestFetchOrganization:
     ) -> None:
         # Same contract as fetch_remote_links: a transient failure must NOT look
         # like "this org has no details", or the refresh would blank real values.
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         client = _mock_client(status, {})
         with patch.object(jira_service.httpx, "Client", return_value=client), pytest.raises(JiraFetchError):
             svc.fetch_organization("325")
 
     def test_raises_when_unconfigured(self, monkeypatch: pytest.MonkeyPatch, clear_org_env: None) -> None:
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
         s = JiraService()
+        s.cloud_id = "cloud-xyz"
         s.domain = ""
         s.email = ""
         s.api_token = ""
@@ -655,7 +655,7 @@ class TestMalformedJsonStaysInsideTheErrorBoundary:
         return client
 
     def test_fetch_organization(self, svc: JiraService, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         with patch.object(jira_service.httpx, "Client", return_value=self._bad_json_client()):
             with pytest.raises(JiraFetchError):
                 svc.fetch_organization("325")
@@ -684,7 +684,7 @@ class TestMalformedJsonStaysInsideTheErrorBoundary:
     def test_null_body_is_not_a_deletion(self, svc: JiraService, monkeypatch: pytest.MonkeyPatch) -> None:
         # A 200 whose body decodes to `null` must not be confused with the 404
         # None that means "the organization was deleted, drop its row".
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         with (
             patch.object(jira_service.httpx, "Client", return_value=self._client_with_body(None)),
             pytest.raises(JiraFetchError),
@@ -697,7 +697,7 @@ class TestMalformedJsonStaysInsideTheErrorBoundary:
     ) -> None:
         # A list/string/number body used to flow into `.get()` calls and raise
         # AttributeError outside the JiraFetchError boundary the sweep relies on.
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         client = self._client_with_body(payload)
         with patch.object(jira_service.httpx, "Client", return_value=client):
             with pytest.raises(JiraFetchError):
@@ -806,35 +806,19 @@ class TestFlatTableSurvivesHiveMigration:
 class TestDevinReviewFindings:
     """Regressions for the four findings on PR #1274."""
 
-    def test_reload_config_from_env_rehydrates_frozen_credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """`_JiraConfig` snapshots os.environ in its class body, so a CLI that loads a
-        .env in main() leaves the service holding empty credentials. The documented
-        manual run then exits 0 reporting "Jira is not configured"."""
-        from connectors.jira.service import reload_config_from_env
-
-        monkeypatch.setattr(jira_service.Config, "JIRA_DOMAIN", "", raising=False)
-        monkeypatch.setattr(jira_service.Config, "JIRA_EMAIL", "", raising=False)
-        monkeypatch.setattr(jira_service.Config, "JIRA_API_TOKEN", "", raising=False)
-        # reload_config_from_env() also assigns these three from the ambient
-        # os.environ. Register their current values with monkeypatch so teardown
-        # restores them — otherwise the reload below leaks a reset JIRA_DATA_DIR
-        # and a blanked webhook secret into every later test in the same worker,
-        # ordering-dependent now that connectors/ runs in the shared CI shards
-        # (Devin Review on #1274).
-        for attr in ("JIRA_CLOUD_ID", "JIRA_WEBHOOK_SECRET", "JIRA_DATA_DIR"):
-            monkeypatch.setattr(jira_service.Config, attr, getattr(jira_service.Config, attr, ""), raising=False)
-        monkeypatch.setattr(jira_service, "_jira_service", jira_service.JiraService(), raising=False)
+    def test_env_loaded_after_import_reaches_the_service(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A CLI that loads a .env in main() used to leave the service holding the empty
+        credentials frozen at import, so the documented manual run exited 0 reporting
+        "Jira is not configured". Settings now resolve per call."""
+        for var in ("JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_CLOUD_ID"):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setattr(jira_service, "_jira_service", None)
         assert jira_service.get_jira_service().is_configured() is False
 
-        # What load_dotenv() does: populate os.environ, nothing else.
         monkeypatch.setenv("JIRA_DOMAIN", "mycompany.atlassian.net")
         monkeypatch.setenv("JIRA_EMAIL", "bot@mycompany.com")
         monkeypatch.setenv("JIRA_API_TOKEN", "tok-123")
-        assert jira_service.get_jira_service().is_configured() is False, "env alone must not be enough"
 
-        reload_config_from_env()
-
-        assert jira_service.Config.JIRA_DOMAIN == "mycompany.atlassian.net"
         svc = jira_service.get_jira_service()
         assert svc.is_configured() is True
         assert svc.domain == "mycompany.atlassian.net"
@@ -844,7 +828,7 @@ class TestDevinReviewFindings:
     ) -> None:
         """A scoped token cannot authenticate against the site domain, so enumeration
         must follow fetch_refresh_fields onto the api.atlassian.com gateway."""
-        monkeypatch.setattr(jira_service.Config, "JIRA_CLOUD_ID", "cloud-xyz", raising=False)
+        svc.cloud_id = "cloud-xyz"
         response = MagicMock()
         response.status_code = 200
         response.json.return_value = {"values": [{"id": "1"}], "isLastPage": True}

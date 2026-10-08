@@ -8,10 +8,10 @@ under --quiet."""
 import json
 
 import pytest
-from typer.testing import CliRunner
 
 from cli import upgrade_status as us
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

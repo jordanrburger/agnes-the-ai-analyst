@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
+
+from tests._cli import CliRunner
 
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
 

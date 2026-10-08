@@ -11,9 +11,9 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 

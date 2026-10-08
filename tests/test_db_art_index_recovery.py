@@ -291,10 +291,9 @@ def test_open_probes_and_heals_after_wal_salvage_recovery(db_path, monkeypatch):
 
 
 def test_repair_cli_no_op_on_postgres(monkeypatch):
-    from typer.testing import CliRunner
-
     import src.repositories as repos
     from cli.commands.db import db_app
+    from tests._cli import CliRunner
 
     monkeypatch.setattr(repos, "use_pg", lambda: True)
     called = {}
@@ -307,10 +306,9 @@ def test_repair_cli_no_op_on_postgres(monkeypatch):
 
 
 def test_repair_cli_rebuilds_duckdb(monkeypatch, tmp_path):
-    from typer.testing import CliRunner
-
     import src.repositories as repos
     from cli.commands.db import db_app
+    from tests._cli import CliRunner
 
     monkeypatch.setattr(repos, "use_pg", lambda: False)
     state = tmp_path / "state"
@@ -328,10 +326,9 @@ def test_repair_cli_rebuilds_duckdb(monkeypatch, tmp_path):
 
 
 def test_repair_cli_refuses_without_yes_in_noninteractive_shell(monkeypatch, tmp_path):
-    from typer.testing import CliRunner
-
     import src.repositories as repos
     from cli.commands.db import db_app
+    from tests._cli import CliRunner
 
     monkeypatch.setattr(repos, "use_pg", lambda: False)
     state = tmp_path / "state"

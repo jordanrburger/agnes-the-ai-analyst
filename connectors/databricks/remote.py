@@ -38,11 +38,11 @@ from src.remote_engines import (
     name_reference_re,
     qualified_path_re,
     rewrite_bare_names,
-    strip_one_trailing_semicolon,
 )
 from src.sql_masking import (
     UnterminatedSqlLiteralError,
     mask_engine_sql,
+    strip_one_trailing_semicolon,
     strip_trailing_statement_separator,
 )
 
@@ -230,6 +230,62 @@ def referenced_row_ids(sql: str, rows: Sequence[dict], default_catalog: str) -> 
     return ids
 
 
+def _databricks_access_denied(display: str) -> dict:
+    return {
+        "reason": "databricks_access_denied",
+        "table": display,
+        "message": f"You do not have access to the Databricks table '{display}'.",
+    }
+
+
+def reference_refusal(
+    display: str,
+    row: dict | None,
+    qualified: bool,
+    target_key: tuple[str, str, str] | None,
+    *,
+    accessible: set | None,
+    is_admin: bool,
+    policied_by_target: dict[tuple[str, str, str], dict] | None,
+) -> dict | None:
+    if row is None:
+        return {
+            "reason": "databricks_table_not_registered",
+            "table": display,
+            "message": (
+                f"'{display}' is not a registered Databricks table. Remote statements may only "
+                "reference tables registered in Agnes — the query runs under a workspace "
+                "credential whose reach is wider than yours."
+            ),
+            "hint": (
+                "Register it with `agnes admin register-table --source-type databricks "
+                "--query-mode remote --bucket <schema> --source-table <table>`, or use the "
+                "registered name from `agnes catalog`."
+            ),
+        }
+    if qualified and is_admin:
+        return None
+    if accessible is not None and row.get("id") not in accessible:
+        return _databricks_access_denied(display)
+    if qualified and policied_by_target and target_key is not None:
+        policied = policied_by_target.get(target_key)
+        if policied is not None and accessible is not None and policied.get("id") not in accessible:
+            return _databricks_access_denied(display)
+        if policied is not None:
+            return {
+                "reason": "dbx_path_policied",
+                "table": display,
+                "registered_as": policied.get("name"),
+                "message": (
+                    f"'{display}' carries an access policy, which is enforced under its "
+                    f"registered name '{policied.get('name')}'. A direct Databricks path names "
+                    "the physical table, so the policy would not apply — refused."
+                ),
+                "hint": (f"Query {str(policied.get('name'))!r} instead of the direct path."),
+            }
+    return None
+
+
 def _gate_table_references(
     sql: str,
     rows: Sequence[dict],
@@ -311,70 +367,17 @@ def _gate_table_references(
         display = ".".join(p for p in (tbl.catalog, tbl.db, tbl.name) if p)
         row, qualified, target_key = _resolve_reference(name, db, catalog, by_name, by_target, default_catalog)
 
-        if row is None:
-            return {
-                "reason": "databricks_table_not_registered",
-                "table": display,
-                "message": (
-                    f"'{display}' is not a registered Databricks table. Remote statements may only "
-                    "reference tables registered in Agnes — the query runs under a workspace "
-                    "credential whose reach is wider than yours."
-                ),
-                "hint": (
-                    "Register it with `agnes admin register-table --source-type databricks "
-                    "--query-mode remote --bucket <schema> --source-table <table>`, or use the "
-                    "registered name from `agnes catalog`."
-                ),
-            }
-
-        # Grant check. A qualified path honours the admin bypass exactly like
-        # BigQuery's direct-path pass; a bare name never needs it, because a
-        # full-surface admin arrives with `accessible is None`.
-        if qualified and is_admin:
-            continue
-        if accessible is not None and row.get("id") not in accessible:
-            return {
-                "reason": "databricks_access_denied",
-                "table": display,
-                "registered_as": row.get("name"),
-                "message": f"You do not have access to the Databricks table '{row.get('name')}'.",
-            }
-
-        # A qualified path names the PHYSICAL source, and `rewrite_sql`
-        # substitutes policied tables by registry NAME (§5.2) — so for this
-        # spelling the rewrite never fires, `policied_table_ids` comes back
-        # empty, `_apply_databricks_policies` sits the request out, and the raw
-        # statement ships to the warehouse under Agnes's service PAT. Registration
-        # and the grant, both proved above, say nothing about a policy, and the
-        # row a path resolves to need not even be the policied one when a source
-        # is registered twice. Mirrors `sf_path_policied` / `bq_path_policied`
-        # (`_policied_row_over_physical_source` in `app/api/query.py`), and sits
-        # AFTER the grant check for the same fail-closed ordering.
-        #
-        # Restricted to a `qualified` reference on two counts. A bare name is
-        # already covered — that is the spelling `rewrite_sql` does substitute.
-        # And it is what keeps the policy re-gate out of this branch: that pass
-        # (`_apply_databricks_policies`, `allowed=None`, `is_admin=True`)
-        # re-parses a statement whose policy body has ALREADY been rewritten to
-        # backticked native paths, every one of which reads as a qualified
-        # reference to the very row whose policy produced it — and every one of
-        # them is skipped by `qualified and is_admin` above, before reaching
-        # here. Re-gating a substituted statement must not undo its own
-        # substitution.
-        if qualified and policied_by_target and target_key is not None:
-            policied = policied_by_target.get(target_key)
-            if policied is not None:
-                return {
-                    "reason": "dbx_path_policied",
-                    "table": display,
-                    "registered_as": policied.get("name"),
-                    "message": (
-                        f"'{display}' carries an access policy, which is enforced under its "
-                        f"registered name '{policied.get('name')}'. A direct Databricks path names "
-                        "the physical table, so the policy would not apply — refused."
-                    ),
-                    "hint": (f"Query {str(policied.get('name'))!r} instead of the direct path."),
-                }
+        detail = reference_refusal(
+            display,
+            row,
+            qualified,
+            target_key,
+            accessible=accessible,
+            is_admin=is_admin,
+            policied_by_target=policied_by_target,
+        )
+        if detail is not None:
+            return detail
 
     return None
 

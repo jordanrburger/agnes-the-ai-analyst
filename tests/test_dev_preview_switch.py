@@ -188,14 +188,6 @@ _ROW = "Take {{ instance_brand_short }} to your tools"
 
 
 class TestTakeAgnesToYourTools:
-    """The rail's route out of the product.
-
-    Everything else in the rail is a destination INSIDE Agnes. This one is how
-    you take Agnes somewhere else — an editor, a terminal — so it sits in the
-    foot beside the profile rather than in the nav above, and it points at the
-    section that actually hands you the endpoint and the install command.
-    """
-
     @pytest.fixture(scope="class")
     def rail(self) -> str:
         return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
@@ -212,13 +204,10 @@ class TestTakeAgnesToYourTools:
         assert 'id="connect"' in page, "the #connect section is gone — the rail link now goes nowhere"
         assert "Set up your tools" in page
 
-    def test_it_sits_above_the_profile_row(self, rail):
-        assert rail.index(_ROW) < rail.index('id="userMenu"')
-
-    def test_it_is_outside_the_collapsible_nav(self, rail):
-        """Same reason the profile is: it stays reachable in the ≤1024px bar
-        with the nav collapsed."""
-        assert rail.index('<div class="rail-foot">') < rail.index(_ROW)
+    def test_it_lives_in_the_help_menu(self, rail):
+        row = rail.index(_ROW)
+        assert rail.index('id="railHelpPanel"') < row
+        assert rail.index('<div class="rail-foot">') < row, "it is a Help menu entry, not a sidebar row"
 
     def test_it_is_not_styled_as_a_muted_state(self, rail):
         """`rail-i--muted` italicises the label and exists for "Admin paused"
@@ -234,55 +223,28 @@ class TestTakeAgnesToYourTools:
 
 
 class TestTheCollapsedRailKeepsItsSearch:
-    """The magnifier survives the collapse; the input leaves the flow.
-
-    `.rail-search` used to join the `visibility: hidden` list wholesale. That
-    list keeps each box in place BY DESIGN, so the collapsed column showed a
-    row-height of nothing where search had been. rail.css's own comment
-    already said the magnifier should stay put — it just never did.
-    """
-
     @pytest.fixture(scope="class")
     def rail_css(self) -> str:
         return (ROOT / "app" / "web" / "static" / "css" / "rail.css").read_text(encoding="utf-8")
 
+    @pytest.fixture(scope="class")
+    def rail(self) -> str:
+        return (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
+
     def test_the_row_is_not_hidden_wholesale(self, rail_css):
         block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
         assert block, "the collapse hide-list moved"
-        assert ".rail-search," not in block.group(1), "the whole search row is hidden again — its box leaves a gap"
+        assert ".rail-search," not in block.group(1)
 
-    def test_the_input_leaves_the_flow_rather_than_going_invisible(self, rail_css):
-        """An invisible input still claims its width: 18px of icon and 42px of
-        it were sharing a 39px row, and the icon was pushed to left:-2px."""
-        assert re.search(r"\.rail\.rail-icon-mode \.rail-search-input \{\s*display: none;", rail_css)
+    def test_search_is_an_ordinary_row_with_its_own_glyph(self, rail):
+        row = rail.split('id="rail-search-trigger"', 1)[1].split("</button>", 1)[0]
+        assert 'class="rail-i rail-search-row"' in rail
+        assert "<svg" in row
+        assert '<span class="rail-i-label"' in row and ">Search</span>" in row
 
-    def test_the_icon_refuses_to_shrink(self, rail_css):
-        """Out of `position: absolute` it becomes a flex item, and the collapse
-        mechanism gives items `min-width: 0` so they squeeze to nothing — right
-        for a label, wrong for the one glyph meant to survive."""
-        rule = re.search(r"\.rail\.rail-icon-mode \.rail-search-icon \{(.*?)\}", rail_css, re.S)
-        assert rule, "the collapsed-icon rule is gone"
-        assert "flex: none" in rule.group(1)
-
-    def test_the_peek_hands_back_the_full_box(self, rail_css):
-        """On the SHARED peek trigger, not a hand-rolled `:hover, :focus-within`
-        pair — which is what this rule was, and what broke it. A 42px input only
-        makes sense once the column is 240px wide, so the two have to be the same
-        event: on a rail whose hover peek is off (`.rail-strip-only`, the pages
-        carrying the admin secondary nav) the pair still fired and the box
-        reappeared inside the 40px strip, an empty pill with the magnifier shoved
-        against its left edge. The pair also predated `.rail-no-peek`, so a
-        pointer-driven collapse popped it open on the way down."""
-        reveals = re.findall(r"rail-icon-mode(.*?) \.rail-search-input \{\s*display: block;", rail_css)
-        assert reveals, "nothing hands the search box back when the column opens"
-        trigger = ":not(.rail-no-peek):where(:not(.rail-strip-only)):is(:hover, :focus-within)"
-        assert trigger in reveals, reveals
-        # The other `display: block` on this input is the invisible click target
-        # that makes the collapsed box reachable at all on a rail that cannot
-        # hover-peek — focus is what opens the column, so something has to take
-        # the click. It is hover-scoped away from the peek, never a second reveal.
-        for got in reveals:
-            assert got == trigger or got == ".rail-strip-only", got
+    def test_the_shortcut_hint_hides_with_the_labels(self, rail_css):
+        block = re.search(r"\.rail\.rail-icon-mode \.rail-logo-txt,(.*?)\{", rail_css, re.S)
+        assert ".rail.rail-icon-mode .rail-i-kbd," in block.group(1)
 
 
 class TestTheWizardCanMakeAnAudience:

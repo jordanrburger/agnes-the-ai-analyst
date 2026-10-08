@@ -87,6 +87,46 @@ def parse_turn_failed_error(error: str) -> Optional[dict]:
     }
 
 
+def parse_evaluator_unavailable_error(error: str) -> dict | None:
+    """The structured body behind an ``evaluator_unavailable`` job error (the answer could
+    not be checked because the evaluator itself failed,
+    ``app/worker/kinds.py::EVALUATOR_UNAVAILABLE_ERROR_PREFIX``): the finished, PAID
+    turn's session, usage and raw answer, or ``None`` for any other error or a malformed
+    payload."""
+    from app.worker.kinds import EVALUATOR_UNAVAILABLE_ERROR_PREFIX
+
+    idx = error.find(EVALUATOR_UNAVAILABLE_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        payload = json.loads(error[idx + len(EVALUATOR_UNAVAILABLE_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "session_id": payload.get("session_id"),
+        "usage": payload.get("usage") or {},
+        "answer": payload.get("raw_answer"),
+        "message": payload.get("message"),
+    }
+
+
+def parse_mandate_refused_error(error: str) -> dict | None:
+    from app.worker.kinds import MANDATE_REFUSED_ERROR_PREFIX
+
+    idx = error.find(MANDATE_REFUSED_ERROR_PREFIX)
+    if idx == -1:
+        return None
+    try:
+        payload = json.loads(error[idx + len(MANDATE_REFUSED_ERROR_PREFIX) :])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {"code": payload.get("code"), "message": payload.get("message"), "status": payload.get("status")}
+
+
 def measured_cost_usd(agent_id: Optional[str], session_id: Optional[str]) -> Optional[float]:
     """The turn's measured USD cost, or ``None`` if it cannot be measured.
 
@@ -152,125 +192,112 @@ def close_agent_run_for_job(
     """
     if job.get("kind") != "agent_response":
         return
-    run_status = RUN_STATUS_FOR_JOB_STATUS.get(status)
-    if run_status is None:
-        return
     try:
-        from src.agent_runs import summarize_answer
+        terms = run_close_terms(job, status, result=result, error=error)
+        if terms is None:
+            return
+        run_status, fields = terms
         from src.repositories import agent_runs_repo
 
-        result = result or {}
-        error_code = "job_failed" if run_status == "failed" else None
-        error_message = (error or job.get("error") or None) if run_status == "failed" else None
+        closed = close_run_with_outcome_fallback(agent_runs_repo().close_by_job_id, job["id"], run_status, **fields)
+        from src.agent_runs import ATTENTION_STATUSES
 
-        # A schema-validation failure is the one failure that still holds a
-        # finished, PAID turn: its body carries the session, the usage and
-        # the raw answer. Passing only `str(exc)` through would file the
-        # most expensive run shape as the emptiest one.
-        if run_status == "failed" and (error or job.get("error")):
-            parsed = parse_schema_validation_error(str(error or job.get("error")))
-            if parsed is not None:
-                result = {**parsed, **result}
-                error_code = "schema_validation_failed"
-                error_message = str(parsed.get("message") or error or job.get("error"))
-            else:
-                # The job's turn ended on an engine error with no answer
-                # (`TURN_FAILED_ERROR_PREFIX`): the error's own kind and the
-                # session/usage the turn spent, not a generic `job_failed`.
-                failed_turn = parse_turn_failed_error(str(error or job.get("error")))
-                if failed_turn is not None:
-                    result = {**failed_turn, **result}
-                    error_code = str(failed_turn.get("code") or "turn_failed")
-                    error_message = str(failed_turn.get("message") or error_code)
+        if closed and run_status in ATTENTION_STATUSES:
+            from app.services.agent_attention_notify import notify_for_job
 
-        usage = result.get("usage") or {}
-        session_id = result.get("session_id") or result.get("chat_id")
-        repo = agent_runs_repo()
+            notify_for_job(job["id"])
+        elif closed and run_status == "succeeded":
+            from app.services.agent_attention_notify import resolve_after_success
 
-        # A `timed_out` result does NOT mean the turn finished: the job
-        # bounds one WAIT leg and the turn keeps generating server-side on
-        # `session_id`. Closing it `succeeded` would file a still-running
-        # turn as finished, usually with an empty answer.
-        #
-        # It is still TERMINAL for the run, though, and that is the part
-        # worth being exact about. Nothing enqueues another leg on its own
-        # — `app/worker/kinds.py` leaves "re-poll or enqueue another
-        # continue leg" to the caller — so a run parked `running` here has
-        # no guaranteed future writer and would sit in-progress forever.
-        # `failed` is what this row actually knows: the execution's bounded
-        # wait ended without an answer reaching it. It does not claim the
-        # model failed, which is why the session id and the tokens already
-        # spent ride along — the chat stays reachable from the run.
-        if run_status == "succeeded" and result.get("timed_out") and not result.get("answer"):
-            run_status = "failed"
-            error_code = "wait_exhausted"
-            error_message = (
-                "the bounded wait for this run ended before an answer arrived; "
-                "the turn may have continued server-side — open the session to check"
-            )
-
-        # A turn that ended on an `error` frame with no answer (the engine
-        # refused it, the runner crashed, a budget cap) still COMPLETES its
-        # job — the wait itself ended normally — but nothing succeeded: an
-        # unattended run's owner reads this row, not the transcript, so an
-        # empty `succeeded` would hide the failure entirely.
-        turn_error = result.get("error")
-        if run_status == "succeeded" and isinstance(turn_error, dict) and not result.get("answer"):
-            run_status = "failed"
-            error_code = str(turn_error.get("kind") or "turn_failed")
-            error_message = str(turn_error.get("message") or error_code)
-
-        # V1b Task 7 / C13 follow-up: `_run_agent_response`
-        # (app/worker/kinds.py) already validated the final answer against
-        # `payload_json["response_format"]` and, on success, folded the
-        # parsed object into its OWN result as `result["parsed"]` — this
-        # reads that back rather than calling `validate()` a second time,
-        # since the background handler is the only place the final answer
-        # is known and it already did the work. A schema-validation FAILURE
-        # never reaches this function with a `"parsed"` key at all (the
-        # handler raised instead of returning one — see the
-        # `parse_schema_validation_error` branch above, which recovers
-        # `session_id`/`usage`/`answer` but never a validated `parsed`
-        # shape), so `result.get("parsed")` is already `None` there. Gating
-        # on `run_status == "succeeded"` makes that explicit rather than
-        # relying on it as an accident of control flow. It sits AFTER the
-        # failure reclassifications above (a wait_exhausted or turn-error
-        # run is `failed` and must not carry an outcome) but BEFORE the
-        # unattended-denial demotion below: `needs_attention` flags a run
-        # that COMPLETED with an answer, and that validated answer is real.
-        # A validated JSON `null` answer arrives as `parsed=None` and, like
-        # an absent outcome, records nothing (documented in
-        # docs/api-reference.md).
-        outcome = result.get("parsed") if run_status == "succeeded" else None
-
-        # A still-`succeeded` run whose turn auto-denied a tool call nobody
-        # was there to approve is flagged rather than closed clean — see
-        # `src.agent_runs.unattended_denial_outcome`. Never touches a run
-        # already `failed`: that status already has the owner's attention,
-        # and demoting it here would overwrite the real failure reason.
-        from src.agent_runs import unattended_denial_outcome
-
-        run_status, attention_reason = unattended_denial_outcome(result, run_status)
-
-        cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
-        close_run_with_outcome_fallback(
-            repo.close_by_job_id,
-            job["id"],
-            run_status,
-            summary=summarize_answer(result.get("answer")),
-            session_id=session_id,
-            outcome=outcome,
-            attention_reason=attention_reason,
-            error_code=error_code,
-            error_message=error_message,
-            tokens_input=usage.get("input"),
-            tokens_output=usage.get("output"),
-            tokens_cache_read=usage.get("cache_read"),
-            tokens_cache_creation=usage.get("cache_creation"),
-            cost_usd=cost,
-        )
+            resolve_after_success(job["id"])
     except Exception:
         logger.warning("could not close agent_runs row for job %s (non-fatal)", job.get("id"), exc_info=True)
+
+
+def run_close_terms(
+    job: dict, status: str, *, result: dict | None = None, error: str | None = None
+) -> tuple[str, dict[str, Any]] | None:
+    run_status = RUN_STATUS_FOR_JOB_STATUS.get(status)
+    if run_status is None:
+        return None
+    from app.chat.agent_start_deadline import START_DEADLINE_ERROR_CODE, parse_start_deadline_error
+    from src.agent_runs import summarize_answer
+
+    result = result or {}
+    error_code = "job_failed" if run_status == "failed" else None
+    error_message = (error or job.get("error") or None) if run_status == "failed" else None
+
+    if run_status == "failed" and (error or job.get("error")):
+        parsed = parse_schema_validation_error(str(error or job.get("error")))
+        unavailable = None if parsed is not None else parse_evaluator_unavailable_error(str(error or job.get("error")))
+        not_started = parse_start_deadline_error(str(error or job.get("error")))
+        if not_started is not None:
+            result = {"session_id": not_started.get("session_id"), **result}
+            error_code = START_DEADLINE_ERROR_CODE
+            error_message = str(not_started.get("message") or START_DEADLINE_ERROR_CODE)
+        elif parsed is not None:
+            result = {**parsed, **result}
+            error_code = "schema_validation_failed"
+            error_message = str(parsed.get("message") or error or job.get("error"))
+        elif unavailable is not None:
+            result = {**unavailable, **result}
+            error_code = "evaluator_unavailable"
+            error_message = str(unavailable.get("message") or error or job.get("error"))
+        else:
+            failed_turn = parse_turn_failed_error(str(error or job.get("error")))
+            if failed_turn is not None:
+                result = {**failed_turn, **result}
+                error_code = str(failed_turn.get("code") or "turn_failed")
+                error_message = str(failed_turn.get("message") or error_code)
+            refused = None if failed_turn is not None else parse_mandate_refused_error(str(error or job.get("error")))
+            if refused is not None:
+                run_status = "cancelled"
+                error_code = "mandate_refused"
+                error_message = str(refused.get("message") or refused.get("code") or error_code)
+
+    usage = result.get("usage") or {}
+    session_id = result.get("session_id") or result.get("chat_id")
+
+    if run_status == "succeeded" and result.get("timed_out") and not result.get("answer"):
+        run_status = "failed"
+        error_code = "wait_exhausted"
+        error_message = (
+            "the bounded wait for this run ended before an answer arrived; "
+            "the turn may have continued server-side — open the session to check"
+        )
+
+    turn_error = result.get("error")
+    if run_status == "succeeded" and isinstance(turn_error, dict) and not result.get("answer"):
+        run_status = "failed"
+        error_code = str(turn_error.get("kind") or "turn_failed")
+        error_message = str(turn_error.get("message") or error_code)
+
+    outcome = result.get("parsed") if run_status == "succeeded" else None
+
+    from src.agent_runs import failure_attention_reason, unattended_denial_outcome, unattended_denied_tool
+    from src.source_access import session_audience
+
+    run_status, attention_reason = unattended_denial_outcome(result, run_status)
+    if run_status == "failed":
+        attention_reason = failure_attention_reason(error_code)
+    attention_tool = unattended_denied_tool(result, run_status)
+
+    cost = measured_cost_usd((job.get("payload_json") or {}).get("agent_id"), session_id)
+    private = session_audience.is_private(session_id)
+    return run_status, {
+        "summary": None if private else summarize_answer(result.get("answer")),
+        "session_id": session_id,
+        "outcome": None if private else outcome,
+        "attention_reason": attention_reason,
+        "attention_tool": attention_tool,
+        "error_code": error_code,
+        "error_message": error_message,
+        "tokens_input": usage.get("input"),
+        "tokens_output": usage.get("output"),
+        "tokens_cache_read": usage.get("cache_read"),
+        "tokens_cache_creation": usage.get("cache_creation"),
+        "cost_usd": cost,
+    }
 
 
 def reconcile_run_with_job(job_id: str) -> None:

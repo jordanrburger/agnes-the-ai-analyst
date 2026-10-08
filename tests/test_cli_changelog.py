@@ -5,9 +5,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
-from typer.testing import CliRunner
-
 from cli.commands.changelog import changelog_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

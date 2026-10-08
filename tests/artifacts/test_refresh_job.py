@@ -91,8 +91,8 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
         def __init__(self):
             self.calls = []
 
-        def refresh_shared(self, pub, *, actor_user_id):
-            self.calls.append((pub["id"], actor_user_id))
+        def refresh_shared(self, pub, *, actor_user_id, by_principal=False):
+            self.calls.append((pub["id"], actor_user_id, by_principal))
             return {"generation": 2, "refreshed": True}
 
     fake = _FakeLiveData()
@@ -100,7 +100,10 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
 
     out = _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 2})
     assert out == {"generation": 2, "refreshed": True}
-    assert fake.calls == [("p1", "u1")]
+    assert fake.calls == [("p1", "u1", False)]
+    # A principal-requested job says so, so the run exports no identity.
+    _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "requested_by_principal": True, "generation": 3})
+    assert fake.calls[-1] == ("p1", "u1", True)
     # The lease was released — a second call can acquire it again.
     assert backend.lease_acquire("artifacts-refresh:p1", "someone-else", ttl_s=10) is True
 

@@ -101,13 +101,6 @@
     return "browser";
   }
 
-  function _closeUserMenu() {
-    var panel = document.getElementById("userMenuPanel");
-    var trigger = document.getElementById("userMenuTrigger");
-    if (panel) panel.setAttribute("hidden", "");
-    if (trigger) trigger.setAttribute("aria-expanded", "false");
-  }
-
   // ── Operator widget (Marker.io) ─────────────────────────────────────────
   // Marker's loader snippet installs window.Marker synchronously as a command
   // queue (setReporter/setCustomData/capture are all queued until the real
@@ -264,7 +257,6 @@
   }
 
   function open() {
-    _closeUserMenu();
     if (!widget()) {
       openDialog();
       return;
@@ -444,6 +436,7 @@
           titleEl.value = "";
           bodyEl.value = "";
           _toast("ok", "Reported as #" + row.number + " — you'll hear back.");
+          window.dispatchEvent(new CustomEvent("agnes:issue-reported", { detail: { id: row.id, number: row.number } }));
         });
       })
       .catch(function () {
@@ -457,10 +450,11 @@
       });
   }
 
-  ["rail-report-issue", "rail-report-issue-menu"].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) el.addEventListener("click", open);
-  });
+  // ONE id. There were two — a rail foot button and an account-menu item —
+  // and they were the same control rendered twice; #rail-report-issue is now
+  // the `?` menu's item and the only one.
+  var reportBtn = document.getElementById("rail-report-issue");
+  if (reportBtn) reportBtn.addEventListener("click", open);
   var cancelBtn = document.getElementById("issue-cancel");
   if (cancelBtn) cancelBtn.addEventListener("click", close);
   var submitBtn = document.getElementById("issue-submit");

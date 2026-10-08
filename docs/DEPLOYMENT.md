@@ -661,6 +661,8 @@ working on its own but is worth tracking:
 - **The Google OAuth client** — add
   `https://<new-domain>/auth/google/callback` to its authorized redirect URIs
   (and the origin) *before* the cutover; adding one does not invalidate the old.
+  With BigQuery passthrough on, add `https://<new-domain>/api/source-credentials/callback`
+  as well (see [BigQuery passthrough](#bigquery-passthrough-per-user-google-credentials)).
   A domain new to the consent screen must be listed there first — see
   [Custom domain: when someone else holds the DNS zone](#custom-domain-when-someone-else-holds-the-dns-zone).
 - **Existing MCP connectors** configured with the *old* hostname keep working
@@ -716,8 +718,18 @@ up the recreate.
 The bundled `Caddyfile` has a third, optional site block for the Artifacts
 reader host ([`docs/artifacts.md`](artifacts.md)). Set
 `AGNES_ARTIFACTS_HOST=hub.<DOMAIN>` in `.env` and point that name's DNS
-record at this host: Caddy obtains its own Let's Encrypt certificate for it
-(HTTP-01 on `:80`, like the alias) and proxies it to the same app. Unset or
+record at this host. With public ACME, Caddy obtains its own Let's Encrypt
+certificate for it (HTTP-01 on `:80`, like the alias) and proxies it to the same
+app. With your own CA (the corporate-PKI path, `CADDY_TLS` unset), the reader
+host must be a subject alternative name of the loaded certificate:
+`agnes-tls-rotate.sh` adds `AGNES_ARTIFACTS_HOST` to the CSR when it is already
+in `.env` and logs an `ERROR` for a fetched fullchain that lacks a required
+name; it keeps the installed certificate instead only when that one is
+CA-issued, matches the key, still covers the name and stays valid for two
+more days. Until a covering certificate is loaded Caddy may attempt public
+ACME for the name; set the host in `.env` before the first CSR. Details,
+including the full rule:
+[`on-prem-deployment.md`](on-prem-deployment.md#artifacts). Unset or
 empty, the block sits on an inert loopback address, like `DOMAIN_ALIAS`. The
 block adds no framing or content headers — the app sets the reader host's
 own. The `customer-instance` Terraform module writes the variable for you
@@ -904,7 +916,7 @@ Two health endpoints serve different audiences:
 | `GET /api/health` | None | `{"status": "ok"}` | Load balancers, Docker `healthcheck`, uptime pings |
 | `GET /api/health/detailed` | Bearer token | `{"status", "version", "services": {...}}` | Dashboards, alerting rules, `agnes diagnose`/`agnes status` CLI |
 
-The Docker Compose `healthcheck` uses the minimal endpoint (`curl -sf http://localhost:8000/api/health`). For external monitoring tools (Datadog, Prometheus, UptimeRobot, etc.) that need service-level detail (DuckDB status, sync freshness, user count), point them at `/api/health/detailed` with an `Authorization: Bearer <token>` header. Any authenticated user can call it; a personal access token (`agnes admin create-pat`) works well for service accounts.
+The Docker Compose `healthcheck` uses the minimal endpoint (`curl -sf http://localhost:8000/api/health`). For external monitoring tools (Datadog, Prometheus, UptimeRobot, etc.) that need service-level detail (DuckDB status, sync freshness, user count), point them at `/api/health/detailed` with an `Authorization: Bearer <token>` header. With Artifacts enabled the response also carries an `artifacts_store` check (object-store reachability, a warning rather than an error when it fails; see `docs/artifacts.md` → *Store probe*). Any authenticated user can call it; a personal access token (`agnes admin create-pat`) works well for service accounts.
 
 ### Scheduler tuning
 
@@ -1028,9 +1040,10 @@ hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
-handling HTTP traffic: two lanes — heavy (`data-refresh`, `jira-refresh`)
-and light (`marketplaces-sync`, `session-collector`, `corporate-memory`)
-— each claim rows off the `jobs` table with a lease + retry lifecycle and
+handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
+light (`marketplaces-sync`, `session-collector`, `corporate-memory`) and
+agent (`agent_response`, four slots, so long agent turns never queue behind
+scheduled maintenance) — each claim rows off the `jobs` table with a lease + retry lifecycle and
 run the corresponding handler. The scheduler now enqueues these kinds via
 `POST /api/jobs` and returns immediately instead of calling their HTTP
 endpoint and waiting; a handful of cheap or not-yet-migrated rows still
@@ -1039,7 +1052,7 @@ call their endpoint synchronously (full split in
 with `agnes admin jobs list` (`--status`/`--kind` to filter) or
 `agnes admin jobs show <job_id>` for one row.
 
-A third, opt-in lane — `extraction` (document extraction, part of the
+A fourth, opt-in lane — `extraction` (document extraction, part of the
 SharePoint connector and off by default with it; see the `extraction:`
 block in `config/instance.yaml.example` and
 [`architecture.md`](architecture.md#background-jobs)) — is normally split
@@ -1614,8 +1627,36 @@ The `customer-instance` Terraform module's host-side scripts (deployed to
   actually running, the daily backup also `pg_dump`s the control-plane DB
   into the same dated backup directory and restore-canaries it (restore
   into a throwaway database, run a sanity query, drop) before declaring
-  success — same 7-day retention and webhook alerting as the existing
+  success — same retention and webhook alerting as the existing
   `system.duckdb` path. DuckDB-only deployments are unaffected.
+- **Daily-backup retention is `retention.daily_backups_days`** (default 8,
+  the number the earlier fixed `-mtime +7` sweep kept; at least 1), editable in `/admin/server-config`. It counts dated backup
+  directories, the one being taken included: `1` keeps only the newest, `3`
+  keeps it plus the two before it. Unlike the `retention.*_days` trail
+  windows, `0` does not mean "forever"; the save refuses it.
+  - **Resolution.** The job reads the key on every nightly run, with the
+    same precedence as the application: the state overlay
+    (`/data/state/instance.yaml`, what the admin panel writes) wins, then the
+    static `/opt/agnes/config/instance.yaml` (mounted into the containers as
+    `/app/config`). A value that is not a positive integer falls back to 8.
+    A save applies at the next run with no restart.
+  - **Order.** The sweep runs in two passes, and today's directory is never
+    removed:
+    1. Before the new dump and restore canary, it keeps the newest `N`
+       earlier backups and removes the rest. At least one earlier backup
+       therefore always survives this pass, and lowering the limit on a
+       nearly full disk frees space for that same night's dump.
+    2. Only once the dump and every canary pass, it applies the limit with
+       today's backup counted, keeping `N` in total. If the dump or a canary
+       fails, this pass is skipped, so a failed night never removes the last
+       verified backup.
+
+    Lower the limit when the dumps grow: the canary restores into scratch
+    space on the same disk and is the first thing to fail when the dumps no
+    longer fit beside the database.
+  - **Failure.** A sweep that cannot list the backup directory or remove a
+    backup is logged as `sweep=FAILED`, fires the webhook and fails the
+    unit. The backup and its verification still run.
 - **`agnes-auto-upgrade.sh` does a sequential `/readyz`-gated rolling
   recreate** when it detects a role-split (m-tier) topology (dedicated
   `worker` + `gateway` services alongside 2+ named `api` replicas in the
@@ -1901,13 +1942,102 @@ token path instead of a static key.
 
 Publishing self-contained HTML/Markdown documents to a stable link (`agnes
 artifact`, the `/artifacts` web section, an agent's `artifact_*` MCP
-tools) is an optional, PG-only feature — off by default. It needs its own
-GCS bucket and its own dedicated hostname; the Terraform module provisions
-the bucket, an HMAC key pair, and the two Secret Manager secrets that reach
-the VM through the existing `runtime_secret_env` mechanism
-(`artifacts_enabled = true`, `artifacts_host = "hub.<your-domain>"` on
-`module.customer`). Full enable checklist — DNS, TLS, the bucket's `endpoint_
-url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
+tools) is an optional, PG-only feature — off by default. It needs a blob store
+and its own dedicated hostname. The store is one of three backends
+(`artifacts.object_store.backend`): `local` disk, `s3` (SeaweedFS, AWS S3, Ceph
+or any S3-compatible endpoint) or `gcs`; only `gcs` requires Google Cloud.
+On GCP the Terraform module provisions a bucket, an HMAC key pair, and the
+two Secret Manager secrets that reach the VM through the existing
+`runtime_secret_env` mechanism (`artifacts_enabled = true`,
+`artifacts_host = "hub.<your-domain>"` on `module.customer`); with
+`artifacts_store_backend = "gcs"` it creates no key and no secret and the
+VM's service account reaches the bucket directly. Off Google
+Cloud, follow the on-prem runbook:
+[`on-prem-deployment.md`](on-prem-deployment.md#artifacts) (store choice,
+SeaweedFS overlay, vault credentials, reader-host TLS from a corporate CA,
+backups). Full enable checklist and the startup guard's failure modes are in
+[`artifacts.md`](artifacts.md).
+
+## BigQuery passthrough (per-user Google credentials)
+
+With a BigQuery source connection, or a single table, in `passthrough`
+enforcement mode, every read of those tables runs under the person's own
+Google credential instead of the service identity. What it changes and every refusal it can answer:
+[`source-permissions.md`](source-permissions.md). The deployment side:
+
+- **Postgres app-state.** The feature is Postgres-only; on the DuckDB
+  app-state backend its routes answer the typed `501`.
+- **Redirect URI on the existing Google sign-in client.** Passthrough reuses
+  `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`; there is no second client or
+  secret. Add `https://<your-host>/api/source-credentials/callback` to the
+  client's authorized redirect URIs, next to `/auth/google/callback`. Unlike
+  sign-in, this URI is not taken from the incoming request: it is built from
+  the instance's public URL (`PUBLIC_URL`, then `server.public_url`, then
+  `AGNES_BASE_URL` / `SERVER_URL`), and with none of them set the connect flow
+  answers `connect_error=public_url_unset`. That URL must name the canonical
+  `DOMAIN`, not a `DOMAIN_ALIAS` name; a person who starts the connect flow on
+  the alias host loses the session cookie at the callback and has to start
+  again from the canonical host. A domain migration adds the new host's
+  callback before the cutover, like the sign-in one.
+- **Consent screen scopes.** The connect flow asks for `openid`, `email` and
+  `https://www.googleapis.com/auth/cloud-platform.read-only` with offline
+  access. While any BigQuery connection or table is passthrough, Google sign-in (`/auth/google/login`) asks for the
+  same data scope with offline access in the sign-in consent, so a person who
+  signs in with Google is connected without a separate step. Add
+  `cloud-platform.read-only` to the sign-in client's OAuth consent screen
+  scopes; it is a sensitive scope, so an External consent screen needs
+  Google's verification, while an Internal one (Workspace) does not. Marking
+  the client Trusted (below) also keeps Workspace from blocking the extra
+  scope at sign-in. When Google refuses the sign-in because of the data scope
+  and redirects back with an error (`access_denied`, `admin_policy_enforced`,
+  `consent_required`, `invalid_scope`), Agnes retries the sign-in once without
+  it, so a misconfigured client does not lock people out of Agnes; they then
+  stay unconnected until the client is fixed and they use Connect. A block
+  Google shows on its own page without redirecting back cannot be retried:
+  set the BigQuery connection (and any passthrough table) back to `service`
+  after signing in another way, or with
+  `agnes admin connection mode <id> service --confirm-widen` and an admin
+  token. `bigquery.readonly` is not enough: BigQuery's v2 job methods do not
+  accept it.
+- **Two Google Workspace settings, both in the admin console** (menu paths
+  are approximate; Google renames them):
+  - **Mark the OAuth client Trusted.** Use the client ID, under Security →
+    Access and data control → API controls → Manage third-party app access.
+    Otherwise third-party-app policies can block or revoke the grant.
+  - **Exempt it from Google Cloud session control.** Security → Access and
+    data control → Google Cloud session control sets a reauthentication
+    policy; tick the exemption for trusted apps (or set the policy to never
+    require reauthentication). Otherwise every reauthentication interval
+    ends the refresh tokens.
+
+  Without them, people see `credential_expired` until they reconnect.
+- **IAM for every person who queries.** `roles/bigquery.jobUser` on the
+  billing project (`data_source.bigquery.billing_project`, or `project` when
+  unset) plus read access to the data (`roles/bigquery.dataViewer` on the
+  datasets or tables, or authorized views, and fine-grained or masked reader
+  on any policy tags they should see). `roles/bigquery.readSessionUser` is not
+  needed: results download through the BigQuery REST API, because the Storage
+  Read API refuses the `cloud-platform.read-only` scope. Grant through Google
+  groups rather than per person.
+- **Outbound traffic.** The app server calls `oauth2.googleapis.com` (token
+  exchange, refresh, revocation) and `bigquery.googleapis.com` per person
+  (never `bigquerystorage.googleapis.com`: results come back through
+  `jobs.query` and the REST result pages); see
+  [`on-prem-deployment.md` → Appendix A](on-prem-deployment.md#appendix-a--what-leaves-your-network).
+- **Topology.** Not available while the analytics backend is DuckLake with a
+  DuckDB-file catalog (`409 passthrough_blocked_by_ducklake_file_catalog`);
+  move the catalog to Postgres first. A connection or table cannot become
+  passthrough while a `materialized` table would read as passthrough
+  (`409 passthrough_blocked_by_materialized`); give such tables a `service`
+  override or convert them to `remote`.
+
+Then set the mode on the BigQuery connection in the Data tab
+(`/admin/data-sources`) or with `agnes admin connection mode <id> passthrough`,
+or on single tables in `/admin/tables`. No restart is needed. Switching back
+to `service` is always allowed; on a connection it asks for confirmation
+first, because it widens access. `data_source.bigquery.enforcement_mode` in
+`instance.yaml` is retired and ignored (a leftover value logs a warning at
+startup).
 
 ## Related documentation
 
@@ -1917,4 +2047,5 @@ url`, the startup guard's failure modes — is [`artifacts.md`](artifacts.md).
 - [`QUICKSTART.md`](QUICKSTART.md) — local development setup
 - [`cloud-chat.md`](cloud-chat.md) — cloud-hosted Claude Code (`/chat` + Slack)
 - [`artifacts.md`](artifacts.md) — publish self-contained documents to a stable link (enable checklist, sharing, security model)
+- [`source-permissions.md`](source-permissions.md) — BigQuery passthrough: reads under each person's own Google credential
 - [`archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md`](archive/superpowers/specs/2026-04-21-multi-customer-deployment-spec.md) — design rationale for the multi-customer model

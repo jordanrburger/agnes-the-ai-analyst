@@ -5,19 +5,17 @@ scoped to ``data_package`` + ``memory_domain`` resource types — Marketplace
 plugins stay on their own ``user_plugin_optouts`` table per D1.
 """
 
-import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.user_stack_subscriptions import (
     UserStackSubscriptionsRepository,
 )
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def repo():
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return UserStackSubscriptionsRepository(conn)
 
 

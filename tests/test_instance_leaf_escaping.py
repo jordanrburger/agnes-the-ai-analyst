@@ -389,17 +389,20 @@ def test_a_trailing_semicolon_is_dropped_before_the_value_is_checked(raw, expect
 def test_a_theme_value_with_a_trailing_semicolon_renders_as_one_declaration_per_variable(
     raw, expected, seeded_app, tmp_path, monkeypatch
 ):
-    """What the page emits, not only what the resolver returns: `--primary` and `--ds-primary` are two
-    declarations, so the rule holds exactly two `;` however the value was spelled."""
+    """What the page emits, not only what the resolver returns: `--primary`, `--ds-primary` and the label
+    and hover that follow the fill (`--ds-primary-ink`, `--ds-primary-hover`) are four declarations, so the
+    rule holds exactly four `;` however the value was spelled."""
     _write_overlay(tmp_path, monkeypatch, {}, extra={"theme": {"primary": raw}})
     html = _get(seeded_app, "/login", None)
 
     block = html.split("Operator `theme:` colour override", 1)[1].split("</style>", 1)[0]
     body = block.rsplit("{", 1)[1].split("}", 1)[0]
-    assert body.count(";") == 2, body
+    assert body.count(";") == 4, body
     assert [declaration.strip() for declaration in body.split(";") if declaration.strip()] == [
         f"--primary: {expected}",
         f"--ds-primary: {expected}",
+        "--ds-primary-ink: #ffffff",
+        f"--ds-primary-hover: color-mix(in srgb, {expected} 90%, #000000)",
     ]
 
 

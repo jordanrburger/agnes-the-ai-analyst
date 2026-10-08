@@ -225,6 +225,33 @@ agnes_gcp_logging_probe() {
     return 1
 }
 
+agnes_kai_overlay_adopt_gcp_logging() {
+    _acf_cdir=$1
+    _acf_kai="$_acf_cdir/docker-compose.kai-agent.yml"
+    _acf_gcp="$_acf_cdir/docker-compose.gcp-logging.yml"
+    [ -f "$_acf_kai" ] && [ -f "$_acf_gcp" ] || return 1
+    grep -q '^    logging:' "$_acf_kai" && return 0
+    if awk '
+        FNR == NR {
+            if ($0 ~ /^x-gcp-logging: &gcp-logging[[:space:]]*$/) { inside = 1; next }
+            if (inside && $0 ~ /^[^[:space:]]/) { inside = 0 }
+            if (inside && $0 !~ /^[[:space:]]*(#.*)?$/) { block[n++] = "    " $0 }
+            next
+        }
+        n == 0 { exit 1 }
+        { print }
+        /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ {
+            print "    logging:"
+            for (i = 0; i < n; i++) print block[i]
+        }
+    ' "$_acf_gcp" "$_acf_kai" > "$_acf_kai.tmp"; then
+        mv "$_acf_kai.tmp" "$_acf_kai"
+    else
+        rm -f "$_acf_kai.tmp"
+        return 1
+    fi
+}
+
 # agnes_resolve_compose_file <compose_dir> <state_dir> [backend_override]
 #
 # Prints the colon-separated COMPOSE_FILE value to stdout.
@@ -250,6 +277,18 @@ agnes_gcp_logging_probe() {
 # docker-compose.host-mount.yml (which deliberately does not reference
 # data-migrate at all, precisely so it stays loadable without the
 # postgres overlay) — so it is always last.
+agnes_database_backend() {
+    python3 -c 'import sys, yaml
+try:
+    data = yaml.safe_load(open(sys.argv[1]).read()) or {}
+except yaml.YAMLError:
+    data = {}
+database = data.get("database") if isinstance(data, dict) else None
+backend = database.get("backend") if isinstance(database, dict) else None
+print(backend if isinstance(backend, str) else "")' "$1" 2>/dev/null && return 0
+    awk -v quote="'" '/^[^ \t#]/ { in_database = ($0 ~ /^database:[ \t]*(#.*)?$/); child = -1; next } !in_database || /^[ \t]*(#.*)?$/ { next } { match($0, /^[ \t]*/); if (child < 0) child = RLENGTH; if (RLENGTH != child) next; line = substr($0, RLENGTH + 1); if (line !~ /^backend:/) next; sub(/^backend:[ \t]*/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/"/, "", line); gsub(quote, "", line); sub(/[ \t]+$/, "", line); print line; exit }' "$1" 2>/dev/null
+}
+
 agnes_resolve_compose_file() {
     _acf_compose_dir=$1
     _acf_state_dir=$2
@@ -261,8 +300,7 @@ agnes_resolve_compose_file() {
         # for an in-progress migration could start (or restart) the app
         # against an empty side-car before the migrator has filled it,
         # which is indistinguishable from a healthy instance.
-        _acf_backend=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' \
-            "$_acf_state_dir/instance.yaml" 2>/dev/null | tr -d '"' | head -1)
+        _acf_backend=$(agnes_database_backend "$_acf_state_dir/instance.yaml")
     fi
 
     _acf_list="docker-compose.yml:docker-compose.prod.yml"

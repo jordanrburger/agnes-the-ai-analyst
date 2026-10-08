@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -35,7 +36,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_studio_enabled
-from app.web.studio import get_domain
+from app.web.studio import STUDIO_DOMAINS, get_domain
 
 
 def _require_studio_enabled() -> None:
@@ -282,6 +283,50 @@ class ResolveBody(BaseModel):
     note: Optional[str] = None
 
 
+class AuthoringSuggestion(BaseModel):
+    """``AuthoringSuggestionsRepository._row_to_dict``'s shape, exactly — the
+    ``response_model`` for the admin moderation queue's list endpoint, which
+    is what the React pilot (``/admin/studio/suggestions``) renders rows
+    from. ``payload`` stays ``Dict[str, Any]`` because it is a domain-defined
+    create body (data-package / mcp / marketplace / corporate-memory), never
+    a fixed shape — the moderation UI renders it as opaque JSON either way."""
+
+    id: str
+    domain: str
+    payload: Dict[str, Any]
+    status: str
+    created_by: Optional[str] = None
+    created_at: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None
+    resolved_by: Optional[str] = None
+    resolution_note: Optional[str] = None
+    created_resource_id: Optional[str] = None
+
+
+class ResolveResult(BaseModel):
+    """``approve_suggestion``/``_resolve``'s shared return shape."""
+
+    id: str
+    status: str
+    created_resource_id: Optional[str] = None
+
+
+class StudioDomainSummary(BaseModel):
+    slug: str
+    title: str
+    subtitle: str
+
+
+@public_router.get("/domains", response_model=list[StudioDomainSummary])
+async def list_studio_domains(
+    user: dict = Depends(get_current_user),
+):
+    _require_studio_enabled()
+    return [
+        StudioDomainSummary(slug=d.slug, title=d.title, subtitle=d.subtitle) for d in STUDIO_DOMAINS.values()
+    ]
+
+
 @public_router.post("/suggestions", status_code=201)
 async def submit_suggestion(
     body: CreateSuggestionBody,
@@ -316,7 +361,7 @@ async def my_suggestions(
     return authoring_suggestions_repo().list(created_by=user["email"])
 
 
-@admin_router.get("/authoring-suggestions")
+@admin_router.get("/authoring-suggestions", response_model=list[AuthoringSuggestion])
 async def list_suggestions(
     status: Optional[str] = None,
     domain: Optional[str] = None,
@@ -326,7 +371,7 @@ async def list_suggestions(
     return authoring_suggestions_repo().list(status=status, domain=domain)
 
 
-@admin_router.post("/authoring-suggestions/{sid}/approve")
+@admin_router.post("/authoring-suggestions/{sid}/approve", response_model=ResolveResult)
 async def approve_suggestion(
     sid: str,
     body: ResolveBody,
@@ -365,7 +410,7 @@ async def approve_suggestion(
     return {"id": sid, "status": "approved", "created_resource_id": created_resource_id}
 
 
-@admin_router.post("/authoring-suggestions/{sid}/reject")
+@admin_router.post("/authoring-suggestions/{sid}/reject", response_model=ResolveResult)
 async def reject_suggestion(
     sid: str,
     body: ResolveBody,

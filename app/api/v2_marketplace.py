@@ -17,20 +17,24 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import duckdb
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.auth.access import _user_group_ids, is_user_admin
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import _get_db, get_current_user
+from app.auth.session_principal import PRINCIPAL_TYPES
 from app.utils import get_marketplaces_dir
+from src import marketplace_filter
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _no_local_dir_reason,
     _resolve_raw,
     escapes_base,
 )
-from src.marketplace_listing import _FRONTMATTER_RE, _parse_frontmatter
+from src.marketplace_listing import _parse_frontmatter
 from src.repositories import marketplace_plugins_repo
+from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +56,8 @@ class SkillsResponse(BaseModel):
 
 
 def _body(text: str) -> str:
-    m = _FRONTMATTER_RE.match(text)
-    return text[m.end() :].lstrip("\n") if m else text
+    m = match_frontmatter(text)
+    return text[m[2] :].lstrip("\n") if m else text
 
 
 def _skills_for_plugin(
@@ -142,9 +146,18 @@ def _accessible_plugins(user: Dict[str, Any]) -> List[Dict[str, Any]]:
     return items
 
 
+def _principal_plugins(conn: duckdb.DuckDBPyConnection, principal: Any) -> List[Dict[str, Any]]:
+    return [
+        {"marketplace_id": entry["marketplace_id"], "name": entry["original_name"], "raw": entry.get("raw")}
+        for entry in marketplace_filter.resolve_user_marketplace(conn, principal)
+        if entry.get("source") == "marketplace"
+    ]
+
+
 @router.get("/skills", response_model=SkillsResponse)
 async def list_skills(
     user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return all skills from accessible marketplace plugins.
 
@@ -153,7 +166,7 @@ async def list_skills(
     SKILL.md body (frontmatter stripped) so MCP clients can load it directly
     into Claude's context without a follow-up request.
     """
-    plugins = _accessible_plugins(user)
+    plugins = _principal_plugins(conn, user) if isinstance(user, PRINCIPAL_TYPES) else _accessible_plugins(user)
     skills: List[SkillEntry] = []
     for plugin in plugins:
         source = _resolve_raw(plugin.get("raw")).get("source")

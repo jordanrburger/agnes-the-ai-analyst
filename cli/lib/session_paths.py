@@ -55,6 +55,11 @@ def user_settings_path() -> Path:
     return base / "settings.json"
 
 
+def claude_json_path() -> Path:
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    return (Path(cfg) if cfg else Path.home()) / ".claude.json"
+
+
 def encode_workspace(workspace_root: str | Path) -> str:
     """Encode a workspace path to its Claude Code projects-dir folder name.
 

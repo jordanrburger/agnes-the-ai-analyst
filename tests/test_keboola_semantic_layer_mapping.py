@@ -12,14 +12,18 @@ from connectors.keboola.semantic_layer import (
     compose_join_sql,
     compose_sql,
     extract_foreign_aliases,
+    extract_quoted_table_qualifiers,
     has_embedded_sql_comment,
     parse_on_clause,
     references_foreign_alias,
     relationship_lookup_by_dataset,
     require_master_token,
     resolve_join_aliases,
+    resolve_join_quoted_table_qualifiers,
+    resolve_quoted_table_qualifiers,
     resolve_relationship,
     resolve_table_name,
+    rewrite_self_table_qualifiers,
     table_lookup_from_registry,
     try_join_composition,
 )
@@ -162,6 +166,90 @@ class TestReferencesForeignAlias:
 class TestComposeSql:
     def test_composes_select_with_alias_t(self):
         assert compose_sql('SUM("amount")', "orders") == 'SELECT SUM("amount") FROM "orders" AS t'
+
+
+class TestExtractQuotedTableQualifiers:
+    def test_no_qualifier_returns_empty_set(self):
+        assert extract_quoted_table_qualifiers('SUM("amount")') == set()
+
+    def test_finds_quoted_table_name_qualifying_a_column(self):
+        # The bug case from TEAG-218 / GitHub #2837: a Keboola metric
+        # fragment qualifying its column with the ORIGINAL, quoted table
+        # name rather than a bare column reference.
+        assert extract_quoted_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")') == {"FCT_REVENUE"}
+
+    def test_finds_multiple_distinct_qualifiers(self):
+        expr = 'SUM(CASE WHEN "FCT_REVENUE"."REVENUE_SOURCE" = \'Invoice\' THEN "FCT_REVENUE"."AMOUNT" END)'
+        assert extract_quoted_table_qualifiers(expr) == {"FCT_REVENUE"}
+
+    def test_dotted_column_name_alone_is_not_a_qualifier(self):
+        # "total.amount" has no closing-quote-then-dot shape — the dot is
+        # INSIDE the identifier, not qualifying it.
+        assert extract_quoted_table_qualifiers('SUM("total.amount")') == set()
+
+    def test_dotted_string_literal_is_not_a_qualifier(self):
+        assert extract_quoted_table_qualifiers("COUNT(CASE WHEN \"status\" = 'in.progress' THEN 1 END)") == set()
+
+
+class TestResolveQuotedTableQualifiers:
+    def test_no_qualifier_is_always_safe(self):
+        assert resolve_quoted_table_qualifiers('SUM("amount")', "in.c-shop.FCT_REVENUE", "fct_revenue") is True
+
+    def test_self_qualifier_matching_raw_table_id_is_safe(self):
+        assert (
+            resolve_quoted_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            is True
+        )
+
+    def test_self_qualifier_matching_resolved_view_name_is_safe(self):
+        assert (
+            resolve_quoted_table_qualifiers('SUM("fct_revenue"."amount")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            is True
+        )
+
+    def test_qualifier_naming_a_different_table_is_not_safe(self):
+        # No relationship data is consulted here (unlike the unquoted-alias
+        # JOIN path) — a quoted reference to another table is simply
+        # unsupported and must be skipped, never guessed at.
+        assert (
+            resolve_quoted_table_qualifiers('SUM("OTHER_TABLE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            is False
+        )
+
+    def test_a_qualifier_shaped_string_literal_is_not_a_qualifier(self):
+        # A filter comparing against a literal that
+        # HAPPENS to look like a quoted qualifier is data, not a table
+        # reference — must not make an otherwise-safe metric look unsafe
+        # (or, worse, look like a self-reference and get corrupted; see
+        # TestRewriteSelfTableQualifiers below).
+        expr = 'COUNT(CASE WHEN code = \'"FCT_REVENUE"."AMOUNT"\' THEN 1 END)'
+        assert resolve_quoted_table_qualifiers(expr, "in.c-shop.FCT_REVENUE", "fct_revenue") is True
+
+
+class TestRewriteSelfTableQualifiers:
+    def test_rewrites_matching_qualifier_to_canonical_alias(self):
+        assert (
+            rewrite_self_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+            == 'SUM(t."AMOUNT")'
+        )
+
+    def test_rewrites_every_occurrence(self):
+        expr = 'SUM(CASE WHEN "FCT_REVENUE"."REVENUE_SOURCE" = \'Invoice\' THEN "FCT_REVENUE"."AMOUNT" END)'
+        expected = 'SUM(CASE WHEN t."REVENUE_SOURCE" = \'Invoice\' THEN t."AMOUNT" END)'
+        assert rewrite_self_table_qualifiers(expr, "in.c-shop.FCT_REVENUE", "fct_revenue") == expected
+
+    def test_composed_end_to_end_is_runnable_shape(self):
+        rewritten = rewrite_self_table_qualifiers('SUM("FCT_REVENUE"."AMOUNT")', "in.c-shop.FCT_REVENUE", "fct_revenue")
+        assert compose_sql(rewritten, "fct_revenue") == 'SELECT SUM(t."AMOUNT") FROM "fct_revenue" AS t'
+
+    def test_a_qualifier_shaped_string_literal_is_left_untouched(self):
+        # An earlier version rewrote quoted-and-
+        # dotted text INSIDE a string literal too — a filter comparing
+        # against the literal `"FCT_REVENUE"."AMOUNT"` (data, not a table
+        # reference) got silently corrupted into comparing against `t."AMOUNT"`.
+        expr = 'COUNT(CASE WHEN code = \'"FCT_REVENUE"."AMOUNT"\' THEN 1 END)'
+        rewritten = rewrite_self_table_qualifiers(expr, "in.c-shop.FCT_REVENUE", "fct_revenue")
+        assert rewritten == expr
 
 
 def _metric_item(name, sql, dataset, description="", model_uuid="model-1"):
@@ -419,6 +507,38 @@ class TestComposeJoinSql:
         assert "'o.pending'" in sql
         assert 'j."status"' in sql
 
+    def test_rewrites_a_quoted_self_reference_to_its_own_side(self):
+        # A relationship metric can ALSO quote its
+        # own or the joined table's original name instead of aliasing it —
+        # the same TEAG-218 shape as a single-table metric. Given the raw
+        # tableIds, both sides are rewritten to their canonical alias.
+        expr = 'SUM(TRY_CAST("FCT_ACTIVITIES"."AMOUNT" AS DECIMAL(18,2)))'
+        sql = compose_join_sql(
+            expr,
+            "crm_activities",
+            "crm_opportunities",
+            'o."opportunity_id" = a."id"',
+            "a",
+            "o",
+            primary_table_id="in.c-crm.FCT_ACTIVITIES",
+            joined_table_id="in.c-crm.opportunities",
+        )
+        assert 'SUM(TRY_CAST(t."AMOUNT" AS DECIMAL(18,2)))' in sql
+
+    def test_without_table_ids_a_quoted_reference_is_left_untouched(self):
+        # Preserves the exact prior behavior for a caller that never had the
+        # raw ids to give — never silently changes an established contract.
+        expr = 'SUM("FCT_ACTIVITIES"."AMOUNT")'
+        sql = compose_join_sql(
+            expr,
+            "crm_activities",
+            "crm_opportunities",
+            'o."opportunity_id" = a."id"',
+            "a",
+            "o",
+        )
+        assert 'SUM("FCT_ACTIVITIES"."AMOUNT")' in sql
+
     def test_does_not_corrupt_alias_qualified_text_inside_a_quoted_identifier(self):
         """Devin Review, PR #944: a quoted identifier containing "<alias>."
         text must survive untouched — only real alias-qualified column
@@ -433,6 +553,70 @@ class TestComposeJoinSql:
             "o",
         )
         assert '"o.legacy_amount"' in sql
+
+    def test_a_bare_name_shared_by_both_sides_is_never_rewritten(self):
+        # Two Keboola buckets can register a
+        # same-named table under different tableIds. An earlier map let the
+        # joined side's entry silently overwrite the primary side's for a
+        # shared bare name, pointing a primary-table qualifier at `j.`
+        # instead of `t.` — a wrong aggregate, not a loud failure.
+        expr = 'SUM("ORDERS"."AMOUNT")'
+        sql = compose_join_sql(
+            expr,
+            "crm_activities",
+            "crm_opportunities",
+            'o."opportunity_id" = a."id"',
+            "a",
+            "o",
+            primary_table_id="in.c-a.ORDERS",
+            joined_table_id="in.c-b.ORDERS",
+        )
+        # Left exactly as authored — ambiguous, so not rewritten to either alias.
+        assert 'SUM("ORDERS"."AMOUNT")' in sql
+        assert 't."AMOUNT"' not in sql
+        assert 'j."AMOUNT"' not in sql
+
+
+class TestResolveJoinQuotedTableQualifiers:
+    def test_no_qualifier_is_always_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("amount")', "in.c-a.activities", "crm_activities", "in.c-a.opportunities", "crm_opportunities"
+            )
+            is True
+        )
+
+    def test_qualifier_matching_either_side_is_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("FCT_ACTIVITIES"."AMOUNT")',
+                "in.c-crm.FCT_ACTIVITIES",
+                "crm_activities",
+                "in.c-crm.opportunities",
+                "crm_opportunities",
+            )
+            is True
+        )
+
+    def test_qualifier_naming_a_third_table_is_not_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("OTHER_TABLE"."AMOUNT")',
+                "in.c-crm.FCT_ACTIVITIES",
+                "crm_activities",
+                "in.c-crm.opportunities",
+                "crm_opportunities",
+            )
+            is False
+        )
+
+    def test_a_bare_name_shared_by_both_sides_is_not_safe(self):
+        assert (
+            resolve_join_quoted_table_qualifiers(
+                'SUM("ORDERS"."AMOUNT")', "in.c-a.ORDERS", "crm_activities", "in.c-b.ORDERS", "crm_opportunities"
+            )
+            is False
+        )
 
 
 class TestTryJoinComposition:

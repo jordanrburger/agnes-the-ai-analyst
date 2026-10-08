@@ -26,11 +26,12 @@ enum RailModel {
     return !journey.isComplete
   }
 
-  /// `_app_rail.html:964`: `{% if _journey.done %}Continue setup{% else %}Set
-  /// up {{ brand }}{% endif %}` — "done" is `completed_steps > 0`.
-  static func onboardingTitle(completedSteps: Int, brand: String) -> String {
-    completedSteps > 0 ? Vocabulary.railContinueSetup : Vocabulary.railSetUp(brand: brand)
-  }
+  /// `chat_onboarding.js:715-722` (`updateGetStartedIndicator`): the title
+  /// is "Getting started" unconditionally, regardless of progress. It used
+  /// to flip between "Set up {brand}" and "Continue setup" — dropped
+  /// because it read one word away from the separate admin "Finish setup"
+  /// instance card shown in the same slot.
+  static let onboardingTitle = Vocabulary.railGettingStarted
 }
 
 /// The web's rail (spec 3.1): brand row, search, New chat, Pinned/Recent
@@ -305,7 +306,7 @@ struct RailView: View {
       canChat: AppModel.Destination.chat.isVisible(for: identity), journey: identity?.journey),
       let journey = identity?.journey
     {
-      let title = RailModel.onboardingTitle(completedSteps: journey.completedSteps, brand: brand)
+      let title = RailModel.onboardingTitle
       Button {
         WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorks)
       } label: {

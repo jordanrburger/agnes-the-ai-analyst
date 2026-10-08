@@ -395,7 +395,7 @@
                          `file_format` is "" for a file with no readable extension,
                          which falls through to the description rather than leaving
                          the line blank. #}
-                      <span class="lib-name-desc">{% if c.is_folder %}{{ c.meta_text }}{% elif c.file_format %}{{ c.file_format }}{% else %}{{ c.description }}{% endif %}</span>{% if c.ingest_label %}<span class="lib-ingest">{{ c.ingest_label }}</span>{% endif %}
+                      <span class="lib-name-desc">{% if c.is_folder %}{{ c.meta_text }}{% elif c.file_format %}{{ c.file_format }}{% else %}{{ c.description }}{% endif %}</span>{% if c.ingest_label %}<span class="lib-ingest">{{ c.ingest_label }}</span>{% endif %}{% if c.status_label %}<span class="lib-ingest">{{ c.status_label }}</span>{% endif %}
                     </span>
                   </a>
                   {% if c.is_folder %}
@@ -425,14 +425,14 @@
                  about the person), and `Organization` is simply gone — this cell
                  already reads "Your organization" for an organization-published
                  row, so the chip repeated it. #}
-              <td><span class="lib-owner-name">{{ c.owner_label }}</span></td>
+              <td class="lib-cell-owner"><span class="lib-owner-name">{{ c.owner_label }}</span></td>
               {# Sharing is the control, not just a read-out: on something the
                  caller owns the badge IS the button that opens the sharing
                  dialog (chevron + hover state say so). On something shared WITH
                  them it stays a plain badge whose tooltip explains that only the
                  owner can change access — a control that can't act is worse than
                  no control. #}
-              <td>
+              <td class="lib-cell-sharing">
                 {# `private` maps onto the sprite's `lock` 1:1; `shared`/`workspace`
                    keep their bespoke three-node glyph inline — the sprite carries
                    no share-graph icon, and `users` would change what this says
@@ -1114,6 +1114,7 @@
      Skills, Data packages and Memory alike, and a nested file row rides exactly
      the grid of the folder above it. Fixed layout also means nothing can widen a
      column, so every cell that could overrun truncates. */
+  .lib-tablewrap { position: relative; }
   .lib-tablewrap[hidden] { display: none; }
   /* min-width = the fixed columns (610) + a floor for Name, so the wrapper
      scrolls horizontally rather than crushing the title on a narrow screen. */
@@ -2174,6 +2175,25 @@
   @media (max-width: 1220px) {
     html[data-ui-layout="rail"] .lib-tablewrap { overflow-x: auto; }
   }
+  @media (max-width: 560px) {
+    .lib-table { min-width: 0; }
+    .lib-table col.lib-col-owner,
+    .lib-table col.lib-col-sharing,
+    .lib-table col.lib-col-usage { width: 0; }
+    .lib-table :is(th, td):is(.lib-cell-owner, .lib-cell-sharing, .lib-cell-usage) {
+      padding: 0; border-left: 0; border-right: 0; overflow: hidden; visibility: hidden;
+    }
+    .lib-table col.lib-col-actions { width: 48px; }
+    .lib-table :is(th, td).lib-cell-actions { padding-left: 8px; padding-right: 8px; }
+    .lib-slot--stack { width: 32px; }
+    .lib-slot--stack .lib-stackpill { height: 32px; padding: 0; font-size: 0; gap: 0; }
+    .lib-slot--stack .lib-stackpill svg { width: 14px; height: 14px; }
+    .lib-group .fbar-group__hint { display: none; }
+    .lib-name-title {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+  }
 </style>
 {% endblock %}
 
@@ -2920,7 +2940,7 @@
   {# `hidden` on a section whose tab is not the active one — see the note on
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
-  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% endif %}
+  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
            style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays
@@ -2976,12 +2996,12 @@
                 Name <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
             </th>
-            <th scope="col" aria-sort="none">
+            <th scope="col" class="lib-cell-owner" aria-sort="none">
               <button type="button" class="lib-sort" data-sort-key="owner" data-sort-first="asc" data-sort-label="owner">
                 Owner <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
             </th>
-            <th scope="col" aria-sort="none">
+            <th scope="col" class="lib-cell-sharing" aria-sort="none">
               <button type="button" class="lib-sort" data-sort-key="sharing" data-sort-first="asc" data-sort-label="sharing">
                 Sharing <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
@@ -2992,7 +3012,7 @@
                column whose content is self-describing does not need a word;
                the header stays for the grid, screen readers get the name. #}
             {% if destination and destination.key == 'marketplace' %}
-            <th scope="col" title="Last 30 days">Usage</th>
+            <th scope="col" class="lib-cell-usage" title="Last 30 days">Usage</th>
             {% endif %}
             <th scope="col" class="lib-cell-actions"><span class="lib-sr">Access</span></th>
           </tr>

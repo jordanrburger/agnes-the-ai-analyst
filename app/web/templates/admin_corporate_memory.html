@@ -1833,11 +1833,11 @@
                    style="border:1px solid var(--border); border-radius:8px; padding:8px 12px;">
             <summary style="cursor:pointer; font-weight:600; font-size:13px; user-select:none;">
               Group access
-              <span style="color:var(--text-secondary); font-weight:normal; font-size:12px;">— mark required / available per group</span>
+              <span style="color:var(--text-secondary); font-weight:normal; font-size:12px;">— mark {{ words.tier_automatic|lower }} / {{ words.tier_optional|lower }} per group</span>
             </summary>
             <p style="margin:8px 0; color:var(--text-secondary); font-size:12px;">
-              <em>required</em> auto-installs the domain into the group's
-              stack; <em>available</em> shows it in their Browse;
+              <em>{{ words.tier_automatic }}</em> auto-installs the domain into the group's
+              stack; <em>{{ words.tier_optional }}</em> shows it in their Browse;
               <em>(no grant)</em> hides it. Changes apply when you click
               <strong>Save</strong>.
             </p>
@@ -1976,8 +1976,8 @@
               <span style="color:var(--text-secondary); font-weight:normal; font-size:12px;">(optional)</span>
             </summary>
             <p style="margin:8px 0; color:var(--text-secondary); font-size:12px;">
-              Grant per-group access tiers — <em>available</em> shows the
-              domain in the group's Browse; <em>required</em> auto-installs
+              Grant per-group access tiers — <em>{{ words.tier_optional }}</em> shows the
+              domain in the group's Browse; <em>{{ words.tier_automatic }}</em> auto-installs
               it into the group's stack on next pull. Leave blank to manage
               later from <a href="/admin/access">the Access workspace</a>.
             </p>
@@ -2378,8 +2378,8 @@
               + AgnesKindGlyph.groupGlyph() + escapeHtml(gname) + '</span>'
               + '<select class="cmd-rbac-req" style="padding:4px; border:1px solid var(--border); border-radius:4px;">'
               + '<option value="">(no grant)</option>'
-              + '<option value="available">available</option>'
-              + '<option value="required">required</option>'
+              + '<option value="available">{{ words.tier_optional }}</option>'
+              + '<option value="required">{{ words.tier_automatic }}</option>'
               + '</select>'
               + '</div>'
             );
@@ -2684,8 +2684,8 @@
                     + AgnesKindGlyph.groupGlyph() + escapeHtml(gname) + '</span>'
                     + '<select class="emd-rbac-req" style="padding:4px; border:1px solid var(--border); border-radius:4px;">'
                     +   opt('', '(no grant)')
-                    +   opt('available', 'available')
-                    +   opt('required', 'required')
+                    +   opt('available', '{{ words.tier_optional }}')
+                    +   opt('required', '{{ words.tier_automatic }}')
                     + '</select>'
                     + '</div>'
                 );

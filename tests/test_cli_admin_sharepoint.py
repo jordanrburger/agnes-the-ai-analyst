@@ -1,12 +1,13 @@
 """CLI tests for `agnes admin sharepoint` subcommands."""
 
 import json
+import shlex
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -845,6 +846,23 @@ class TestShardPlanCmd:
         assert "part 1/2" in result.output
         assert "remainder" in result.output
         assert "readme.txt" in result.output
+
+    def test_scope_errors_are_listed_when_the_plan_is_inline(self):
+        body = dict(self._inline_body(), scope_errors=[{"scope": "FOLDER1", "error": "root lookup failed"}])
+        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, body)):
+            result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1"])
+        assert result.exit_code == 0, result.output
+        assert "FOLDER1" in result.output
+        assert "root lookup failed" in result.output
+
+    def test_scope_errors_are_listed_next_to_a_sharded_plan(self):
+        body = dict(self._sharded_body(), scope_errors=[{"scope": "FOLDER2", "error": "no drive id"}])
+        with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, body)):
+            result = runner.invoke(app, ["admin", "sharepoint", "shard-plan", "conn1"])
+        assert result.exit_code == 0, result.output
+        assert "part 1/2" in result.output
+        assert "FOLDER2" in result.output
+        assert "no drive id" in result.output
 
     def test_min_modified_rides_the_query(self):
         with patch("cli.commands.admin_sharepoint.api_get", return_value=_resp(200, self._inline_body())) as mock_get:
@@ -2754,3 +2772,176 @@ class TestAclMapSiteGroup:
             )
         assert result.exit_code == 1
         assert "connection_not_found" in result.output
+
+    @staticmethod
+    def _invoke_rejected(stored_map, group_ids, *args):
+        """Run ``acl map-site-group conn1 ...`` against a stored map while the PATCH answers
+        ``400 invalid_group_id`` for ``group_ids`` (the shape ``set_acl_site_group_map`` returns)."""
+        detail = {"error": "invalid_group_id", "group_ids": group_ids}
+        with (
+            patch(
+                "cli.commands.admin_sharepoint.api_get",
+                return_value=_resp(200, {"config": {"acl_site_group_map": stored_map}}),
+            ),
+            patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(400, {"detail": detail})),
+        ):
+            return runner.invoke(app, ["admin", "sharepoint", "acl", "map-site-group", "conn1", *args])
+
+    def test_a_stale_entry_is_named_with_the_command_that_drops_it(self):
+        """The endpoint re-validates the WHOLE map, so an entry mapped to an Agnes group that has since
+        been deleted fails every later call. The bare error code never said which entry."""
+        result = self._invoke_rejected(
+            {"Owners": ["gone-1"]}, ["gone-1"], "--site-group", "Members", "--group", "grp-y"
+        )
+
+        assert result.exit_code == 1
+        assert "Error (400): invalid_group_id" in result.output
+        assert "Owners" in result.output and "gone-1" in result.output
+        assert "map-site-group conn1 --site-group Owners --unmap" in result.output
+        assert "Map site groups" in result.output, "a second stale entry would defeat the drop, so the way out is named"
+        assert "grp-y" not in result.output, "the group the caller passed is fine and must not be blamed"
+
+    def test_a_mistyped_group_is_blamed_on_the_flag_not_on_a_stored_mapping(self):
+        result = self._invoke_rejected({}, ["typo"], "--site-group", "Members", "--group", "typo")
+
+        assert result.exit_code == 1
+        assert "--group" in result.output and "typo" in result.output
+        assert "agnes admin group list --json" in result.output, "the table has no id column, --json does"
+        assert "--unmap" not in result.output, "nothing stored is stale here, so do not advise dropping a mapping"
+
+    def test_a_stale_entry_is_named_while_unmapping_a_different_site_group(self):
+        """Unmapping one site group still sends the rest of the map, stale entry included."""
+        result = self._invoke_rejected(
+            {"Owners": ["gone-1"], "Members": ["grp-m"]}, ["gone-1"], "--site-group", "Members", "--unmap"
+        )
+
+        assert result.exit_code == 1
+        assert "--site-group Owners --unmap" in result.output
+        assert "grp-m" not in result.output
+
+    def test_a_site_group_name_with_spaces_is_quoted_in_the_suggested_command(self):
+        result = self._invoke_rejected(
+            {"Team Site Members": ["gone-1"]}, ["gone-1"], "--site-group", "Owners", "--group", "grp-o"
+        )
+
+        assert "--site-group 'Team Site Members' --unmap" in result.output
+
+    def test_an_id_the_map_does_not_hold_is_still_reported(self):
+        """Another admin changed the map between this command's read and its PATCH."""
+        result = self._invoke_rejected({}, ["elsewhere"], "--site-group", "Members", "--group", "grp-a")
+
+        assert result.exit_code == 1
+        assert "elsewhere" in result.output
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ({"detail": "boom"}, "Error (400): boom\n"),
+            ({"detail": {"error": "invalid_group_id"}}, "Error (400): invalid_group_id\n"),
+            ({"detail": {"error": "something_else", "group_ids": ["x"]}}, "Error (400): something_else\n"),
+        ],
+        ids=["plain-detail", "no-group-ids", "another-error"],
+    )
+    def test_any_other_rejection_prints_the_error_alone(self, body, expected):
+        with (
+            patch(
+                "cli.commands.admin_sharepoint.api_get",
+                return_value=_resp(200, {"config": {"acl_site_group_map": {"Owners": ["x"]}}}),
+            ),
+            patch("cli.commands.admin_sharepoint.api_patch", return_value=_resp(400, body)),
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "sharepoint",
+                    "acl",
+                    "map-site-group",
+                    "conn1",
+                    "--site-group",
+                    "Members",
+                    "--group",
+                    "grp-a",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert result.output == expected
+
+    @staticmethod
+    def _server_like(stored_map, known_ids):
+        """``api_get``/``api_patch`` stand-ins that validate the WHOLE map on PATCH, the way
+        ``set_acl_site_group_map`` does, so a test can run the advice a hint gives."""
+        sent = []
+
+        def fake_patch(path, json):
+            sent.append(json["mapping"])
+            unknown = sorted({gid for ids in json["mapping"].values() for gid in ids} - set(known_ids))
+            if unknown:
+                return _resp(400, {"detail": {"error": "invalid_group_id", "group_ids": unknown}})
+            return _resp(200, {"acl_site_group_map": json["mapping"]})
+
+        return _resp(200, {"config": {"acl_site_group_map": stored_map}}), fake_patch, sent
+
+    def test_the_suggested_drop_command_is_one_the_server_accepts(self):
+        """Run the advice instead of only reading it: a hint naming a command that cannot work is worse
+        than none."""
+        get_resp, fake_patch, sent = self._server_like({"Owners": ["gone-a"], "Members": ["grp-m"]}, {"grp-m", "grp-y"})
+        with (
+            patch("cli.commands.admin_sharepoint.api_get", return_value=get_resp),
+            patch("cli.commands.admin_sharepoint.api_patch", side_effect=fake_patch),
+        ):
+            failed = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "sharepoint",
+                    "acl",
+                    "map-site-group",
+                    "conn1",
+                    "--site-group",
+                    "Members",
+                    "--group",
+                    "grp-y",
+                ],
+            )
+            suggested = next(line for line in failed.output.splitlines() if "acl map-site-group" in line)
+            fixed = runner.invoke(app, shlex.split(suggested.split("agnes ", 1)[1]))
+
+        assert failed.exit_code == 1
+        assert fixed.exit_code == 0, fixed.output
+        assert sent[-1] == {"Members": ["grp-m"]}
+
+    def test_several_stale_entries_are_sent_to_the_admin_page_not_told_to_drop_them_one_by_one(self):
+        """With two stale entries no single call can succeed: each drop is rejected for the other one."""
+        get_resp, fake_patch, _ = self._server_like(
+            {"Owners": ["gone-a"], "Visitors": ["gone-b"], "Members": ["grp-m"]}, {"grp-m", "grp-y"}
+        )
+        with (
+            patch("cli.commands.admin_sharepoint.api_get", return_value=get_resp),
+            patch("cli.commands.admin_sharepoint.api_patch", side_effect=fake_patch),
+        ):
+            failed = runner.invoke(
+                app,
+                [
+                    "admin",
+                    "sharepoint",
+                    "acl",
+                    "map-site-group",
+                    "conn1",
+                    "--site-group",
+                    "Members",
+                    "--group",
+                    "grp-y",
+                ],
+            )
+            one_drop = runner.invoke(
+                app, ["admin", "sharepoint", "acl", "map-site-group", "conn1", "--site-group", "Owners", "--unmap"]
+            )
+
+        assert one_drop.exit_code == 1, "the premise: dropping one of two stale entries is rejected for the other"
+        assert "Map site groups" in one_drop.output, "and the advice after that failed drop still names the way out"
+        assert failed.exit_code == 1
+        assert "Owners" in failed.output and "Visitors" in failed.output
+        assert "--unmap" not in failed.output, "no single call can clear both, so none is suggested"
+        assert "Map site groups" in failed.output and "/admin/data-sources" in failed.output

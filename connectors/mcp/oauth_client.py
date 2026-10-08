@@ -78,6 +78,10 @@ class OAuthDiscoveryError(Exception):
     cannot produce a usable client registration."""
 
 
+class ManualClientRequired(OAuthDiscoveryError):
+    pass
+
+
 class OAuthTokenError(Exception):
     """Raised when a token exchange/refresh call fails, or the AS's
     response cannot be parsed into a usable token set."""
@@ -377,7 +381,7 @@ def _choose_token_endpoint_auth_method(as_metadata: Dict[str, Any]) -> str:
     for method in ("client_secret_basic", "client_secret_post", "none"):
         if method in supported:
             return method
-    raise OAuthDiscoveryError(
+    raise ManualClientRequired(
         "authorization server supports only these client-auth methods at the token endpoint: "
         f"{supported!r}; Agnes implements 'client_secret_basic', 'client_secret_post' and 'none'. "
         "Configure the client manually via PUT …/oauth/client if the server offers another "
@@ -404,7 +408,7 @@ async def register_dynamic_client(
     require_https_endpoints(as_metadata)
     registration_endpoint = as_metadata.get("registration_endpoint")
     if not registration_endpoint:
-        raise OAuthDiscoveryError(
+        raise ManualClientRequired(
             "authorization server has no 'registration_endpoint' — dynamic "
             "registration is unsupported; use PUT …/oauth/client to configure "
             "a manually-provisioned client instead"
@@ -441,7 +445,7 @@ async def register_dynamic_client(
     # the one path that check cannot see (Devin Review on #1124).
     granted_auth_method = body.get("token_endpoint_auth_method")
     if granted_auth_method and granted_auth_method not in _IMPLEMENTED_AUTH_METHODS:
-        raise OAuthDiscoveryError(
+        raise ManualClientRequired(
             f"authorization server registered the client with token_endpoint_auth_method="
             f"{granted_auth_method!r}; Agnes implements "
             f"{', '.join(repr(m) for m in _IMPLEMENTED_AUTH_METHODS)}. "
@@ -460,7 +464,7 @@ async def register_dynamic_client(
     effective_auth_method = granted_auth_method or auth_method
     client_secret = body.get("client_secret")
     if effective_auth_method in _CONFIDENTIAL_AUTH_METHODS and not client_secret:
-        raise OAuthDiscoveryError(
+        raise ManualClientRequired(
             f"authorization server registered the client for {effective_auth_method!r} but issued "
             "no client_secret, so no client authentication could ever be sent. Configure the "
             "client manually via PUT …/oauth/client, or use an authorization server that "
@@ -555,6 +559,7 @@ class TokenSet:
     refresh_token: Optional[str]
     expires_in: Optional[int]  # seconds; caller converts to an absolute expires_at
     scopes: Optional[str]
+    id_token: Optional[str] = None
 
 
 async def _raise_as_error(
@@ -615,11 +620,13 @@ def _token_set_from_response(body: Dict[str, Any]) -> TokenSet:
     if not access_token:
         raise OAuthTokenError("token response carries no 'access_token'")
     scope = body.get("scope")
+    id_token = body.get("id_token")
     return TokenSet(
         access_token=access_token,
         refresh_token=body.get("refresh_token"),
         expires_in=_coerce_expires_in(body.get("expires_in")),
         scopes=scope if isinstance(scope, str) else None,
+        id_token=id_token if isinstance(id_token, str) else None,
     )
 
 
@@ -667,17 +674,18 @@ async def _post_token_request(
     Redirects are never followed (an AS redirecting a token response is
     never legitimate).
     """
-    attempts: List[Dict[str, Any]] = [{"auth": (client_id, client_secret)} if client_secret else {}]
+    attempts: List[Dict[str, Any]] = [{"data": data}]
     if client_secret:
-        attempts.append({"form": {"client_secret": client_secret}})
+        attempts = [
+            {"auth": (client_id, client_secret), "data": {k: v for k, v in data.items() if k != "client_id"}},
+            {"data": {**data, "client_secret": client_secret}},
+        ]
 
     resp: Optional[httpx.Response] = None
     for index, style in enumerate(attempts):
-        body_params = {**data, **style.pop("form", {})}
         try:
             resp = await client.post(
                 token_endpoint,
-                data=body_params,
                 follow_redirects=False,
                 **style,
             )

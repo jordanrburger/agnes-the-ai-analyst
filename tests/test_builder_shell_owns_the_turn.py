@@ -47,7 +47,7 @@ def test_the_shell_exports_the_turn_helpers(shell):
 
 def test_the_caps_are_declared_once(shell):
     """Four copies of a number is four chances for one to drift."""
-    assert "var MAX_MSG_CHARS = 4000;" in shell
+    assert "var MAX_MSG_CHARS = 20000;" in shell
     assert "var MAX_HISTORY = 40;" in shell
     assert "var TURN_TIMEOUT_MS = 60000;" in shell
 
@@ -104,7 +104,11 @@ def test_every_conversational_builder_hands_a_failed_message_back(name):
     """Two of the four cleared the composer and left an orphan user bubble
     above an error, so a long typed message was unrecoverable."""
     src = BUILDERS[name].read_text(encoding="utf-8")
-    assert "convDraft = text" in src, f"{name} loses the author's message when a turn fails"
+    # /agents hands back through `handBack`, which PREPENDS to whatever the
+    # author typed while the turn was in the air (its composer stays live).
+    assert "convDraft = text" in src or "handBack('create', text);" in src, (
+        f"{name} loses the author's message when a turn fails"
+    )
 
 
 @pytest.mark.parametrize("name", sorted(BUILDERS))

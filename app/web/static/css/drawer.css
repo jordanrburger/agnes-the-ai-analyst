@@ -15,7 +15,6 @@
  *   - js/components/package_drawer.js  (create a data package, from any lens)
  *   - admin_data_sources.html          (the Add-data wizard)
  *   - admin_users.html                 (invite a person → their groups)
- *   - admin_package_detail.html        (add tables / share)
  *
  * Every value is a `--ds-*` token, so the drawer follows whatever theme
  * it is opened under (blue / paper, light / dark) with no per-theme rule
@@ -244,6 +243,8 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
 }
 .ds-drawer__field input[type="text"],
 .ds-drawer__field input[type="email"],
+.ds-drawer__field input[type="date"],
+.ds-drawer__field input[type="number"],
 .ds-drawer__field textarea {
   width: 100%;
   box-sizing: border-box;

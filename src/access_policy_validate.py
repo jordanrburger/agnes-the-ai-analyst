@@ -34,6 +34,7 @@ import sqlglot
 from sqlglot import exp
 
 from src.access_policy_udf import POLICY_HMAC_FUNCTION, POLICY_UDF_NAMES
+from src.sql_length import SqlTooLongError, check_sql_length
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +218,7 @@ def validate_policy_sql(
     table_name: str,
     mapping_table_names: set[str],
     for_remote: bool,
+    view_name: str | None = None,
 ) -> None:
     """Validate an admin-authored access-policy SQL body (design doc §14).
 
@@ -225,10 +227,19 @@ def validate_policy_sql(
     any ``mapping_table_names``, §15). Never executes ``sql`` -- this is
     static analysis over the parsed tree only.
     """
+    try:
+        check_sql_length(sql)
+    except SqlTooLongError as exc:
+        raise PolicyValidationError("sql_too_long", str(exc)) from None
     statement = _parse_as_select(sql)
     _reject_sql_string_table_functions(sql)
     _reject_disallowed_constructs(statement)
-    _reject_bad_table_references(statement, table_name=table_name, mapping_table_names=mapping_table_names)
+    _reject_bad_table_references(
+        statement,
+        table_name=table_name,
+        mapping_table_names=mapping_table_names,
+        view_name=view_name,
+    )
     _reject_bad_variables(statement)
     if for_remote:
         _reject_duckdb_only_functions(statement)
@@ -346,7 +357,13 @@ def _is_inside_data_type(node: exp.Expression) -> bool:
     return False
 
 
-def _reject_bad_table_references(statement: exp.Select, *, table_name: str, mapping_table_names: set[str]) -> None:
+def _reject_bad_table_references(
+    statement: exp.Select,
+    *,
+    table_name: str,
+    mapping_table_names: set[str],
+    view_name: str | None = None,
+) -> None:
     """Rule 4: every table reference is the policy's own table or an
     explicitly marked mapping table (§15).
 
@@ -359,14 +376,29 @@ def _reject_bad_table_references(statement: exp.Select, *, table_name: str, mapp
     """
     cte_names = {c.alias_or_name.lower() for c in statement.find_all(exp.CTE) if c.alias_or_name}
     allowed = {table_name.lower()} | {n.lower() for n in mapping_table_names}
+    if view_name:
+        allowed.add(view_name.lower())
+    own_names = {table_name.lower()} | ({view_name.lower()} if view_name else set())
+    for cte_name in sorted(cte_names & own_names):
+        raise PolicyValidationError(
+            "policy_cte_shadows_table",
+            f"policy defines a CTE named {cte_name!r}, which is the name of this table; "
+            "rename the CTE so the table's own name still resolves to the table",
+        )
     for table in statement.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             # A $variable in table position (`FROM $t`) has no static name
             # to check here -- rule 5's identifier-position check rejects it.
             continue
         name = table.name
-        if name.lower() in cte_names:
+        if name.lower() in cte_names and not table.db:
             continue
+        if table.catalog or (table.db or "").lower() not in ("", "main"):
+            raise PolicyValidationError(
+                "policy_qualified_table_reference",
+                f"policy references {table.sql()!r} with a catalog or schema; reference this table and "
+                "mapping tables by their unqualified registered names",
+            )
         if name.lower() not in allowed:
             raise PolicyValidationError(
                 "policy_unlisted_table_reference",
@@ -596,6 +628,8 @@ def probe_policy(sql: str, table_id: str, conn) -> list[dict]:
     nothing for a re-derived column to collide with, and the very next sync
     makes this function re-probe (and therefore re-check) for real.
     """
+    from src.access_policy import PoliciedRelation, policied_from_sql
+    from src.registry_view_name import view_name_for_registry_row
     from src.repositories import table_registry_repo
     from src.sql_ident import quote_ident
 
@@ -604,11 +638,27 @@ def probe_policy(sql: str, table_id: str, conn) -> list[dict]:
     if row is None:
         raise PolicyValidationError("policy_probe_failed", f"no such registered table: {table_id!r}")
     table_name = row["name"]
+    view_name = view_name_for_registry_row(row)
 
     try:
-        conn.execute(f"DESCRIBE {quote_ident(table_name)}").fetchall()
+        conn.execute(f"DESCRIBE {quote_ident(view_name)}").fetchall()
     except Exception:
         return []
+
+    policy_relation = f"({sql})"
+    if view_name.lower() != table_name.lower():
+        policy_relation = policied_from_sql(
+            PoliciedRelation(
+                relation_sql=sql,
+                params={},
+                policied=True,
+                table_id=row["id"],
+                name=table_name,
+                view_name=view_name,
+            ),
+            table_name=table_name,
+            source_sql=quote_ident(view_name),
+        )
 
     try:
         statement = sqlglot.parse_one(sql, read="duckdb")
@@ -637,7 +687,7 @@ def probe_policy(sql: str, table_id: str, conn) -> list[dict]:
     # the output schema, regardless of wrapping), so this needs no LIMIT of
     # its own and works whether or not the policy body has one already.
     try:
-        raw_described = conn.execute(f"DESCRIBE ({sql})", params).fetchall()
+        raw_described = conn.execute(f"DESCRIBE {policy_relation}", params).fetchall()
     except Exception as exc:
         raise PolicyValidationError(
             "policy_probe_failed",
@@ -649,7 +699,7 @@ def probe_policy(sql: str, table_id: str, conn) -> list[dict]:
     # Wrapped in an outer SELECT rather than appending `LIMIT 0` to `sql`
     # directly -- a policy body is allowed its own LIMIT/OFFSET (Rule 3's
     # permitted node types), and `... LIMIT 5 LIMIT 0` is a syntax error.
-    probe_sql = f"SELECT * FROM ({sql}) AS __agnes_policy_probe__ LIMIT 0"
+    probe_sql = f"SELECT * FROM {policy_relation} AS __agnes_policy_probe__ LIMIT 0"
     try:
         described = conn.execute(f"DESCRIBE {probe_sql}", params).fetchall()
     except Exception as exc:

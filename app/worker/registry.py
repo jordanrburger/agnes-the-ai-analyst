@@ -9,8 +9,10 @@ Empty by default; this task's tests register fake kinds only.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable, Optional
+from datetime import datetime
+from typing import Any
 
 #: Lane identifiers. Plain string constants matching
 #: ``JobsRepository.HEAVY_LANE`` / ``.LIGHT_LANE`` (`src/repositories/jobs.py`)
@@ -29,8 +31,27 @@ LIGHT_LANE = "light"
 #: (``_EXTRACTION_CONCURRENCY``) lives in ``app/worker/runtime.py`` next to
 #: the other two lane-concurrency constants.
 EXTRACTION_LANE = "extraction"
+AGENT_LANE = "agent"
 
-_VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE)
+_VALID_LANES = (HEAVY_LANE, LIGHT_LANE, EXTRACTION_LANE, AGENT_LANE)
+
+AGENT_RUN_ACTIVE_TURNS = 8
+
+
+@dataclass(frozen=True)
+class ClaimContext:
+    job_id: str
+    lease_token: str
+
+
+@dataclass(frozen=True)
+class HandedOff:
+    pass
+
+
+@dataclass(frozen=True)
+class Deferred:
+    run_after: datetime
 
 
 @dataclass
@@ -50,7 +71,7 @@ class JobKind:
     """
 
     name: str
-    handler: Callable[[dict], Optional[dict]]
+    handler: Callable[..., Any]
     lane: str
     lease_seconds: int = 120
     retry_in_seconds: int | None = 300
@@ -69,6 +90,7 @@ class JobKind:
     #: this field consumes the SAME per-kind ``max_attempts`` budget as any
     #: other retry (``JOB_MAX_ATTEMPTS_BY_KIND`` — no separate counter).
     transient_retry_in_seconds: int | None = None
+    takes_claim: bool = False
 
 
 #: Process-wide registry: ``kind name -> JobKind``. Populated by
@@ -118,13 +140,15 @@ JOB_MAX_ATTEMPTS_BY_KIND: dict[str, int] = {
 }
 
 
-def job_max_attempts(kind: str) -> int:
+def job_max_attempts(kind: str, payload: dict | None = None) -> int:
     """The ``max_attempts`` an ``enqueue()`` call for ``kind`` should pass —
     :data:`JOB_MAX_ATTEMPTS_BY_KIND`'s override when one exists, otherwise
     :data:`DEFAULT_JOB_MAX_ATTEMPTS`. ONE shared helper so every enqueue
     call site reads the same number instead of repeating (and inevitably
     drifting) a per-call literal.
     """
+    if kind == "agent_response" and (payload or {}).get("mode") == "fresh":
+        return 1
     return JOB_MAX_ATTEMPTS_BY_KIND.get(kind, DEFAULT_JOB_MAX_ATTEMPTS)
 
 

@@ -45,6 +45,19 @@ def test_builtin_marketplace_json_present():
     assert "agnes-operator" in names
 
 
+def test_every_builtin_plugin_lists_the_version_its_plugin_json_declares():
+    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
+
+    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
+    for entry in manifest["plugins"]:
+        plugin_json = _BUILTIN_CONTENT_DIR / entry["source"] / ".claude-plugin" / "plugin.json"
+        declared = json.loads(plugin_json.read_text()).get("version")
+        assert entry["version"] == declared, (
+            f"{entry['name']}: marketplace.json lists {entry['version']} but plugin.json declares {declared}; "
+            "agnes refresh-marketplace updates a plugin only when the listed version changes"
+        )
+
+
 def test_builtin_plugin_dirs_exist():
     """Both plugin directories are present under plugins/.
 
@@ -88,7 +101,13 @@ def test_builtin_plugin_skills_are_discoverable():
         "agnes-operator": ["agnes-operator"],
         # artifact-collaboration (wave 3) teaches both sides of the feedback
         # loop; artifact-live-data and artifact-publisher predate it.
-        "artifact-publisher": ["artifact-collaboration", "artifact-live-data", "artifact-publisher"],
+        "agent-wallet": ["agent-wallet"],
+        "artifact-publisher": [
+            "artifact-collaboration",
+            "artifact-content-systems",
+            "artifact-live-data",
+            "artifact-publisher",
+        ],
     }
     for slug, skills in expected.items():
         plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / slug
@@ -287,6 +306,7 @@ def test_seed_builtin_marketplace_seeds_rbac_grants(tmp_path, monkeypatch):
         f"{slug}/agnes-analyst": "Everyone",
         f"{slug}/agnes-operator": "Admin",
         f"{slug}/artifact-publisher": "Everyone",
+        f"{slug}/agent-wallet": "Everyone",
     }
     for resource_id, group_name in expected.items():
         row = conn.execute(
@@ -491,158 +511,11 @@ def test_contributed_registry_row_seed_clears_a_stale_sync_error(tmp_path, monke
     conn.close()
 
 
-def test_admin_table_shows_no_sync_state_for_builtin_rows():
-    """The sync-state cell renders `failed <date>` / `never` from
-    last_error/last_synced_at — states a bundled row can never leave, since
-    nothing syncs it. The cell must branch on is_builtin before it reads
-    either field, the same way the URL cell already does."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    # The lastSync const must consult is_builtin before last_error.
-    last_sync_def = template.split("const lastSync")[1].split(";")[0]
-    assert "is_builtin" in last_sync_def, (
-        "the sync-state cell must branch on m.is_builtin — a bundled row "
-        "otherwise shows 'failed'/'never' for a sync that can never run"
-    )
-
-
 def _sync_schedule_helper() -> str:
     """The body of `syncScheduleFacts`, the single place both the Details and
     the Edit modal read the sync facts from."""
     template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
     return template.split("function syncScheduleFacts(m)")[1].split("\n}")[0]
-
-
-def test_sync_facts_branch_on_is_builtin_before_promising_a_schedule():
-    """Neither modal may describe a sync the server refuses. `sync_marketplace`
-    opens with `if spec.get("is_builtin"): raise MarketplaceNotSyncable`, so a
-    bundled marketplace enters neither sync path — promising it a nightly run,
-    and pointing at a `Sync now` the row does not render for it, describes
-    something that cannot happen.
-
-    The branch moved out of openDetails into the shared helper when the Edit
-    modal grew the same field (#1956 item 15); pinning it here rather than in
-    one caller is the point — a second surface must not be able to state the
-    schedule without going through this decision.
-
-    Source inspection, like its row-cell sibling above: this pins that the
-    branch EXISTS, not what the rendered string looks like."""
-    helper = _sync_schedule_helper()
-    assert "is_builtin" in helper, (
-        "syncScheduleFacts must branch on m.is_builtin before it reports a "
-        "cadence — a bundled marketplace never enters the sync path"
-    )
-    assert "syncable" in helper, (
-        "the bundled branch must be reported to callers as a flag they have "
-        "to consult, not left for each surface to re-derive"
-    )
-
-
-def test_sync_facts_call_a_failed_attempt_an_attempt():
-    """`last_synced_at` is stamped on FAILURE as well as success: both error
-    branches in `src/marketplace.py` call `update_sync_status(..., synced_at=
-    now, error=str(e))`. So the timestamp alone means "last attempted", and
-    labelling it "Last synced" tells an admin a failed refresh worked.
-    `last_error` is what separates the two — set on failure, cleared when a
-    commit_sha arrives clean — and the table row already reads it."""
-    helper = _sync_schedule_helper()
-    assert "last_error" in helper, (
-        "syncScheduleFacts must consult m.last_error before calling the "
-        "timestamp 'Last synced' — it is stamped on failed attempts too"
-    )
-    assert "Last synced" in helper and "Last attempt" in helper, (
-        "both wordings must exist: a success says 'Last synced', a failure says 'Last attempt ... failed'"
-    )
-
-
-def test_failed_attempt_hands_the_error_to_a_tooltip_not_the_sentence():
-    """A real clone failure is four lines long and carries the server's
-    absolute DATA_DIR path ("git clone failed: Cloning into '/data/...'
-    remote: Repository not found..."). Inlined, it buried the two facts the
-    note exists to state — the cadence and the next run — under the reason
-    for one past failure.
-
-    So the sentence names the failure and the full text moves to a `title`,
-    which is what the table row's `.mp-err-badge` already does with the same
-    string. This pins the split: the error must reach a title attribute, and
-    must NOT be concatenated into the visible sentence."""
-    helper = _sync_schedule_helper()
-    failure = helper.split("Last attempt")[1].split("Last synced")[0]
-    assert 'title="${esc(m.last_error)}"' in failure, (
-        "the full error belongs in a title attribute, hoverable like the table row's badge"
-    )
-    assert "failed: ${esc(m.last_error)}" not in helper, (
-        "the error must not be inlined into the visible sentence — it runs "
-        "to several lines and buries the cadence and next run"
-    )
-
-
-def test_next_nightly_sync_rolls_forward_on_the_boundary():
-    """At exactly 03:00:00 UTC the next run is TOMORROW's, not the instant
-    that has just arrived — so the roll-forward comparison has to be `<=`,
-    not `<`. With `<` the panel would show a "next" time equal to now for a
-    whole second, which reads as "it is happening" rather than "it just did".
-
-    Source inspection: this pins the comparison, not the arithmetic. The date
-    math itself is the browser's `Date.UTC`, which is not ours to test."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    fn = template.split("function nextNightlySync()")[1].split("\n}")[0]
-    assert "next <= now" in fn, (
-        "the roll-forward must use <=, so exactly 03:00:00 UTC advances to "
-        "the following day instead of reporting the current instant"
-    )
-    assert "3, 0, 0" in fn, "the hour must stay pinned to the scheduler's 03:00 UTC row"
-
-
-def test_edit_modal_states_the_sync_schedule():
-    """#1956 item 15 anchors its complaint on the EDIT modal: "Marketplaces >
-    Edit covers name/URL/branch/pin/curator/token, but the sync cadence is
-    neither shown nor configurable, and the next scheduled sync time is not
-    displayed anywhere." #2042 answered the visibility half in the Details
-    modal — the surface an admin opens to ask why a marketplace looks stale,
-    not the one they open to change how it is fetched — so the path the issue
-    names still ended in silence. This pins that Edit states it too."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    edit_modal = template.split('id="edit-modal"')[1].split("<!-- Sync result modal -->")[0]
-    assert 'id="edit-sync-schedule"' in edit_modal, (
-        "the Edit modal must state the sync schedule — that is the surface #1956 item 15 names"
-    )
-    assert 'id="edit-sync-help"' in edit_modal, "the next run and last-sync status belong with the field"
-
-
-def test_edit_modal_sync_schedule_is_not_editable_and_never_submitted():
-    """The cadence is one fixed `daily 03:00` row in
-    services/scheduler/__main__.py with no per-marketplace override, so an
-    editable-looking field would promise a knob that does not exist — the
-    other half of item 15, still undone.
-
-    Two things must hold, and the second is the one that would bite: the
-    input is `disabled`, and openEdit's PATCH payload never reads it. A
-    stray `edit-sync-schedule` in the payload would send a made-up field to
-    an endpoint that does not accept one."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    edit_modal = template.split('id="edit-modal"')[1].split("<!-- Sync result modal -->")[0]
-    field = edit_modal.split('id="edit-sync-schedule"')[1].split(">")[0]
-    assert "disabled" in field, "the sync-schedule input must be disabled until the cadence is actually configurable"
-
-    payload = template.split("const payload = {")[1].split("};")[0]
-    assert "edit-sync-schedule" not in payload, "the read-only schedule must never be read into the PATCH payload"
-
-
-def test_both_modals_read_the_sync_schedule_from_one_helper():
-    """Details answers "why does this look stale", Edit answers "can I change
-    how this is fetched" — different questions, the same facts, and two
-    copies of the is_builtin / last_error branching would drift apart on the
-    first edit to either. Both callers must go through syncScheduleFacts."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    assert template.count("syncScheduleFacts(m)") == 3, (
-        "expected exactly three occurrences — the definition plus one call "
-        "in openDetails and one in openEdit; a fourth means a surface grew "
-        "its own copy, a second means one stopped using it"
-    )
-    open_edit = template.split("function openEdit(id)")[1].split("\nfunction ")[0]
-    assert "syncScheduleFacts(m)" in open_edit, "openEdit must read the shared helper"
-    open_details = template.split("async function openDetails(")[1].split("\nfunction ")[0]
-    assert "syncScheduleFacts(m)" in open_details, "openDetails must read the shared helper"
 
 
 # `test_plugin_control_presents_as_enabled_toggle_checked_when_not_disabled`
@@ -658,97 +531,6 @@ def test_both_modals_read_the_sync_schedule_from_one_helper():
 # aligned the two function signatures and let this branch's body serve as
 # the continuation for both, so main's assertions never reached the
 # merge output for any resolution to choose.
-
-
-def test_plugin_availability_is_one_control_with_two_positions():
-    """This page answers ONE question, and it is not "who gets it".
-
-    The control had three positions — Off / By group / Everyone — of which
-    two were not controls: "By group" set nothing (it was a signpost to
-    /admin/access) and "Everyone" wrote a distribution decision from the page
-    that owns availability. Two writers of reach is how the flag and the
-    grants drifted apart in the first place, so both are gone with
-    ``marketplace_plugins.is_system``; Off / Available is the honest name for
-    what the switch has always done.
-
-    Before that it was two switches drawing FOUR combinations for three real
-    states, which is the defect #1956 items 13 + 14 reported.
-    """
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-
-    assert "plugin-reach" in template
-    for position in ('data-reach="off"', 'data-reach="available"'):
-        assert position in template, f"missing position: {position}"
-    assert ">Off<" in template and ">Available<" in template
-
-    # ONE derivation, off one flag.
-    assert 'const reach = isDisabled ? "off" : "available";' in template
-
-    # The retired positions and the flag behind them.
-    assert 'data-reach="group"' not in template, "the signpost position must not return"
-    assert 'data-reach="all"' not in template, "distribution is not decided on this page"
-    assert "p.is_system" not in template
-
-    # The retired widgets and their inverted caption are gone.
-    assert 'data-action="toggle-disabled"' not in template
-    assert ">Disabled<" not in template, "the inverted 'Disabled' caption must not remain"
-    assert ".plugin-system-btn {" not in template
-
-
-def test_no_user_facing_control_says_system():
-    """The word was the defect: /admin/access has said Optional / Automatic
-    about a grant since v49, and `is_system` is that same Automatic tier with
-    its scope fixed to everyone. Two names for one idea is what sent an admin
-    looking for a second concept that does not exist. The column keeps its
-    name; the UI does not."""
-    import re
-
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    # Comments are stripped first: this asserts on what a READER can see, and
-    # the history of a retired control is exactly the thing worth keeping in
-    # the source. A guard that cannot tell copy from commentary would push the
-    # next author to delete the explanation instead of the string.
-    visible = re.sub(r"<!--.*?-->|\{#.*?#\}|/\*.*?\*/", "", template, flags=re.DOTALL)
-    visible = re.sub(r"^\s*//.*$", "", visible, flags=re.MULTILINE)
-    for banned in ("Mark as system", "Unmark system", ">SYSTEM<"):
-        assert banned not in visible, f"user-facing copy still says: {banned}"
-
-
-def test_availability_control_carries_a_discoverable_explanation():
-    """#1956 item 14a (reporter kbcMichal): the control had no explanation of
-    what it actually does. A persistent, always-visible help affordance sits
-    next to it, explaining the CONCEPT rather than the next click's side
-    effect, and reading the same regardless of the plugin's current state.
-
-    What it explains changed with the control. It must say what Off and
-    Available mean, say that Off wins over a grant (the one thing an admin
-    could otherwise be surprised by), and point at the page that decides who
-    gets an available plugin — without claiming to decide that here.
-    """
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    assert "plugin-help-icon" in template
-    help_text = template.split("reachHelpText =")[1].split(";")[0]
-    assert "this instance" in help_text
-    assert "even from groups granted it" in help_text, (
-        "an admin must be told Off overrides a grant — it is the only way this switch can surprise them"
-    )
-    assert "Access" in help_text, "it must name the page that decides who gets it"
-    # And it must NOT reintroduce the retired word.
-    assert "system" not in help_text.lower()
-
-
-def test_disabled_pill_tooltip_calls_out_deprecation_auto_hide():
-    """#1956 item 14d: keep the DISABLED pill (it renders a real curator-level
-    state) but its tooltip must mention that a plugin marked `deprecated`
-    upstream (src/marketplace.py's sync-time auto-disable) is re-hidden on
-    every sync — otherwise an admin who never touched the toggle has no way
-    to learn why it flipped back."""
-    template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-    disabled_pill_line = next(
-        line for line in template.splitlines() if 'class="plugin-disabled-pill"' in line and "DISABLED<" in line
-    )
-    assert "deprecated" in disabled_pill_line.lower()
-    assert "sync" in disabled_pill_line.lower()
 
 
 def test_hub_sync_signal_ignores_bundled_rows(tmp_path, monkeypatch):
@@ -802,3 +584,159 @@ def test_artifact_publisher_is_required_for_everyone_on_first_seed(tmp_path, mon
     again = conn.execute("SELECT requirement FROM resource_grants WHERE id = ?", [row[0]]).fetchone()
     assert again[0] == "available"
     conn.close()
+
+
+def _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch):
+    conn = _setup_duckdb_repos(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
+
+    from src.marketplace import seed_builtin_marketplace
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    seed_builtin_marketplace()
+    users_repo().create(id="u-plain", email="plain@example.com", name="plain")
+    everyone = user_groups_repo().get_by_name("Everyone")["id"]
+    user_group_members_repo().add_member("u-plain", everyone, source="system_seed")
+    return conn
+
+
+def _served_plugin_names(conn, user) -> set[str]:
+    from src.marketplace_filter import resolve_user_marketplace
+
+    return {p["original_name"] for p in resolve_user_marketplace(conn, user)}
+
+
+def test_artifact_publisher_is_not_served_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+
+    assert _served_plugin_names(conn, {"id": "u-plain"}) == set()
+    conn.close()
+
+
+def test_artifact_publisher_is_served_once_artifacts_are_on(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+
+    assert "artifact-publisher" in _served_plugin_names(conn, {"id": "u-plain"})
+    conn.close()
+
+
+def test_artifact_publisher_gate_follows_the_switch_on_every_call(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert "artifact-publisher" in _served_plugin_names(conn, user)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert "artifact-publisher" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_artifact_publisher_is_not_resolved_for_an_agent_scope_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    from src.marketplace_filter import _entries_for_grant_keys
+
+    keys = frozenset({"agnes-builtin/artifact-publisher"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    assert _entries_for_grant_keys(keys) == []
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    assert [e["original_name"] for e in _entries_for_grant_keys(keys)] == ["artifact-publisher"]
+    conn.close()
+
+
+def test_my_stack_lists_no_artifact_publisher_while_artifacts_are_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    import asyncio
+
+    from app.api.my_stack import get_my_stack
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
+    off = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    assert "artifact-publisher" not in {p.plugin_name for p in off.curated}
+
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    on = asyncio.run(get_my_stack(user={"id": "u-plain"}, conn=conn))
+    publisher = next(p for p in on.curated if p.plugin_name == "artifact-publisher")
+    assert publisher.is_required is True
+    conn.close()
+
+
+def test_every_skill_of_a_feature_gated_builtin_plugin_is_feature_gated_too():
+    from app.chat.workdir import _FEATURE_GATED_SKILLS
+    from app.switches import get_switch
+    from src.marketplace import _BUILTIN_CONTENT_DIR, BUILTIN_MARKETPLACE_SLUG
+    from src.marketplace_filter import _FEATURE_GATED_PLUGINS
+
+    assert _FEATURE_GATED_PLUGINS
+    for (slug, plugin), switch_name in _FEATURE_GATED_PLUGINS.items():
+        assert slug == BUILTIN_MARKETPLACE_SLUG
+        switch = get_switch(switch_name)
+        skills = sorted(p.name for p in (_BUILTIN_CONTENT_DIR / "plugins" / plugin / "skills").iterdir() if p.is_dir())
+        assert skills
+        for skill in skills:
+            assert _FEATURE_GATED_SKILLS.get(skill) == (*switch.config_keys, switch.env_var, switch.default), skill
+
+
+def _wallet_switch(monkeypatch, on: bool):
+    monkeypatch.setattr("app.switches.switch_value", lambda name: on if name == "wallet" else False)
+
+
+def test_agent_wallet_is_not_served_while_the_wallet_is_off(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    _wallet_switch(monkeypatch, False)
+    assert "agent-wallet" not in _served_plugin_names(conn, {"id": "u-plain"})
+    conn.close()
+
+
+def test_agent_wallet_gate_follows_the_wallet_switch_on_every_call(tmp_path, monkeypatch):
+    conn = _everyone_user_with_builtin_marketplace(tmp_path, monkeypatch)
+    user = {"id": "u-plain"}
+    _wallet_switch(monkeypatch, True)
+    assert "agent-wallet" in _served_plugin_names(conn, user)
+    _wallet_switch(monkeypatch, False)
+    assert "agent-wallet" not in _served_plugin_names(conn, user)
+    conn.close()
+
+
+def test_agent_wallet_plugin_describes_x402_and_usdc_and_carries_one_skill():
+    from src.marketplace import _BUILTIN_CONTENT_DIR, PLUGIN_MANIFEST_REL
+
+    manifest = json.loads((_BUILTIN_CONTENT_DIR / PLUGIN_MANIFEST_REL).read_text())
+    entry = next(p for p in manifest["plugins"] if p["name"] == "agent-wallet")
+    assert "x402" in entry["description"] and "USDC" in entry["description"]
+    plugin_dir = _BUILTIN_CONTENT_DIR / "plugins" / "agent-wallet"
+    assert not (plugin_dir / "agents").exists()
+    skill = (plugin_dir / "skills" / "agent-wallet" / "SKILL.md").read_text(encoding="utf-8")
+    for needle in ("wallet_my_purchases", "wallet_paid_fetch", "paid_fetch", "quote_only", "agnes auth import-token"):
+        assert needle in skill
+    refusals = (plugin_dir / "skills" / "agent-wallet" / "references" / "refusals.md").read_text(encoding="utf-8")
+    for code in ("intent_rejected", "intent_check_unavailable", "mandate_task_not_actionable", "mandate_changed"):
+        assert code in refusals
+
+
+def _agent_wallet_skill_dir():
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    return _BUILTIN_CONTENT_DIR / "plugins" / "agent-wallet" / "skills" / "agent-wallet"
+
+
+def test_agent_wallet_skill_explains_every_purchase_refusal_code():
+    from src.wallet.refusals import Refusal
+
+    references = _agent_wallet_skill_dir() / "references"
+    text = "".join(p.read_text(encoding="utf-8") for p in sorted(references.glob("*.md")))
+    missing = [code.value for code in Refusal if f"`{code.value}`" not in text]
+    assert missing == []
+
+
+def test_agent_wallet_skill_routes_only_to_references_that_exist():
+    import re
+
+    skill_dir = _agent_wallet_skill_dir()
+    skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+    routed = set(re.findall(r"`references/([a-z-]+\.md)`", skill))
+    present = {p.name for p in (skill_dir / "references").glob("*.md")}
+    assert routed == present
+

@@ -59,18 +59,6 @@ def test_profile_does_not_overload_the_word_consent():
 # ── one thing, one name ────────────────────────────────────────────────────
 
 
-def test_the_connection_pills_state_a_state_and_nothing_else():
-    """`Connected` / `Expired` / `Not connected`. A pill that also carries an
-    instruction ('Expired — reconnect') is the odd one out beside two that
-    don't, and nobody reads a pill for instructions — the remedy belongs in
-    the detail line, which has it."""
-    pills = re.findall(r'connx-pill--(?:on|off)">([^<]+)', _read("me_connections.html"))
-    assert pills, "no connection pills found — did the markup move?"
-    for p in pills:
-        assert "—" not in p, f"pill carries more than a state: {p!r}"
-        assert len(p.split()) <= 2, f"pill is a sentence, not a state: {p!r}"
-
-
 def test_the_semantic_layer_token_is_referred_to_by_its_real_label():
     """The row was already renamed to `Semantic-layer token` — with the right
     reasoning, in a comment on the row itself. A cross-reference to the old

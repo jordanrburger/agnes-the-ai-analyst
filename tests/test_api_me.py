@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from contextlib import contextmanager
 
 import pytest
 
@@ -75,15 +76,82 @@ def test_body_is_the_spec_shape(client):
         "instance",
         "journey",
         "external_identity",
+        "conversations",
     }
     assert set(body["features"]) == {"can_chat", "can_agent_profiles", "can_news", "password_auth", "data_apps"}
-    assert set(body["brand"]) == {"name"}
+    assert set(body["brand"]) == {"name", "short"}
     assert set(body["instance"]) == {"id", "web_url"}
     assert set(body["journey"]) == {"started", "completed_steps", "total_steps"}
     # Nullable (task-7-review I-3): None when unresolvable/unavailable
     # (e.g. this instance's frozen DuckDB app-state backend, A3), a dict
     # shaped like GET /api/me/external-identity otherwise.
     assert body["external_identity"] is None or isinstance(body["external_identity"], dict)
+    assert body["conversations"] is None or set(body["conversations"]) == {"running", "limit"}
+
+
+class _CountingManager:
+    def __init__(self, running: int, cap: int) -> None:
+        from app.chat.config import ChatConfig
+
+        self._running = running
+        self.config = ChatConfig(concurrency_per_user=cap)
+        self.asked_for: list[str] = []
+
+    def active_count_for_user(self, user_email: str) -> int:
+        self.asked_for.append(user_email)
+        return self._running
+
+
+@contextmanager
+def _chat_manager(client, manager):
+    state = client["client"].app.state
+    previous = getattr(state, "chat_manager", None)
+    state.chat_manager = manager
+    try:
+        yield
+    finally:
+        if previous is None:
+            del state.chat_manager
+        else:
+            state.chat_manager = previous
+
+
+def test_conversations_reports_the_callers_running_count_against_the_live_cap(client):
+    manager = _CountingManager(running=2, cap=5)
+    with _chat_manager(client, manager):
+        body = _get(client, client["analyst_token"]).json()
+    assert body["conversations"] == {"running": 2, "limit": 5}
+    assert manager.asked_for == ["analyst@test.com"]
+
+
+def test_conversations_is_null_when_chat_is_off_even_though_chat_state_exists(client):
+    from app.chat.config import ChatConfig
+
+    state = client["client"].app.state
+    previous = (
+        getattr(state, "chat_manager", None),
+        getattr(state, "chat_repo", None),
+        getattr(state, "chat_config", None),
+    )
+    state.chat_manager = None
+    state.chat_repo = object()
+    state.chat_config = ChatConfig(enabled=False)
+    try:
+        body = _get(client, client["analyst_token"]).json()
+    finally:
+        state.chat_manager, state.chat_repo, state.chat_config = previous
+    assert body["conversations"] is None
+
+
+def test_conversations_is_null_rather_than_an_error_when_the_count_fails(client):
+    class BrokenManager(_CountingManager):
+        def active_count_for_user(self, user_email: str) -> int:
+            raise RuntimeError("coordination backend away")
+
+    with _chat_manager(client, BrokenManager(0, 3)):
+        r = _get(client, client["analyst_token"])
+    assert r.status_code == 200
+    assert r.json()["conversations"] is None
 
 
 def test_first_name_is_the_leading_word_of_a_two_word_display_name(client):
@@ -203,3 +271,17 @@ def test_web_url_falls_back_to_the_requests_own_origin_when_unconfigured(client,
     assert web_url, "web_url must never be empty"
     assert web_url.startswith("http")
     assert not web_url.endswith("/")
+
+
+def test_brand_short_is_distinct_from_the_full_brand_when_configured(client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme Data Analyst")
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme")
+    brand = _get(client, client["analyst_token"]).json()["brand"]
+    assert brand == {"name": "Acme Data Analyst", "short": "Acme"}
+
+
+def test_brand_short_falls_back_to_the_full_brand(client, monkeypatch):
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND", "Acme Data Analyst")
+    monkeypatch.delenv("AGNES_INSTANCE_BRAND_SHORT", raising=False)
+    brand = _get(client, client["analyst_token"]).json()["brand"]
+    assert brand == {"name": "Acme Data Analyst", "short": "Acme Data Analyst"}

@@ -17,7 +17,8 @@ Internal frame -> AG-UI event mapping:
 - ``tool_result``       -> ``TOOL_CALL_END`` (result)
 - ``done``              -> ``RUN_FINISHED``
 - ``error``             -> ``RUN_ERROR`` (message, + code per the code/kind
-  rule, + ``request_id``/``card_state`` when the error is about one card)
+  rule, + ``request_id``/``card_state`` when the error is about one card,
+  + ``retry_after_seconds`` when the runtime knows how long to wait)
 - ``approval_request``  -> ``APPROVAL_REQUEST``
 - ``approval_resolved`` -> ``APPROVAL_RESOLVED`` (the decision SUBMITTED for
   that card — see below)
@@ -104,6 +105,11 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         return start
     if ftype == "tool_result":
         end: dict[str, Any] = {"type": "TOOL_CALL_END", "result": frame.get("result")}
+        # The tool's name (same value as TOOL_CALL_START's `name`), so a
+        # client that never saw the start — joined mid-turn — can still say
+        # which tool this is the result of. Optional, like `tool_use_id`.
+        if frame.get("tool"):
+            end["name"] = frame.get("tool")
         if frame.get("tool_use_id"):
             end["tool_use_id"] = frame.get("tool_use_id")
         return end
@@ -199,6 +205,9 @@ def frame_to_agui(frame: dict[str, Any]) -> dict[str, Any] | None:
         if isinstance(request_id, str) and request_id and isinstance(card_state, str) and card_state:
             run_error["request_id"] = request_id
             run_error["card_state"] = card_state
+        retry_after = frame.get("retry_after_seconds")
+        if isinstance(retry_after, int) and not isinstance(retry_after, bool) and retry_after > 0:
+            run_error["retry_after_seconds"] = retry_after
         return run_error
     if ftype == "cancelled":
         return {"type": "RUN_ERROR", "message": "cancelled", "code": "cancelled"}

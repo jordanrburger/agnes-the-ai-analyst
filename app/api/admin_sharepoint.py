@@ -182,7 +182,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.auth.access import require_admin, require_facts_enabled
+from app.auth.access import require_admin, require_graph_enabled
 from app.auth.public_url import public_base_url
 from app.resource_types import ResourceType
 from src.collection_sources import SPLIT_PART_NAME_RE
@@ -897,24 +897,24 @@ def _collection_still_referenced(
 
 
 def _latest_run_anonymized_corpus_ids() -> set:
-    """Which collection ids the LATEST persisted ``facts_ingest_runs`` row
+    """Which collection ids the LATEST persisted ``graph_ingest_runs`` row
     declares it anonymized (spec §9.2 — the producer's own declaration, see
-    ``app/api/facts.py``'s ``FactsIngestAnonymizationReport``). This is what
+    ``app/api/graph.py``'s ``GraphIngestAnonymizationReport``). This is what
     turns "requested" (the wizard's checkbox, below) into "anonymized" —
     never rendering the latter from the checkbox alone (spec §13.2: "on a
     collection detail it is a state plus a named batch task, never a
     toggle").
 
-    Best-effort: ``facts_ingest_runs_repo()`` is PG-only (A3 ratchet) and
+    Best-effort: ``graph_ingest_runs_repo()`` is PG-only (A3 ratchet) and
     may not exist yet on a DuckDB-backed instance, or there may be no runs
     yet — either degrades to "nothing declared yet", never a 500 on the
     wizard's own scope listing (a badge that cannot prove itself should
     read as unproven, not crash the page that shows it).
     """
     try:
-        from src.repositories import facts_ingest_runs_repo
+        from src.repositories import graph_ingest_runs_repo
 
-        runs = facts_ingest_runs_repo().list_recent(limit=1)
+        runs = graph_ingest_runs_repo().list_recent(limit=1)
     except Exception:
         return set()
     if not runs:
@@ -1466,6 +1466,21 @@ async def browse_tree(
                     ),
                 },
             ) from exc
+        if exc.status_code == 403 and site_id and not drive_id:
+            # Listing a NAMED site's drives: under Sites.Selected a 403 here
+            # is that site's missing grant — the same verdict as the by-URL
+            # case above, and what "Test connection" keys on to tell a
+            # revoked grant from an outage (#2952).
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "error": "sharepoint_site_not_granted",
+                    "message": (
+                        "Graph refused this site (HTTP 403): the app registration has no grant on it. "
+                        "Grant the app access to this site (Sites.Selected)."
+                    ),
+                },
+            ) from exc
         if exc.status_code == 403 and not site_id and not drive_id:
             raise HTTPException(
                 status_code=502,
@@ -1760,14 +1775,14 @@ def facts_graph_counts(
     connection_id: str,
     _user: dict = Depends(require_admin),
 ):
-    """Fact/edge counts across this connection's OWN confirmed scopes (spec
+    """Node/edge counts across this connection's OWN confirmed scopes (spec
     §13.2's "Facts → graph" pipeline-strip cell) — a LAZY sibling of
     ``GET .../scopes``, fetched by the source card after it paints rather
     than computed as part of ``/admin/data-sources`` itself (perf
     follow-up, 2026-09-03 live finding).
 
     Production incident, same day, immediately after the fix above shipped:
-    ``facts_repo().count_visible_facts_for_collections``/``count_visible_
+    ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
     edges_for_collections`` are correct and deliberately per-collection —
     each is one query PER corpus_id, because the caller's own readable set
     is resolved once but the count itself is a genuinely separate,
@@ -1782,7 +1797,7 @@ def facts_graph_counts(
     `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
     EventLoop`, which keeps a slow repo call from delaying a concurrent
     `/healthz` — that dispatch was always correct; the query cost itself
-    was not survivable). Replaced with ``facts_repo().approximate_counts_
+    was not survivable). Replaced with ``graph_repo().approximate_counts_
     for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
     per-caller visibility resolution, capped at a 5s `statement_timeout` so
     a pathological corpus_id list fails fast instead of repeating the
@@ -1793,7 +1808,7 @@ def facts_graph_counts(
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
-    DuckDB-backed instance gets the typed ``501`` from ``facts_repo()`` via
+    DuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via
     the app-wide handler in ``app/main.py``, same as every other route that
     reaches an A3-ratchet PG-only repo.
     """
@@ -1802,12 +1817,12 @@ def facts_graph_counts(
     if not scope_ids:
         return {"facts": 0, "edges": 0, "graph_counts_kind": "approximate"}
 
-    from src.repositories import facts_repo
+    from src.repositories import graph_repo
 
-    counts = facts_repo().approximate_counts_for_collections(scope_ids)
-    facts_count = sum(c["facts"] for c in counts.values())
+    counts = graph_repo().approximate_counts_for_collections(scope_ids)
+    nodes_count = sum(c["facts"] for c in counts.values())
     edges_count = sum(c["edges"] for c in counts.values())
-    return {"facts": facts_count, "edges": edges_count, "graph_counts_kind": "approximate"}
+    return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 
 @router.post("/connections/{connection_id}/scopes", status_code=201)
@@ -2713,7 +2728,7 @@ async def consolidate_collections(
 
     * every row carrying a ``corpus_id`` for a source collection
       (``corpus_files``, ``corpus_chunks``, ``corpus_file_sources``,
-      ``corpus_file_events``, ``claims``, ``fact_alias_sources``) is
+      ``corpus_file_events``, ``claims``, ``node_alias_sources``) is
       re-pointed to the target, in ONE transaction
       (:class:`src.repositories.sharepoint_collection_consolidation_pg.
       SharePointCollectionConsolidationPgRepository`);
@@ -4420,7 +4435,7 @@ def _trigger_shard_rerun(
     from connectors.sharepoint.crawler import (
         _clear_stale_stop_for_trigger,
         _enqueue_shard_plan,
-        _predates_remainder_scope_fix,
+        _plan_is_current,
         _PreviousRunStillDraining,
         claim_run_generation,
         load_state,
@@ -4443,7 +4458,7 @@ def _trigger_shard_rerun(
     # the rest would hand back shard numbers that mean something different
     # from the ones the operator is reading off the run they are retrying.
     # An ordinary trigger re-plans and clears this.
-    if any(_predates_remainder_scope_fix(shard) for shard in persisted_shards):
+    if not _plan_is_current(state.get("shard_plan")):
         raise HTTPException(
             status_code=409,
             detail={"error": "stale_shard_plan", "connection_id": connection_id},
@@ -4939,7 +4954,7 @@ async def trigger_facts_extraction(
     gate below (same ordering as :func:`trigger_extraction`). Then refuses
     cleanly — never a job that fails later in a worker — with ``409
     facts_extraction_disabled`` when either of the stage's two switches
-    (``extraction.facts.enabled``, ``facts.enabled``) is off; see
+    (``extraction.facts.enabled``, ``graph.enabled``) is off; see
     :func:`_facts_extraction_readiness`.
 
     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap
@@ -5006,7 +5021,7 @@ class FactsResetNoClaimsRequest(BaseModel):
     dry_run: bool = False
 
 
-@router.post("/connections/{connection_id}/facts/reset-no-claims", dependencies=[Depends(require_facts_enabled)])
+@router.post("/connections/{connection_id}/facts/reset-no-claims", dependencies=[Depends(require_graph_enabled)])
 async def reset_facts_no_claims(
     connection_id: str,
     body: Optional[FactsResetNoClaimsRequest] = None,

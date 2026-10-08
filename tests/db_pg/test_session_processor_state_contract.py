@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 def _make_duckdb_repo(tmp_path):
     # Route through `_open_duckdb` (not bare `duckdb.connect`) so the session
@@ -39,14 +41,13 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine, monkeypatch):
     from pathlib import Path
 
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     from src import db_pg
@@ -455,6 +456,38 @@ class TestProcessorVersionInvalidation:
         found = repos["repo"].scan_unprocessed_for("usage", sess, version=4)
         assert [(u, f.name) for u, f in found] == [("alice", "a.jsonl")]
 
+    def test_a_newer_stored_version_is_processed_only_when_the_caller_accepts_newer(self, repos):
+        repos["repo"].mark_processed(
+            processor_name="facets",
+            session_file="alice/a.jsonl",
+            username="alice",
+            items_count=1,
+            file_hash="abc123",
+            version=2,
+        )
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "abc123", version=1) is False
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "abc123", version=1, accept_newer=True) is True
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "other", version=1, accept_newer=True) is False
+        assert repos["repo"].is_processed("facets", "alice/a.jsonl", "abc123", version=3, accept_newer=True) is False
+
+    def test_scan_keeps_a_newer_stored_version_when_the_caller_accepts_newer(self, repos, tmp_path):
+        sess = tmp_path / "sessions"
+        p = _write_session(sess, "alice", "a.jsonl", '{"x":1}\n')
+        repos["repo"].mark_processed(
+            processor_name="facets",
+            session_file="alice/a.jsonl",
+            username="alice",
+            items_count=1,
+            file_hash=_md5(p),
+            version=2,
+        )
+        pa = _processed_at_utc(repos, "facets", "alice/a.jsonl")
+        _set_mtime(p, pa - timedelta(seconds=30))
+
+        assert repos["repo"].scan_unprocessed_for("facets", sess, version=1, accept_newer=True) == []
+        assert len(repos["repo"].scan_unprocessed_for("facets", sess, version=1)) == 1
+        assert len(repos["repo"].scan_unprocessed_for("facets", sess, version=3, accept_newer=True)) == 1
+
     def test_scan_surfaces_legacy_row_when_version_introduced(self, repos, tmp_path):
         sess = tmp_path / "sessions"
         p = _write_session(sess, "alice", "a.jsonl", '{"x":1}\n')
@@ -489,3 +522,15 @@ class TestProcessorVersionInvalidation:
         pa = _processed_at_utc(repos, "usage", "alice/a.jsonl")
         _set_mtime(p, pa - timedelta(milliseconds=10))
         assert repos["repo"].scan_unprocessed_for("usage", sess, version=3) == []
+
+
+def test_delete_for_session_files_removes_every_processor_row_of_those_files(repos):
+    _seed(repos, "usage", "u-1/a.jsonl")
+    _seed(repos, "facets", "u-1/a.jsonl")
+    _seed(repos, "usage", "u-1/b.jsonl")
+
+    assert repos["repo"].delete_for_session_files(["u-1/a.jsonl"]) == 2
+
+    assert repos["repo"].processed_session_files("usage") == {"u-1/b.jsonl"}
+    assert repos["repo"].processed_session_files("facets") == set()
+    assert repos["repo"].delete_for_session_files([]) == 0

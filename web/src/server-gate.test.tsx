@@ -7,7 +7,8 @@ import type { Bootstrap } from './bootstrap'
 import { createAppRouter } from './router'
 import { handoff } from './routes/__root'
 
-// The pilot: a screen the bundle has, at a path the server still renders as Jinja.
+// The pilot: a screen the bundle has. Each case hands the router its own route
+// list, so the served flag here is the test's, not web/spa-routes.json's.
 const PILOT = '/admin/knowledge-digests'
 
 beforeEach(() => {
@@ -29,7 +30,7 @@ function mountAt(path: string, routes: Bootstrap['routes']) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'tok',
-    instance: { name: 'Agnes' },
+    instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     routes,
   }
@@ -61,5 +62,30 @@ describe('the server’s route list decides what the bundle renders', () => {
 
     expect(await screen.findByRole('heading', { name: 'Knowledge digests' })).toBeInTheDocument()
     expect(go).not.toHaveBeenCalled()
+  })
+
+  it('matches a parameterized route by template, not by exact string, so it never bounces to the server', () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt('/admin/data-packages/pkg_1', [
+      { path: '/admin/data-packages/{package_id}', spa: true },
+    ])
+
+    // No file route exists yet for this path (it lands in Slice C), so the
+    // router's own not-found still fires — but ServerGate's job is done the
+    // moment it stops handing a listed SPA path back to the server.
+    expect(go).not.toHaveBeenCalled()
+  })
+
+  it('hands a literal sibling of a parameterized route to the server, as the server would serve it', async () => {
+    const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
+    mountAt('/admin/data-packages/new', [
+      {
+        path: '/admin/data-packages/{package_id}',
+        spa: true,
+        literal_siblings: ['/admin/data-packages/new'],
+      },
+    ])
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith('/admin/data-packages/new'))
   })
 })

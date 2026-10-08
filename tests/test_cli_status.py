@@ -3,9 +3,9 @@
 import json
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.status import status_app
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
@@ -65,6 +65,29 @@ def test_status_initialized_via_init_complete_sentinel(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert "yes" in result.output.lower()
     assert "agnes init" not in _clean(result.output)
+
+
+def _signed_in(conversations):
+    return {"signed_in": True, "account_id": "u1", "instance_id": "inst", "conversations": conversations}
+
+
+def test_status_shows_running_conversations_against_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setattr("cli.commands.auth._auth_status_payload", lambda: _signed_in({"running": 2, "limit": 5}))
+    result = runner.invoke(status_app)
+    assert result.exit_code == 0, result.output
+    assert "Conversations: 2/5 running" in _clean(result.output)
+    body = json.loads(runner.invoke(status_app, ["--json"]).output)
+    assert body["conversations"] == {"running": 2, "limit": 5}
+
+
+def test_status_says_nothing_about_conversations_when_the_server_did_not_count(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    monkeypatch.setattr("cli.commands.auth._auth_status_payload", lambda: _signed_in(None))
+    result = runner.invoke(status_app)
+    assert result.exit_code == 0, result.output
+    assert "Conversations" not in result.output
+    assert json.loads(runner.invoke(status_app, ["--json"]).output)["conversations"] is None
 
 
 def test_status_json(tmp_path, monkeypatch):

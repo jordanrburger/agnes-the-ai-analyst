@@ -151,7 +151,7 @@ def test_list_schedules_with_user_pat_returns_200(env):
     token = _mint_user_pat(env["user"])
     r = env["client"].get("/api/v1/agents/default/schedules", headers=_auth(token))
     assert r.status_code == 200
-    assert r.json() == {"data": [], "has_more": False, "next_cursor": None}
+    assert r.json() == {"data": [], "has_more": False, "next_cursor": None, "runs_available": False}
 
 
 def test_list_memories_with_user_pat_returns_200(env):
@@ -186,7 +186,7 @@ def test_list_schedules_with_stack_pat_returns_200(env):
     token = _mint_user_pat(env["user"], surface="stack")
     r = env["client"].get("/api/v1/agents/default/schedules", headers=_auth(token))
     assert r.status_code == 200
-    assert r.json() == {"data": [], "has_more": False, "next_cursor": None}
+    assert r.json() == {"data": [], "has_more": False, "next_cursor": None, "runs_available": False}
 
 
 # ---------------------------------------------------------------------------

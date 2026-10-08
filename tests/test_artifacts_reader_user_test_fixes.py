@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -28,6 +29,12 @@ from fastapi.testclient import TestClient
 from app.artifacts.reader_auth import CSRF_COOKIE, HANDOFF_NONCE_COOKIE, VIEWER_COOKIE, note_view_as_change
 from src.artifacts.secrets import hash_secret, mint_viewer_cookie, read_viewer_claims
 from tests.artifacts import reader_fixtures as _fx
+
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+CSRF_COOKIE = "__Host-" + CSRF_COOKIE
+HANDOFF_NONCE_COOKIE = "__Host-" + HANDOFF_NONCE_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
 
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
@@ -165,11 +172,11 @@ def test_not_found_is_an_html_page_for_a_browser_and_json_for_a_script(reader, r
     # Signed in, but the artifact is not shared with this person.
     reader_state["artifact"].update(visibility="instance", owner_user_id="somebody-else")
     client = _session(reader, "viewer1")
-    page = client.get(f"/p/{SHARE}", headers=HTML)
+    page = client.get(f"/p/{SHARE}/raw", headers=HTML)
     assert page.status_code == 404
     assert page.headers["content-type"].startswith("text/html")
     assert "Nothing to read here" in page.text
-    assert "/_signout" in page.text  # signed in: offer the way out
+    assert "/_signout" in page.text
     api = client.get(f"/p/{SHARE}", headers=JSON)
     assert api.status_code == 404
     assert api.json()["error"] == "not_found"
@@ -223,7 +230,12 @@ def test_sign_out_refuses_origin_null(reader):
     assert response.status_code == 403
 
 
-def test_the_reader_menu_offers_sign_out_only_to_a_signed_in_reader(reader, reader_state):
+def test_the_reader_menu_tag_still_discloses_signed_in(reader, reader_state):
+    """`data-signed-in` still rides the tag (other chrome, and a reader
+    inspecting the DOM, may care), but the menu itself no longer builds a
+    sign-out row from it (spec §8.5 v2 redesign, product decision): that row
+    was retired outright -- `/_signout` remains reachable directly, just not
+    linked from inside a document a reader might not trust."""
     from app.artifacts import pages
 
     assert 'data-signed-in="1"' in pages.reader_menu_script_tag(SHARE, signed_in=True)
@@ -231,7 +243,13 @@ def test_the_reader_menu_offers_sign_out_only_to_a_signed_in_reader(reader, read
     assert 'data-signed-in="0"' in reader.get(f"/p/{SHARE}", headers=HTML).text
     assert 'data-signed-in="1"' in _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
     js = (STATIC / "reader-menu.js").read_text()
-    assert '"/_signout?next="' in js
+    # Strip comments before asserting on CODE: the header comment above
+    # itself names `/_signout` while explaining that the route still works,
+    # which would otherwise false-positive this check.
+    code = re.sub(r"/\*.*?\*/", "", js, flags=re.DOTALL)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.MULTILINE)
+    assert "/_signout" not in code
+    assert "Sign out of the reader host" not in code
 
 
 # -- 4. the unlock form works in a browser ------------------------------------
@@ -290,10 +308,13 @@ def test_a_view_as_reader_is_told_comments_are_closed(reader, reader_state):
     assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is False
 
 
-def test_a_final_artifact_is_closed_to_comments_on_first_paint(reader, reader_state):
-    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, status="final")
-    page = _session(reader, ANALYST).get(f"/p/{SHARE}/review", headers=HTML).text
-    assert '<p class="rv-hint" id="rv-closed">' in page
+def test_a_final_artifact_stays_open_to_comments_on_first_paint(reader, reader_state):
+    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, status="final", comments_open=True)
+    client = _session(reader, ANALYST)
+    page = client.get(f"/p/{SHARE}/review", headers=HTML).text
+    assert '<p class="rv-hint" id="rv-closed">' not in page
+    assert client.get(f"/p/{SHARE}/comments", headers=JSON).json()["may_comment"] is True
+
 
 
 def test_review_js_opens_the_composer_only_for_a_reader_who_may_comment():

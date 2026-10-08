@@ -35,7 +35,9 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Callable, Mapping, Optional, Sequence, TypedDict
+from bisect import bisect_left
+from collections.abc import Callable, Mapping, Sequence
+from typing import TypedDict
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +61,7 @@ class CheckReport(TypedDict):
     findings: list[Finding]
     rules_run: list[str]
     files_scanned: int
-    skipped: Optional[str]
+    skipped: str | None
 
 
 # Per-file cap — mirrors the idea (and, not by accident, the number) of
@@ -155,15 +157,134 @@ def _split_top_level_args(text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# Two more pattern shapes shared by several rules below, replacing regexes
+# that were quadratic or cubic on a pushed file — an app owner's own text,
+# scanned inline on the request that deploys it (`deploy_data_app`, an
+# `async def` route: `re` holds the GIL for the whole match, so a slow one
+# stalls every request this process is serving; security playbook, section 5).
+# ---------------------------------------------------------------------------
+
+
+def _all_occurrences(hay: str, needle: str) -> list[int]:
+    """Every start index of the literal `needle` in `hay`, in order."""
+    out: list[int] = []
+    at = hay.find(needle)
+    while at != -1:
+        out.append(at)
+        at = hay.find(needle, at + 1)
+    return out
+
+
+def _opener_reaches_target_before_close(
+    hay: str, opener_re: re.Pattern[str], target_positions: list[int], paren_positions: list[int]
+) -> bool:
+    """True when some match of `opener_re` in `hay` is followed by one of
+    `target_positions` before the next `)` (or before the end of `hay`, if there is none).
+
+    This is what `opener[^)]*target` asked with a regex — an opener whose own window never
+    reaches a `)` rescans to the end of `hay` on every attempt, and a `hay` made of such
+    openers is quadratic. `target_positions` and `paren_positions` are computed once,
+    ascending, so every opener asks "what's the next one at or after here" by bisection
+    instead of a fresh scan, and the search stops at the first opener that works.
+    """
+    if not target_positions:
+        return False
+    start = 0
+    while True:
+        m = opener_re.search(hay, start)
+        if m is None:
+            return False
+        after = m.end()
+        i = bisect_left(target_positions, after)
+        if i < len(target_positions):
+            j = bisect_left(paren_positions, after)
+            paren_pos = paren_positions[j] if j < len(paren_positions) else None
+            if paren_pos is None or paren_pos > target_positions[i]:
+                return True
+        start = m.start() + 1
+
+
+def _lazy_capture(after_head: str, *, semicolon: bool, min_ws: int) -> str | None:
+    """What `\\s*(.+?)\\s*$`, `\\s+(.+?);?\\s*$` or `\\s*(.+?);?\\s*$` captures from
+    `after_head` — `min_ws=1` for the `\\s+` shape, `0` for `\\s*`; `semicolon=True` adds
+    the optional trailing `;` the second and third shapes have.
+
+    The lazy body and the whitespace (and the optional `;`) around it can all claim the
+    same characters, which is what made the original quadratic: every position of a long
+    run of whitespace was tried against every position left in it. There is only one
+    resolution once you don't have to arrive at it by backtracking — the leading run of
+    `min_ws`-or-more whitespace is skipped (all of it, unless that would leave nothing for
+    the body, in which case it keeps back exactly one character), what's left is trimmed of
+    trailing whitespace, and one trailing `;` is trimmed too, UNLESS that would leave the
+    body empty (the body needs at least one character, same as `.+?` does).
+
+    Every caller passes one line of `str.splitlines()` output (never a raw file), which is
+    the only thing that makes treating every whitespace character alike safe: `.+?` (no
+    `re.DOTALL`) excludes just `\\n` specifically, not whitespace generally, but a line from
+    `splitlines()` can never contain a `\\n` — or any of the other nine characters it also
+    splits on — for the distinction to matter.
+    """
+    w = 0
+    while w < len(after_head) and after_head[w].isspace():
+        w += 1
+    if w < min_ws:
+        return None
+    if w == len(after_head):
+        return None if w == min_ws else after_head[-1:]
+    body = after_head[w:]
+    last = len(body) - 1
+    while body[last].isspace():
+        last -= 1
+    if semicolon and body[last] == ";":
+        return body[:last] if last >= 1 else body[:1]
+    return body[: last + 1]
+
+
+def _first_lazy_capture(line: str, head_re: re.Pattern[str], *, semicolon: bool, min_ws: int) -> str | None:
+    """`_lazy_capture` after the first (leftmost, per `.search` semantics) occurrence of
+    `head_re` in `line` whose remainder actually yields a value — a marker that occurs more
+    than once on one line is vanishingly rare, but `.search` (unlike `.match`) does not stop
+    at the first occurrence if what follows it can't satisfy the rest of the pattern."""
+    for m in head_re.finditer(line):
+        value = _lazy_capture(line[m.end() :], semicolon=semicolon, min_ws=min_ws)
+        if value is not None:
+            return value
+    return None
+
+
+# ---------------------------------------------------------------------------
 # DA001 — static root exposure (Node)
 # ---------------------------------------------------------------------------
 
 _DA001_CALL_RE = re.compile(r"(?:express\.static|serveStatic)\s*\(")
-_DA001_FASTIFY_RE = re.compile(r"fastify\.register\([^)]*static", re.IGNORECASE)
+#: `fastify.register(...static` — was `re.compile(r"fastify\.register\([^)]*static",
+#: re.IGNORECASE)`, applied with `.search`: an opener whose `[^)]*` window never reaches a
+#: `)` rescans the rest of the line looking for "static" on every attempt, so a line made of
+#: such openers (255 KB of them, no `)` or "static" anywhere) is quadratic. Two IGNORECASE
+#: LITERAL patterns (still safe — no unbounded quantifier) find every opener and every
+#: "static" once; `_opener_reaches_target_before_close` does the rest. `str.lower()` is not
+#: a substitute here: it does not fold `İ`/`ı` onto `i` or `ſ` onto `s` the way
+#: `re.IGNORECASE` does (security playbook, section 5).
+_DA001_FASTIFY_OPENER_RE = re.compile(re.escape("fastify.register("), re.IGNORECASE)
+_DA001_STATIC_WORD_RE = re.compile(re.escape("static"), re.IGNORECASE)
 _DA001_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 _DA001_PATH_CALL_RE = re.compile(r"path\.(?:join|resolve)\s*\(")
 _DA001_ANCHORS = {"__dirname", "process.cwd()"}
 _DA001_ROOT_MARKERS = {".", "/", "/app", ".."}
+
+
+def _fastify_static_registration(line: str) -> bool:
+    statics = [m.start() for m in _DA001_STATIC_WORD_RE.finditer(line)]
+    parens = _all_occurrences(line, ")")
+    return _opener_reaches_target_before_close(line, _DA001_FASTIFY_OPENER_RE, statics, parens)
+
+
+#: `^\s*(?:const|let|var)\s+IDENT\s*=` — the deterministic part of what used to be one
+#: pattern ending `\s*=\s*(.+?);?\s*$` (see `_lazy_capture`), compiled fresh per identifier
+#: since IDENT varies; the `\s+`/`\s*` here only ever have one viable length (IDENT is a
+#: fixed, non-whitespace literal right after), so — unlike the tail — they need no special
+#: handling.
+_DA001_IDENTIFIER_HEAD_TMPL = r"^\s*(?:const|let|var)\s+{}\s*="
 
 
 def _resolve_same_file_identifier(raw_arg: str, lines: list[str]) -> str:
@@ -174,11 +295,14 @@ def _resolve_same_file_identifier(raw_arg: str, lines: list[str]) -> str:
     cross-file/import resolution (see module docstring: no interpreter)."""
     if not _DA001_IDENTIFIER_RE.match(raw_arg):
         return raw_arg
-    pattern = re.compile(r"^\s*(?:const|let|var)\s+" + re.escape(raw_arg) + r"\s*=\s*(.+?);?\s*$")
+    head_re = re.compile(_DA001_IDENTIFIER_HEAD_TMPL.format(re.escape(raw_arg)))
     for line in lines:
-        m = pattern.match(line)
-        if m:
-            return m.group(1).strip()
+        m = head_re.match(line)
+        if not m:
+            continue
+        value = _lazy_capture(line[m.end() :], semicolon=True, min_ws=0)
+        if value is not None:
+            return value.strip()
     return raw_arg
 
 
@@ -237,7 +361,7 @@ def _check_da001(path: str, lines: list[str]) -> list[Finding]:
                         line=line,
                     )
                 )
-        elif _DA001_FASTIFY_RE.search(line):
+        elif _fastify_static_registration(line):
             findings.append(
                 _finding(
                     "DA001",
@@ -256,7 +380,9 @@ def _check_da001(path: str, lines: list[str]) -> list[Finding]:
 # DA002 — static root exposure (Python)
 # ---------------------------------------------------------------------------
 
-_DA002_STATIC_FOLDER_RE = re.compile(r"app\.static_folder\s*=\s*(.+?)\s*$")
+#: The deterministic part of what used to be one pattern ending `\s*=\s*(.+?)\s*$` — see
+#: `_lazy_capture` for why that tail is now a walk instead of a regex.
+_DA002_STATIC_FOLDER_HEAD_RE = re.compile(r"app\.static_folder\s*=")
 _DA002_BAD_VALUES = {".", "os.getcwd()", "Path(__file__).parent", "/app", ".."}
 
 
@@ -267,7 +393,7 @@ def _da002_bad_value(raw: str) -> bool:
 def _check_da002(path: str, lines: list[str]) -> list[Finding]:
     findings: list[Finding] = []
     for lineno, line in enumerate(lines, start=1):
-        value: Optional[str] = None
+        value: str | None = None
         idx = line.find("StaticFiles(")
         if idx != -1:
             kw_idx = line.find("directory=", idx)
@@ -278,9 +404,7 @@ def _check_da002(path: str, lines: list[str]) -> list[Finding]:
             if idx != -1:
                 value = _scan_value(line, idx + len("send_from_directory("))
         if value is None:
-            m = _DA002_STATIC_FOLDER_RE.search(line)
-            if m:
-                value = m.group(1)
+            value = _first_lazy_capture(line, _DA002_STATIC_FOLDER_HEAD_RE, semicolon=False, min_ws=0)
         if value is not None and _da002_bad_value(value):
             findings.append(
                 _finding(
@@ -300,7 +424,9 @@ def _check_da002(path: str, lines: list[str]) -> list[Finding]:
 # DA003 — nginx root/alias
 # ---------------------------------------------------------------------------
 
-_DA003_DIRECTIVE_RE = re.compile(r"^\s*(root|alias)\s+(.+?);?\s*$")
+#: The deterministic part of what used to be one pattern ending `\s+(.+?);?\s*$` — see
+#: `_lazy_capture` for why that tail is now a walk instead of a regex.
+_DA003_DIRECTIVE_HEAD_RE = re.compile(r"^\s*(root|alias)")
 _DA003_AUTOINDEX_RE = re.compile(r"^\s*autoindex\s+on\s*;?\s*$")
 _DA003_SINGLE_SEGMENT_RE = re.compile(r"^/[^/]+$")
 
@@ -315,13 +441,14 @@ def _da003_bad_target(raw_target: str) -> bool:
 def _check_da003(path: str, lines: list[str]) -> list[Finding]:
     findings: list[Finding] = []
     for lineno, line in enumerate(lines, start=1):
-        m = _DA003_DIRECTIVE_RE.match(line)
-        if m and _da003_bad_target(m.group(2)):
+        m = _DA003_DIRECTIVE_HEAD_RE.match(line)
+        value = _lazy_capture(line[m.end() :], semicolon=True, min_ws=1) if m else None
+        if value is not None and _da003_bad_target(value):
             findings.append(
                 _finding(
                     "DA003",
                     "warn",
-                    f"nginx `{m.group(1)}` serves {m.group(2).strip()!r} — scope it to a named "
+                    f"nginx `{m.group(1)}` serves {value.strip()!r} — scope it to a named "
                     "subdirectory of built assets.",
                     path=path,
                     lineno=lineno,
@@ -431,17 +558,29 @@ def _check_da005(path: str, lines: list[str]) -> list[Finding]:
 # DA006 — debug mode (info)
 # ---------------------------------------------------------------------------
 
+#: `app.run(...debug=True)` — was `re.compile(r"app\.run\([^)]*\bdebug\s*=\s*True")`, the
+#: same `opener[^)]*target` shape as the fastify pattern above (30,000 openers with no `)`
+#: anywhere: 16.5 s). `_DA006_DEBUG_TRUE_RE` on its own is safe to `finditer` over the whole
+#: line — `\bdebug\s*=\s*True` has no unbounded piece that can hand characters to a
+#: neighbour — only the enclosing `[^)]*` rescan was the problem.
+_DA006_APP_RUN_OPENER_RE = re.compile(r"app\.run\(")
+_DA006_DEBUG_TRUE_RE = re.compile(r"\bdebug\s*=\s*True")
 _DA006_PATTERNS = (
-    re.compile(r"app\.run\([^)]*\bdebug\s*=\s*True"),
     re.compile(r"\bFLASK_DEBUG\b"),
     re.compile(r"res\.(?:json|send)\(\s*(?:err|error)\s*\)"),
 )
 
 
+def _debug_true_call(line: str) -> bool:
+    debugs = [m.start() for m in _DA006_DEBUG_TRUE_RE.finditer(line)]
+    parens = _all_occurrences(line, ")")
+    return _opener_reaches_target_before_close(line, _DA006_APP_RUN_OPENER_RE, debugs, parens)
+
+
 def _check_da006(path: str, lines: list[str]) -> list[Finding]:
     findings: list[Finding] = []
     for lineno, line in enumerate(lines, start=1):
-        if any(rx.search(line) for rx in _DA006_PATTERNS):
+        if _debug_true_call(line) or any(rx.search(line) for rx in _DA006_PATTERNS):
             findings.append(
                 _finding(
                     "DA006",

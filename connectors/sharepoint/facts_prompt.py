@@ -59,7 +59,7 @@ PROMPT_VERSION = "3"
 #: There was no generation-side quote-length instruction at all before this,
 #: so the model emitted quotes of arbitrary length and the pass paid output
 #: tokens for every character of them. (``INLINE_QUOTE_MAX_CHARS`` in
-#: :mod:`src.repositories.facts_pg` is unrelated: a READ-side cap that
+#: :mod:`src.repositories.graph_pg` is unrelated: a READ-side cap that
 #: shortens a quote for inline display long after it was paid for.)
 #:
 #: 240, not lower, because this is a ceiling on WASTE and not a budget an

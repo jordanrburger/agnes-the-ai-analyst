@@ -54,6 +54,14 @@ def _make_owner_and_group(owner_id="owner1", owner_email="owner@test.com", group
     }
 
 
+def _make_outsider(user_id="outsider1", email="outsider@test.com") -> str:
+    from app.auth.jwt import create_access_token
+    from src.repositories import users_repo
+
+    users_repo().create(id=user_id, email=email, name="Outsider")
+    return create_access_token(user_id, email)
+
+
 def _create_agent(client, token, name="My Agent") -> str:
     r = client.post("/api/v1/agents", json={"name": name}, headers=_auth(token))
     assert r.status_code == 201, r.text
@@ -100,6 +108,112 @@ def test_non_admin_owner_share_queues_a_pending_request_no_grant_yet(tmp_path, m
     assert rows[0]["resource_id"] == agent_id
     assert rows[0]["requested_group_id"] == env["group_id"]
     assert rows[0]["status"] == "pending"
+
+
+def test_non_admin_owner_share_with_everyone_queues_a_pending_request(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _create_agent(client, env["owner_token"])
+
+    r = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    body = r.json()
+    assert body["group_ids"] == []
+    assert body["pending_group_ids"] == ["everyone"]
+    assert body["visibility"] == "private"
+
+    got = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"]))
+    assert got.json()["pending_group_ids"] == ["everyone"]
+
+    again = client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    assert again.status_code == 202
+    listed = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token))
+    assert listed.json()["total"] == 1
+
+
+def test_admin_approving_an_everyone_request_writes_an_everyone_scoped_grant(tmp_path, monkeypatch, pg_engine):
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    outsider_token = _make_outsider()
+    agent_id = _create_agent(client, env["owner_token"])
+    client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
+        "id"
+    ]
+    assert client.get(f"/api/v1/agents/{agent_id}", headers=_auth(outsider_token)).status_code == 404
+
+    r = client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "approve"},
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == 200, r.text
+
+    grants = [
+        g
+        for g in resource_grants_repo().list_all(resource_type="agent")
+        if g["resource_id"] == agent_id and g["group_id"] == carrier_group_id()
+    ]
+    assert len(grants) == 1
+    assert grants[0]["scope"] == EVERYONE
+
+    got = client.get(f"/api/sharing/agent/{agent_id}", headers=_auth(env["owner_token"]))
+    assert got.json()["group_ids"] == ["everyone"]
+    assert got.json()["visibility"] == "workspace"
+    assert got.json()["pending_group_ids"] == []
+    assert client.get(f"/api/v1/agents/{agent_id}", headers=_auth(outsider_token)).status_code == 200
+
+
+def test_approving_an_everyone_request_widens_a_plain_grant_already_on_the_carrier_group(
+    tmp_path, monkeypatch, pg_engine
+):
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    outsider_token = _make_outsider()
+    agent_id = _create_agent(client, env["owner_token"])
+    client.put(
+        f"/api/sharing/agent/{agent_id}",
+        json={"group_ids": ["everyone"]},
+        headers=_auth(env["owner_token"]),
+    )
+    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
+        "id"
+    ]
+    resource_grants_repo().create(carrier_group_id(), "agent", agent_id, assigned_by="admin1")
+
+    r = client.patch(
+        f"/api/admin/share-requests/{request_id}",
+        json={"decision": "approve"},
+        headers=_auth(admin_token),
+    )
+    assert r.status_code == 200, r.text
+
+    grants = [
+        g
+        for g in resource_grants_repo().list_all(resource_type="agent")
+        if g["resource_id"] == agent_id and g["group_id"] == carrier_group_id()
+    ]
+    assert len(grants) == 1
+    assert grants[0]["scope"] == EVERYONE
+    assert client.get(f"/api/v1/agents/{agent_id}", headers=_auth(outsider_token)).status_code == 200
 
 
 def test_double_submitted_put_does_not_duplicate_the_pending_request(tmp_path, monkeypatch, pg_engine):
@@ -222,19 +336,8 @@ def test_admin_decide_rejects_unknown_decision_value(tmp_path, monkeypatch, pg_e
     assert still_pending["total"] == 1
 
 
-# ---------------------------------------------------------------------------
-# Admin moderation hub — the "Pending agent shares" zone (web UI)
-# ---------------------------------------------------------------------------
 
-
-def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monkeypatch, pg_engine):
-    # The hub is hidden by default (`features.store_moderation_enabled`) and
-    # redirects home — tests/test_retired_admin_surfaces.py owns that. This
-    # test is about the zone the hub RENDERS, which only exists with the page
-    # on. Note the hub is currently the only UI for this queue; with it hidden,
-    # the API half below (`/api/admin/share-requests`) is the whole story, and
-    # that half is deliberately ungated.
-    monkeypatch.setenv("AGNES_STORE_MODERATION_ENABLED", "1")
+def test_pending_agent_share_is_listed_and_approve_clears_it(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"], name="Hub Agent")
@@ -244,16 +347,11 @@ def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monk
         headers=_auth(env["owner_token"]),
     )
 
-    page = client.get("/admin/store", headers=_auth(admin_token))
-    assert page.status_code == 200
-    assert "Pending agent shares" in page.text
-    assert "Hub Agent" in page.text
-    assert "owner@test.com" in page.text
-    assert "c6-group" in page.text
+    pending = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert pending["total"] == 1
+    assert pending["data"][0]["resource_name"] == "Hub Agent"
 
-    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
-        "id"
-    ]
+    request_id = pending["data"][0]["id"]
     approved = client.patch(
         f"/api/admin/share-requests/{request_id}",
         json={"decision": "approve"},
@@ -261,9 +359,8 @@ def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monk
     )
     assert approved.status_code == 200
 
-    page_after = client.get("/admin/store", headers=_auth(admin_token))
-    assert "No agent shares waiting on approval." in page_after.text
-    assert "Hub Agent" not in page_after.text
+    after = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert after["total"] == 0
 
 
 # ---------------------------------------------------------------------------

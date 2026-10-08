@@ -380,9 +380,7 @@ def test_submitting_and_opening_a_transcript_both_re_arm_following():
     assert "resumeFollowingStream();" in submit, (
         "a reader parked up the previous turn is put back on the stream by their own submit"
     )
-    assert submit.index("resumeFollowingStream();") < submit.index(
-        'renderMessage({ role: "user", content: text });'
-    )
+    assert submit.index("resumeFollowingStream();") < submit.index('renderMessage({ role: "user", content: text });')
     assert js.index("function scrollToLatestMessage() {") < js.index(
         "resumeFollowingStream();\n  el.scrollTop = el.scrollHeight;"
     )
@@ -499,4 +497,3 @@ def test_both_gesture_handlers_are_gated_on_the_predicate():
     assert "if (e.deltaY < 0 && gestureCanScrollTranscriptUp(el, e.target)) stopFollowingStream();" in js
     touchmove = js.split('el.addEventListener("touchmove"', 1)[1].split("}, { passive: true });", 1)[0]
     assert "gestureCanScrollTranscriptUp(el, e.target)" in touchmove
-

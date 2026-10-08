@@ -360,6 +360,9 @@ async def microsoft_callback(request: Request):
         # operator-configured home route (AGNES_HOME_ROUTE /
         # instance.home_route / /dashboard).
         target = safe_next_path(request.session.pop("login_next", None), user_id=user["id"])
+        from app.api.source_credentials import sign_in_landing
+
+        target = await sign_in_landing(request, user["id"], target, provider="microsoft")
 
         # Redirect to target with token in cookie. Secure whenever served over
         # HTTPS (proxy-aware via request scheme + resolved public origin), not

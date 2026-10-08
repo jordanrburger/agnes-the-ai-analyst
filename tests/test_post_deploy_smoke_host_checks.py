@@ -4,13 +4,15 @@ The actual test logic lives in ``tests/test_post_deploy_smoke_host_checks.sh``
 (same pattern as ``tests/test_auto_upgrade_role_split.sh`` /
 ``tests/test_db_backup_pg_canary.sh``): it fakes ``curl`` on PATH, sandboxes
 the ``$AGNES_OPT_DIR``/``$STATE_DIR`` paths
-``scripts/ops/post-deploy-smoke-test.sh`` reads, and drives seven scenarios —
+``scripts/ops/post-deploy-smoke-test.sh`` reads, and drives ten scenarios —
 laptop mode (host checks + doctor SKIPped), the sidecar-Postgres
 COMPOSE_FILE drift FAIL (with SCHEDULER_API_TOKEN bearer fallback asserted
 off the transcript), a fully healthy sidecar+TLS VM, the empty-certs-dir
 TLS-predicate FAIL, the doctor verdict mapping (ok/error/warning/info →
-PASS/FAIL/WARN/INFO + exit code), a missing CLI wheel, and the
-db-state-target.flag disagreement WARN. This wrapper just makes it part of
+PASS/FAIL/WARN/INFO + exit code), a missing CLI wheel, the
+db-state-target.flag disagreement WARN, a caddy+ACME instance, and — with a
+PAT — the catalog and marketplace checks requesting the routes the app
+serves and failing on a 404. This wrapper just makes it part of
 the ``pytest tests/`` run so CI enforces it automatically.
 
 Like its siblings it prefers a bash >= 4 interpreter when one is

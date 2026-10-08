@@ -99,7 +99,7 @@ agnes admin telemetry export --format parquet --since 30d
 
 ### Retention
 
-`USAGE_EVENTS_RETENTION_DAYS` (default `0` = forever). When set > 0, the daily scheduler prune deletes `usage_events` rows older than that many days. Rollup tables (`usage_marketplace_item_daily`, `usage_marketplace_item_window`, `usage_tool_daily`) are not pruned.
+`USAGE_EVENTS_RETENTION_DAYS` (default `0` = forever). When set > 0, the daily scheduler prune deletes `usage_events` rows older than that many days. Rollup tables (`usage_marketplace_item_daily`, `usage_marketplace_item_window`, `usage_tool_daily`) are not pruned. On the DuckDB app-state backend one prune call deletes at most 50,000 expired rows, oldest first, so a larger backlog drains over several daily runs (`capped: true` in the response and the audit row says a call stopped at that limit, so there may be more); an instance on that backend that expires more than 50,000 rows a day should run the prune more often (`SCHEDULER_USAGE_PRUNE_INTERVAL`, below). Postgres deletes every expired row in one call.
 
 Manual prune:
 ```bash
@@ -130,18 +130,17 @@ agnes admin telemetry reprocess
 POST /api/admin/telemetry/reprocess
 ```
 
-This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window` in one transaction, then triggers fresh extraction. The verification processor is untouched.
+This clears `session_processor_state` rows for `processor_name IN ('usage', 'marketplace_rollup_30d')`, `usage_events`, `usage_session_summary`, `usage_tool_daily`, `usage_marketplace_item_daily`, and `usage_marketplace_item_window`, then triggers fresh extraction. On Postgres this is one transaction; on the DuckDB app-state backend `usage_events` is cleared first, in batches (avoiding a crash a single DELETE causes once it holds a few hundred thousand rows), and the remaining tables are cleared together afterward. The verification processor is untouched.
 
 ## 6. Privacy posture
 
-- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server never receives that session's JSONL.
+- **Per-session opt-out**: `agnes mark-private` excludes the current Claude Code session from `agnes push`. The CLI statusline shows 🔒 when a session is marked private. The server does not keep that session's JSONL.
 - **Per-user opt-out**: not implemented in v1. If needed: env var or a `users.telemetry_opt_out` column — design parked for v2.
-- **What "private" means**: the JSONL for that session is not uploaded. Previously uploaded sessions are not deleted. The opt-out is per-session, not retroactive.
+- **What "private" means**: the JSONL for that session is not uploaded, and a copy `agnes push` or `agnes update` already uploaded is removed.
 
-  > **Important — `mark-private` is not retroactive.**
-  > - It prevents the **current** session from being uploaded by `agnes push`.
-  > - It does **not** remove previously-uploaded sessions from the server. Once a session reaches the server, the `UsageProcessor` will extract its events and admins can access it via `/admin/users/<id>/sessions`.
-  > - If you need to redact a previously-uploaded session, contact your operator — they can delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess` to wipe extracted events.
+  > **`mark-private` removes the uploaded copy.**
+  > - `agnes mark-private` calls `DELETE /api/upload/sessions/{filename}` for the session, which deletes the stored JSONL and the rows derived from it (usage events, turns, facets, processor state, annotations). If the server is unreachable, `agnes push` retries on its next run.
+  > - A server that predates the `session-retract` capability cannot do this; the CLI says so, and an operator must delete the JSONL from `${SESSION_DATA_DIR}/<user>/` **and** run `agnes admin telemetry reprocess`.
 - **Audit log**: every admin action, every telemetry export, and every `agnes admin ask` query is written to `audit_log`. Visible at `/admin/activity`.
 - **Structured logs**: one JSON object per line on stdout (`severity`, `message`, `time`, `service`, `env`, `request_id`), so whatever already collects the container's output can filter them. No telemetry account to configure — see [`observability.md`](observability.md).
 

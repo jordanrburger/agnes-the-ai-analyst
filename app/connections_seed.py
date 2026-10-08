@@ -75,7 +75,26 @@ def seed_default_connections() -> None:
         )
         logger.info("Seeded default keboola connection from env/yaml")
 
-    # --- bigquery ---
+    _seed_bigquery(repo)
+    _seed_snowflake(repo)
+    _seed_databricks(repo)
+
+
+def _seed_bigquery(repo) -> None:
+    from fastapi import HTTPException
+
+    from src.source_access.modes import enforcement_write_lease
+
+    try:
+        with enforcement_write_lease():
+            _seed_bigquery_under_lease(repo)
+    except HTTPException:
+        logger.warning("BigQuery connection seeding skipped: a BigQuery enforcement change holds the lease")
+
+
+def _seed_bigquery_under_lease(repo) -> None:
+    from src.connection_specs import validate_connection_config
+
     project = os.environ.get("BIGQUERY_PROJECT", "") or _yaml_value("data_source", "bigquery", "project")
     existing_bq = repo.list(source_type="bigquery")
     if existing_bq:
@@ -106,9 +125,6 @@ def seed_default_connections() -> None:
             created_by="seed",
         )
         logger.info("Seeded default bigquery connection from env/yaml")
-
-    _seed_snowflake(repo)
-    _seed_databricks(repo)
 
 
 def _seed_snowflake(repo) -> None:

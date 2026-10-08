@@ -84,8 +84,11 @@ class TestHostWiring:
 
     def test_sections_sit_between_schedules_and_boundaries(self, markup):
         body = re.search(r"function cfgBodyHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL).group(1)
-        assert body.index("section('schedules'") < body.index("autonomy +") < body.index("section('boundaries'")
-        assert "autonomy ? 6 + AgentAutonomy.KEYS.length : 6" in body
+        # Boundaries renders through `boundariesSection(no)` so it can also be
+        # redrawn alone in place (the daily-limit readout, #3048).
+        assert body.index("section('schedules'") < body.index("autonomy +") < body.index("boundariesSection(")
+        assert "section('boundaries'" in markup.split("function boundariesSection(no) {", 1)[1][:200]
+        assert "autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6" in body
 
     def test_the_module_calls_the_real_backend_routes(self, module_src):
         for route in ("/triggers", "/tool-approvals", "/credentials/", "/execution-profile", "/runs"):
@@ -159,132 +162,16 @@ SHARED = {"id": "ag2", "slug": "their-bot", "owner_user_id": "u2", "card": {"own
 
 SCENARIOS = {
     "loading": {"agent": MINE},
-    # A builder-made agent narrows its connections (connections_mode
-    # 'selected'); a source outside the scope would earn a 409
-    # source_not_in_agent_scope on a credential save, so the Credentials
-    # section's own "Connections in scope" panel is what an owner uses to
-    # widen it — no other builder section edits `connection` scope items.
-    "conn_scoped": {
-        "agent": MINE,
-        "set": {
-            "sources": [{"id": "src-lin", "name": "Linear"}, {"id": "src-gh", "name": "GitHub MCP"}],
-            "connScope": {"src-lin": 1},
-            "cred.rows": [],
-        },
-    },
-    "conn_none": {
-        "agent": MINE,
-        "set": {"sources": [{"id": "src-gh", "name": "GitHub MCP"}], "connScope": {}, "cred.rows": []},
-    },
-    "conn_all": {
-        # connections_mode='all' — loadSources leaves S.connScope null.
-        "agent": MINE,
-        "set": {"sources": [{"id": "src-gh", "name": "GitHub MCP"}], "connScope": None, "cred.rows": []},
-    },
-    "conn_busy": {
-        "agent": MINE,
-        "set": {
-            "sources": [{"id": "src-lin", "name": "Linear"}, {"id": "src-gh", "name": "GitHub MCP"}],
-            "connScope": {"src-lin": 1},
-            "connBusy": {"src-gh": True},
-            "cred.rows": [],
-        },
-    },
-    "conn_err": {
+    "mcp_token_only": {
         "agent": MINE,
         "set": {
             "sources": [{"id": "src-lin", "name": "Linear"}],
-            "connScope": {},
-            "connErr": "Could not update this agent’s connections — try again.",
-            "cred.rows": [],
+            "cred.rows": [{"kind": "mcp_source", "ref": "src-lin", "label": "Linear", "config": {}}],
         },
     },
-    # Seven sources (over the 5-source filter threshold), already name-sorted
-    # the way loadSources leaves them — Bravo and Foxtrot are in scope.
-    "conn_many": {
+    "no_agnes_tools": {
         "agent": MINE,
-        "set": {
-            "sources": [
-                {"id": "src-alpha", "name": "Alpha"},
-                {"id": "src-bravo", "name": "Bravo"},
-                {"id": "src-charlie", "name": "Charlie"},
-                {"id": "src-delta", "name": "Delta"},
-                {"id": "src-echo", "name": "Echo"},
-                {"id": "src-foxtrot", "name": "Foxtrot"},
-                {"id": "src-golf", "name": "Golf"},
-            ],
-            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
-            "cred.rows": [],
-        },
-    },
-    "conn_many_query": {
-        "agent": MINE,
-        "set": {
-            "sources": [
-                {"id": "src-alpha", "name": "Alpha"},
-                {"id": "src-bravo", "name": "Bravo"},
-                {"id": "src-charlie", "name": "Charlie"},
-                {"id": "src-delta", "name": "Delta"},
-                {"id": "src-echo", "name": "Echo"},
-                {"id": "src-foxtrot", "name": "Foxtrot"},
-                {"id": "src-golf", "name": "Golf"},
-            ],
-            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
-            "connQuery": "CHA",  # case-insensitive substring — matches only Charlie
-            "cred.rows": [],
-        },
-    },
-    "conn_many_query_none": {
-        "agent": MINE,
-        "set": {
-            "sources": [
-                {"id": "src-alpha", "name": "Alpha"},
-                {"id": "src-bravo", "name": "Bravo"},
-                {"id": "src-charlie", "name": "Charlie"},
-                {"id": "src-delta", "name": "Delta"},
-                {"id": "src-echo", "name": "Echo"},
-                {"id": "src-foxtrot", "name": "Foxtrot"},
-                {"id": "src-golf", "name": "Golf"},
-            ],
-            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
-            "connQuery": "zzz-no-such-source",
-            "cred.rows": [],
-        },
-    },
-    # A busy toggle plus a query set at once — a re-render triggered by the
-    # in-flight toggle must not lose the typed filter.
-    "conn_many_query_busy": {
-        "agent": MINE,
-        "set": {
-            "sources": [
-                {"id": "src-alpha", "name": "Alpha"},
-                {"id": "src-bravo", "name": "Bravo"},
-                {"id": "src-charlie", "name": "Charlie"},
-                {"id": "src-delta", "name": "Delta"},
-                {"id": "src-echo", "name": "Echo"},
-                {"id": "src-foxtrot", "name": "Foxtrot"},
-                {"id": "src-golf", "name": "Golf"},
-            ],
-            "connScope": {"src-bravo": 1, "src-foxtrot": 1},
-            "connQuery": "cha",
-            "connBusy": {"src-charlie": True},
-            "cred.rows": [],
-        },
-    },
-    # Exactly five sources — at the threshold, so the filter stays hidden.
-    "conn_five": {
-        "agent": MINE,
-        "set": {
-            "sources": [
-                {"id": "src-a", "name": "Alpha"},
-                {"id": "src-b", "name": "Bravo"},
-                {"id": "src-c", "name": "Charlie"},
-                {"id": "src-d", "name": "Delta"},
-                {"id": "src-e", "name": "Echo"},
-            ],
-            "connScope": {},
-            "cred.rows": [],
-        },
+        "set": {"sources": [{"id": "src-lin", "name": "Linear"}], "cred.rows": []},
     },
     "shared": {"agent": SHARED},
     "pg": {
@@ -302,6 +189,11 @@ SCENARIOS = {
                     "name": "<img src=x onerror=alert(1)>",
                     "verifier": "github",
                     "event_filter": ["pull_request.opened"],
+                    "payload_filter": [
+                        {"path": "data.labels[].name", "op": "contains", "value": "bot"},
+                        {"path": "updatedFrom.labelIds", "op": "exists"},
+                        {"path": "action", "op": "in", "value": ["create", "<b>x</b>"]},
+                    ],
                     "enabled": True,
                     "rate_limit_per_hour": 60,
                     "last_fired_at": "2026-09-23T07:00:00+00:00",
@@ -399,6 +291,9 @@ SCENARIOS = {
                     "status": "failed",
                     "trigger_kind": "schedule",
                     "needs_attention": True,
+                    # In the set the owner's badge counts — the API derives it
+                    # (`src.agent_runs.asks_owner`); the mark and Dismiss key off it.
+                    "asks_owner": True,
                     "session_id": None,
                     "started_at": "2026-09-22T07:00:01+00:00",
                     "error_code": "timeout",
@@ -552,10 +447,7 @@ class TestErrors:
         e = rendered["errors"]
         assert e["pg"] == "pg"
         assert e["disabled"] == "disabled"
-        assert "connection scope" in e["scope"]
-        # The builder's Capabilities section holds plugins and skills only —
-        # pointing there sent the owner to a place that cannot fix it.
-        assert "Capabilities" not in e["scope"]
+        assert "under Capabilities" in e["scope"]
         assert e["template"].endswith(": line 1")
         # An unmapped code falls back to the server's own message.
         assert e["unknown"] == "max_turns 99 exceeds 50"
@@ -585,6 +477,24 @@ class TestTriggers:
             assert var in body
         for verifier in ("agnes", "github", "linear"):
             assert f'<option value="{verifier}"' in body
+
+    def test_conditions_render_back_as_escaped_text_lines(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert "Only when:" in body
+        assert "data.labels[].name contains bot" in body
+        assert "updatedFrom.labelIds exists" in body
+        assert "&lt;b&gt;x&lt;/b&gt;" in body
+        assert "<b>x</b>" not in body
+
+    def test_the_form_takes_one_condition_per_line(self, rendered):
+        body = rendered["loaded"]["bodies"]["triggers"]
+        assert 'data-aa-trig-field="when"' in body
+        assert "Run only when" in body
+        assert "one condition per line" in body
+
+    def test_conditions_are_sent_as_non_empty_lines(self, module_src):
+        assert "payload_filter = conditions" in module_src
+        assert "whenLines(f.when)" in module_src
 
     def test_the_inbound_flag_notice(self, rendered):
         assert "data-aa-inbound-off" in rendered["loaded"]["bodies"]["triggers"]
@@ -691,8 +601,7 @@ class TestApprovalsSearch:
 
     def test_search_box_is_present_only_when_there_are_agnes_tools(self, rendered):
         assert "data-aa-appr-query" in rendered["appr_groups"]["bodies"]["approvals"]
-        # "conn_scoped" has no agnes-kind items in `available` at all.
-        assert "data-aa-appr-query" not in rendered["conn_scoped"]["bodies"]["approvals"]
+        assert "data-aa-appr-query" not in rendered["no_agnes_tools"]["bodies"]["approvals"]
 
     def test_typing_refreshes_through_a_focus_preserving_helper(self, module_src):
         assert "refreshApprovalsSearch" in module_src
@@ -734,276 +643,16 @@ class TestCredentials:
         assert 'type="password" data-aa-cred-field="value" value=""' in body
         assert "never shown again" in body
 
-    def test_mcp_sources_offered_from_the_reachable_list(self, rendered):
+    def test_a_connection_token_is_neither_listed_nor_counted_here(self, rendered):
+        r = rendered["mcp_token_only"]
+        assert "Linear" not in r["bodies"]["credentials"]
+        assert r["summaries"]["credentials"] == "None"
+
+    def test_mcp_tokens_live_with_their_connection_not_here(self, rendered):
         body = rendered["loaded"]["bodies"]["credentials"]
-        assert '<option value="src-lin">Linear</option>' in body
-        assert '<option value="src-gh">GitHub MCP</option>' in body
-        # The list is derived from the passthrough tool listing — say so.
-        assert "Only sources with at least one tool you can use are listed." in body
-        assert "outside this agent" not in body
-
-    def test_sources_outside_the_connection_scope_are_not_offered(self, rendered):
-        body = rendered["conn_scoped"]["bodies"]["credentials"]
-        assert '<option value="src-lin">Linear</option>' in body
-        # The credential picker's <select> still excludes it — the fix is the
-        # "Connections in scope" panel below (TestConnections), not widening
-        # this dropdown.
-        assert '<option value="src-gh">GitHub MCP</option>' not in body
-        assert "1 more is outside this agent’s connection scope" in body
-        assert "under “Connections in scope” above" in body
-
-    def test_no_source_in_scope_says_why_the_picker_is_empty(self, rendered):
-        body = rendered["conn_none"]["bodies"]["credentials"]
         assert 'data-aa-cred-field="source"' not in body
-        assert "1 more is outside this agent’s connection scope" in body
-
-
-class TestConnections:
-    """The "Connections in scope" panel — the fix for the bug this task is
-    about: a `connections_mode='selected'` agent had no UI to grant it an
-    MCP source, only `agnes agent scope set`. Lives inside Credentials (see
-    the module comment above `connectionsPanelHtml`)."""
-
-    def test_in_scope_source_shows_as_in_scope(self, rendered):
-        body = rendered["conn_scoped"]["bodies"]["credentials"]
-        assert "data-aa-conn-panel" in body
-        assert re.search(r'class="ag-tglbtn on" data-aa-conn-toggle="src-lin" data-aa-conn-add="0"', body)
-        assert "✓ In scope" in body
-
-    def test_out_of_scope_source_offers_add(self, rendered):
-        body = rendered["conn_scoped"]["bodies"]["credentials"]
-        assert re.search(r'class="ag-tglbtn" data-aa-conn-toggle="src-gh" data-aa-conn-add="1"', body)
-        assert "+ Add to scope" in body
-
-    def test_mode_all_shows_no_toggles(self, rendered):
-        body = rendered["conn_all"]["bodies"]["credentials"]
-        assert "data-aa-conn-toggle" not in body
-        assert "connection scope is “all”" in body
-
-    def test_a_pending_toggle_is_disabled_and_says_saving(self, rendered):
-        body = rendered["conn_busy"]["bodies"]["credentials"]
-        assert re.search(r'data-aa-conn-toggle="src-gh"[^>]*disabled', body)
-        assert "Saving…" in body
-
-    def test_a_failed_toggle_shows_its_error(self, rendered):
-        body = rendered["conn_err"]["bodies"]["credentials"]
-        assert 'data-aa-err="connections"' in body
-        assert "Could not update this agent’s connections" in body
-
-    def test_toggle_is_in_the_delegated_click_selector(self, module_src):
-        sel = module_src[module_src.index("var CLICK_SEL") : module_src.index(";", module_src.index("var CLICK_SEL"))]
-        assert "[data-aa-conn-toggle]" in sel
-
-    def test_toggle_reads_current_scope_before_writing_it_back(self, module_src):
-        """The PUT replaces the WHOLE scope — this must read the agent's own
-        current scope fresh and only touch the one connection item, never
-        clobber plugins/tables/data packages/collections/memory domains/slack
-        channel bindings already granted."""
-        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
-        assert "api(idUrl(st.agent, ''))" in fn  # fresh GET of the agent, not the cached S.connScope
-        assert "SCOPE_ITEM_TYPES.indexOf(it.item_type) >= 0" in fn
-        assert "api(idUrl(st.agent, '/scope'), { method: 'PUT'" in fn
-        # audience_class is never sent — omitting it is what preserves a pin.
-        assert "audience_class" not in fn
-
-    def test_edits_are_serialized_through_a_per_agent_queue(self, module_src):
-        """Two toggles fired before the first's PUT resolves must not both
-        read the pre-edit scope — the second has to wait for the first's
-        write, or it silently drops it (the last PUT wins)."""
-        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
-        assert "st.connQueue = (st.connQueue || Promise.resolve()).then(run, run)" in fn
-
-    def test_toggle_refreshes_credentials_and_approvals_on_success(self, module_src):
-        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
-        assert "Promise.all([loadSources(g), loadApprovals(g)])" in fn
-
-    def test_toggle_is_a_noop_in_all_mode(self, module_src):
-        fn = module_src[module_src.index("function toggleConnection") : module_src.index("function saveNewCredential")]
-        assert "if (!S || S.connScope === null) return;" in fn
-
-
-class TestConnectionsFilter:
-    """The name filter added to "Connections in scope" — in-scope sources
-    always first, a filter row only past the noise threshold, and the
-    typed query surviving whatever re-render a toggle triggers."""
-
-    def test_in_scope_sources_come_first_each_block_sorted_by_name(self, rendered):
-        body = rendered["conn_many"]["bodies"]["credentials"]
-        # In scope: Bravo, Foxtrot (name order). Then out of scope, name order.
-        order = ["Bravo", "Foxtrot", "Alpha", "Charlie", "Delta", "Echo", "Golf"]
-        positions = [body.index(">" + name + "<") for name in order]
-        assert positions == sorted(positions)
-
-    def test_filter_hidden_at_or_below_the_threshold(self, rendered):
-        body = rendered["conn_five"]["bodies"]["credentials"]
-        assert "data-aa-conn-query" not in body
-
-    def test_filter_shown_above_the_threshold_with_a_count(self, rendered):
-        body = rendered["conn_many"]["bodies"]["credentials"]
-        assert "data-aa-conn-query" in body
-        assert "7 of 7" in body
-
-    def _conn_panel(self, body: str) -> str:
-        """The "Connections in scope" panel's own markup, so an assertion
-        here cannot be satisfied by an unrelated source name that also
-        happens to appear further down in the credential picker's <select>."""
-        start = body.index("data-aa-conn-panel")
-        end = body.index('<div class="ag-rows" data-aa-cred-rows>', start)
-        return body[start:end]
-
-    def test_query_narrows_every_block_and_updates_the_count(self, rendered):
-        body = rendered["conn_many_query"]["bodies"]["credentials"]
-        panel = self._conn_panel(body)
-        assert "1 of 7" in panel
-        assert ">Charlie<" in panel
-        for other in ("Alpha", "Bravo", "Delta", "Echo", "Foxtrot", "Golf"):
-            assert f">{other}<" not in panel
-
-    def test_query_filters_in_scope_rows_too(self, rendered):
-        # "Bravo" and "Foxtrot" are in scope but the query "CHA" matches
-        # neither — the filter narrows everything, not just the "rest" list.
-        # (Both names can legitimately still appear further down the same
-        # Credentials body, in the unrelated "Add a credential" source
-        # picker — this only asserts about the "Connections in scope" panel.)
-        body = rendered["conn_many_query"]["bodies"]["credentials"]
-        panel = self._conn_panel(body)
-        assert 'data-aa-conn-toggle="src-bravo"' not in panel
-        assert 'data-aa-conn-toggle="src-foxtrot"' not in panel
-
-    def test_no_match_says_so(self, rendered):
-        body = rendered["conn_many_query_none"]["bodies"]["credentials"]
-        assert "Nothing matches “zzz-no-such-source”" in body
-        assert "data-aa-conn-toggle" not in body
-
-    def test_query_survives_a_toggle_in_flight(self, rendered):
-        """A toggle re-renders Credentials (busy state, then the reload) —
-        the typed filter must still be applied and visible afterwards."""
-        body = rendered["conn_many_query_busy"]["bodies"]["credentials"]
-        assert "1 of 7" in body
-        assert ">Charlie<" in body
-        assert 'value="cha"' in body
-
-    def test_filter_is_wired_to_a_focus_preserving_input_handler(self, module_src):
-        assert (
-            "if (el.hasAttribute('data-aa-conn-query')) { S.connQuery = el.value; refreshConnQuery(); return; }"
-            in module_src
-        )
-        fn = module_src[
-            module_src.index("function refreshConnQuery") : module_src.index("function refreshConnQuery") + 700
-        ]
-        assert "el2.setSelectionRange(pos, pos)" in fn
-
-    def test_filter_row_reuses_the_builder_search_pattern(self, module_src):
-        fn = module_src[module_src.index("function connectionsPanelHtml") : module_src.index("function credKey")]
-        assert 'class="ag-toolbar' in fn
-        assert 'class="ag-search"' in fn
-        # No dedicated CSS of its own — it reuses the approvals search's
-        # margin utility rather than duplicating it.
-        assert "aa-appr-search" in fn
-
-
-# ─── behavioral: two rapid connection toggles must not race ──────────────────
-
-_CONN_RACE_HARNESS = r"""
-const fs = require('fs');
-const listeners = {};
-global.window = {};
-global.document = {
-  getElementById: (id) => id === 'ag-autonomy-config' ? { textContent: '{}' } : null,
-  querySelector: () => null,
-  addEventListener: (t, fn) => { listeners[t] = fn; },
-  body: { appendChild() {}, removeChild() {} },
-};
-global.navigator = {};
-eval(fs.readFileSync(process.argv[2], 'utf8'));
-eval(fs.readFileSync(process.argv[3], 'utf8'));
-const AA = window.AgentAutonomy, T = AA._test;
-
-// A fake backend: GET the agent returns whatever the last PUT /scope wrote
-// (starting from one pre-existing, unrelated item); PUT /scope records the
-// body and becomes the new truth. Both resolve as plain, already-settled
-// promises — the race this guards against is a same-tick ordering bug, not
-// a slow-network one, so the mock must not need real I/O timing to expose it.
-let scope = [{ item_type: 'table', item_id: 'existing-table' }];
-const putBodies = [];
-function jsonResponse(obj) { return { status: 200, ok: true, json: () => Promise.resolve(obj) }; }
-global.fetch = function (url, init) {
-  init = init || {};
-  const method = init.method || 'GET';
-  if (method === 'PUT' && /\/scope$/.test(url)) {
-    const body = JSON.parse(init.body);
-    putBodies.push(body.items);
-    scope = body.items.slice();
-    return Promise.resolve(jsonResponse({ items: body.items }));
-  }
-  if (/\/tool-approvals$/.test(url)) return Promise.resolve(jsonResponse({ approvals: [], available: [] }));
-  if (/\/passthrough\/tools$/.test(url)) return Promise.resolve(jsonResponse([]));
-  // GET /api/v1/agents/{id}
-  return Promise.resolve(jsonResponse({ id: 'ag1', slug: 'coder', connections_mode: 'selected', scope: scope.slice() }));
-};
-
-const agent = { id: 'ag1', slug: 'coder', owner_user_id: 'u1', card: { ownership: { kind: 'mine' } } };
-const st = T.freshState(agent);
-st.sources = [{ id: 'src-a', name: 'A' }, { id: 'src-b', name: 'B' }];
-st.connScope = {};
-T.setState(st);
-
-function toggleTarget(sourceId) {
-  const attrs = { 'data-aa-conn-toggle': sourceId, 'data-aa-conn-add': '1' };
-  const el = {
-    disabled: false,
-    getAttribute: (n) => attrs[n],
-    hasAttribute: (n) => Object.prototype.hasOwnProperty.call(attrs, n),
-  };
-  el.closest = () => el;
-  return el;
-}
-
-// Fired back to back, in the SAME synchronous tick — before either's GET
-// (let alone PUT) has had a chance to resolve. Without per-agent
-// serialization both would read the pre-edit scope and B's PUT would land
-// last, silently dropping A.
-listeners.click({ target: toggleTarget('src-a'), preventDefault() {} });
-listeners.click({ target: toggleTarget('src-b'), preventDefault() {} });
-
-function flush(n) {
-  let p = Promise.resolve();
-  for (let i = 0; i < n; i++) p = p.then(() => new Promise((r) => setTimeout(r, 0)));
-  return p;
-}
-
-flush(30).then(() => {
-  process.stdout.write(JSON.stringify({ putBodies: putBodies }));
-});
-"""
-
-
-class TestConnectionEditRace:
-    def test_two_rapid_toggles_both_land(self, tmp_path_factory):
-        node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
-        if node is None:
-            pytest.skip("node is not installed")
-        d = tmp_path_factory.mktemp("aa_conn_race")
-        harness = d / "harness.js"
-        harness.write_text(_CONN_RACE_HARNESS, encoding="utf-8")
-        result = subprocess.run(
-            [node, str(harness), str(BUILDER_SHELL), str(MODULE)],
-            capture_output=True,
-            text=True,
-            check=True,
-            env={"PATH": "/usr/bin:/bin"},
-        )
-        out = json.loads(result.stdout)
-        put_bodies = out["putBodies"]
-        assert len(put_bodies) == 2
-        ids = lambda items: {i["item_id"] for i in items if i["item_type"] == "connection"}
-        assert ids(put_bodies[0]) == {"src-a"}
-        # The second PUT — B's — must still carry A's connection: it was only
-        # supposed to read the scope AFTER A's write landed.
-        assert ids(put_bodies[1]) == {"src-a", "src-b"}
-        # Neither PUT drops the pre-existing, unrelated item.
-        for items in put_bodies:
-            assert {"item_type": "table", "item_id": "existing-table"} in items
+        assert "data-aa-cred-kind" not in body
+        assert "data-aa-conn-panel" not in body
 
 
 _RELOAD_ORDER_HARNESS = r"""
@@ -1038,19 +687,7 @@ const st = T.freshState(agent);
 T.setState(st);
 const g = T.gen();
 
-// 1. Two source reloads in flight; the OLDER one (scope = A only) answers last.
-T.loadSources(g);   // fetches 0 (agent), 1 (tools)
-T.loadSources(g);   // fetches 2 (agent), 3 (tools)
-const agentReq = parked.map((p, i) => [p.url, i]).filter(([u]) => !/passthrough/.test(u)).map(([, i]) => i);
-const toolReq = parked.map((p, i) => [p.url, i]).filter(([u]) => /passthrough/.test(u)).map(([, i]) => i);
-answer(agentReq[1], { connections_mode: 'selected', scope: [{ item_type: 'connection', item_id: 'src-a' }, { item_type: 'connection', item_id: 'src-b' }] });
-answer(toolReq[1], tools);
-flush().then(() => {
-  answer(agentReq[0], { connections_mode: 'selected', scope: [{ item_type: 'connection', item_id: 'src-a' }] });
-  answer(toolReq[0], tools);
-  return flush();
-}).then(() => {
-  out.connScope = Object.keys(T.state().connScope || {}).sort();
+Promise.resolve().then(() => {
   // 2. An approvals reload keeps unsaved toggles, and replaces a clean list.
   const s = T.state();
   s.appr.data = { approvals: [], available: [{ key: 'agnes:x', label: 'x', kind: 'agnes', source: 'agnes' }] };
@@ -1075,10 +712,7 @@ flush().then(() => {
 
 
 class TestReloadOrdering:
-    """The reloads a connection edit triggers must not let a stale response
-    win, nor wipe approval toggles the owner has not saved."""
-
-    def test_stale_source_reload_and_unsaved_approvals(self, tmp_path_factory):
+    def test_an_approvals_reload_keeps_unsaved_toggles(self, tmp_path_factory):
         node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
         if node is None:
             pytest.skip("node is not installed")
@@ -1093,9 +727,6 @@ class TestReloadOrdering:
             env={"PATH": "/usr/bin:/bin"},
         )
         out = json.loads(result.stdout)
-        # The newer reload (A and B in scope) stands; the older one landing
-        # last is ignored.
-        assert out["connScope"] == ["src-a", "src-b"]
         # Unsaved toggles survive a reload …
         assert out["dirtyWorking"] == ["agnes:x"]
         # … and a clean list follows the server.
@@ -1128,6 +759,8 @@ class TestRuns:
         assert "$0.42" in body and "1m 12s" in body
         assert 'href="/chat?session=sess%201"' in body
         assert "needs you" in body and "timeout: took too long" in body
+        assert 'data-aa-run-dismiss="run2"' in body, "a run asking the owner can be dismissed here"
+        assert 'data-aa-run-dismiss="run1"' not in body
 
     def test_external_outcome_links_only_http(self, rendered):
         body = rendered["loaded"]["bodies"]["runs"]

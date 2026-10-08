@@ -10,11 +10,11 @@ Tests:
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -22,7 +22,7 @@ from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 class FakeSink:
@@ -38,8 +38,7 @@ class FakeSink:
 
 
 def _make_repo(tmp_path: Path) -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 
@@ -471,3 +470,149 @@ def test_a_co_drivers_socket_closes_4512_on_the_drain(co_ws_app, fake_manager_on
             while True:
                 ws.receive_json()
     assert excinfo.value.code == 4512
+
+
+def test_ws_join_route_closes_4409_on_a_companion_refusal(co_ws_app, fake_manager_on_state):
+    """The join route seats through the same spawn/resume tree as attach;
+    a companion refusal there closes with the dedicated 4409 (after the
+    ``companion_access`` frame), never the generic 1011."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.artifact_companion import CompanionRefused
+
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("artifact_not_found", 404)
+
+    fake = fake_manager_on_state(send_user_message=_refused)
+    fake.add_sink = _refused
+    ws_url = _joiner_ws(client, co_id, collab_tk)
+    with pytest.raises(WebSocketDisconnect) as excinfo:
+        with client.websocket_connect(ws_url) as ws:
+            frame = ws.receive_json()
+            assert frame["type"] == "error" and frame["kind"] == "companion_access"
+            ws.receive_json()
+    assert excinfo.value.code == 4409
+
+
+def _private_on_state(client, co_id, monkeypatch):
+    import dataclasses
+
+    repo = client.app.state.chat_repo
+    real = repo.get_session
+
+    def _get(sid):
+        session = real(sid)
+        if session is not None and sid == co_id:
+            return dataclasses.replace(session, private_since=datetime.now(UTC))
+        return session
+
+    monkeypatch.setattr(repo, "get_session", _get)
+
+
+def test_a_join_ticket_for_a_private_session_is_refused(co_ws_app, monkeypatch):
+    from src.source_access import session_audience
+
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    monkeypatch.setattr(session_audience, "is_private", lambda sid: sid == co_id)
+    r = client.post(f"/api/chat/{co_id}/join-ticket", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "session_private"
+
+
+def test_joining_a_private_session_closes_the_socket(co_ws_app, fake_manager_on_state, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.api.chat import _issue_ticket
+
+    client, co_id, _owner_tk, _collab_tk, _stranger_tk = co_ws_app
+    fake_manager_on_state(AsyncMock())
+    ticket = _issue_ticket(co_id, "wcollab@x.com")
+    _private_on_state(client, co_id, monkeypatch)
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket={ticket}") as ws,
+    ):
+        ws.receive_json()
+    assert excinfo.value.code == 4403
+    assert excinfo.value.reason == "session_private"
+
+
+def test_a_co_drivers_turn_marks_the_session_driven_by_someone_else(co_ws_app, fake_manager_on_state, monkeypatch):
+    from app.api import chat as chat_api
+
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    marked: list[str] = []
+    monkeypatch.setattr(chat_api, "mark_driven_by_foreign_principal", marked.append)
+
+    async def _ok(*args, **kwargs):
+        return None
+
+    fake_manager_on_state(_ok)
+    with client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws:
+        ws.send_json({"type": "user_msg", "text": "hi from the co-driver", "client_msg_id": "co-9"})
+        for _ in range(50):
+            if marked:
+                break
+            time.sleep(0.05)
+    assert marked == [co_id]
+
+
+def test_a_co_drivers_turn_on_a_session_made_private_meanwhile_closes_the_socket(
+    co_ws_app, fake_manager_on_state, monkeypatch
+):
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.api import chat as chat_api
+    from src.source_access.refusals import SourceAccessRefusal
+
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    delivered: list[object] = []
+
+    def _refuse(session_id):
+        raise SourceAccessRefusal("session_private", session_id=session_id)
+
+    monkeypatch.setattr(chat_api, "mark_driven_by_foreign_principal", _refuse)
+
+    async def _deliver(*args, **kwargs):
+        delivered.append(args)
+
+    fake_manager_on_state(_deliver)
+    with (
+        pytest.raises(WebSocketDisconnect) as excinfo,
+        client.websocket_connect(_joiner_ws(client, co_id, collab_tk)) as ws,
+    ):
+        ws.send_json({"type": "user_msg", "text": "hi from the co-driver", "client_msg_id": "co-10"})
+        for _ in range(50):
+            ws.receive_json()
+    assert excinfo.value.code == 4403
+    assert excinfo.value.reason == "session_private"
+    assert delivered == []
+
+
+def test_forking_a_private_session_is_refused_before_any_copy(co_ws_app, monkeypatch):
+    from src.source_access import session_audience
+
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    monkeypatch.setattr(session_audience, "is_private", lambda sid: sid == co_id)
+    copies: list[str] = []
+    monkeypatch.setattr(
+        client.app.state.chat_repo, "fork_co_session_to_private", lambda **kw: copies.append(kw) or "chat_copy"
+    )
+    r = client.post(f"/api/chat/{co_id}/fork", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["reason"] == "session_private"
+    assert copies == []
+
+
+def test_forking_a_session_that_is_not_private_still_copies(co_ws_app, monkeypatch):
+    client, co_id, _owner_tk, collab_tk, _stranger_tk = co_ws_app
+    copies: list[dict] = []
+    monkeypatch.setattr(
+        client.app.state.chat_repo, "fork_co_session_to_private", lambda **kw: copies.append(kw) or "chat_copy"
+    )
+    r = client.post(f"/api/chat/{co_id}/fork", headers={"Authorization": f"Bearer {collab_tk}"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"session_id": "chat_copy"}
+    assert [c["source_session_id"] for c in copies] == [co_id]

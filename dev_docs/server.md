@@ -294,26 +294,26 @@ Receives webhooks from Atlassian Jira for real-time issue sync.
 
 ### Configuration
 
-Add to `.env`:
+Set the two secrets in the server vault (they are never returned by any
+endpoint):
 ```bash
-JIRA_WEBHOOK_SECRET=<generate with: python -c "import secrets; print(secrets.token_hex(32))">
-JIRA_API_TOKEN=<API token from https://id.atlassian.com/manage-profile/security/api-tokens>
+agnes admin jira-secret set webhook_secret   # generate with: python -c "import secrets; print(secrets.token_hex(32))"
+agnes admin jira-secret set api_token        # from https://id.atlassian.com/manage-profile/security/api-tokens
 ```
 
-Also add to `.env` (the Jira connector is configured by `JIRA_*` environment
-variables only — `connectors/jira/service.py`; there is no `jira:` block in
-`instance.yaml`):
-```bash
-JIRA_DOMAIN=your-org.atlassian.net
-JIRA_EMAIL=integration-user@your-domain.com
-```
+Set the non-secret settings in the `jira` section of `/admin/server-config`
+(`jira.domain`, `jira.email`, and optionally `jira.cloud_id`,
+`jira.refresh_fields`, `jira.org_detail_fields`). All of them are read on every
+call, so no restart is needed. The legacy `JIRA_*` environment variables are
+still read while a value is missing from `instance.yaml` / the vault;
+`agnes admin jira-secret status` shows which source each value comes from.
 
 ### Jira webhook setup
 
 1. Go to Jira Admin > System > WebHooks
 2. Create new webhook:
    - **URL**: `https://your-instance.example.com/webhooks/jira`
-   - **Secret**: same value as `JIRA_WEBHOOK_SECRET`
+   - **Secret**: same value as the stored `webhook_secret`
    - **Events**: Issue created/updated/deleted, Comment created/updated, Attachment created
 
 ### Monitoring

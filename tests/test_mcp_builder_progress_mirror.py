@@ -99,6 +99,6 @@ def test_a_persisted_draft_is_discarded_when_it_commits(js):
     assert save, "save() moved — re-point this guard"
     body = save.group(1)
     assert "discardDraft()" in body, "save() does not clear the draft it committed"
-    assert body.index("discardDraft()") < body.index("window.location.href"), (
+    assert body.index("discardDraft()") < body.index("leaveTo("), (
         "the draft is cleared after the redirect, which never runs"
     )

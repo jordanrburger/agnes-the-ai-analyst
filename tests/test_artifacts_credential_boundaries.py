@@ -24,8 +24,19 @@ from app.artifacts.reader_auth import (
     mint_data_token,
     note_view_as_change,
 )
+from app.artifacts.reader_auth import unlock_cookie_name as _unlock_cookie_base
 from src.artifacts.secrets import hash_secret, mint_unlock_cookie, mint_viewer_cookie
 from tests.artifacts import reader_fixtures as _fx
+
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+CSRF_COOKIE = "__Host-" + CSRF_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
+
+def unlock_cookie_name(share_id):
+    return "__Host-" + _unlock_cookie_base(share_id)
+
 
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
@@ -472,8 +483,6 @@ def test_the_password_header_and_the_form_share_one_ip_budget(reader, reader_sta
 def test_a_valid_unlock_cookie_is_not_charged(reader, reader_state, monkeypatch):
     reader_state["artifact"].update(password_hash=hash_secret("partner-2027"), password_epoch=1)
     monkeypatch.setattr("app.artifacts.reader_auth.UNLOCK_PER_ARTIFACT_PER_HOUR", 1)
-    from app.artifacts.reader_auth import unlock_cookie_name
-
     reader.cookies.set(unlock_cookie_name(SHARE), mint_unlock_cookie(SHARE, 1), domain=HOST)
     for _ in range(3):
         assert reader.get(f"/p/{SHARE}", headers=JSON).status_code == 200

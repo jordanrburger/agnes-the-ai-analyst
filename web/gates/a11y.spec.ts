@@ -23,11 +23,12 @@ const allowlist = loadAllowlist()
 /** Routes already flipped to React. Empty until the first `spa: true` lands in web/spa-routes.json. */
 const spaRoutes = loadSpaRoutes().filter((r) => r.spa)
 const spaPaths = new Set(spaRoutes.map((r) => r.path))
+const legacyPairs = spaRoutes.filter((r) => r.legacy)
 const recorded: Record<string, { id: string; target: string; reason: string }[]> = {}
 
-/** Render `path` under `entry`'s settings and return its WCAG findings, one per (rule, node). */
+/** Render `path` (a concrete path — the caller has already run any seed) under `entry`'s
+ *  settings and return its WCAG findings, one per (rule, node). */
 async function auditPage(page: Page, entry: PageEntry, path: string) {
-  await runSeed(page, entry, manifest)
   // Clock only — never `preparePage`: its masks set `visibility:hidden`, which removes the masked
   // regions from the accessibility tree and would silently exclude them from the axe audit.
   await installClock(page, entry, manifest)
@@ -64,7 +65,8 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
       // test, so without this they would survive every re-record unnoticed.
       if (RECORD && entry.skip) recorded[entry.path] = []
       test.skip(Boolean(entry.skip), entry.skip)
-      const found = await auditPage(page, entry, entry.path)
+      const path = await runSeed(page, entry, manifest)
+      const found = await auditPage(page, entry, path)
       const allowed = allowlist.pages[entry.path] ?? []
 
       if (RECORD) {
@@ -118,10 +120,10 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
 
 test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
   test.skip(
-    spaRoutes.length === 0,
+    legacyPairs.length === 0,
     'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
   )
-  for (const route of spaRoutes) {
+  for (const route of legacyPairs) {
     const entry = manifest.pages.find((p) => p.path === route.path)
     test(`${route.path} adds no violation over /_legacy${route.path}`, async ({ page }) => {
       // The per-page allowlist is what RECORD writes; this comparison has no baseline of its
@@ -134,10 +136,11 @@ test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
       test.skip(Boolean(entry!.skip), entry!.skip)
 
       // Both audits run on the same `page`: `runSeed` and `installClock` are idempotent per
-      // page (render.ts tracks them in WeakSets), so the second navigation inherits the same
-      // seeded state and the same frozen clock the first one measured.
-      const react = await auditPage(page, entry!, route.path)
-      const legacy = await auditPage(page, entry!, `/_legacy${route.path}`)
+      // page (render.ts caches the seeded path / installed clock), so the second navigation
+      // inherits the same seeded state and the same frozen clock the first one measured.
+      const path = await runSeed(page, entry!, manifest)
+      const react = await auditPage(page, entry!, path)
+      const legacy = await auditPage(page, entry!, `/_legacy${path}`)
 
       // Counted per RULE, not per (rule, node): the React page wraps its content in
       // `#agnes-spa`, so every selector legitimately differs from the Jinja mirror's and a

@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
 
 import typer
 
@@ -142,7 +141,7 @@ def _fail_needs_postgres(resp, what: str) -> None:
 
 @admin_semantic_app.command("list")
 def list_models(
-    term: Optional[str] = typer.Argument(None, help="Filter by substring in slug/name/description"),
+    term: str | None = typer.Argument(None, help="Filter by substring in slug/name/description"),
     limit: int = typer.Option(50, "--limit", help="Max rows to show"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
@@ -212,7 +211,7 @@ def show_model(
 @admin_semantic_app.command("import")
 def import_model(
     path: str = typer.Argument(..., help="Path to a local semantic-model YAML document"),
-    description: Optional[str] = typer.Option(None, "--description", help="Optional description to store"),
+    description: str | None = typer.Option(None, "--description", help="Optional description to store"),
 ):
     """Upload a local document, bypassing the moderation queue (admin only).
 
@@ -350,7 +349,9 @@ def link_package(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo(f"Linked '{slug}' to package '{package_id}'. Packages: {', '.join(body.get('package_ids', [])) or '(none)'}")
+    typer.echo(
+        f"Linked '{slug}' to package '{package_id}'. Packages: {', '.join(body.get('package_ids', [])) or '(none)'}"
+    )
 
 
 @admin_semantic_app.command("unlink-package")
@@ -370,7 +371,9 @@ def unlink_package(
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
-    typer.echo(f"Unlinked '{slug}' from package '{package_id}'. Packages: {', '.join(body.get('package_ids', [])) or '(none)'}")
+    typer.echo(
+        f"Unlinked '{slug}' from package '{package_id}'. Packages: {', '.join(body.get('package_ids', [])) or '(none)'}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -393,11 +396,11 @@ def add_source(
         # registered, so anyone who followed `--help` got a 400.
         help=f"Adapter: {' | '.join(adapter_names())} (default: native)",
     ),
-    repo_url: Optional[str] = typer.Option(None, "--repo-url", help="git: repository URL"),
-    ref: Optional[str] = typer.Option(None, "--ref", help="git: branch/tag (default: repo default)"),
-    glob: Optional[str] = typer.Option(None, "--glob", help="git: glob for document files (default: **/*.yaml)"),
-    token_env: Optional[str] = typer.Option(None, "--token-env", help="git: env var holding the clone token"),
-    file: Optional[str] = typer.Option(None, "--file", help="upload: local document to read into config.documents"),
+    repo_url: str | None = typer.Option(None, "--repo-url", help="git: repository URL"),
+    ref: str | None = typer.Option(None, "--ref", help="git: branch/tag (default: repo default)"),
+    glob: str | None = typer.Option(None, "--glob", help="git: glob for document files (default: **/*.yaml)"),
+    token_env: str | None = typer.Option(None, "--token-env", help="git: env var holding the clone token"),
+    file: str | None = typer.Option(None, "--file", help="upload: local document to read into config.documents"),
     disabled: bool = typer.Option(False, "--disabled", help="Create disabled (excluded from sync)"),
 ):
     """Register a source to sync semantic models from."""
@@ -577,7 +580,7 @@ coverage_app = typer.Typer(invoke_without_command=True)
 admin_semantic_app.add_typer(coverage_app, name="coverage")
 
 
-def _print_coverage(*, source: Optional[str], as_json: bool) -> None:
+def _print_coverage(*, source: str | None, as_json: bool) -> None:
     """Render `GET /api/admin/semantic-model/coverage` as a source × domain grid.
 
     Server-side computation, so there is no local/server scope to choose:
@@ -636,7 +639,7 @@ def _print_coverage(*, source: Optional[str], as_json: bool) -> None:
 @coverage_app.callback(invoke_without_command=True)
 def coverage(
     ctx: typer.Context,
-    source: Optional[str] = typer.Option(
+    source: str | None = typer.Option(
         None, "--source", help="Only this source connection id (`__local__` for tables with no connection)"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -662,7 +665,7 @@ def coverage(
 
 @coverage_app.command("show")
 def coverage_show(
-    source: Optional[str] = typer.Option(
+    source: str | None = typer.Option(
         None, "--source", help="Only this source connection id (`__local__` for tables with no connection)"
     ),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
@@ -990,6 +993,13 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
             typer.echo(f"  {m.get('metric_name')} spans {', '.join(m.get('datasets') or [])}")
         typer.echo("")
 
+    fail_to_execute = body.get("metrics_fail_to_execute") or []
+    if fail_to_execute:
+        typer.echo(f"Metrics whose SQL fails to run ({len(fail_to_execute)}):")
+        for m in fail_to_execute:
+            typer.echo(f"  {m.get('name') or m['metric_id']}: {m.get('error')}")
+        typer.echo("")
+
     summary = body.get("coverage_summary") or {}
     typer.echo(f"Coverage: {summary.get('missing_count', 0)} missing, {summary.get('partial_count', 0)} partial")
 
@@ -1007,6 +1017,7 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
         or missing_desc
         or dupes
         or missing_rel
+        or fail_to_execute
     ):
         typer.echo("No sync failures, disconnected models, or invalid documents.")
 
@@ -1022,10 +1033,10 @@ def health(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
 @admin_semantic_app.command("mute")
 def mute(
     scope: str = typer.Argument(..., help=f"What to silence — one of: {', '.join(_MUTE_SCOPE_FORMS)}"),
-    reason: Optional[str] = typer.Option(
+    reason: str | None = typer.Option(
         None, "--reason", help="Why it is expected — stored on the mute and shown wherever it appears"
     ),
-    expires: Optional[str] = typer.Option(
+    expires: str | None = typer.Option(
         None,
         "--expires",
         help="ISO-8601 instant to un-silence itself at (e.g. 2026-10-01T00:00:00Z); omit = until unmuted",
@@ -1172,7 +1183,7 @@ _FEEDBACK_STATUSES = ("open", "acknowledged", "resolved")
 
 @feedback_app.command("list")
 def feedback_list(
-    status: Optional[str] = typer.Option(
+    status: str | None = typer.Option(
         None, "--status", help=f"Only this status ({', '.join(_FEEDBACK_STATUSES)}); omit for all"
     ),
     limit: int = typer.Option(0, "--limit", min=0, help="Cap rows shown (0 = no cap)"),
@@ -1236,7 +1247,7 @@ def feedback_list(
 @feedback_app.command("resolve")
 def feedback_resolve(
     feedback_id: str = typer.Argument(..., help="Report id from `agnes admin semantic feedback list`"),
-    note: Optional[str] = typer.Option(None, "--note", help="What was done about it — recorded on the report"),
+    note: str | None = typer.Option(None, "--note", help="What was done about it — recorded on the report"),
     as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
 ):
     """Close one report, on the record (admin only).

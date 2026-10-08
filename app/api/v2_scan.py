@@ -47,6 +47,8 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.source_access import modes
+from src.source_access.refusals import SourceAccessRefusal, refuse_materialized_bigquery
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -84,6 +86,31 @@ def _executes_on_bigquery(row: dict) -> bool:
     source of truth (mirrors the v2_schema branch, issue #261). A missing
     parquet is a 404, NEVER a fallback to scanning the raw upstream table."""
     return (row.get("source_type") or "") == "bigquery" and (row.get("query_mode") or "") != "materialized"
+
+
+LOCAL_COPY_FORBIDDEN_HINT = "Use `agnes query` — results from this source are not stored on your machine."
+
+
+def refuse_local_copy_in_passthrough(user, rows) -> None:
+    resolver = modes.ModeResolver()
+    if any(resolver.is_passthrough(r) for r in rows):
+        from app.auth.session_binding import acting_user_id
+
+        raise SourceAccessRefusal("local_copy_forbidden", hint=LOCAL_COPY_FORBIDDEN_HINT, user_id=acting_user_id(user))
+
+
+def _assert_where_catalog_names(user, req: ScanRequest, conn) -> None:
+    if not req.where:
+        return
+    from app.api.query import _assert_service_catalog_names
+
+    _assert_service_catalog_names(user, req.where, conn)
+
+
+def _assert_service_scan_statement(user, bq: BqAccess, sql: str) -> None:
+    from src.source_access import bq_references
+
+    bq_references.assert_service_statement(user, bq, sql, labels=job_labels_for(user, "scan"))
 
 
 def _executes_on_databricks(row: dict) -> bool:
@@ -278,23 +305,9 @@ def _bq_dry_run_bytes(bq: BqAccess, sql: str, *, user: dict | None = None, agent
     SQL here is user-derived (built from req.select/where/order_by), so BadRequest → 400
     (`bad_request_status="client_error"`).
     """
-    from google.cloud import bigquery
+    from src.source_access import bq_references
 
-    from connectors.bigquery.access import translate_bq_error
-
-    client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
-    try:
-        job = client.query(
-            sql,
-            job_config=bigquery.QueryJobConfig(
-                dry_run=True,
-                use_query_cache=False,
-                labels=job_labels_for(user, agent_name),
-            ),
-        )
-        return int(job.total_bytes_processed or 0)
-    except Exception as e:
-        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+    return bq_references.service_dry_run(bq, sql, labels=job_labels_for(user, agent_name)).bytes
 
 
 _COLUMN_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
@@ -417,6 +430,10 @@ def estimate(conn, user, raw_request: dict, *, bq: BqAccess) -> dict:
     if not can_access_table(user, req.table_id, conn):
         raise PermissionError(req.table_id)
 
+    refuse_materialized_bigquery(user, row)
+    if _executes_on_bigquery(row):
+        refuse_local_copy_in_passthrough(user, [row])
+        _assert_where_catalog_names(user, req, conn)
     _assert_scannable_engine(row)
     _assert_scan_policy_supported(row, req.table_id, user)
     schema = _resolve_schema(conn, user, req.table_id, bq)
@@ -603,6 +620,29 @@ def _avg_bytes_for_type(t: str) -> int:
     return 16
 
 
+def _audit_refusal(action: str, user, resource: str, refusal: SourceAccessRefusal, t0: float) -> None:
+    try:
+        audit_repo().log(
+            user_id=identity_for_audit(user)[0],
+            action=action,
+            resource=resource,
+            params={"duration_ms": int((time.monotonic() - t0) * 1000), "error": refusal.reason},
+            result=f"error.{refusal.status_code}",
+            client_kind=client_kind_from_user(user),
+        )
+    except Exception:
+        logger.exception("audit_log write failed on refusal path for %s; continuing", action)
+
+
+def _assert_scan_sql_within_length_cap(raw) -> None:
+    from app.api.query import _assert_sql_within_length_cap
+
+    if isinstance(raw, dict):
+        _assert_sql_within_length_cap(
+            *(raw.get(key) for key in ("where", "from_query") if isinstance(raw.get(key), str))
+        )
+
+
 @router.post("/scan/estimate")
 def scan_estimate_endpoint(
     raw: dict,
@@ -615,6 +655,7 @@ def scan_estimate_endpoint(
     # dry_run=True)` which blocks until BQ returns the dry-run cost. Under
     # ``async def`` that wait holds the event loop. See PR #188's Tier 1
     # entry for the wider rollout.
+    _assert_scan_sql_within_length_cap(raw)
     t0 = time.monotonic()
     table_id = raw.get("table_id", "") if isinstance(raw, dict) else ""
     resource = f"table:{table_id}"[:256]
@@ -636,6 +677,9 @@ def scan_estimate_endpoint(
         except Exception:
             logger.exception("audit_log write failed for snapshot.estimate; continuing")
         return result
+    except SourceAccessRefusal as refusal:
+        _audit_refusal("snapshot.estimate", user, resource, refusal, t0)
+        raise
     except HTTPException as exc:
         # Mirrors the branch `scan_endpoint` already carries, and for the same
         # reason it was added there: `estimate()` now raises HTTPException
@@ -767,15 +811,15 @@ def _databricks_scan_timeout_s() -> float | None:
     return t if t > 0 else None
 
 
-def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[pa.Table, dict]:
+def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
     """Run the billable BQ scan query via the google-cloud-bigquery client
     (not the DuckDB `bigquery_query()` extension) so the job carries cost-
     attribution labels (`job_labels_for(user, "scan")`) and its job metadata
     (job_id / bytes_processed / bytes_billed) can be surfaced in the scan
     audit log. Mirrors the labeled-job shape of `src.remote_query.register_bq`
-    (#751) — a scan result is fully materialized to Arrow anyway, so
-    `client.query(...).to_arrow()` is shape-equivalent to the extension call
-    it replaces.
+    (#751). The result comes back as a batch-by-batch reader, so
+    `api.scan.max_result_bytes` stops the download rather than trimming a
+    result already held whole in the app process.
 
     The fully-materialized remote-select path (`agnes query --remote
     --auto-snapshot` / `run_remote_select_to_arrow`) is labeled the same way,
@@ -784,14 +828,14 @@ def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[p
     the DuckDB `bigquery_query()` extension (small, bounded byte volume);
     labeling it is deferred — see docs/planning/752-bq-billable-labels.md.
 
-    Returns (arrow_table, job_info) where job_info has keys
+    Returns (arrow_table_or_reader, job_info) where job_info has keys
     bq_job_id/bytes_scanned/bytes_billed for the caller's audit log.
 
     SQL here is user-derived → BadRequest → 400 (`bad_request_status="client_error"`).
     """
-    from connectors.bigquery.access import run_bq_query_to_arrow
+    from connectors.bigquery.access import run_bq_query_to_arrow_stream
 
-    return run_bq_query_to_arrow(bq, sql, labels=job_labels_for(user, "scan"))
+    return run_bq_query_to_arrow_stream(bq, sql, labels=job_labels_for(user, "scan"))
 
 
 def run_scan(
@@ -841,7 +885,9 @@ def run_scan(
         )
         if job_info is not None and policy_info.get("policied_table_ids"):
             job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-        ipc, truncated = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
         # Devin review, PR #2618, round 6 — same `job_info` side-channel
         # `policied_table_ids` above already uses to reach `scan_endpoint`'s
         # header assembly, so `run_scan`'s own return type (`bytes`) stays
@@ -858,6 +904,10 @@ def run_scan(
     if not can_access_table(user, req.table_id, conn):
         raise PermissionError(req.table_id)
 
+    refuse_materialized_bigquery(user, row)
+    if _executes_on_bigquery(row):
+        refuse_local_copy_in_passthrough(user, [row])
+        _assert_where_catalog_names(user, req, conn)
     if req.limit and req.limit > _max_limit():
         raise ValueError(f"limit {req.limit} exceeds max {_max_limit()}")
 
@@ -1056,6 +1106,7 @@ def run_scan(
                 if bq_relation.policied:
                     raise HTTPException(status_code=500, detail={"reason": "policy_error", "table": req.table_id})
             bq_sql = _build_bq_sql(row, bq.projects.data, req, safe_where=safe_where)
+            _assert_service_scan_statement(user, bq, bq_sql)
             table, bq_job_info = _run_bq_scan(bq, bq_sql, user=user)
             if job_info is not None:
                 job_info.update(bq_job_info)
@@ -1063,9 +1114,11 @@ def run_scan(
         # Enforce max_result_bytes guard (spec §3.4 step 8). Streams with the
         # cap applied, so a RecordBatchReader (duckdb>=1.5 `.arrow()`) is
         # never fully materialized on an over-cap result.
-        ipc, truncated = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None and truncated:
-            job_info["truncated"] = True
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
+            if truncated:
+                job_info["truncated"] = True
 
         # Record bytes for daily quota
         quota.record_bytes(user=user_id, n=len(ipc))
@@ -1079,6 +1132,7 @@ def scan_endpoint(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     bq: BqAccess = Depends(get_bq_access),
 ):
+    _assert_scan_sql_within_length_cap(raw)
     quota = _build_quota_tracker()
     t0 = time.monotonic()
     table_id = raw.get("table_id", "") if isinstance(raw, dict) else ""
@@ -1087,16 +1141,13 @@ def scan_endpoint(
     job_info: dict = {}
     try:
         ipc = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
-        # Decode row count from IPC without re-running the scan.
+        # Row count as counted while serializing -- never by decoding `ipc`
+        # again, which cost a second full copy of the result (up to
+        # `api.scan.max_result_bytes`) per snapshot.
         # bytes_scanned / bytes_billed / bq_job_id come from job_info,
         # populated by _run_bq_scan for BigQuery-source scans (#752); stay
         # None for local-table scans and the from_query streaming path.
-        try:
-            from app.api.v2_arrow import parse_ipc_bytes
-
-            rows_written = parse_ipc_bytes(ipc).num_rows
-        except Exception:
-            rows_written = None
+        rows_written = job_info.get("rows_written")
         try:
             audit_repo().log(
                 user_id=identity_for_audit(user)[0],
@@ -1179,6 +1230,9 @@ def scan_endpoint(
                 else:
                     response_headers["X-Agnes-Policy-Table-Id"] = policied_id
         return Response(content=ipc, media_type=CONTENT_TYPE, headers=response_headers or None)
+    except SourceAccessRefusal as refusal:
+        _audit_refusal("snapshot.create", user, resource, refusal, t0)
+        raise
     except HTTPException as exc:
         # `run_remote_select_to_arrow` (from_query mode, #616) raises
         # HTTPException directly for RBAC / SELECT-only / registry

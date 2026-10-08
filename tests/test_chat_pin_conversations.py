@@ -27,6 +27,7 @@ MENU_CSS = Path("app/web/static/css/chat_row_menu.css")
 # The reference dropdown — the detail-page overflow menu this panel must match.
 DETAIL_CSS = Path("app/web/static/css/detail-page.css")
 BASE_DS = Path("app/web/templates/base_ds.html")
+LIST_STYLES = Path("app/web/templates/_conversation_list_styles.html")
 CHAT_HTML = Path("app/web/templates/chat.html")
 RAIL_HTML = Path("app/web/templates/_app_rail.html")
 
@@ -60,14 +61,13 @@ def test_renderers_no_longer_carry_inline_row_action_buttons():
 
 
 def test_menu_offers_pin_rename_delete_with_archive_optional_between():
-    """Pin · Rename · Delete is the base set, in that order.
+    """Pin · Rename is the base set, in that order.
 
-    Archive (or Restore, on an archived row) is spliced in BETWEEN Rename and
-    Delete — after the harmless actions, before the irreversible one — and only
-    where the caller passes the handler. The two rail renderers don't: neither
-    lists archived conversations, so archiving from there would put a chat
-    somewhere the caller cannot see it again. /chats does (chats_page.js), which
-    is the surface that can list and undo the state."""
+    Archive (or Restore, on an archived row) comes next, then Delete — after the
+    harmless actions, before the irreversible one — each only where the caller
+    passes the handler. The two rail renderers pass Archive only (their route is
+    the soft-archive one); /chats (chats_page.js) passes all three, as the
+    surface that lists archived rows and offers permanent delete."""
     js = _read(MENU_JS)
     ids = re.findall(r'id:\s*"([a-z]+)"', js)
     assert ids == ["pin", "rename", "restore", "archive", "delete"], f"unexpected action set: {ids}"
@@ -169,23 +169,14 @@ def test_both_renderers_call_the_pin_endpoint_with_put():
 # --- A pin can never be hidden ------------------------------------------
 
 
-def test_the_recent_cap_never_reaches_the_pins():
-    """The rail's recent feed is capped again (RAIL_RECENT_LIMIT), now that
-    "View all chats" → /chats gives the cap a destination — but the cap applies
-    to the DATED feed only. Pinned rows live in their own uncapped section, and
-    hiding one would break the single promise pinning makes.
-
-    This is not the old apparatus coming back: no truncation pass, no
-    MutationObserver, no persisted expanded-state, and no per-row `hidden` —
-    the renderer simply slices the list it draws. Both absences are asserted so
-    the machinery cannot return under cover of the cap."""
+def test_pins_and_recents_share_one_twenty_row_budget():
     js = _read(RAIL_JS)
-    assert "li.hidden" not in js, "no per-row hiding — the cap is a slice, not a truncation pass"
+    assert "li.hidden" not in js, "the cap is a class the stylesheet hides, not per-row hidden"
     assert "new MutationObserver" not in js, "the truncation observer must stay retired"
-    # The cap is applied to the DATED feed and to nothing else; the pinned list
-    # is filled from its own unsliced collection.
+    assert "const RAIL_RECENT_LIMIT = 20;" in js
     assert "for (const s of dated.slice(0, RAIL_RECENT_LIMIT))" in js
-    assert "for (const s of pinned) pinnedList.appendChild" in js, "pins must never be capped"
+    cap = js.split("function capChats() {", 1)[1].split("\n  }\n", 1)[0]
+    assert cap.index('"pinned-chat-list"') < cap.index('"chat-list"'), "pins come first in the budget"
 
 
 # --- Rename / Delete flows ---------------------------------------------
@@ -200,13 +191,18 @@ def test_rename_uses_the_app_modal_and_the_title_endpoint():
         assert "next === null" in js, f"{path} must treat a cancelled prompt as a no-op"
 
 
-def test_delete_is_confirmed_in_both_renderers():
-    """Delete is one keystroke ("D") away from Pin inside the menu, so it cannot
-    be unconfirmed."""
+def test_archive_is_confirmed_in_both_renderers():
+    """Neither renderer has an Undo for Archive (/chats does, as a toast), so a
+    slip would send the user to another page to recover the conversation — it
+    is confirmed. It is reversible, so the confirmation is NOT styled
+    destructive (`confirmModal` defaults to destructive, hence the explicit
+    opt-out). The copy itself is pinned to its route in
+    tests/test_web_chats_page.py."""
     for path in _RENDERERS:
         js = _read(path)
-        assert "confirmModal" in js, f"{path} must confirm before deleting"
-        assert "danger: true" in js, f"{path}'s delete confirmation must be styled destructive"
+        assert "confirmModal" in js, f"{path} must confirm before archiving"
+        assert "danger: false" in js, f"{path}'s archive confirmation must not be styled destructive"
+        assert "danger: true" not in js, f"{path} has no destructive row action any more"
 
 
 # --- CSS / loading contract -------------------------------------------
@@ -219,9 +215,24 @@ def test_panel_css_is_global_not_chat_only():
     assert MENU_CSS.exists(), "the row-menu panel needs its own globally loaded sheet"
     css = _read(MENU_CSS)
     assert ".chat-rowmenu {" in css and ".chat-rowmenu__item" in css
-    assert "css/chat_row_menu.css" in _read(BASE_DS), "base_ds.html must load the panel sheet"
+    assert "css/chat_row_menu.css" in _read(LIST_STYLES)
+    assert '{% include "_conversation_list_styles.html" %}' in _read(BASE_DS)
     # And it must not have been left behind in the /chat-only sheet.
     assert ".chat-rowmenu__item" not in _read(CHAT_CSS)
+
+
+def test_every_layout_rendering_the_rail_loads_the_conversation_list_styles():
+    styles = _read(LIST_STYLES)
+    assert "css/chat_row_menu.css" in styles
+    assert "css/agent_mark.css" in styles
+    rail_hosts = [
+        p
+        for p in Path("app/web/templates").glob("*.html")
+        if re.search(r"""{%\s*include\s+['"]_app_rail\.html['"]""", _read(p))
+    ]
+    assert {p.name for p in rail_hosts} >= {"base.html", "base_ds.html"}
+    missing = [p.name for p in rail_hosts if "_conversation_list_styles.html" not in _read(p)]
+    assert not missing, f"render the rail's chat list without its styles: {missing}"
 
 
 def test_panel_wears_the_house_dropdown_look():

@@ -82,9 +82,11 @@ def test_failure_artifact_collects_the_log_serve_sh_actually_writes(workflow) ->
     assert log, "serve.sh no longer defines LOG relative to $OUT; update this guard with it"
     written = log.group("name").replace("$PORT", "8000")
 
+    # The failure upload, not the advisory pixel report that is uploaded on every run.
     upload = next(
         step for job in workflow["jobs"].values() for step in job["steps"]
         if str(step.get("uses", "")).startswith("actions/upload-artifact")
+        and "failure()" in str(step.get("if", ""))
     )
     paths = [line.strip() for line in upload["with"]["path"].splitlines() if line.strip()]
     assert any(fnmatch(f"web/gates/output/{written}", p) for p in paths), (

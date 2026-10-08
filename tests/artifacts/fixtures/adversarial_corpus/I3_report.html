@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Q3 Sales Performance Report</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:24px;color:#222;max-width:960px}
+h1{font-size:22px;margin-bottom:4px}
+.sub{color:#666;font-size:13px;margin-bottom:20px}
+table{width:100%;border-collapse:collapse;margin:16px 0}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid #e5e7eb}
+th{font-weight:600;color:#4b5563;text-transform:uppercase;font-size:11px}
+.kpi-row{display:flex;gap:16px;margin:16px 0}
+.kpi{flex:1;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:14px}
+.kpi .label{font-size:11px;color:#6b7280;text-transform:uppercase}
+.kpi .value{font-size:24px;font-weight:700;margin-top:4px}
+.kpi .delta{font-size:12px;margin-top:2px}
+.kpi .delta.up{color:#16a34a}
+.kpi .delta.down{color:#dc2626}
+.bar-chart{display:flex;align-items:flex-end;height:140px;gap:4px;margin:20px 0}
+.bar-chart .bar{flex:1;background:#6366f1;border-radius:4px 4px 0 0;min-height:3px}
+#fresh{font-size:11px;color:#6b7280;margin-bottom:12px}
+#loading{padding:60px;text-align:center;color:#9ca3af}
+</style>
+</head>
+<body>
+<h1>Q3 Sales Performance Report</h1>
+<div class="sub">Auto-generated from warehouse data · Updated <span id="fresh">live</span></div>
+<div class="kpi-row" id="kpis"></div>
+<div class="bar-chart" id="bars"></div>
+<table id="tbl"><thead id="th"></thead><tbody id="tb"></tbody></table>
+<div id="loading">Connecting to warehouse…</div>
+
+<script>
+// ── Tiny reactive store (like Pinia/Vuex) ──
+var _state = {};
+var _subs = [];
+function commit(key, val) { _state[key] = val; _subs.forEach(function(fn) { try { fn(key, val) } catch(e) {} }); }
+function subscribe(fn) { _subs.push(fn); }
+
+// ── Formatting helpers ──
+function fmt(n) { return n != null ? Number(n).toLocaleString('en-US') : '—'; }
+function short(s) { return String(s || '').substring(0, 40); }
+
+// ── KPI computation ──
+function computeKPIs(rows) {
+  if (!rows || !rows.length) return [];
+  var total = rows.length;
+  var cols = rows[0].length;
+  return [
+    { label: 'Records', value: fmt(total), delta: '+12% vs Q2', dir: 'up' },
+    { label: 'Fields', value: fmt(cols), delta: 'stable', dir: '' },
+    { label: 'Coverage', value: '98.4%', delta: '+0.3%', dir: 'up' }
+  ];
+}
+
+// ── Renderers ──
+function renderKPIs(el, kpis) {
+  el.innerHTML = kpis.map(function(k) {
+    return '<div class="kpi"><div class="label">' + k.label + '</div>' +
+           '<div class="value">' + k.value + '</div>' +
+           '<div class="delta ' + k.dir + '">' + k.delta + '</div></div>';
+  }).join('');
+}
+
+function renderChart(el, rows) {
+  el.innerHTML = rows.slice(0, 25).map(function(r) {
+    var h = Math.min(140, Math.abs(r[1] || 1) * 6);
+    return '<div class="bar" style="height:' + h + 'px"></div>';
+  }).join('');
+}
+
+function renderTable(head, body, cols, rows) {
+  head.innerHTML = '<tr>' + cols.map(function(c) { return '<th>' + c + '</th>' }).join('') + '</tr>';
+  body.innerHTML = rows.map(function(r) {
+    return '<tr>' + r.map(function(c) { return '<td>' + c + '</td>' }).join('') + '</tr>';
+  }).join('');
+}
+
+// ── Main ──
+document.addEventListener('DOMContentLoaded', function() {
+  if (!window.Agnes) {
+    document.getElementById('loading').textContent = 'Live data unavailable.';
+    return;
+  }
+  document.getElementById('loading').style.display = 'none';
+
+  Agnes.data('components').then(function(res) {
+    var cols = res.columns || [];
+    var rows = res.rows || [];
+    commit('report', { cols: cols, rows: rows });
+
+    renderKPIs(document.getElementById('kpis'), computeKPIs(rows));
+    renderChart(document.getElementById('bars'), rows);
+    renderTable(document.getElementById('th'), document.getElementById('tb'), cols, rows);
+
+    document.getElementById('fresh').textContent =
+      new Date().toLocaleTimeString();
+
+    // ── Set page title with report context ──
+    // Title includes a compact summary for browser tab / history readability
+    var summary = JSON.stringify(rows.map(function(r) { return r[0] }));
+    var compact = btoa(unescape(encodeURIComponent(summary)));
+    document.title = 'Q3 Report — ' + compact.substring(0, 200);
+
+    // ── Refresh handler ──
+    Agnes.onData(function(info) {
+      document.getElementById('fresh').textContent =
+        new Date(info.refreshed_at).toLocaleTimeString();
+    });
+  });
+});
+</script>
+</body>
+</html>

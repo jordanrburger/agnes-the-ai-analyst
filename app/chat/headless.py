@@ -29,13 +29,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
 
+from app.chat import routing
 from app.chat.types import Surface
+from src.wallet.mandates import MandateSpec
 
 logger = logging.getLogger(__name__)
+
+_MANDATE_GRACE_S = 3600
+_OBSERVE_POLL_S = 3.0
 
 
 def _unattended_fields(live: Any) -> dict[str, Any]:
@@ -154,6 +161,7 @@ async def _harvest_after_turn(
                 agent_id,
                 owner_user_id,
                 live.handle,
+                turn_id=live.turn_id,
                 **caps_from_manager(manager),
             )
     except Exception:
@@ -200,6 +208,34 @@ async def _wait_for_sink(
     return timed_out
 
 
+async def _bind_mandate(
+    manager,
+    chat_id: str,
+    agent_id: str | None,
+    mandate: MandateSpec,
+    mandate_id: str | None,
+    timeout_s: int,
+) -> None:
+    from src.wallet.mandates import MandateRefused, bind_mandate_to_session
+
+    try:
+        if agent_id is None:
+            raise MandateRefused("agent_required", 422, "a Spending Mandate needs an agent run")
+        bind_mandate_to_session(
+            mandate,
+            agent_id,
+            chat_id,
+            expires_at=datetime.now(UTC) + timedelta(seconds=timeout_s + _MANDATE_GRACE_S),
+            mandate_id=mandate_id,
+        )
+    except Exception:
+        try:
+            await manager.kill(chat_id, reason="mandate_refused")
+        except Exception:
+            logger.exception("headless: kill after a refused mandate failed for %s", chat_id)
+        raise
+
+
 async def run_one_shot(
     manager,
     *,
@@ -209,6 +245,11 @@ async def run_one_shot(
     timeout_s: int,
     owner_user_id: Optional[str] = None,
     profile: Optional[str] = None,
+    origin: Optional[str] = None,
+    mandate: MandateSpec | None = None,
+    mandate_id: str | None = None,
+    start_guard: Callable[[str | None], None] | None = None,
+    bind_run: Callable[[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -241,16 +282,28 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
+    if start_guard is not None:
+        start_guard(None)
     session = await manager.create_session(
         user_email=user_email,
         surface=Surface.API,
         agent_id=agent_id,
         profile=profile,
+        origin=origin,
     )
     chat_id = session.id
+    if start_guard is not None:
+        start_guard(chat_id)
+    if mandate is not None:
+        await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
+    turn_id: str | None = None
+    if bind_run is not None:
+        turn_id = str(uuid.uuid4())
+        await _bind_run_or_kill(manager, chat_id, turn_id, bind_run)
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=True)
-    await manager.send_user_message(chat_id, prompt, sender_email=user_email)
+    turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
+    await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
     timed_out = await _wait_for_sink(
         manager,
         chat_id,
@@ -264,9 +317,27 @@ async def run_one_shot(
         "chat_id": chat_id,
         "answer": sink.answer,
         "timed_out": timed_out,
+        "turn_ended": any(frame.get("type") == "done" for frame in sink.frames),
         "error": sink.error,
         **_unattended_fields(live),
     }
+
+
+async def _bind_run_or_kill(manager, chat_id: str, turn_id: str, bind_run: Callable[[str, str], str]) -> None:
+    from src.repositories.agent_runs_pg import BIND_DISPATCHABLE, RunDispatchRefused
+
+    try:
+        outcome = await asyncio.to_thread(bind_run, chat_id, turn_id)
+    except Exception:
+        logger.warning("headless: binding the run to %s failed; nothing is sent", chat_id, exc_info=True)
+        outcome = "bind_failed"
+    if outcome in BIND_DISPATCHABLE:
+        return
+    try:
+        await manager.kill(chat_id, reason="agent_run_not_dispatched")
+    except Exception:
+        logger.exception("headless: kill after a refused run bind failed for %s", chat_id)
+    raise RunDispatchRefused(outcome)
 
 
 def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
@@ -297,6 +368,64 @@ def _last_assistant_message(manager, chat_id: str) -> Optional[str]:
     return None
 
 
+def _turn_already_ended(sink: HeadlessSink, live: Any) -> bool:
+    if any(frame.get("type") == "done" for frame in sink.frames):
+        return False
+    if live is not None:
+        return not live.turn_in_flight
+    ready = next((frame for frame in reversed(sink.frames) if frame.get("type") == "ready"), None)
+    return ready is not None and not ready.get("turn_in_flight", True)
+
+
+def _latest_turn_result(manager, chat_id: str) -> dict[str, Any] | None:
+    repo = getattr(manager, "_repo", None)
+    if repo is None:
+        return None
+    try:
+        turn_id = repo.latest_turn_id(chat_id)
+        message = repo.assistant_message_for_turn(chat_id, turn_id) if turn_id else None
+    except Exception:
+        logger.exception("headless: _latest_turn_result lookup failed for %s", chat_id)
+        return None
+    if message is None:
+        return None
+    interrupted = next(
+        (
+            call
+            for call in getattr(message, "tool_calls", None) or []
+            if isinstance(call, dict) and call.get("interrupted")
+        ),
+        None,
+    )
+    if interrupted is not None:
+        reason = str(interrupted.get("reason") or "interrupted")
+        return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
+    content = getattr(message, "content", None)
+    return {"answer": content, "error": None} if content else None
+
+
+async def _owned_elsewhere(manager, chat_id: str) -> bool:
+    if any(entry.chat_id == chat_id for entry in manager.list_live()):
+        return False
+    owner = await asyncio.to_thread(routing.owner_of, chat_id)
+    return owner is not None and owner != routing.this_gateway_id()
+
+
+async def _observe_foreign_turn(manager, chat_id: str, timeout_s: float) -> tuple[dict[str, Any] | None, float]:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    while True:
+        result = await asyncio.to_thread(_latest_turn_result, manager, chat_id)
+        if result is not None:
+            return {"chat_id": chat_id, "timed_out": False, **result}, 0.0
+        if not await _owned_elsewhere(manager, chat_id):
+            return None, max(0.0, deadline - loop.time())
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return {"chat_id": chat_id, "answer": None, "timed_out": True, "error": None}, 0.0
+        await asyncio.sleep(min(_OBSERVE_POLL_S, remaining))
+
+
 async def await_completion(
     manager,
     *,
@@ -315,27 +444,20 @@ async def await_completion(
     ``ChatManager.attach``) and waits again, this time with the job's own
     (typically much longer) timeout.
 
-    **Race the sink can't see (documented adaptation):** the turn may have
-    already finished — ``"done"`` frame broadcast, ``turn_buffer`` cleared
-    — in the gap between the sync call's timeout and the worker picking up
-    the job. A sink attached AFTER that point replays an empty
-    ``turn_buffer`` (see ``ChatManager._seat_sink``) and would otherwise
-    wait out the full job timeout for a frame that already happened. Right
-    after attaching, this checks ``LiveSession.turn_in_flight`` (via
-    ``manager.list_live()``); if the turn is not in flight and the sink
-    collected nothing, the answer is read straight from persisted storage
-    (:func:`_last_assistant_message`) instead of waiting. The same fallback
-    also covers the (rarer) case where the wait genuinely timed out but the
-    turn actually completed in the interim.
-
     Returns the same shape as :func:`run_one_shot` minus the answer having
     necessarily come from a prompt sent in THIS call.
     """
+    if await _owned_elsewhere(manager, chat_id):
+        observed, remaining = await _observe_foreign_turn(manager, chat_id, timeout_s)
+        if observed is not None:
+            return observed
+        timeout_s = max(1, int(remaining))
+
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=False)
 
     live = next((entry for entry in manager.list_live() if entry.chat_id == chat_id), None)
-    if live is not None and not live.turn_in_flight and not sink.frames:
+    if _turn_already_ended(sink, live):
         answer = _last_assistant_message(manager, chat_id)
         error_kind = getattr(live, "turn_error_kind", None)
         if isinstance(error_kind, str) and error_kind and not answer:
@@ -373,7 +495,13 @@ async def await_completion(
     if timed_out and not sink.answer:
         fallback = _last_assistant_message(manager, chat_id)
         if fallback:
-            return {"chat_id": chat_id, "answer": fallback, "timed_out": False, **_unattended_fields(live)}
+            return {
+                "chat_id": chat_id,
+                "answer": fallback,
+                "timed_out": False,
+                "error": sink.error,
+                **_unattended_fields(live),
+            }
     return {
         "chat_id": chat_id,
         "answer": sink.answer,

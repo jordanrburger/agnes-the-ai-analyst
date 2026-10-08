@@ -574,8 +574,8 @@
             urlInput.value = "";
           } else {
             var channelId = await form.resolveChannel();
-            /* A watch carries versions and comments; reads reach URL webhooks only. */
-            var watchEvents = events.filter(function (e) { return e !== "read"; });
+            /* A watch carries versions and comments; reads and expiry reach URL webhooks only. */
+            var watchEvents = events.filter(function (e) { return e !== "read" && e !== "expiry"; });
             if (!watchEvents.length) throw new Error("Your agent hears about new versions and comments — pick one of those.");
             var made = await api("POST", watchesUrl, { channel: channelId, events: watchEvents });
             if (!made.ok) throw new Error(await errorOf(made, "Could not connect your agent"));

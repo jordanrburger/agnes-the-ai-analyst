@@ -1,4 +1,4 @@
-{# Fact-graph type map — the head of the Library's Knowledge tab (TCRD-250,
+{# Node-graph type map — the head of the Library's Knowledge tab (TCRD-250,
    spec §13.2 "Library"). Every node type the caller can see, with a live
    count, each one a way in: a chip links to the same tab filtered to that
    type.
@@ -13,10 +13,10 @@
    here so this branch never touches library.html):
      1. `{% raw %}{% block head_extra %}<link rel="stylesheet" href="{{ static_url('css/type_map.css') }}">{% endblock %}{% endraw %}`
      2. `{% raw %}{{ type_map(types, total, base_url=url_for('library')) }}{% endraw %}` at the top of the
-        Knowledge tab, fed from `GET /api/facts/type-map`.
+        Knowledge tab, fed from `GET /api/graph/type-map`.
    Until step 1 lands the markup renders unstyled rather than broken.
 
-   `types`    — `[{"type": str, "count": int}]`, exactly `GET /api/facts/type-map`'s
+   `types`    — `[{"type": str, "count": int}]`, exactly `GET /api/graph/type-map`'s
                 shape. A type with no subjects visible to the caller is
                 ABSENT from that response by design (never a `0` row), so
                 this macro never has to render one.

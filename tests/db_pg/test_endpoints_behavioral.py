@@ -669,6 +669,12 @@ class TestStoreBehavioral:
         )
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         s = seeded_app_both
         client = s["client"]
@@ -720,6 +726,12 @@ class TestStoreBehavioral:
         )
         monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
         monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: True)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: review_marker.clear(submission_id, kw.get("review_token")),
+        )
 
         s = seeded_app_both
         client = s["client"]
@@ -1381,55 +1393,112 @@ class TestToolProjectionMapBehavioral:
         assert r.status_code == 404
 
 
+class TestToolUpdateSourceIdBehavioral:
+    COVERED_ROUTES = {
+        "PUT /api/admin/mcp-tools/{tool_id}",
+    }
+
+    @pytest.mark.parametrize("bad", ["", "   ", None])
+    def test_blank_or_null_source_id_is_rejected(self, seeded_app_both, bad):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+        source_id = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=headers).json()["source_id"]
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"source_id": bad}, headers=headers)
+
+        assert r.status_code == 422, r.text
+        got = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=headers).json()
+        assert got["source_id"] == source_id
+
+    def test_omitted_source_id_keeps_association(self, seeded_app_both):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+        source_id = client.get(f"/api/admin/mcp-tools/{tool_id}", headers=headers).json()["source_id"]
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"enabled": False}, headers=headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["source_id"] == source_id
+
+    def test_valid_source_id_moves_tool(self, seeded_app_both):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+        other = client.post(
+            "/api/admin/mcp-sources",
+            json={"name": "kbc_other", "transport": "stdio", "command": "kbc-mcp"},
+            headers=headers,
+        )
+        assert other.status_code == 201, other.text
+        other_id = other.json()["id"]
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"source_id": other_id}, headers=headers)
+
+        assert r.status_code == 200, r.text
+        assert r.json()["source_id"] == other_id
+
+    def test_unknown_source_id_is_404(self, seeded_app_both):
+        s = seeded_app_both
+        client, headers = s["client"], _admin_headers(s)
+        tool_id = TestToolProjectionMapBehavioral._register_tool(client, headers)
+
+        r = client.put(f"/api/admin/mcp-tools/{tool_id}", json={"source_id": "no-such-source"}, headers=headers)
+
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "mcp_source_not_found"
+
+
 # ---------------------------------------------------------------------------
-# Fact graph over Collections — read surface (build order steps 2+3,
+# Node graph over Collections — read surface (build order steps 2+3,
 # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).
-# RBAC/projection depth lives in tests/db_pg/test_facts_read_pg.py (the repo
-# directly) and tests/test_api_facts.py (REST, DuckDB backend) — this class
+# RBAC/projection depth lives in tests/db_pg/test_graph_read_pg.py (the repo
+# directly) and tests/test_api_graph.py (REST, DuckDB backend) — this class
 # proves the HTTP wiring + the flag gate + the PG-only fail-clean shape.
 # ---------------------------------------------------------------------------
 
 
 class TestFactsReadSurfaceSmoke:
     COVERED_ROUTES = {
-        "POST /api/facts/search",
-        "POST /api/facts/neighbors",
-        "POST /api/facts/edges",
-        "GET /api/facts/{subject_id}/claims",
-        "GET /api/facts/facets",
+        "POST /api/graph/search",
+        "POST /api/graph/neighbors",
+        "POST /api/graph/edges",
+        "GET /api/graph/{subject_id}/claims",
+        "GET /api/graph/facets",
     }
 
     def test_flag_off_404s_every_read_route(self, seeded_app_both):
-        """facts.enabled defaults off — the whole router disappears, on
+        """graph.enabled defaults off — the whole router disappears, on
         either backend."""
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        assert client.post("/api/facts/search", json={}, headers=headers).status_code == 404
-        assert client.post("/api/facts/neighbors", json={"subject_id": "f_x"}, headers=headers).status_code == 404
-        assert client.post("/api/facts/edges", json={"edge_type": "knows"}, headers=headers).status_code == 404
-        assert client.get("/api/facts/f_x/claims", headers=headers).status_code == 404
-        assert client.get("/api/facts/type-map", headers=headers).status_code == 404
-        assert client.get("/api/facts/facets", headers=headers).status_code == 404
+        assert client.post("/api/graph/search", json={}, headers=headers).status_code == 404
+        assert client.post("/api/graph/neighbors", json={"subject_id": "f_x"}, headers=headers).status_code == 404
+        assert client.post("/api/graph/edges", json={"edge_type": "knows"}, headers=headers).status_code == 404
+        assert client.get("/api/graph/f_x/claims", headers=headers).status_code == 404
+        assert client.get("/api/graph/type-map", headers=headers).status_code == 404
+        assert client.get("/api/graph/facets", headers=headers).status_code == 404
 
     def test_edges_requires_edge_type_on_both_backends(self, seeded_app_both, monkeypatch):
         """TCRD-295: same shape as the neighbors 422 — Pydantic validation
         runs before the PG-only repo is reached, identical on both backends."""
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        r = client.post("/api/facts/edges", json={}, headers=headers)
+        r = client.post("/api/graph/edges", json={}, headers=headers)
         assert r.status_code == 422
 
     def test_edges_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         """Postgres-backed instance: a directly-seeded edge with a claim is
-        listed by `POST /api/facts/edges` with both endpoints for the (Admin
+        listed by `POST /api/graph/edges` with both endpoints for the (Admin
         god-mode) caller; an unknown type is an empty page, not an error."""
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        from src.repositories import corpus_files_repo, facts_repo, file_corpora_repo
+        from src.repositories import corpus_files_repo, graph_repo, file_corpora_repo
 
         corpus_id = file_corpora_repo().create(
             name="Edges Smoke", slug="edges-smoke", description=None, created_by="admin1"
@@ -1442,15 +1511,15 @@ class TestFactsReadSurfaceSmoke:
             size_bytes=10,
             storage_path="/blobs/e.md",
         )
-        repo = facts_repo()
-        a = repo.create_fact(type="person")
-        b = repo.create_fact(type="person")
+        repo = graph_repo()
+        a = repo.create_node(type="person")
+        b = repo.create_node(type="person")
         for fid, quote in ((a, "A exists."), (b, "B exists.")):
             repo.add_claim(fact_id=fid, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="sha1", quote=quote)
         e = repo.create_edge(src=a, type="knows", dst=b)
         repo.add_claim(edge_id=e, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="sha1", quote="A knows B.")
 
-        r = client.post("/api/facts/edges", json={"edge_type": "knows", "include_claims": 1}, headers=headers)
+        r = client.post("/api/graph/edges", json={"edge_type": "knows", "include_claims": 1}, headers=headers)
         assert r.status_code == 200, r.text
         body = r.json()
         assert [x["id"] for x in body["edges"]] == [e]
@@ -1458,7 +1527,7 @@ class TestFactsReadSurfaceSmoke:
         assert body["edges"][0]["claims"][0]["quote"] == "A knows B."
         assert body["truncated"] == {"result": False, "extension": False, "claims": False}
 
-        empty = client.post("/api/facts/edges", json={"edge_type": "no_such_type"}, headers=headers)
+        empty = client.post("/api/graph/edges", json={"edge_type": "no_such_type"}, headers=headers)
         assert empty.status_code == 200 and empty.json()["edges"] == []
 
     def test_neighbors_requires_subject_id_on_both_backends(self, seeded_app_both, monkeypatch):
@@ -1466,21 +1535,21 @@ class TestFactsReadSurfaceSmoke:
         before the PG-only repo is ever reached, so this route never
         diverges (see test_mutation_status_parity_sweep.py's comment on why
         it carries no exemption entry)."""
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        r = client.post("/api/facts/neighbors", json={}, headers=headers)
+        r = client.post("/api/graph/neighbors", json={}, headers=headers)
         assert r.status_code == 422
 
     def test_search_fails_clean_on_duckdb(self, state_backend, seeded_app_both, monkeypatch):
-        """DuckDB-backed instance: facts_repo() is Postgres-only (A3
+        """DuckDB-backed instance: graph_repo() is Postgres-only (A3
         ratchet) — the typed 501, never a raw 500 or a silent 200."""
         if state_backend != "duckdb":
             pytest.skip("DuckDB-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        r = client.post("/api/facts/search", json={}, headers=headers)
+        r = client.post("/api/graph/search", json={}, headers=headers)
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
@@ -1490,11 +1559,11 @@ class TestFactsReadSurfaceSmoke:
         caller."""
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
 
-        from src.repositories import corpus_files_repo, facts_repo, file_corpora_repo
+        from src.repositories import corpus_files_repo, graph_repo, file_corpora_repo
 
         corpus_id = file_corpora_repo().create(
             name="Facts Smoke", slug="facts-smoke", description=None, created_by="admin1"
@@ -1507,8 +1576,8 @@ class TestFactsReadSurfaceSmoke:
             size_bytes=10,
             storage_path="/blobs/a.md",
         )
-        fact_id = facts_repo().create_fact(type="engagement")
-        facts_repo().add_claim(
+        fact_id = graph_repo().create_node(type="engagement")
+        graph_repo().add_claim(
             fact_id=fact_id,
             corpus_file_id=file_id,
             corpus_id=corpus_id,
@@ -1517,12 +1586,12 @@ class TestFactsReadSurfaceSmoke:
             attrs={"status": "active"},
         )
 
-        r = client.post("/api/facts/search", json={"type": "engagement"}, headers=headers)
+        r = client.post("/api/graph/search", json={"type": "engagement"}, headers=headers)
         assert r.status_code == 200, r.text
         body = r.json()
         assert fact_id in {s_["id"] for s_ in body["subjects"]}
 
-        r = client.get(f"/api/facts/{fact_id}/claims", headers=headers)
+        r = client.get(f"/api/graph/{fact_id}/claims", headers=headers)
         assert r.status_code == 200, r.text
         claims = r.json()["claims"]
         assert len(claims) == 1
@@ -1530,7 +1599,7 @@ class TestFactsReadSurfaceSmoke:
 
         # Facets read the same graph from the other direction: the client the
         # engagement is filed under, counted by DOCUMENTS rather than subjects.
-        r = client.get("/api/facts/facets?types=engagement", headers=headers)
+        r = client.get("/api/graph/facets?types=engagement", headers=headers)
         assert r.status_code == 200, r.text
         vals = r.json()["facets"]["engagement"]
         assert [v["subject_id"] for v in vals] == [fact_id]
@@ -1542,25 +1611,25 @@ class TestFactsReadSurfaceSmoke:
         """The admin-only round trip above proves the endpoint's WIRING; it
         does not prove the AUTH SEAM. RBAC filtering itself is proven
         thoroughly at the repository layer by
-        ``tests/db_pg/test_facts_read_pg.py`` — but every one of those tests
-        calls :class:`FactsPgRepository` directly with a hand-built caller
+        ``tests/db_pg/test_graph_read_pg.py`` — but every one of those tests
+        calls :class:`GraphPgRepository` directly with a hand-built caller
         dict, bypassing ``get_current_user``/JWT/FastAPI dependency
         injection entirely. Nothing exercised whether a REAL non-admin
         HTTP caller's identity actually reaches the repository unmangled
         through THIS router (`Depends(get_current_user)` passed straight
-        into `facts_repo().search(user, ...)`, see app/api/facts.py) — an
+        into `graph_repo().search(user, ...)`, see app/api/graph.py) — an
         endpoint-level regression there (e.g. the dependency silently
         resolving to the wrong principal) would pass every existing test in
         this module, all of which use the admin token."""
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client = s["client"]
 
         from src.repositories import (
             corpus_files_repo,
-            facts_repo,
+            graph_repo,
             file_corpora_repo,
             resource_grants_repo,
             user_group_members_repo,
@@ -1578,8 +1647,8 @@ class TestFactsReadSurfaceSmoke:
             size_bytes=10,
             storage_path="/blobs/a.md",
         )
-        fact_id = facts_repo().create_fact(type="engagement")
-        facts_repo().add_claim(
+        fact_id = graph_repo().create_node(type="engagement")
+        graph_repo().add_claim(
             fact_id=fact_id,
             corpus_file_id=file_id,
             corpus_id=corpus_id,
@@ -1592,15 +1661,15 @@ class TestFactsReadSurfaceSmoke:
         resource_grants_repo().create(grp["id"], "collection", corpus_id, "admin1", "available")
 
         headers = _analyst_headers(s)
-        r = client.post("/api/facts/search", json={"type": "engagement"}, headers=headers)
+        r = client.post("/api/graph/search", json={"type": "engagement"}, headers=headers)
         assert r.status_code == 200, r.text
         assert fact_id in {s_["id"] for s_ in r.json()["subjects"]}
 
-        r = client.get(f"/api/facts/{fact_id}/claims", headers=headers)
+        r = client.get(f"/api/graph/{fact_id}/claims", headers=headers)
         assert r.status_code == 200, r.text
         assert r.json()["claims"][0]["quote"] == "Granted engagement."
 
-        r = client.post("/api/facts/neighbors", json={"subject_id": fact_id}, headers=headers)
+        r = client.post("/api/graph/neighbors", json={"subject_id": fact_id}, headers=headers)
         assert r.status_code == 200, r.text
         assert fact_id in {n["id"] for n in r.json()["nodes"]}
 
@@ -1613,15 +1682,15 @@ class TestFactsReadSurfaceSmoke:
         ``resource_grants`` row naming them exists at all, not merely a row
         naming someone else — sees nothing through the real endpoints. This
         must hold at the HTTP layer independently of the repository-layer
-        proof (``test_facts_read_pg.py``'s S1) because that suite never
+        proof (``test_graph_read_pg.py``'s S1) because that suite never
         touches ``get_current_user``."""
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client = s["client"]
 
-        from src.repositories import corpus_files_repo, facts_repo, file_corpora_repo
+        from src.repositories import corpus_files_repo, graph_repo, file_corpora_repo
 
         corpus_id = file_corpora_repo().create(
             name="Ungranted Smoke", slug="ungranted-smoke", description=None, created_by="admin1"
@@ -1634,8 +1703,8 @@ class TestFactsReadSurfaceSmoke:
             size_bytes=10,
             storage_path="/blobs/b.md",
         )
-        fact_id = facts_repo().create_fact(type="engagement")
-        facts_repo().add_claim(
+        fact_id = graph_repo().create_node(type="engagement")
+        graph_repo().add_claim(
             fact_id=fact_id,
             corpus_file_id=file_id,
             corpus_id=corpus_id,
@@ -1649,19 +1718,19 @@ class TestFactsReadSurfaceSmoke:
         # account exists, the grant machinery exists, but nothing connects
         # the two).
         headers = _analyst_headers(s)
-        r = client.post("/api/facts/search", json={"type": "engagement"}, headers=headers)
+        r = client.post("/api/graph/search", json={"type": "engagement"}, headers=headers)
         assert r.status_code == 200, r.text
         assert r.json()["subjects"] == []
 
         # claims: 404, never 403 or a 200 with an empty list (spec §5 rule
         # 2 — "nothing there" and "something you can't see" are the same
         # response).
-        r = client.get(f"/api/facts/{fact_id}/claims", headers=headers)
+        r = client.get(f"/api/graph/{fact_id}/claims", headers=headers)
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == "fact_not_found"
 
         # neighbors: 404 too, same "root subject unreadable" path.
-        r = client.post("/api/facts/neighbors", json={"subject_id": fact_id}, headers=headers)
+        r = client.post("/api/graph/neighbors", json={"subject_id": fact_id}, headers=headers)
         assert r.status_code == 404, r.text
         assert r.json()["detail"] == "fact_not_found"
 
@@ -1670,15 +1739,15 @@ class TestFactsGraphCountsSmoke:
     """`GET .../sharepoint/connections/{id}/facts-graph-counts` — the
     per-connection card count on `/admin/data-sources`. Production
     incident, 2026-09-03: the exact per-caller visibility CTE this route
-    used to call (`count_visible_facts_for_collections`) cost 250-316s per
+    used to call (`count_visible_nodes_for_collections`) cost 250-316s per
     collection on a live ~390-collection instance and starved the app of
     every other request for as long as it ran. The route now calls
-    ``FactsPgRepository.approximate_counts_for_collections`` instead — one
+    ``GraphPgRepository.approximate_counts_for_collections`` instead — one
     flat `GROUP BY corpus_id` statement over `claims`, unfiltered by the
     caller's readable set (a no-op narrowing anyway, since this route is
     `require_admin`-gated) and NOT correction-aware, hence the additive
     ``graph_counts_kind: "approximate"`` field. See
-    ``tests/db_pg/test_facts_source_card_pg.py`` for the repository-level
+    ``tests/db_pg/test_graph_source_card_pg.py`` for the repository-level
     correctness + timing coverage (200-collection/200k-claim synthetic
     scale) and ``tests/test_admin_sharepoint.py::
     TestFactsGraphCountsDoesNotBlockTheEventLoop`` for the event-loop
@@ -1716,7 +1785,7 @@ class TestFactsGraphCountsSmoke:
 
     def test_zero_counts_with_no_scopes_on_both_backends(self, seeded_app_both, monkeypatch):
         """No scopes means no corpus_ids to look up — the endpoint returns
-        the zero shape WITHOUT ever reaching ``facts_repo()``, so this is
+        the zero shape WITHOUT ever reaching ``graph_repo()``, so this is
         true on either backend (the DuckDB-typed-501 case only fires once
         a corpus_id is actually looked up — see the test below)."""
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
@@ -1728,7 +1797,7 @@ class TestFactsGraphCountsSmoke:
         assert r.json() == {"facts": 0, "edges": 0, "graph_counts_kind": "approximate"}
 
     def test_fails_clean_on_duckdb_with_a_scope(self, state_backend, seeded_app_both, monkeypatch):
-        """DuckDB-backed instance with at least one scope: `facts_repo()`
+        """DuckDB-backed instance with at least one scope: `graph_repo()`
         is Postgres-only (A3 ratchet) — the typed 501, never a raw 500."""
         if state_backend != "duckdb":
             pytest.skip("DuckDB-only assertion")
@@ -1749,7 +1818,7 @@ class TestFactsGraphCountsSmoke:
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
 
-        from src.repositories import corpus_files_repo, facts_repo, file_corpora_repo
+        from src.repositories import corpus_files_repo, graph_repo, file_corpora_repo
 
         corpus_id = file_corpora_repo().create(
             name="Graph Counts Smoke", slug="graph-counts-smoke", description=None, created_by="admin1"
@@ -1762,8 +1831,8 @@ class TestFactsGraphCountsSmoke:
             size_bytes=10,
             storage_path="/blobs/a.md",
         )
-        fact_id = facts_repo().create_fact(type="engagement")
-        facts_repo().add_claim(
+        fact_id = graph_repo().create_node(type="engagement")
+        graph_repo().add_claim(
             fact_id=fact_id, corpus_file_id=file_id, corpus_id=corpus_id, file_sha256="sha1", quote="Q."
         )
 
@@ -1801,14 +1870,14 @@ class TestFactsResetNoClaimsSmoke:
 
     def test_requires_admin(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         r = s["client"].post("/api/admin/sharepoint/connections/nope/facts/reset-no-claims")
         assert r.status_code == 401
 
     def test_404_for_unknown_connection(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         r = client.post("/api/admin/sharepoint/connections/nope/facts/reset-no-claims", headers=headers)
@@ -1816,7 +1885,7 @@ class TestFactsResetNoClaimsSmoke:
 
     def test_404_when_facts_disabled(self, seeded_app_both, monkeypatch):
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+        monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         cid = self._connection("sp-facts-reset-off")
@@ -1824,12 +1893,12 @@ class TestFactsResetNoClaimsSmoke:
         assert r.status_code == 404
 
     def test_fails_clean_on_duckdb(self, state_backend, seeded_app_both, monkeypatch):
-        """DuckDB-backed instance: `facts_repo()` is Postgres-only (A3
+        """DuckDB-backed instance: `graph_repo()` is Postgres-only (A3
         ratchet) — the typed 501, never a raw 500."""
         if state_backend != "duckdb":
             pytest.skip("DuckDB-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         cid = self._connection("sp-facts-reset-duckdb")
@@ -1866,7 +1935,7 @@ class TestFactsResetNoClaimsSmoke:
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         cid = self._connection("sp-facts-reset-pg")
@@ -1889,7 +1958,7 @@ class TestFactsResetNoClaimsSmoke:
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "true")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
         cid = self._connection("sp-facts-reset-dry-pg")
@@ -1911,11 +1980,11 @@ class TestFactsResetNoClaimsSmoke:
 
 
 # ---------------------------------------------------------------------------
-# Fact graph over Collections — write surface (build order step 4). Deep
+# Node graph over Collections — write surface (build order step 4). Deep
 # ingest-protocol coverage (batch caps, the verbatim gate, union/replace,
 # alias/edge resolution, correction re-attachment, the orphan sweep, the
 # real upload->ingest->search round trip) lives in
-# tests/db_pg/test_facts_ingest_pg.py; this class proves the HTTP wiring +
+# tests/db_pg/test_graph_ingest_pg.py; this class proves the HTTP wiring +
 # the flag gate + the PG-only fail-clean shape, same division of labor as
 # TestFactsReadSurfaceSmoke above.
 # ---------------------------------------------------------------------------
@@ -1923,59 +1992,255 @@ class TestFactsResetNoClaimsSmoke:
 
 class TestFactsWriteSurfaceSmoke:
     COVERED_ROUTES = {
-        "POST /api/facts/ingest",
-        "PUT /api/facts/corrections/{subject_kind}/{subject_id}",
-        "DELETE /api/facts/corrections/{subject_kind}/{subject_id}",
-        "GET /api/facts/corrections",
+        "POST /api/graph/ingest",
+        "PUT /api/graph/corrections/{subject_kind}/{subject_id}",
+        "DELETE /api/graph/corrections/{subject_kind}/{subject_id}",
+        "GET /api/graph/corrections",
     }
 
     def test_flag_off_404s_all_four_routes(self, seeded_app_both):
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        assert client.post("/api/facts/ingest", json={}, headers=headers).status_code == 404
+        assert client.post("/api/graph/ingest", json={}, headers=headers).status_code == 404
         assert (
             client.put(
-                "/api/facts/corrections/fact/f_x", json={"verdict": "wrong", "reason": "x"}, headers=headers
+                "/api/graph/corrections/fact/f_x", json={"verdict": "wrong", "reason": "x"}, headers=headers
             ).status_code
             == 404
         )
-        assert client.delete("/api/facts/corrections/fact/f_x", headers=headers).status_code == 404
-        assert client.get("/api/facts/corrections", headers=headers).status_code == 404
+        assert client.delete("/api/graph/corrections/fact/f_x", headers=headers).status_code == 404
+        assert client.get("/api/graph/corrections", headers=headers).status_code == 404
 
     def test_write_routes_require_admin_on_both_backends(self, seeded_app_both, monkeypatch):
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _analyst_headers(s)
-        assert client.post("/api/facts/ingest", json={}, headers=headers).status_code == 403
-        assert client.get("/api/facts/corrections", headers=headers).status_code == 403
+        assert client.post("/api/graph/ingest", json={}, headers=headers).status_code == 403
+        assert client.get("/api/graph/corrections", headers=headers).status_code == 403
 
     def test_ingest_fails_clean_on_duckdb(self, state_backend, seeded_app_both, monkeypatch):
         if state_backend != "duckdb":
             pytest.skip("DuckDB-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
-        r = client.post("/api/facts/ingest", json={}, headers=headers)
+        r = client.post("/api/graph/ingest", json={}, headers=headers)
         assert r.status_code == 501, r.text
         assert r.json()["error"] == "requires_postgres_backend"
 
     def test_corrections_round_trip_on_pg(self, state_backend, seeded_app_both, monkeypatch):
         if state_backend != "pg":
             pytest.skip("Postgres-only assertion")
-        monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+        monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
 
         put = client.put(
-            "/api/facts/corrections/fact/f_write_smoke",
+            "/api/graph/corrections/fact/f_write_smoke",
             json={"verdict": "wrong", "reason": "hallucinated"},
             headers=headers,
         )
         assert put.status_code == 200, put.text
 
-        exported = client.get("/api/facts/corrections", headers=headers)
+        exported = client.get("/api/graph/corrections", headers=headers)
         assert exported.status_code == 200, exported.text
         assert any(r["subject_id"] == "f_write_smoke" for r in exported.json()["corrections"])
 
-        deleted = client.delete("/api/facts/corrections/fact/f_write_smoke", headers=headers)
+        deleted = client.delete("/api/graph/corrections/fact/f_write_smoke", headers=headers)
         assert deleted.status_code == 204, deleted.text
+
+
+class TestStoreReviewSingleFlight:
+    @pytest.fixture(autouse=True)
+    def _memory_coordination(self, monkeypatch):
+        from app.coordination import reset_coordination_for_tests
+
+        monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
+        reset_coordination_for_tests()
+        for module in ("app.api.store", "src.store_guardrails.runner"):
+            monkeypatch.setattr(f"{module}.default_api_key_loader", lambda: "sk-test")
+            monkeypatch.setattr(f"{module}.default_model_loader", lambda: "mock-model")
+        yield
+        reset_coordination_for_tests()
+
+    def _upload(self, s, name, monkeypatch, *, provider_ready):
+        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: provider_ready)
+        r = s["client"].post(
+            "/api/store/entities",
+            files={"file": ("bundle.zip", io.BytesIO(make_skill_zip(name)), "application/zip")},
+            data={"type": "skill"},
+            headers=_admin_headers(s),
+        )
+        assert r.status_code == 201, r.text
+        from src.repositories import store_submissions_repo
+
+        return store_submissions_repo().latest_for_entity(r.json()["id"])["id"]
+
+    def _detail(self, s, sub_id):
+        r = s["client"].get(f"/api/admin/store/submissions/{sub_id}/detail", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def _fail_if_reviewed(self, monkeypatch):
+        def _boom(*a, **kw):
+            raise AssertionError("a second review must not start")
+
+        monkeypatch.setattr("src.store_guardrails.llm_review.review_bundle", _boom)
+
+    def _verdict(self, monkeypatch, risk_level):
+        monkeypatch.setattr(
+            "src.store_guardrails.llm_review.review_bundle",
+            lambda *a, **kw: {
+                "risk_level": risk_level,
+                "summary": "mock",
+                "findings": [] if risk_level == "low" else [{"file": "x", "explanation": "mock"}],
+                "reviewed_by_model": "mock",
+                "error": None,
+            },
+        )
+
+    def test_a_row_held_without_a_provider_reports_held_and_can_be_retried(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "held-skill", monkeypatch, provider_ready=False)
+
+        assert self._detail(s, sub_id)["review_state"] == "held"
+
+        self._verdict(monkeypatch, "low")
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+
+        from src.repositories import store_submissions_repo
+
+        assert store_submissions_repo().get(sub_id)["status"] == "approved"
+
+    def test_a_scheduled_review_reports_in_flight_and_refuses_a_second_retry(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "inflight-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        assert review_marker.mark_scheduled(sub_id)
+        assert self._detail(s, sub_id)["review_state"] == "in_flight"
+
+        self._fail_if_reviewed(monkeypatch)
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"
+        from src.repositories import store_submissions_repo
+
+        assert store_submissions_repo().get(sub_id)["status"] == "pending_llm"
+
+    def test_a_blocked_review_is_single_flight_too(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "blocked-skill", monkeypatch, provider_ready=False)
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails import review_marker
+
+        store_submissions_repo().update_status(sub_id, status="blocked_llm")
+        assert review_marker.mark_scheduled(sub_id)
+
+        self._fail_if_reviewed(monkeypatch)
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert store_submissions_repo().get(sub_id)["status"] == "blocked_llm"
+
+    def test_a_finished_review_leaves_nothing_in_flight(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        self._verdict(monkeypatch, "high")
+        sub_id = self._upload(s, "finished-skill", monkeypatch, provider_ready=True)
+        from src.repositories import store_submissions_repo
+        from src.store_guardrails import review_marker
+
+        assert store_submissions_repo().get(sub_id)["status"] == "blocked_llm"
+        assert review_marker.is_in_flight(sub_id) is False
+        detail = self._detail(s, sub_id)
+        assert detail["review_state"] is None
+
+        self._verdict(monkeypatch, "low")
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+        assert r.status_code == 200, r.text
+        assert review_marker.is_in_flight(sub_id) is False
+
+    def test_scheduling_a_review_marks_it_in_flight(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        seen = []
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr(
+            "app.api.store.run_llm_review",
+            lambda submission_id, **kw: seen.append(review_marker.is_in_flight(submission_id)),
+        )
+        sub_id = self._upload(s, "marked-skill", monkeypatch, provider_ready=True)
+
+        assert seen == [True]
+        assert self._detail(s, sub_id)["review_state"] == "in_flight"
+
+    def test_rescan_is_refused_while_a_review_is_in_flight(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "rescan-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        assert review_marker.mark_scheduled(sub_id)
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: True)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: True)
+        self._fail_if_reviewed(monkeypatch)
+
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/rescan", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"
+
+    def test_rescan_that_would_not_schedule_is_still_refused_while_a_review_runs(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "rescan-held-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        assert review_marker.mark_scheduled(sub_id)
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/rescan", headers=_admin_headers(s))
+
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"
+        from src.repositories import store_submissions_repo
+
+        assert store_submissions_repo().get(sub_id)["status"] == "pending_llm"
+
+    def test_rescan_that_schedules_nothing_releases_the_slot(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "rescan-release-skill", monkeypatch, provider_ready=False)
+        from src.store_guardrails import review_marker
+
+        monkeypatch.setattr("app.instance_config.get_guardrails_enabled", lambda: False)
+        monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
+
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/rescan", headers=_admin_headers(s))
+
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "approved"
+        assert review_marker.is_in_flight(sub_id) is False
+
+    def test_retry_fails_closed_when_the_marker_cannot_be_read(self, seeded_app_both, monkeypatch):
+        s = seeded_app_both
+        sub_id = self._upload(s, "unreachable-skill", monkeypatch, provider_ready=False)
+        from app.coordination import CoordinationUnavailable
+        from src.store_guardrails import review_marker
+
+        class _Down:
+            def lease_acquire(self, *a, **kw):
+                raise CoordinationUnavailable("down")
+
+            def lease_owner(self, *a, **kw):
+                raise CoordinationUnavailable("down")
+
+        monkeypatch.setattr(review_marker, "coordination", lambda: _Down())
+        self._fail_if_reviewed(monkeypatch)
+
+        assert self._detail(s, sub_id)["review_state"] is None
+        r = s["client"].post(f"/api/admin/store/submissions/{sub_id}/retry", headers=_admin_headers(s))
+
+        assert r.status_code == 503, r.text
+        assert r.json()["detail"]["code"] == "review_state_unavailable"

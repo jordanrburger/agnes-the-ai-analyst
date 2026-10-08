@@ -67,6 +67,7 @@ _DETAIL_BUILDERS: dict[str, str] = {
     "data_app": "app.api.data_apps:app_detail_payload",
     "recipe": "app.api.recipes:recipe_detail_payload",
     "files": "app.api.collections:collection_detail_payload",
+    "mcp_source": "app.api.mcp_passthrough:source_detail_payload",
 }
 
 #: Wire kinds whose `_DETAIL_BUILDERS` target is id-only — no `(user,
@@ -86,7 +87,7 @@ _ID_ONLY_DETAIL_KINDS = frozenset({"data_package"})
 #: filters items with `app.api.memory._can_view_item` (Devin Review on
 #: #2529, round 9) and treats a principal with no contributor identity as
 #: entitled to non-personal items only.
-_PRINCIPAL_SAFE_DETAIL_KINDS = frozenset({"memory_domain"})
+_PRINCIPAL_SAFE_DETAIL_KINDS = frozenset({"memory_domain", "mcp_source"})
 
 #: The one wire message for every load_errors entry — deliberately generic
 #: (never the raw exception text): the caller needs to know the response is

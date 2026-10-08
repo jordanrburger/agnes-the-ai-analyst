@@ -19,6 +19,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 HOST = "hub.agnes.example.com"
@@ -46,7 +47,9 @@ class FakeRunner:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    def run(self, sql: str, *, user: dict, max_rows: int, timeout_s: int):
+    def run(
+        self, sql: str, *, user: dict, max_rows: int, timeout_s: int, shared_identity: bool = False, http_request=None
+    ):
         self.calls.append({"sql": sql, "user": user})
         return FakeResult()
 
@@ -81,13 +84,12 @@ class FakeJobs:
 
 
 def _upgrade(pg_engine) -> None:
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
 
 @pytest.fixture

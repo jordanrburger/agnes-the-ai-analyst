@@ -665,40 +665,6 @@ class TestAModelIdPinsWhichSameSlugRowOpens:
         assert r.status_code == 200
         assert 'href="/semantic-layer/dup/dataset:beta_ds"' in r.text
 
-    def test_the_object_route_honors_a_model_id_pin(self, seeded_app):
-        """Level 3 (Devin review, #2534 follow-on): without a pin, the object
-        route resolved by slug alone (`_readable_model_by_slug`), always the
-        NEWEST row — so a link built from an older pinned model page still
-        opened the wrong document. It now resolves through the same
-        `_readable_model_for_link` the level-2 page already uses."""
-        older, _ = self._two_same_slug_rows()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup/dataset:alpha_ds?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 200
-        assert "alpha_ds" in r.text
-
-    def test_the_object_route_rejects_a_mismatched_model_id(self, seeded_app):
-        """Same rule as the level-2 page: an id whose slug does not match
-        the path is a 404, never a silent fall-back to the slug."""
-        self._two_same_slug_rows()
-        other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup/dataset:alpha_ds?model_id={other['id']}", headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 404
-
-    def test_the_object_pages_own_links_carry_the_pin(self, seeded_app):
-        """The object page's own links (the hero's back link, in this case)
-        must keep naming the pinned row too, or a reader who arrived pinned
-        loses the pin on the very next click."""
-        older, _ = self._two_same_slug_rows()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup/dataset:alpha_ds?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 200
-        assert f"model_id={quote(older['id'])}" in r.text
-
 
 class TestModelDetail:
     def test_each_tab_renders(self, seeded_app):
@@ -1098,408 +1064,6 @@ class TestModelDetail:
         assert "requires the Postgres app-state backend" not in r.text
 
 
-class TestObjectDetail:
-    def test_dataset_object_renders_fields_table_and_all_five_ai_groups(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        body = r.text
-        # Fields table: name, type, role, description.
-        assert "order_id" in body
-        assert "order_date" in body
-        assert "Primary key" in body
-        assert "Time dimension" in body
-        assert "Primary key of orders." in body
-        # All five AI groups, including the negative signal.
-        assert "Keywords" in body
-        assert "Synonyms" in body
-        assert "Anti-keywords" in body
-        assert "Hints" in body
-        assert "Warnings" in body
-        assert "refund" in body  # an anti_keywords value actually rendered
-        assert "sales orders" in body  # a synonyms value
-        assert "Join via customer_id" in body  # a hints value
-        assert "Excludes refunds" in body  # a warnings value
-
-    def test_anti_keywords_group_renders_even_when_empty(self, seeded_app):
-        """The negative signal must render as an empty group, not vanish,
-        when a document declares no anti_keywords."""
-        from src.repositories import semantic_model_repo
-
-        doc = _document_json("no_anti")
-        del doc["semantic_model"][0]["datasets"][0]["ai_context"]["anti_keywords"]
-        semantic_model_repo().upsert(
-            id="manual/_/no_anti",
-            slug="no_anti",
-            name="no_anti",
-            description=None,
-            document="# fixture",
-            document_json=doc,
-            spec_version="0.2.0.dev0",
-            content_hash="hash-no-anti",
-            source="manual",
-            source_ref=None,
-            status="valid",
-            validation_errors=None,
-            validated_at=None,
-        )
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/no_anti/dataset:orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "Anti-keywords" in r.text
-        assert "None declared." in r.text
-
-    def test_metric_object_renders_sql_and_dialect(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/metric:revenue", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "SUM(amount)" in r.text
-        assert "duckdb" in r.text
-
-    def test_relationship_object_links_both_sides(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/relationship:orders_to_customers", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        body = r.text
-        assert 'href="/semantic-layer/retail/dataset:orders"' in body
-        assert 'href="/semantic-layer/retail/dataset:customers"' in body
-
-    def test_relationship_object_links_carry_a_pin_when_given_one(self, seeded_app):
-        """Devin review, #2534 follow-on: each side's link must thread a
-        caller-supplied `model_id` forward too, so a reader who followed a
-        `source_ref`-pinned link into a duplicate-slug model does not lose
-        it one hop further in."""
-        row = _seed_model()
-        c = seeded_app["client"]
-        r = c.get(
-            f"/semantic-layer/{_SLUG}/relationship:orders_to_customers?model_id={row['id']}",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        body = r.text
-        assert f'href="/semantic-layer/retail/dataset:orders?model_id={quote(row["id"])}"' in body
-        assert f'href="/semantic-layer/retail/dataset:customers?model_id={quote(row["id"])}"' in body
-
-    def test_relationship_ai_context_instructions_are_rendered(self, seeded_app):
-        """Devin #1398: a relationship renders the AI-context panel, so its
-        `ai_context.instructions`/examples must show — not be dropped while the
-        panel says 'None declared.'"""
-        doc = {
-            "semantic_model": [
-                {
-                    "name": "rels",
-                    "datasets": [{"name": "orders", "fields": []}, {"name": "customers", "fields": []}],
-                    "relationships": [
-                        {
-                            "name": "o2c",
-                            "from": "orders",
-                            "to": "customers",
-                            "from_columns": ["customer_id"],
-                            "to_columns": ["customer_id"],
-                            "ai_context": {
-                                "instructions": "Join orders to customers on customer_id, never on email.",
-                                "examples": ["orders.customer_id = customers.customer_id"],
-                            },
-                        }
-                    ],
-                }
-            ]
-        }
-        _seed_document("rels", doc)
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/rels/relationship:o2c", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "never on email" in r.text
-        assert "orders.customer_id = customers.customer_id" in r.text
-
-    def test_constraint_object_severity_uses_fast_tooltip_not_title(self, seeded_app):
-        """A7 (issue #1707): same fix as the constraints tab header, applied to
-        the badge on the constraint object page — no `title=`, a `[data-tip]`
-        + `aria-label` pair (same text, the repo convention) and a short
-        one-sentence summary. No `role="note"` here either, for consistency
-        with the other `[data-tip]` sites in the repo, none of which use it."""
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(
-            f"/semantic-layer/{_SLUG}/constraint:region_filter_required", headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 200
-        body = r.text
-        span_match = re.search(r'<span class="badge[^"]*"[^>]*>error</span>', body)
-        assert span_match, "severity badge not found"
-        span_tag = span_match.group(0)
-        assert "title=" not in span_tag
-        assert 'role="note"' not in span_tag
-        tip_match = re.search(r'data-tip="([^"]+)"', span_tag)
-        assert tip_match, "severity badge is missing data-tip"
-        tip_text = tip_match.group(1)
-        assert len(tip_text) < 160
-        assert "enforcement is soft" in tip_text
-        aria_match = re.search(r'aria-label="([^"]+)"', span_tag)
-        assert aria_match, "severity badge is missing aria-label"
-        assert aria_match.group(1) == tip_text
-        # The fuller nuance moved to a short note under the panel.
-        assert "statically checkable today" in body
-
-    def test_object_name_with_a_slash_is_reachable(self, seeded_app):
-        """Devin #1398: an object name/term carrying a `/` (a glossary phrase
-        like "ARR/MRR") must open its detail page — the object_id is a `:path`
-        parameter split on the first colon, so the slash no longer 404s."""
-        doc = {
-            "semantic_model": [
-                {
-                    "name": "gl",
-                    "datasets": [{"name": "orders", "fields": []}],
-                    "custom_extensions": [
-                        {
-                            "vendor_name": "AGNES",
-                            "data": json.dumps(
-                                {
-                                    "glossary": [
-                                        {"term": "ARR/MRR", "definition": "Recurring revenue, annual or monthly."}
-                                    ]
-                                }
-                            ),
-                        }
-                    ],
-                }
-            ]
-        }
-        _seed_document("gl", doc)
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/gl/glossary:ARR/MRR", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "Recurring revenue, annual or monthly." in r.text
-
-    def test_imported_source_shows_readonly_badge_and_no_edit_controls(self, seeded_app):
-        _seed_model(id="manual/_/kb2", slug="kb_retail2", source="keboola_metastore")
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/kb_retail2/dataset:orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        body = r.text
-        assert "Imported from Keboola" in body
-        assert "read-only" in body
-        # No write affordance anywhere on the page — this increment is
-        # rendering-only, no edit controls exist for any model, imported or
-        # native.
-        for marker in ('method="post"', ">Edit<", ">Save<", ">Delete<", "/api/admin/semantic-models"):
-            assert marker not in body, f"unexpected edit affordance: {marker!r}"
-
-    def test_imported_object_points_back_to_the_model_for_the_write_path(self, seeded_app):
-        """#2534: the "Imported … read-only" badge said nothing about where a
-        real write affordance (the model's own detach escape hatch) lives —
-        add a small pointer, not a duplicate explanation."""
-        _seed_model(id="manual/_/kb3", slug="kb_retail3", source="keboola_metastore")
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/kb_retail3/dataset:orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        body = r.text
-        assert "see the model" in body
-        assert 'href="/semantic-layer/kb_retail3?tab=datasets"' in body
-
-    def test_native_source_has_no_imported_badge(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "Imported from" not in r.text
-        assert ">Created in Agnes<" in r.text
-
-    def test_unknown_object_type_is_404(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/bogus:orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-
-    def test_unknown_object_name_is_404(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/dataset:does-not-exist", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-
-    def test_non_admin_without_a_grant_gets_404_on_direct_object_access(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 404
-
-
-def _side_row(body: str, key: str) -> str | None:
-    """The value of one `detail.side_rows` row in the right rail, or None when
-    the row was not rendered (the macro drops a row with an empty value)."""
-    m = re.search(
-        r'<span class="detail-side__key">' + re.escape(key) + r"</span>\s*"
-        r'<span class="detail-side__val">(.*?)</span>',
-        body,
-        re.DOTALL,
-    )
-    return m.group(1).strip() if m else None
-
-
-class TestObjectDetailScaffold:
-    """A5/N6 (issue #1707): the object page renders through the SHARED detail
-    scaffold (`macros/_detail.html`) like the dozen other detail pages, instead
-    of hand-building `.slb-panel` cards.
-
-    Two consequences a reader can see: the model's provenance is in the right
-    rail (`detail.side_rows`), which is where every other detail page keeps its
-    facts; and an admin gets a `detail.manage` cluster with the doors to the
-    pages that own the model's source, health and sync — previously URLs they
-    had to type by hand.
-    """
-
-    _MANAGE = re.compile(r'<section class="detail-side detail-manage" data-manage>.*?</section>', re.DOTALL)
-
-    def _object(self, seeded_app, token: str, path: str = f"/semantic-layer/{_SLUG}/dataset:orders"):
-        return seeded_app["client"].get(path, headers=_auth(token))
-
-    def test_object_sections_render_through_the_shared_section_macro(self, seeded_app):
-        _seed_model()
-        r = self._object(seeded_app, seeded_app["admin_token"])
-        assert r.status_code == 200, r.text
-        body = r.text
-        assert 'class="ds-card detail-section"' in body
-        assert '<h2 class="detail-section__title">' in body
-        # The hand-rolled panel container is gone — that was the finding.
-        assert "slb-panel" not in body
-
-    def test_every_object_type_uses_the_section_macro(self, seeded_app):
-        _seed_model()
-        for object_id in (
-            "dataset:orders",
-            "metric:revenue",
-            "relationship:orders_to_customers",
-            "constraint:region_filter_required",
-            "glossary:ARR",
-        ):
-            r = self._object(seeded_app, seeded_app["admin_token"], f"/semantic-layer/{_SLUG}/{object_id}")
-            assert r.status_code == 200, object_id
-            assert '<h2 class="detail-section__title">' in r.text, object_id
-            assert "slb-panel" not in r.text, object_id
-
-    def test_rail_carries_the_models_provenance(self, seeded_app):
-        _seed_model(
-            id="manual/_/kb3",
-            slug="kb_retail3",
-            source="keboola_metastore",
-            source_ref="workspace-1",
-        )
-        r = self._object(seeded_app, seeded_app["admin_token"], "/semantic-layer/kb_retail3/dataset:orders")
-        assert r.status_code == 200, r.text
-        body = r.text
-        assert _side_row(body, "Source") == "Keboola"
-        assert _side_row(body, "Source ref") == "workspace-1"
-        model_row = _side_row(body, "Model") or ""
-        assert 'href="/semantic-layer/kb_retail3"' in model_row
-        assert "kb_retail3" in model_row
-        # `sync_mode` is a Postgres-only column, so a DuckDB-backed instance
-        # reads back as the synced default rather than blowing up.
-        assert "Synced" in (_side_row(body, "Sync") or "")
-
-    def test_source_ref_row_is_dropped_when_the_model_has_none(self, seeded_app):
-        _seed_model()
-        r = self._object(seeded_app, seeded_app["admin_token"])
-        assert r.status_code == 200, r.text
-        assert _side_row(r.text, "Source ref") is None
-
-    def test_native_model_has_no_source_row(self, seeded_app):
-        """The hero badge already states the provenance; a rail row repeating
-        it teaches the reader that the rail restates the header."""
-        _seed_model()
-        r = self._object(seeded_app, seeded_app["admin_token"])
-        assert r.status_code == 200, r.text
-        assert ">Created in Agnes<" in r.text  # the header still states it
-        assert _side_row(r.text, "Source") is None
-
-    def test_detached_model_says_so_in_the_rail(self, seeded_app, monkeypatch):
-        """A model an admin took off sync is the case this row exists for. The
-        `sync_mode` column is Postgres-only (A3 ratchet), so the detached row is
-        injected here rather than seeded — what is under test is that the
-        template renders the state, which is where it was missing."""
-        import app.web.router as web_router
-
-        _seed_model()
-        real = web_router._readable_model_by_slug
-
-        def _detached(slug, user, conn):
-            row = real(slug, user, conn)
-            return None if row is None else {**row, "sync_mode": "detached"}
-
-        monkeypatch.setattr(web_router, "_readable_model_by_slug", _detached)
-        r = self._object(seeded_app, seeded_app["admin_token"])
-        assert r.status_code == 200, r.text
-        sync = _side_row(r.text, "Sync") or ""
-        assert "Detached" in sync
-        assert "Synced" not in sync
-
-    def test_admin_gets_the_manage_cluster_with_one_door(self, seeded_app):
-        """`manage()`'s contract: instance-scoped work goes behind ONE
-        `admin_href`, and `actions` are reserved for actions on the object
-        itself — which this read-only page has none of."""
-        _seed_model()
-        r = self._object(seeded_app, seeded_app["admin_token"])
-        assert r.status_code == 200, r.text
-        block = self._MANAGE.search(r.text)
-        assert block, "admin is missing the manage cluster"
-        manage = block.group(0)
-        assert 'href="/admin/semantic-layer"' in manage
-        assert "Semantic layer health" in manage
-        assert "detail-manage__body" not in manage, "the cluster grew an action list again"
-
-    def test_non_admin_gets_no_manage_cluster(self, seeded_app):
-        row = _seed_model()
-        _grant_model(row["id"])
-        r = self._object(seeded_app, seeded_app["analyst_token"])
-        assert r.status_code == 200, r.text
-        assert not self._MANAGE.search(r.text), "non-admin was offered admin management links"
-        assert "/admin/semantic-layer" not in r.text
-
-
-class TestObjectDetailLegacyTheme:
-    """The scaffold's gating rule: the rail and the redesign-only header
-    affordances do not exist on a non-paper instance, so anything they carry
-    must still reach the legacy page through an ungated slot. The object type
-    is the one such fact here — the header this page replaced printed it
-    ungated as part of "<model> · <type>"."""
-
-    @pytest.fixture(autouse=True)
-    def _legacy_theme(self, monkeypatch):
-        monkeypatch.setenv("AGNES_INSTANCE_THEME", "blue")
-
-    def test_legacy_header_still_names_the_object_type(self, seeded_app):
-        _seed_model()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/{_SLUG}/constraint:region_filter_required",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200, r.text
-        body = r.text
-        assert "detail-cols" not in body, "the rail must not render on the legacy path"
-        # The type, in the hero's ungated meta line...
-        meta = re.search(r'<div class="detail-hero__meta">(.*?)</div>', body, re.DOTALL)
-        assert meta, "legacy hero has no meta line"
-        assert "Constraint" in meta.group(1)
-        # ...and the model name, still in the ungated back link.
-        assert f'class="detail-back" href="/semantic-layer/{_SLUG}?tab=constraints"' in body
-        assert _SLUG in body
-
-    def test_legacy_dataset_source_heading_is_not_reworded(self, seeded_app):
-        """ "Source table" disambiguates the heading from the rail's provenance
-        row; with no rail there is no collision, so the legacy heading keeps
-        the word it has always had."""
-        _seed_model()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/{_SLUG}/dataset:orders",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200, r.text
-        assert "Source table" not in r.text
-        assert re.search(r'<h2 class="detail-section__title">.*?Source</h2>', r.text, re.DOTALL)
-
-
 class TestLibraryEntryPoint:
     """Inbound-link guard, same bug class ``tests/test_web_nav_agents.py``
     guards against: a route is not a shipped page until something links to it.
@@ -1626,92 +1190,6 @@ class TestLibraryStatesTheModelCount:
         counts = self._counts(r.text)
         assert "semantic model" not in counts
         assert counts.strip().startswith("1 metric")
-
-
-class TestRegistryBackLink:
-    """The other half of the #1707 N4 deep link: a metric object page points
-    back at the same metric's row in the flat registry, which carries the SQL
-    Agnes composed, the synonyms and the source badge this page does not show.
-
-    The registry is the model list's "All metrics" tab since the fold (#1707
-    N5), so the link carries its term in the QUERY STRING (`?tab=all_metrics&
-    q=<name>`) rather than the old `?q=<name>#metrics` — a fragment never
-    reaches the server and so could never have chosen the tab. The old shape
-    still lands, through the 308 on `/catalog/semantics`.
-
-    Offered only when the metric actually projected — a metric whose only
-    expression is in an unusable dialect, or one the projector skipped, has no
-    registry row to return to."""
-
-    _BACK = 'href="/semantic-layer?tab=all_metrics&amp;q=revenue"'
-
-    def _seed_projected_metric(self) -> None:
-        from src.repositories import metric_repo
-
-        # The id `src/semantic/projection.py::projected_metric_id` writes for
-        # the fixture document's `revenue` metric.
-        metric_repo().create(
-            id=f"manual/_/{_SLUG}/revenue",
-            name="revenue",
-            display_name="Revenue",
-            category=_SLUG,
-            sql="SELECT SUM(amount) FROM orders",
-            source="manual",
-        )
-
-    def _object(self, seeded_app, path: str = f"/semantic-layer/{_SLUG}/metric:revenue"):
-        return seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]))
-
-    def test_metric_object_page_links_back_to_its_registry_row(self, seeded_app):
-        _seed_model()
-        self._seed_projected_metric()
-        r = self._object(seeded_app)
-        assert r.status_code == 200, r.text
-        assert self._BACK in r.text
-
-    def test_no_back_link_when_the_metric_never_projected(self, seeded_app):
-        _seed_model()
-        r = self._object(seeded_app)
-        assert r.status_code == 200, r.text
-        assert "?tab=all_metrics&amp;q=" not in r.text
-
-    def test_no_back_link_when_the_registry_row_is_rbac_hidden(self, seeded_app):
-        """`/catalog/semantics` drops a metric whose table is outside the
-        caller's Data Package stack (#953), so an analyst who can read the
-        model but not the table would land on an empty filter."""
-        from src.repositories import metric_repo, table_registry_repo
-
-        row = _seed_model()
-        _grant_model(row["id"])
-        table_registry_repo().register(
-            id="orders_tbl",
-            name="orders_tbl",
-            description="test table",
-            source_type="keboola",
-            query_mode="materialized",
-        )
-        metric_repo().create(
-            id=f"manual/_/{_SLUG}/revenue",
-            name="revenue",
-            display_name="Revenue",
-            category=_SLUG,
-            sql="SELECT SUM(amount) FROM orders_tbl",
-            table_name="orders_tbl",
-            source="manual",
-        )
-        r = seeded_app["client"].get(
-            f"/semantic-layer/{_SLUG}/metric:revenue",
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 200, r.text
-        assert "?tab=all_metrics&amp;q=" not in r.text
-
-    def test_non_metric_object_carries_no_registry_link(self, seeded_app):
-        _seed_model()
-        self._seed_projected_metric()
-        r = self._object(seeded_app, f"/semantic-layer/{_SLUG}/dataset:orders")
-        assert r.status_code == 200, r.text
-        assert "?tab=all_metrics&amp;q=" not in r.text
 
 
 class TestEmptyStateVocabulary:
@@ -2092,3 +1570,297 @@ def test_a_term_two_models_declare_does_not_claim_one_of_them(seeded_app):
     r = c.get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "+1 more" in r.text, "a term two documents declare must not be presented as belonging to one of them"
+
+
+def _object_api(seeded_app, path: str, token_key: str = "admin_token"):
+    return seeded_app["client"].get(f"/api/semantic-models/{path}", headers=_auth(seeded_app[token_key]))
+
+
+class TestObjectPageServesTheSpa:
+    def test_the_object_page_is_the_spa_shell_with_no_legacy_twin(self, seeded_app):
+        _seed_model()
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        spa = c.get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=headers)
+        legacy = c.get(f"/_legacy/semantic-layer/{_SLUG}/dataset:orders", headers=headers)
+        assert spa.status_code == 200
+        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+        assert legacy.status_code == 404
+
+    def test_the_object_page_paints_the_detail_sheet(self, seeded_app):
+        _seed_model()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert 'class="page-sheet"' in r.text
+
+    @pytest.mark.parametrize("object_id", ["bogus:orders", "dataset:does-not-exist"])
+    def test_an_unknown_object_is_a_404_not_a_shell(self, seeded_app, object_id):
+        _seed_model()
+        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}/{object_id}", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 404
+        assert 'id="agnes-spa"' not in r.text
+
+    def test_non_admin_without_a_grant_gets_404(self, seeded_app):
+        _seed_model()
+        r = seeded_app["client"].get(
+            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert r.status_code == 404
+
+    def test_non_admin_with_a_grant_gets_the_shell(self, seeded_app):
+        row = _seed_model()
+        _grant_model(row["id"])
+        r = seeded_app["client"].get(
+            f"/semantic-layer/{_SLUG}/dataset:orders", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert r.status_code == 200
+        assert 'id="agnes-spa"' in r.text
+
+    def test_an_anonymous_visitor_is_sent_to_sign_in(self, seeded_app):
+        _seed_model()
+        client = seeded_app["client"]
+        client.cookies.clear()
+        r = client.get(f"/semantic-layer/{_SLUG}/dataset:orders", follow_redirects=False)
+        assert r.status_code in (302, 303, 401)
+        assert 'id="agnes-spa"' not in r.text
+
+    def test_a_model_id_pin_decides_which_row_the_shell_guards(self, seeded_app):
+        older = _seed_document("dup", {"semantic_model": [{"name": "older", "datasets": [{"name": "alpha_ds"}]}]})
+        _seed_document(
+            "dup", {"semantic_model": [{"name": "newer", "datasets": [{"name": "beta_ds"}]}]}, source="ossie_git"
+        )
+        other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]})
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        pinned = c.get(f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(older['id'])}", headers=headers)
+        mismatched = c.get(f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(other['id'])}", headers=headers)
+        assert pinned.status_code == 200
+        assert mismatched.status_code == 404
+
+    def test_an_object_name_with_a_slash_is_reachable(self, seeded_app):
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "gl",
+                    "datasets": [{"name": "orders", "fields": []}],
+                    "custom_extensions": [
+                        {
+                            "vendor_name": "AGNES",
+                            "data": json.dumps(
+                                {
+                                    "glossary": [
+                                        {"term": "ARR/MRR", "definition": "Recurring revenue, annual or monthly."}
+                                    ]
+                                }
+                            ),
+                        }
+                    ],
+                }
+            ]
+        }
+        _seed_document("gl", doc)
+        c = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        assert c.get("/semantic-layer/gl/glossary:ARR/MRR", headers=headers).status_code == 200
+        api = c.get("/api/semantic-models/gl/objects/glossary:ARR/MRR", headers=headers)
+        assert api.status_code == 200
+        assert api.json()["glossary"]["definition"] == "Recurring revenue, annual or monthly."
+
+
+class TestObjectDetailApi:
+    def test_a_dataset_carries_its_fields_and_all_five_ai_groups(self, seeded_app):
+        _seed_model()
+        r = _object_api(seeded_app, f"{_SLUG}/objects/dataset:orders")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["object_type"] == "dataset"
+        fields = {f["name"]: f for f in body["dataset"]["fields"]}
+        assert {"order_id", "order_date"} <= set(fields)
+        assert fields["order_id"]["description"] == "Primary key of orders."
+        ai = body["ai"]
+        assert "refund" in ai["anti_keywords"]
+        assert "sales orders" in ai["synonyms"]
+        assert any("Join via customer_id" in h for h in ai["hints"])
+        assert any("Excludes refunds" in w for w in ai["warnings"])
+
+    def test_missing_anti_keywords_read_as_an_empty_group(self, seeded_app):
+        doc = _document_json("no_anti")
+        del doc["semantic_model"][0]["datasets"][0]["ai_context"]["anti_keywords"]
+        _seed_document("no_anti", doc)
+        r = _object_api(seeded_app, "no_anti/objects/dataset:orders")
+        assert r.status_code == 200, r.text
+        assert r.json()["ai"]["anti_keywords"] == []
+
+    def test_a_metric_carries_its_sql_and_dialect(self, seeded_app):
+        _seed_model()
+        r = _object_api(seeded_app, f"{_SLUG}/objects/metric:revenue")
+        assert r.status_code == 200, r.text
+        expressions = r.json()["metric"]["expressions"]
+        assert any(e["dialect"].lower() == "duckdb" and "SUM(amount)" in e["expression"] for e in expressions)
+
+    def test_a_relationship_links_both_declared_sides(self, seeded_app):
+        _seed_model()
+        r = _object_api(seeded_app, f"{_SLUG}/objects/relationship:orders_to_customers")
+        assert r.status_code == 200, r.text
+        rel = r.json()["relationship"]
+        assert (rel["from_name"], rel["to_name"]) == ("orders", "customers")
+        assert rel["from_linked"] and rel["to_linked"]
+
+    def test_a_relationship_keeps_its_ai_instructions_and_examples(self, seeded_app):
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "rels",
+                    "datasets": [{"name": "orders", "fields": []}, {"name": "customers", "fields": []}],
+                    "relationships": [
+                        {
+                            "name": "o2c",
+                            "from": "orders",
+                            "to": "customers",
+                            "from_columns": ["customer_id"],
+                            "to_columns": ["customer_id"],
+                            "ai_context": {
+                                "instructions": "Join orders to customers on customer_id, never on email.",
+                                "examples": ["orders.customer_id = customers.customer_id"],
+                            },
+                        }
+                    ],
+                }
+            ]
+        }
+        _seed_document("rels", doc)
+        r = _object_api(seeded_app, "rels/objects/relationship:o2c")
+        assert r.status_code == 200, r.text
+        ai = r.json()["ai"]
+        assert "never on email" in ai["instructions"]
+        assert ai["examples"] == ["orders.customer_id = customers.customer_id"]
+
+    def test_untyped_extension_values_read_as_strings(self, seeded_app):
+        doc = {
+            "semantic_model": [
+                {
+                    "name": "untyped",
+                    "datasets": [{"name": "orders", "fields": []}],
+                    "custom_extensions": [
+                        {
+                            "vendor_name": "AGNES",
+                            "data": json.dumps(
+                                {
+                                    "constraints": [
+                                        {"name": 404, "constraint_type": 7, "description": 12, "rule": "x > 0"}
+                                    ],
+                                    "glossary": [{"term": 2026, "definition": "Fiscal year.", "description": 3}],
+                                }
+                            ),
+                        }
+                    ],
+                }
+            ]
+        }
+        _seed_document("untyped", doc)
+        constraint = _object_api(seeded_app, "untyped/objects/constraint:404")
+        assert constraint.status_code == 200
+        body = constraint.json()
+        assert body["object_name"] == "404"
+        assert body["description"] == "12"
+        assert body["constraint"]["constraint_type"] == "7"
+        glossary = _object_api(seeded_app, "untyped/objects/glossary:2026")
+        assert glossary.status_code == 200
+        assert glossary.json()["object_name"] == "2026"
+
+    def test_an_imported_model_states_its_source(self, seeded_app):
+        _seed_model(id="manual/_/kb3", slug="kb_retail3", source="keboola_metastore", source_ref="workspace-1")
+        r = _object_api(seeded_app, "kb_retail3/objects/dataset:orders")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["is_imported"] is True
+        assert body["source_label"] == "Keboola"
+        assert body["source_ref"] == "workspace-1"
+        assert body["sync_mode"] == "synced"
+
+    def test_a_native_model_is_not_imported_and_has_no_source_ref(self, seeded_app):
+        _seed_model()
+        body = _object_api(seeded_app, f"{_SLUG}/objects/dataset:orders").json()
+        assert body["is_imported"] is False
+        assert body["source_ref"] is None
+
+    def test_a_detached_model_reads_as_detached(self, seeded_app, monkeypatch):
+        import app.web.router as web_router
+
+        _seed_model()
+        real = web_router._readable_model_by_slug
+
+        def _detached(slug, user, conn):
+            row = real(slug, user, conn)
+            return None if row is None else {**row, "sync_mode": "detached"}
+
+        monkeypatch.setattr(web_router, "_readable_model_by_slug", _detached)
+        assert _object_api(seeded_app, f"{_SLUG}/objects/dataset:orders").json()["sync_mode"] == "detached"
+
+    def test_a_model_id_pin_opens_the_older_same_slug_row(self, seeded_app):
+        older = _seed_document("dup", {"semantic_model": [{"name": "older", "datasets": [{"name": "alpha_ds"}]}]})
+        _seed_document(
+            "dup", {"semantic_model": [{"name": "newer", "datasets": [{"name": "beta_ds"}]}]}, source="ossie_git"
+        )
+        pinned = _object_api(seeded_app, f"dup/objects/dataset:alpha_ds?model_id={quote(older['id'])}")
+        assert pinned.status_code == 200, pinned.text
+        assert pinned.json()["object_name"] == "alpha_ds"
+
+    @pytest.mark.parametrize("object_id", ["bogus:orders", "dataset:does-not-exist"])
+    def test_an_unknown_object_is_a_404(self, seeded_app, object_id):
+        _seed_model()
+        assert _object_api(seeded_app, f"{_SLUG}/objects/{object_id}").status_code == 404
+
+    def test_non_admin_without_a_grant_gets_404(self, seeded_app):
+        _seed_model()
+        assert _object_api(seeded_app, f"{_SLUG}/objects/dataset:orders", "analyst_token").status_code == 404
+
+
+class TestRegistryBackLink:
+    def _seed_projected_metric(self, **extra) -> None:
+        from src.repositories import metric_repo
+
+        metric_repo().create(
+            id=f"manual/_/{_SLUG}/revenue",
+            name="revenue",
+            display_name="Revenue",
+            category=_SLUG,
+            sql=extra.pop("sql", "SELECT SUM(amount) FROM orders"),
+            source="manual",
+            **extra,
+        )
+
+    def test_a_projected_metric_links_back_to_its_registry_row(self, seeded_app):
+        _seed_model()
+        self._seed_projected_metric()
+        r = _object_api(seeded_app, f"{_SLUG}/objects/metric:revenue")
+        assert r.status_code == 200, r.text
+        assert r.json()["registry_href"] == "/semantic-layer?tab=all_metrics&q=revenue"
+
+    def test_no_back_link_when_the_metric_never_projected(self, seeded_app):
+        _seed_model()
+        assert _object_api(seeded_app, f"{_SLUG}/objects/metric:revenue").json()["registry_href"] is None
+
+    def test_no_back_link_when_the_registry_row_is_rbac_hidden(self, seeded_app):
+        from src.repositories import table_registry_repo
+
+        row = _seed_model()
+        _grant_model(row["id"])
+        table_registry_repo().register(
+            id="orders_tbl",
+            name="orders_tbl",
+            description="test table",
+            source_type="keboola",
+            query_mode="materialized",
+        )
+        self._seed_projected_metric(sql="SELECT SUM(amount) FROM orders_tbl", table_name="orders_tbl")
+        r = _object_api(seeded_app, f"{_SLUG}/objects/metric:revenue", "analyst_token")
+        assert r.status_code == 200, r.text
+        assert r.json()["registry_href"] is None
+
+    def test_a_non_metric_object_carries_no_registry_link(self, seeded_app):
+        _seed_model()
+        self._seed_projected_metric()
+        assert _object_api(seeded_app, f"{_SLUG}/objects/dataset:orders").json()["registry_href"] is None

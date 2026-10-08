@@ -19,7 +19,6 @@ import re
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat import auto_title
@@ -29,7 +28,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -505,8 +504,7 @@ class TestNoCredentialWarning:
 
 @pytest.fixture
 def repo() -> ChatRepository:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     return ChatRepository(conn)
 
 
@@ -644,8 +642,7 @@ class _FakeHandle:
 
 
 def _make_manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir()
@@ -1324,3 +1321,54 @@ def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):
     # absence of sampling knobs the SDK no longer accepts.
     assert "temperature" not in captured
     assert "<first_message>\nShow me revenue\n</first_message>" in captured["messages"][0]["content"]
+
+
+def test_the_auto_title_reads_the_readers_question_not_the_grounded_block(monkeypatch):
+    """A companion's first user row starts with the server-composed
+    selection block (Ask Agnes phase 2), so both the model call and the
+    deterministic fallback used to title the conversation "Selection from
+    the document — verified: …". The title's source is the reader's own
+    question."""
+    import asyncio
+    from unittest.mock import MagicMock
+
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+    from app.chat.config import ChatConfig
+    from datetime import datetime, timezone
+
+    from app.chat.manager import ChatManager, LiveSession, SessionState
+
+    block = render_grounded(
+        GroundedSelection(Selection("grew 12 %"), version=2, verified=True, occurrences=1),
+        "Why did revenue grow in the US?",
+    )
+    repo = MagicMock()
+    repo.get_first_user_message.return_value = block
+    repo.set_title_if_unset.return_value = True
+    seen: dict = {}
+
+    async def _generate(message, **kwargs):
+        seen["model_input"] = message
+        return None  # → the deterministic fallback
+
+    monkeypatch.setattr("app.chat.auto_title.generate_title", _generate)
+    mgr = ChatManager(provider=MagicMock(), workdir_mgr=MagicMock(), repo=repo, config=ChatConfig(enabled=True))
+
+    async def _announce(chat_id):
+        return None
+
+    monkeypatch.setattr(mgr, "announce_title", _announce)
+    now = datetime.now(timezone.utc)
+    live = LiveSession(
+        chat_id="chat-1",
+        user_email="r@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
+    )
+    asyncio.run(mgr._run_auto_title(live))
+    assert seen["model_input"] == "Why did revenue grow in the US?"
+    title = repo.set_title_if_unset.call_args.args[1]
+    assert title.startswith("Why did revenue grow")
+    assert "Selection from the document" not in title

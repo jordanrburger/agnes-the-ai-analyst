@@ -29,6 +29,7 @@ AGNES_URL="${1:-${AGNES_URL:-http://localhost:8000}}"
 AGNES_PAT="${2:-${AGNES_PAT:-}}"
 OPT_DIR="${AGNES_OPT_DIR:-/opt/agnes}"
 ENV_FILE="$OPT_DIR/.env"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/agnes-compose-file.sh"
 PASS=0
 FAIL=0
 WARN=0
@@ -119,11 +120,15 @@ else
     echo "  SKIP query (no PAT)"
 fi
 
-# 5. Catalog endpoint (requires PAT)
+# 5. Catalog endpoint (requires PAT). The route is /api/catalog/tables: the
+#    catalog router has no bare /api/catalog, which the web catch-all answers
+#    404 — and this check used to request that and accept 404, so it could not
+#    fail on a missing catalog route. Any valid bearer gets 200 (an empty list
+#    included), so 200 is the only pass.
 if [ -n "$AGNES_PAT" ]; then
-    CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/catalog" \
+    CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/catalog/tables" \
       -H "Authorization: Bearer $AGNES_PAT" 2>/dev/null || echo "000")
-    if [[ "$CATALOG_HTTP" =~ ^(200|404)$ ]]; then
+    if [ "$CATALOG_HTTP" = "200" ]; then
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "true"
     else
         check "catalog endpoint (HTTP $CATALOG_HTTP)" "false"
@@ -132,11 +137,15 @@ else
     echo "  SKIP catalog (no PAT)"
 fi
 
-# 6. Marketplace.zip (requires PAT)
+# 6. Marketplace feed (requires PAT). The route is /marketplace.zip; there is no
+#    /api/marketplace.zip (the web catch-all answers it 404, which this check
+#    used to accept). Any valid bearer gets 200 — a fresh instance still serves
+#    the built-in bundle — and 304 needs an If-None-Match this request never
+#    sends, so 200 is the only pass.
 if [ -n "$AGNES_PAT" ]; then
-    MARKET_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/api/marketplace.zip" \
+    MARKET_HTTP=$(curl -s -o /dev/null -w "%{http_code}" "$AGNES_URL/marketplace.zip" \
       -H "Authorization: Bearer $AGNES_PAT" 2>/dev/null || echo "000")
-    if [[ "$MARKET_HTTP" =~ ^(200|204|304|404)$ ]]; then
+    if [ "$MARKET_HTTP" = "200" ]; then
         check "marketplace.zip (HTTP $MARKET_HTTP)" "true"
     else
         check "marketplace.zip (HTTP $MARKET_HTTP)" "false"
@@ -205,16 +214,9 @@ if [ -f "$ENV_FILE" ]; then
     INSTANCE_YAML="$STATE_DIR/instance.yaml"
 
     # 8. COMPOSE_FILE ↔ instance.yaml database.backend.
-    #    The startup script derives COMPOSE_FILE from instance.yaml on boot,
-    #    but a live DuckDB→Postgres migration (agnes-state-applier) updates
-    #    only instance.yaml — auto-upgrade then re-runs `docker compose up`
-    #    from the stale .env and silently drops the postgres sidecar. The
-    #    backend read below deliberately mirrors the startup script's own
-    #    (first `backend:` line wins) — the point is to predict what the
-    #    writer of COMPOSE_FILE would do, not to parse YAML better than it.
     BACKEND=""
     if [ -f "$INSTANCE_YAML" ]; then
-        BACKEND=$(sed -n 's/^[[:space:]]*backend:[[:space:]]*//p' "$INSTANCE_YAML" 2>/dev/null | head -1 | tr -d '"' || true)
+        BACKEND=$(agnes_database_backend "$INSTANCE_YAML" || true)
     fi
     case "$BACKEND" in
         side_car|side_car_in_progress)

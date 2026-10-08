@@ -103,7 +103,9 @@ def _invalidate_update_cache() -> None:
 
 
 def _last_known_good_path() -> Path:
-    return _config_dir() / "last_known_good.json"
+    from cli.profile import install_state_dir
+
+    return install_state_dir() / "last_known_good.json"
 
 
 def _read_last_known_good_meta() -> dict:
@@ -153,7 +155,9 @@ _WHEEL_CACHE_KEEP = 2
 
 
 def _wheel_cache_dir() -> Path:
-    return _config_dir() / "wheels"
+    from cli.profile import install_state_dir
+
+    return install_state_dir() / "wheels"
 
 
 def _sha256_file(p: Path) -> str:
@@ -436,9 +440,20 @@ def _classify_install_method() -> tuple[str, dict]:
     return "system", {}
 
 
+def _running_base_python() -> str:
+    base = getattr(sys, "_base_executable", "") or ""
+    if base and Path(base).is_file() and not _path_is_within(Path(base), Path(sys.prefix)):
+        return base
+    return f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _uv_tool_install(target: str) -> list[str]:
+    return ["uv", "tool", "install", "--force", "--python", _running_base_python(), target]
+
+
 def _install_with_uv(download_url: str, *, quiet: bool) -> int:
     out = subprocess.DEVNULL if quiet else None
-    return subprocess.run(["uv", "tool", "install", "--force", download_url], stdout=out).returncode
+    return subprocess.run(_uv_tool_install(download_url), stdout=out).returncode
 
 
 def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> int:
@@ -483,7 +498,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     artifact, so a rollback works even after the server has rotated its wheel."""
     out = subprocess.DEVNULL if quiet else None
     if method == "uv":
-        return subprocess.run(["uv", "tool", "install", "--force", str(wheel)], stdout=out).returncode
+        return subprocess.run(_uv_tool_install(str(wheel)), stdout=out).returncode
     cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
     if user:
         cmd.append("--user")
@@ -561,6 +576,8 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         shutil.copyfile(src, helper)
     except OSError:
         return False
+    from cli.profile import install_state_dir
+
     rollback = _cached_wheel_for(prior_meta)  # None on first-ever upgrade
     argv = [
         py,
@@ -570,6 +587,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         info.latest,
         str(_config_dir()),
         str(rollback) if rollback else "",
+        str(install_state_dir()),
     ]
     creationflags = 0
     if sys.platform == "win32":
@@ -587,6 +605,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         )
     except OSError:
         return False
+    _mark_deferred_update_pending()
     # Record the from -> to pair now, at hand-off, rather than waiting for
     # the detached helper to report success later: the helper runs after
     # this process exits and — unlike every other outcome recorder in this
@@ -776,7 +795,90 @@ def _resolve_info(force: bool) -> Union[UpdateInfo, _Unreachable, _Offline, _Red
     return info
 
 
-def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int:
+_INSTALL_LOCK_TIMEOUT_S = 300
+
+
+_DEFERRED_SENTINEL = "deferred-update.active"
+_DEFERRED_SENTINEL_TTL_S = 600.0
+
+
+def _deferred_update_pending() -> bool:
+    import time
+
+    from cli.profile import install_state_dir
+
+    try:
+        age = time.time() - (install_state_dir() / _DEFERRED_SENTINEL).stat().st_mtime
+    except OSError:
+        return False
+    return age < _DEFERRED_SENTINEL_TTL_S
+
+
+def _mark_deferred_update_pending() -> None:
+    from cli.profile import install_state_dir
+
+    try:
+        (install_state_dir() / _DEFERRED_SENTINEL).write_text("staged", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _live_installed_version() -> str | None:
+    method, ctx = _classify_install_method()
+    if method not in ("uv-tool", "pipx", "venv", "user"):
+        return None
+    binary = _uv_tool_bin_path() if method == "uv-tool" else _pip_bin_path(user=bool(ctx.get("user")))
+    if binary is None:
+        return None
+    env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1", _SENTINEL_ENV: "1"}
+    try:
+        out = subprocess.run(
+            [str(binary), "--version"], capture_output=True, text=True, timeout=10, env=env, check=False
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    tokens = out.stdout.strip().split() if out.returncode == 0 else []
+    if len(tokens) != 2 or tokens[0] != "agnes":
+        return None
+    return tokens[1]
+
+
+def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool, force: bool = False) -> int:
+    from filelock import FileLock, Timeout
+
+    from cli.profile import install_state_dir
+    from cli.update_check import _version_lt
+
+    lock = FileLock(str(install_state_dir() / "install.lock"), timeout=_INSTALL_LOCK_TIMEOUT_S)
+    try:
+        lock.acquire()
+    except (Timeout, OSError):
+        record_outcome(success=False, reason="another agnes install holds install.lock")
+        return _INSTALL_FAIL
+    try:
+        if _deferred_update_pending():
+            record_outcome(success=False, reason="a deferred agnes update is still finishing")
+            return _INSTALL_FAIL
+        live = _live_installed_version()
+        if force and live and info.latest and _version_lt(info.latest, live):
+            record_outcome(success=False, reason=f"a newer agnes {live} is already installed")
+            if not quiet:
+                typer.echo(
+                    f"agnes self-upgrade: not reinstalling {info.latest} — {live} is already installed (by another run)",
+                    err=True,
+                )
+            return _INSTALL_FAIL
+        if not force and live and info.latest and not _version_lt(live, info.latest):
+            record_outcome(success=True)
+            if not quiet:
+                typer.echo(f"agnes self-upgrade: already at {live} (installed by another run)", err=True)
+            return _INSTALL_OK
+        return _install_with_smoke_and_rollback_locked(info, quiet=quiet)
+    finally:
+        lock.release()
+
+
+def _install_with_smoke_and_rollback_locked(info: UpdateInfo, *, quiet: bool) -> int:
     """Install → smoke-test → roll back on failure.
 
     Returns ``_INSTALL_OK`` / ``_INSTALL_FAIL`` / ``_INSTALL_DEFERRED`` (the
@@ -1073,7 +1175,7 @@ def self_upgrade(
             _try_refresh_hooks(quiet=quiet)
             raise typer.Exit(0)
 
-        rc = _do_install_with_smoke_and_rollback(info, quiet=quiet)
+        rc = _do_install_with_smoke_and_rollback(info, quiet=quiet, force=force)
         # NOTE: `_do_install_with_smoke_and_rollback` records the outcome itself
         # (with a specific failure reason) at each terminal branch, so we do NOT
         # re-record here — a reason-less record would clobber the detailed one.

@@ -1,0 +1,30 @@
+name: gross_merchandise_value
+display_name: Gross Merchandise Value
+category: revenue
+type: sum
+unit: EUR
+grain: total
+table: orders
+expression: "SUM(items_total)"
+time_column: created_at
+description: "Value of goods ordered before discounts and shipping, excluding cancelled orders. Returned orders stay in GMV."
+dimensions:
+  - channel
+filters:
+  - "status <> 'cancelled'"
+synonyms:
+  - gmv
+  - gross_sales
+notes:
+  - "GMV counts returned orders; net_revenue does not."
+sql: |
+  SELECT ROUND(SUM(items_total), 2) AS gross_merchandise_value
+  FROM orders
+  WHERE status <> 'cancelled'
+sql_by_month: |
+  SELECT DATE_TRUNC('month', created_at) AS month,
+         ROUND(SUM(items_total), 2) AS gross_merchandise_value
+  FROM orders
+  WHERE status <> 'cancelled'
+  GROUP BY 1
+  ORDER BY 1

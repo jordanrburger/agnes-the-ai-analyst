@@ -22,6 +22,8 @@ build/
 .pytest_cache
 .mypy_cache
 .claude/
+.agents/
+.codex/
 .idea
 node_modules/
 docs/

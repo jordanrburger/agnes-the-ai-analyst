@@ -63,7 +63,11 @@ def test_main_tf_forwards_per_vm_toggle_into_templatefile():
         body,
     )
     assert re.search(r"kai_agent_jwt_secret\s*=\s*var\.kai_agent_jwt_secret", body)
-    assert re.search(r"kai_agent_e2b_key_secret\s*=\s*var\.kai_agent_e2b_key_secret", body)
+    assert re.search(
+        r'kai_agent_e2b_key_secret\s*=\s*each\.value\.kai_agent_e2b_key_secret != "" '
+        r"\? each\.value\.kai_agent_e2b_key_secret : var\.kai_agent_e2b_key_secret",
+        body,
+    )
 
 
 def test_main_tf_grants_secret_access_conditionally():
@@ -76,7 +80,8 @@ def test_main_tf_grants_secret_access_conditionally():
     assert "setsubtract" in body
     assert (
         "setunion(toset(keys(var.runtime_secret_env)), "
-        "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets))"
+        "toset(keys(var.runtime_secret_env_multiline)), toset(var.runtime_secrets), "
+        "local.dispatcher_secrets, local.per_instance_oauth_secrets)"
     ) in body
     assert re.search(r'"vm_kai_agent"\s*\{', body)
     # The VM must wait on the grant, or the boot-time fetch can 403 on IAM lag.
@@ -232,6 +237,46 @@ def test_tpl_broker_mcp_halves_are_flag_gated_and_paired():
         "KAI_HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET", body.index('cat > "$APP_DIR/.env" <<ENVEOF')
     )
     assert kai_block_start < body.index(app_line) < body.index("COMPOSE_FILE=$COMPOSE_FILE_VALUE")
+
+
+def test_broker_otlp_toggle_is_per_vm_field_that_needs_only_the_engine():
+    vbody = (MODULE / "variables.tf").read_text()
+    decls = re.findall(r"kai_agent_broker_otlp_enabled\s*=\s*optional\(bool,\s*false\)", vbody)
+    assert len(decls) == 2, (
+        f"expected kai_agent_broker_otlp_enabled optional on prod+dev object types, got {len(decls)}"
+    )
+    assert "!var.prod_instance.kai_agent_broker_otlp_enabled || var.prod_instance.kai_agent_enabled" in vbody
+    assert "!try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)" in vbody
+    mbody = (MODULE / "main.tf").read_text()
+    assert re.search(r"kai_agent_broker_otlp_enabled\s*=\s*each\.value\.kai_agent_broker_otlp_enabled", mbody)
+
+
+def test_tpl_broker_otlp_url_is_flag_gated():
+    body = TPL.read_text()
+    assert (
+        "%{ if kai_agent_broker_otlp_enabled ~}\nHOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp\n%{ endif ~}\n"
+        in body
+    )
+    assert "HOST_BROKER_OTLP_URL" not in body.split("%{ if kai_agent_broker_otlp_enabled ~}")[0]
+
+
+_RETIRED_OTLP_TOKENS = ("OTEL_EXPORTER_OTLP", "AGNES_OTEL_CAPTURE_CONTENT", "otlp_endpoint", "otlp_headers_secret")
+
+
+def test_the_module_no_longer_configures_the_app_otlp_export():
+    for name in ("variables.tf", "main.tf", "startup-script.sh.tpl"):
+        body = (MODULE / name).read_text()
+        for token in (*_RETIRED_OTLP_TOKENS, "otlp_capture_content", "vm_otlp", "otlp_secrets"):
+            assert token not in body, f"{name} still carries {token}"
+
+
+def test_rendered_boot_writes_the_relay_url_and_the_label_but_no_export_variable():
+    rendered = _render_engine(kai_agent_broker_otlp_enabled=True)
+    assert "HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp" in rendered
+    assert "AGNES_DEPLOYMENT_ENV=agnes-test" in rendered
+    for token in _RETIRED_OTLP_TOKENS:
+        assert token not in rendered, token
+    assert "HOST_BROKER_OTLP_URL" not in _render_engine()
 
 
 def test_kai_agent_env_rejects_multiline_values():
@@ -740,3 +785,81 @@ def test_rendered_rollback_keeps_the_gateway_for_chats_already_on_it():
         assert line in rendered, line
     assert "SANDBOX_BACKEND_DEFAULT=keboola" not in rendered
     assert 'agnes-metadata-harden.sh" agnes-kai-sandbox' in rendered
+
+
+TEMPLATE_BUILD = "run --rm --no-deps -T -w /app/apps/kai-agent kai-agent"
+E2B_KEY = "e2b_0123456789abcdef0123456789abcdef01234567"
+
+
+def _template_block(rendered: str) -> str:
+    m = re.search(
+        r"^ *docker compose \$COMPOSE_PROFILES_ARG " + re.escape(TEMPLATE_BUILD) + r".*?>&2\n", rendered, re.M | re.S
+    )
+    assert m, "an e2b-backend engine boot must build the sandbox template"
+    return m.group(0)
+
+
+def test_only_an_e2b_backend_engine_boot_builds_the_sandbox_template():
+    assert TEMPLATE_BUILD in _render_engine(kai_sandbox_backend="e2b")
+    assert TEMPLATE_BUILD in _render_engine(kai_sandbox_backend="e2b", kai_sandbox_gateway_enabled=True)
+    assert TEMPLATE_BUILD not in _render_engine(
+        kai_sandbox_backend="docker", kai_sandbox_image="example.registry/kai-sandbox:1"
+    )
+    assert TEMPLATE_BUILD not in _render_engine(kai_agent_enabled=False)
+    rendered = _render_engine()
+    pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
+    assert pull < rendered.index(TEMPLATE_BUILD) < rendered.index("up -d kai-agent", pull)
+    engine_service = rendered[rendered.index("\n  kai-agent:\n") : rendered.index("\n  kai-agent-migrate:\n")]
+    assert "env_file: /opt/agnes/kai-agent/.env" in engine_service
+
+
+def _run_template_block(tmp_path: Path, key: str, npm_exit: int = 0):
+    bash = shutil.which("bash")
+    assert bash, "bash required"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    docker = bin_dir / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        f'printf "docker %s\\n" "$*" >> "{calls}"\n'
+        'while [ "$1" != "-c" ]; do shift; done\n'
+        'exec sh -c "$2"\n'
+    )
+    npm = bin_dir / "npm"
+    npm.write_text(f'#!/usr/bin/env bash\nprintf "npm %s\\n" "$*" >> "{calls}"\nexit {npm_exit}\n')
+    for tool in (docker, npm):
+        tool.chmod(0o755)
+    script = f'set -euo pipefail\nPATH="{bin_dir}:$PATH"\nCOMPOSE_PROFILES_ARG=""\n' + _template_block(_render_engine())
+    proc = subprocess.run(
+        [bash, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/usr/bin:/bin", "E2B_API_KEY": key},
+    )
+    return proc, calls.read_text() if calls.exists() else ""
+
+
+def test_the_template_build_runs_inside_the_engine_and_never_carries_the_key(tmp_path):
+    proc, calls = _run_template_block(tmp_path, E2B_KEY)
+    assert proc.returncode == 0, proc.stderr
+    assert calls.startswith("docker compose " + TEMPLATE_BUILD + " sh -c ")
+    assert calls.endswith("npm run e2b:build:prod\n")
+    assert E2B_KEY not in calls + proc.stdout + proc.stderr
+
+
+def test_a_failed_template_build_does_not_fail_the_boot(tmp_path):
+    proc, calls = _run_template_block(tmp_path, E2B_KEY, npm_exit=1)
+    assert proc.returncode == 0, proc.stderr
+    assert calls.endswith("npm run e2b:build:prod\n")
+    assert "could not build its E2B sandbox template" in proc.stderr
+    assert E2B_KEY not in calls + proc.stdout + proc.stderr
+
+
+def test_no_template_build_without_a_real_key_in_the_engine_env(tmp_path):
+    proc, calls = _run_template_block(tmp_path, "placeholder-not-in-use")
+    assert proc.returncode == 0, proc.stderr
+    assert "\nnpm " not in calls
+    assert "is not an e2b_ key" in proc.stderr
+    assert "placeholder-not-in-use" not in calls + proc.stdout + proc.stderr

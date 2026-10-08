@@ -31,7 +31,7 @@ these files moved by hundreds of lines within a week.
 | Feature switches with a declared env var | 40 | `SWITCHES` in `app/switches.py` |
 | Terraform variables | 66 | 51 in `customer-instance`, 15 in `cloud-pg` |
 | DB tables that carry configuration | ~35 | see §7 |
-| Precedence levels | 5 | see §2, with 3 exceptions |
+| Precedence levels | 5 | see §2, with 4 exceptions |
 | Lock mechanisms (a UI write is refused because something else decides the value) | 4, covering 9 distinct leaves (`support.intake_url` by two) | see §2 → Locked fields |
 | Write paths into configuration | 5 | `.env`, Secret Manager, first-boot seed, admin overlay, `/api/admin/configure` |
 
@@ -78,12 +78,13 @@ env-overridable only if someone wrote the pair: the 40 `Switch` entries in
 hand-written and breaks where history demanded it (`features.news_enabled` →
 `AGNES_NEWS_ENABLED`, `kai.broker_mcp_enabled` → `KAI_BROKER_MCP_ENABLED`).
 
-**Three exceptions to the rule:**
+**Four exceptions to the rule:**
 
 | Key | Actual order | Why |
 |---|---|---|
 | `data_source.type` | overlay > `DATA_SOURCE` env > default | deliberate inversion in `get_data_source_type`, so a stale `.env` cannot shadow a UI edit |
 | `database.backend` | outside the chain | read straight from the overlay by `src/db_state_machine.py`, memoized for the process lifetime, owned by the backend state machine |
+| `jira.*` and vault `jira/*` | overlay > static base > `JIRA_*` env; vault > `JIRA_API_TOKEN` / `JIRA_WEBHOOK_SECRET` | interim, TEAG-227: the connector moved to `instance.yaml` + vault (`connectors/jira/config.py`, read per call) and keeps the old variables only as a fallback until every instance has moved its values; a follow-up removes the env read. `JIRA_DATA_DIR` / `JIRA_PARQUET_DIR` stay env-only deployment paths |
 | `chat.*` | overlay only | `app/main.py` boots `load_chat_config(<state>/instance.yaml)` — the static base is never read for the section, with one exception: `chat.concurrency_per_user`, which `concurrency_cap` resolves from the merged config on every session create |
 
 **Footgun (documented in `CONFIGURATION.md`):** a knob pinned in `.env` can

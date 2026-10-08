@@ -151,7 +151,7 @@ class TestAuthMiddleware:
     def test_query_param_token_still_yields_an_authorization_header(self, seeded_app, monkeypatch):
         """Every foundation tool gets its credential from `headers_fn()`, and
         the facts tools additionally resolve a caller out of it
-        (`_facts_caller`). Both would break for a `?token=`-authenticated SSE
+        (`_graph_caller`). Both would break for a `?token=`-authenticated SSE
         session if the middleware left that path without an Authorization
         header — so pin that it normalizes the query param into the same
         `_current_token` the header path sets, which is what `_headers()`
@@ -161,7 +161,7 @@ class TestAuthMiddleware:
         off (#1656)."""
         import asyncio
 
-        from app.api.mcp.foundation_tools import _facts_caller
+        from app.api.mcp.foundation_tools import _graph_caller
         from app.api.mcp_http import _AuthMiddleware, _headers
 
         monkeypatch.setenv("AGNES_MCP_ALLOW_QUERY_PARAM_TOKEN", "true")
@@ -171,7 +171,7 @@ class TestAuthMiddleware:
 
         async def _inner_app(scope, receive, send):
             seen["headers"] = _headers()
-            seen["caller_id"] = (_facts_caller(_headers) or {}).get("id")
+            seen["caller_id"] = (_graph_caller(_headers) or {}).get("id")
 
         scope = {
             "type": "http",
@@ -354,6 +354,10 @@ class TestToolRegistration:
             # the curated REST guide without leaving the chat. See
             # tests/test_documentation_api_triple_surface.py for the policy.
             "documentation_api",
+            # The user guide (app/user_docs/) — the chat agent's way to answer
+            # "how do I…?" from the pages /documentation renders.
+            "documentation_search",
+            "documentation_get",
             # On-demand full tool docs (progressive descriptions) — wire
             # descriptions carry only the first docstring paragraph.
             "tool_docs",
@@ -402,6 +406,7 @@ class TestToolRegistration:
             # Triple-surface with GET /api/glossary/search + `agnes glossary
             # search`.
             "glossary_search",
+            "glossary_get",
             # The metric REGISTRY (`metric_definitions`) — the canonical SQL
             # and business rules an agent must adapt rather than invent.
             # Triple-surface with GET /api/metrics + GET /api/metrics/{id} +
@@ -443,21 +448,33 @@ class TestToolRegistration:
             # upload / delete are deliberately absent from this transport —
             # a rename is reversible and audited, a delete is neither.
             "collection_update",
-            # Fact graph over Collections — query surface (build order step
-            # 6). Triple-surface with POST /api/facts/search, POST
-            # /api/facts/neighbors, GET /api/facts/{subject_id}/claims, and
-            # `agnes facts search/neighbors/claims`.
+            # Node graph over Collections — query surface (build order step
+            # 6). Triple-surface with POST /api/graph/search, POST
+            # /api/graph/neighbors, GET /api/graph/{subject_id}/claims, and
+            # `agnes graph search/neighbors/claims`.
+            "graph_search",
+            "graph_neighbors",
+            "graph_edges",
+            "graph_claims",
+            # Node-type counts for the Library's Knowledge tab (TCRD-250).
+            # Triple-surface with GET /api/graph/type-map and
+            # `agnes graph type-map`.
+            "graph_type_map",
+            # Entity facets for the Library's filter menu (TCRD-250).
+            # Triple-surface with GET /api/graph/facets and
+            # `agnes graph facets`.
+            "graph_facets",
+            # Retired `fact_*` names, registered onto the same implementations
+            # so a caller that learned the old name still works. Hidden from
+            # `tools/list` unconditionally (see RETIRED_TOOL_ALIASES and
+            # test_retired_graph_tool_aliases_are_never_advertised), so they
+            # are part of the REGISTERED set without being advertised.
+            # Removed with the 0166 compatibility-view drop.
             "fact_search",
             "fact_neighbors",
             "fact_edges",
             "fact_claims",
-            # Node-type counts for the Library's Knowledge tab (TCRD-250).
-            # Triple-surface with GET /api/facts/type-map and
-            # `agnes facts type-map`.
             "fact_type_map",
-            # Entity facets for the Library's filter menu (TCRD-250).
-            # Triple-surface with GET /api/facts/facets and
-            # `agnes facts facets`.
             "fact_facets",
             # Config-surface introspection — an operator's Claude reads this
             # instance's live configurable surface (knobs + sources, registered
@@ -481,6 +498,10 @@ class TestToolRegistration:
             # Triple-surface with GET /api/admin/semantic-coverage +
             # `agnes admin semantic coverage tables`.
             "admin_semantic_coverage",
+            "admin_telemetry_ingest_status",
+            "admin_telemetry_identities",
+            "admin_telemetry_identity_assign",
+            "admin_telemetry_identity_unassign",
             # What each connected source still lacks across all six domains
             # (F4.1), and the tags the report cannot derive. Triple-surface
             # with /api/admin/semantic-model/coverage* + `agnes admin semantic
@@ -573,6 +594,7 @@ class TestToolRegistration:
             # `agnes library list|show|add|remove`).
             "chat_suggestions",
             "whoami",
+            "source_credentials_status",
             "library_list",
             "library_show",
             "library_add",
@@ -620,6 +642,12 @@ class TestToolRegistration:
             # job's status/result — the counterpart to `admin_job_get` for a
             # caller who is not an admin. Mirrors GET /api/v1/jobs/{job_id}.
             "agent_job_get",
+            # An agent run's generated output files (TEAG-234) — job_id-scoped
+            # list/download over the same run, mirroring `agent_job_get`'s
+            # ownership posture. Triple-surface with GET /api/v1/jobs/{job_id}/
+            # files(/download).
+            "agent_job_files",
+            "agent_job_file_download",
             "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
@@ -633,11 +661,41 @@ class TestToolRegistration:
             "agent_runs",
             "agent_run_get",
             "agent_attention",
+            "notifications_list",
+            "notification_mark_read",
+            "agent_schedules",
             # External outcomes (autonomous-coding-agents design §G) — the
             # retrospective loop's write. Triple-surface with POST
             # /api/v1/agents/{slug}/runs/{run_id}/outcome and
             # `agnes agent run outcome`.
             "agent_run_report_outcome",
+            "wallet_overview",
+            "wallet_purchases",
+            "wallet_purchase",
+            "wallet_reconciliation",
+            "wallet_ledger",
+            "wallet_exposure",
+            "wallet_mandates",
+            "wallet_funding_users",
+            "wallet_spend_trend",
+            "wallet_top_spend",
+            "wallet_agents",
+            "wallet_mandate",
+            "wallet_notice",
+            "wallet_access_overview",
+            "wallet_paid_fetch",
+            "wallet_status",
+            "wallet_my_purchases",
+            "wallet_discover",
+            "wallet_buy_access",
+            "wallet_access_list",
+            "wallet_access_share",
+            "wallet_access_usage",
+            "apify_search_actors",
+            "apify_fetch_actor_details",
+            "apify_call_actor",
+            "apify_get_actor_run",
+            "apify_get_dataset_items",
             # Hosted data apps (data-apps platform plan, Task 11) — list/get
             # for any authenticated user with view access, deploy/logs for
             # app owner or Admin. Triple-surface with /api/data-apps* +
@@ -707,6 +765,7 @@ class TestToolRegistration:
             "artifact_update",
             "artifact_get",
             "artifact_list",
+            "artifact_facets",
             "artifact_tag",
             "artifact_set_summary",
             "artifact_suggest_summary",
@@ -718,12 +777,23 @@ class TestToolRegistration:
             "artifact_data",
             "artifact_refresh",
             "artifact_data_settings",
+            "artifact_read",
+            "artifact_query",
             "artifact_reads",
+            "artifact_links",
+            "artifact_link_add",
+            "artifact_link_remove",
             "artifact_webhook_add",
             "artifact_webhook_test",
             "design_system_list",
             "design_system_get",
+            "content_system_list",
+            "content_system_get",
+            "content_system_check",
+            "content_system_import_examples",
             "admin_artifacts_gc",
+            "artifact_access_requests",
+            "artifact_access_request_decide",
             "admin_artifacts_audience",
             "artifact_code_review",
             "admin_artifacts_code_review",
@@ -742,6 +812,11 @@ class TestToolRegistration:
             "artifact_comment_get",
             "artifact_comment_status",
             "artifact_comment_delete",
+            "artifact_decisions",
+            "artifact_decision_add",
+            "artifact_decision_update",
+            "artifact_decision_delete",
+            "artifact_decision_suggest",
             "artifact_webhook_list",
             "artifact_webhook_remove",
             "artifact_tag_list",
@@ -761,6 +836,7 @@ class TestToolRegistration:
             "artifact_watch_add",
             "artifact_watch_list",
             "artifact_watch_remove",
+            "remember",
         }
 
     def test_no_client_only_tools(self):
@@ -1859,6 +1935,106 @@ class TestToolDocs:
         with pytest.raises(ValueError, match="Valid tool names"):
             _run(mod.tool_docs("nope"))
 
+    def test_non_admin_cannot_read_admin_tool_docs_or_names(self, seeded_app):
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+        from app.api.mcp_http import _current_user_id
+
+        mod = _import_mod()
+        token = _current_user_id.set("analyst1")
+        try:
+            for name in ("issue_queue_list", "admin_config_surface"):
+                with pytest.raises(ValueError) as exc_info:
+                    _run(mod.tool_docs(name))
+                message = str(exc_info.value)
+                assert "Unknown tool" in message
+                assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES), [
+                    admin_name for admin_name in ADMIN_TOOL_NAMES if admin_name in message
+                ]
+        finally:
+            _current_user_id.reset(token)
+
+    def test_streamable_caller_cannot_read_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=False),
+            patch.object(mcp_streamable, "_current_caller_id", return_value="analyst1"),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            _run(mod.tool_docs("issue_queue_list"))
+        message = str(exc_info.value)
+        assert "Unknown tool" in message
+        assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES), [
+            admin_name for admin_name in ADMIN_TOOL_NAMES if admin_name in message
+        ]
+
+    def test_streamable_native_broker_gate_hides_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=True),
+            patch.object(mcp_streamable, "_current_caller_id", return_value="admin1"),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            _run(mod.tool_docs("issue_queue_list"))
+        message = str(exc_info.value)
+        assert "Unknown tool" in message
+        assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES)
+
+    def test_streamable_admin_can_read_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=False),
+            patch.object(mcp_streamable, "_current_caller_id", return_value="admin1"),
+        ):
+            result = _run(mod.tool_docs("issue_queue_list"))
+        assert result["tool"] == "issue_queue_list"
+        assert result["docs"]
+
+    def test_admin_can_read_admin_tool_docs(self, seeded_app):
+        from app.api.mcp_http import _current_user_id
+
+        mod = _import_mod()
+        token = _current_user_id.set("admin1")
+        try:
+            result = _run(mod.tool_docs("issue_queue_list"))
+        finally:
+            _current_user_id.reset(token)
+        assert result["tool"] == "issue_queue_list"
+        assert result["docs"]
+
+    def test_unresolved_caller_cannot_read_admin_tool_docs(self, seeded_app):
+        from app.api import mcp_streamable
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+
+        mod = _import_mod()
+        with (
+            patch.object(mcp_streamable, "_admin_gate_closed", return_value=False),
+            patch.object(mcp_streamable, "_current_caller_id", return_value=None),
+            pytest.raises(ValueError) as exc_info,
+        ):
+            _run(mod.tool_docs("issue_queue_list"))
+        message = str(exc_info.value)
+        assert "Unknown tool" in message
+        assert not any(admin_name in message for admin_name in ADMIN_TOOL_NAMES)
+
+    def test_non_admin_can_read_non_admin_tool_docs(self, seeded_app):
+        from app.api.mcp_http import _current_user_id
+
+        mod = _import_mod()
+        token = _current_user_id.set("analyst1")
+        try:
+            result = _run(mod.tool_docs("whoami"))
+        finally:
+            _current_user_id.reset(token)
+        assert result["tool"] == "whoami"
+
 
 class TestWireDescriptions:
     def _pristine(self):
@@ -2005,7 +2181,7 @@ class TestSearchCompaction:
             tv.get.return_value = "tok"
             MC.return_value.__aenter__.return_value.get = AsyncMock(return_value=_mock_resp(big))
             result = _run(mod.mcp.call_tool("knowledge_search", {"query": "kůň"}))
-        content = result[0] if isinstance(result, tuple) else result
+        content = result.content
         texts = [block.text for block in content if getattr(block, "type", "") == "text"]
         assert texts, "knowledge_search produced no text content block"
         assert sum(len(t) for t in texts) <= DEFAULT_SEARCH_MAX_CHARS
@@ -2017,8 +2193,8 @@ class TestSearchCompaction:
 # and `collection_get` measured 66k-480k char single-call results on a
 # production instance — all comfortably over the agent sandbox's real tool
 # output cap even though several already carried an explicit `limit`/`k`.
-# `fact_edges`/`fact_neighbors`/`fact_claims` are covered separately in
-# tests/db_pg/test_facts_mcp_output_budget_pg.py (they call `facts_repo()`
+# `graph_edges`/`graph_neighbors`/`graph_claims` are covered separately in
+# tests/db_pg/test_graph_mcp_output_budget_pg.py (they call `graph_repo()`
 # directly, not via a self-HTTP-call this module's mocking idiom can intercept).
 
 

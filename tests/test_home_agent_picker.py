@@ -16,7 +16,7 @@ import dataclasses
 
 import pytest
 
-from tests._template_assertions import ElementNotFound, assert_element
+from tests._template_assertions import SubjectNotFound, assert_element
 
 # ── Registry ──────────────────────────────────────────────────────────────
 
@@ -135,7 +135,7 @@ def test_home_not_onboarded_renders_agent_grid_as_primary(seeded_app):
 
     # Primary: the card itself renders un-collapsed.
     assert_element(body, "div", attrs={"id": "agent-setup"})
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "details", attrs={"id": "agent-setup-disclosure"})
 
     # Every registered agent gets a tile carrying its capability.
@@ -219,7 +219,7 @@ def test_home_onboarded_gets_agent_setup_collapsed_not_primary(seeded_app):
 
     # The onboarded page never gets the old install-hero / manual-setup
     # disclosure back — that stays not-onboarded-only.
-    with pytest.raises(ElementNotFound):
+    with pytest.raises(SubjectNotFound):
         assert_element(body, "div", class_="install-hero")
     assert "Manual setup (step-by-step)" not in body
 

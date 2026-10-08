@@ -7,6 +7,8 @@ DELETE /api/admin/workspace-prompt-template — admin: reset to default
 POST /api/admin/workspace-prompt-template/preview — admin: live preview
 """
 
+from tests._system_db import migrated_system_db
+
 
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
@@ -232,12 +234,10 @@ def test_preview_uses_live_context(seeded_app):
 def test_validation_stub_matches_build_context_shape(seeded_app, tmp_path, monkeypatch):
     """_VALIDATION_STUB_CONTEXT top-level keys must match build_claude_md_context() output."""
     from app.api.claude_md import _VALIDATION_STUB_CONTEXT
-    from src.db import _ensure_schema, get_system_db
-    import duckdb
+    from src.db import get_system_db
 
     db_path = tmp_path / "system.duckdb"
-    c = duckdb.connect(str(db_path))
-    _ensure_schema(c)
+    c = migrated_system_db(str(db_path))
 
     user = {
         "id": "u1",

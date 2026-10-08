@@ -45,7 +45,14 @@ logger = logging.getLogger(__name__)
 #: FIXED, and shared with POST /api/admin/session-analysis/topics/refit.
 #: The jobs table's partial unique index covers status IN ('queued','running'),
 #: so one key means two overlapping assign ticks — or an operator clicking
-#: "refit" during an automatic fit — cannot spawn two concurrent KMeans runs.
+#: "refit" during an automatic fit — dedup onto the SAME job row. That does
+#: NOT prevent two concurrent KMeans runs by itself: the job queue is
+#: at-least-once (a lease that expires while its handler is still running is
+#: reclaimed and handed to a second worker, while the first keeps going — see
+#: ``app/worker/runtime.py``), so the same job id can execute twice in
+#: parallel. What stops two runs from both ending up 'active' is
+#: ``SessionTopicsPgRepository.complete_run`` running at SERIALIZABLE
+#: isolation with a retry, not this key.
 FIT_IDEMPOTENCY_KEY = "session-topics-fit"
 
 

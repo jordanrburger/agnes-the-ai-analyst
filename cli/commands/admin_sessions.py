@@ -117,7 +117,7 @@ def list_sessions(
     source: str | None = typer.Option(
         None,
         "--source",
-        help="Surface the session came from: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+        help="Where the session came from: 'chat' (exported web chat), 'cli' (every coding-agent session), 'upload' (an uploaded transcript) or 'telemetry' (received over OpenTelemetry). All by default.",
     ),
     outcome: str | None = typer.Option(
         None,
@@ -137,16 +137,16 @@ def list_sessions(
         "-q",
         help="Search session_id or filename",
     ),
-    tag: str | None = typer.Option(None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."),
+    tag: str | None = typer.Option(
+        None, "--tag", help="Only sessions a reviewer tagged with this tag. Needs Postgres."
+    ),
     review: str | None = typer.Option(
         None,
         "--review",
         help="Review queue: 'needs_review' (the extraction flagged it, or somebody asked), "
         "'reviewed', or 'unreviewed' (nobody has looked). Needs Postgres.",
     ),
-    rating: str | None = typer.Option(
-        None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."
-    ),
+    rating: str | None = typer.Option(None, "--rating", help="A reviewer's own call: 'good' or 'bad'. Needs Postgres."),
     limit: int = typer.Option(50, "--limit", help="Rows per page (1–200)"),
     offset: int = typer.Option(0, "--offset"),
     sort: str = typer.Option(
@@ -209,7 +209,7 @@ def list_sessions(
     # Compact table layout — fits a 120-char terminal.
     outcomes_on = bool((data.get("outcomes") or {}).get("available"))
     header = (
-        f"{'When':<17} {'User':<20} {'Active':>7} {'Tools':>6} {'Errs':>5} "
+        f"{'When':<17} {'User':<20} {'Source':<10} {'Active':>7} {'Tools':>6} {'Errs':>5} "
         + (f"{'Outcome':<22} " if outcomes_on else "")
         + f"{'Tokens':>8} {'Cost':>9} {'Model':<28} {'File':<24}"
     )
@@ -217,7 +217,8 @@ def list_sessions(
     typer.echo("-" * len(header))
     for r in rows:
         when = _fmt_ts(r.get("started_at"))
-        uname = (r.get("username") or "—")[:20]
+        uname = (r.get("username") or ("(unassigned)" if r.get("identity") == "unassigned" else "—"))[:20]
+        source_s = (r.get("source") or "—")[:10]
         active = _fmt_duration(r.get("active_seconds"))
         # ALL call kinds, from the server's own derived figure: which
         # columns add up to that depends on the row's processor version
@@ -238,7 +239,7 @@ def list_sessions(
         if r.get("cost_usd") is not None and r.get("priced_as") is None:
             cost = "~" + cost
         typer.echo(
-            f"{prefix}{when:<15} {uname:<20} {active:>7} {tools:>6} {errs:>5} "
+            f"{prefix}{when:<15} {uname:<20} {source_s:<10} {active:>7} {tools:>6} {errs:>5} "
             + (f"{_fmt_outcome(r.get('outcome')):<22} " if outcomes_on else "")
             + f"{tokens:>8} {cost:>9} {model_s:<28} {fname:<24}"
         )
@@ -330,7 +331,7 @@ def search_sessions(
     anchor: str = typer.Option("uploaded", "--anchor", help="Window anchor: 'uploaded' (default) or 'started'"),
     user: str | None = typer.Option(None, "--user", "-u", help="Filter to a single user (exact e-mail)"),
     model: str | None = typer.Option(None, "--model", help="Filter by primary model name"),
-    source: str | None = typer.Option(None, "--source", help="'chat' (exported web chat) or 'cli' (Claude Code)"),
+    source: str | None = typer.Option(None, "--source", help="'chat', 'cli', 'upload' or 'telemetry'"),
     outcome: str | None = typer.Option(
         None,
         "--outcome",
@@ -393,7 +394,9 @@ def search_sessions(
 
     # Origin, stated rather than assumed — same `[scope]` convention as
     # `agnes query`'s auto-fallback note.
-    typer.echo("[scope] server — cross-user transcripts live only where they were collected", err=True)
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — cross-user transcripts live only where they were collected"), err=True)
 
     resp = api_get("/api/admin/sessions/search", params=params)
     _handle_error(resp, "sessions search")
@@ -604,7 +607,7 @@ def kpis(
     source: str | None = typer.Option(
         None,
         "--source",
-        help="Surface: 'chat' (exported web chat) or 'cli' (Claude Code). Both by default.",
+        help="Where the session came from: 'chat' (exported web chat), 'cli' (every coding-agent session), 'upload' (an uploaded transcript) or 'telemetry' (received over OpenTelemetry). All by default.",
     ),
     outcome: str | None = typer.Option(
         None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."
@@ -641,8 +644,7 @@ def kpis(
     # how much failed, never what.
     for tool in data.get("failing_tools") or []:
         typer.echo(
-            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} "
-            f"({tool['rate'] * 100:.1f}%)"
+            f"  ! {tool['tool_name']:<20} {tool['errors']:>5} of {tool['invocations']:<6} ({tool['rate'] * 100:.1f}%)"
         )
     typer.echo(f"Tokens total:       {data.get('tokens_total', 0):,}")
     # `session_coverage` says how much of the window was measured: `none` -> the server
@@ -660,7 +662,15 @@ def kpis(
         )
     else:
         typer.echo(f"Cost total:         {_fmt_cost(data.get('cost_usd_total'))}")
-    if data.get("cost_basis") == "primary_model":
+    per_model = data.get("per_model_sessions") or 0
+    if data.get("cost_basis") == "per_model":
+        typer.echo("                    (each session priced per model, from its recorded turns)")
+    elif data.get("cost_basis") == "primary_model" and per_model:
+        typer.echo(
+            f"                    ({per_model} session(s) priced per model from recorded turns, "
+            "the rest at their primary model's rates)"
+        )
+    elif data.get("cost_basis") == "primary_model":
         typer.echo("                    (each session priced at its primary model's rates)")
     guessed = data.get("default_priced_sessions") or 0
     if guessed:
@@ -670,7 +680,9 @@ def kpis(
         )
     dur = data.get("duration_seconds") or {}
     if dur.get("p50") is not None:
-        typer.echo(f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}")
+        typer.echo(
+            f"Session length:     p50 {_fmt_duration(int(dur['p50']))} · p95 {_fmt_duration(int(dur.get('p95') or 0))}"
+        )
     if data.get("cache_accounting") == "unknown":
         # A transcript that never recorded cache tokens is stored as zero, so
         # every figure above is a floor — say it rather than let the number

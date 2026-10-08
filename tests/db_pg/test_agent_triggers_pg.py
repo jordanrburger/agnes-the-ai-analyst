@@ -114,10 +114,19 @@ def _jobs(env):
     import sqlalchemy as sa
 
     with env["engine"].connect() as conn:
-        rows = conn.execute(sa.text("SELECT kind, payload_json, idempotency_key FROM jobs ORDER BY created_at")).all()
+        rows = conn.execute(
+            sa.text("SELECT kind, payload_json, idempotency_key, max_attempts FROM jobs ORDER BY created_at")
+        ).all()
     out = []
-    for kind, payload, key in rows:
-        out.append({"kind": kind, "payload": payload if isinstance(payload, dict) else json.loads(payload), "key": key})
+    for kind, payload, key, max_attempts in rows:
+        out.append(
+            {
+                "kind": kind,
+                "payload": payload if isinstance(payload, dict) else json.loads(payload),
+                "key": key,
+                "max_attempts": max_attempts,
+            }
+        )
     return [j for j in out if j["kind"] == "agent_response"]
 
 
@@ -182,6 +191,8 @@ class TestManagement:
             ({"name": "has space"}, "invalid_name"),
             ({"event_filter": [1]}, "invalid_event_filter"),
             ({"rate_limit_per_hour": 0}, "invalid_rate_limit"),
+            ({"payload_filter": ["a nope x"]}, "invalid_payload_filter"),
+            ({"payload_filter": ["a exists"] * 11}, "invalid_payload_filter"),
             ({"secret": "supplied-but-agnes-mints-its-own"}, "secret_not_allowed"),
             ({"verifier": "github", "secret": "short"}, "invalid_secret"),
         ],
@@ -271,6 +282,35 @@ class TestManagement:
         assert r.json()["rate_limit_per_hour"] == 5
         assert "secret" not in r.json()
 
+    def test_payload_filter_round_trips_in_dict_form(self, trig_env):
+        env = trig_env
+        t = _created(env, payload_filter=["data.labels[].name contains bot", {"path": "a", "op": "exists"}])
+        expected = [{"path": "data.labels[].name", "op": "contains", "value": "bot"}, {"path": "a", "op": "exists"}]
+        assert t["payload_filter"] == expected
+        listed = env["client"].get("/api/v1/agents/coder/triggers", headers=env["owner"]).json()["data"]
+        assert listed[0]["payload_filter"] == expected
+        url = f"/api/v1/agents/coder/triggers/{t['id']}"
+        patched = env["client"].patch(url, json={"payload_filter": ["action in create,update"]}, headers=env["owner"])
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["payload_filter"] == [{"path": "action", "op": "in", "value": ["create", "update"]}]
+        untouched = env["client"].patch(url, json={"enabled": False}, headers=env["owner"])
+        assert untouched.json()["payload_filter"] == [{"path": "action", "op": "in", "value": ["create", "update"]}]
+        cleared = env["client"].patch(url, json={"payload_filter": []}, headers=env["owner"])
+        assert cleared.json()["payload_filter"] == []
+
+    def test_a_trigger_without_a_payload_filter_returns_an_empty_list(self, trig_env):
+        assert _created(trig_env)["payload_filter"] == []
+
+    def test_patch_rejects_a_bad_payload_filter(self, trig_env):
+        env = trig_env
+        t = _created(env)
+        r = env["client"].patch(
+            f"/api/v1/agents/coder/triggers/{t['id']}", json={"payload_filter": ["a bogus 1"]}, headers=env["owner"]
+        )
+        assert r.status_code == 422
+        assert r.json()["detail"]["code"] == "invalid_payload_filter"
+        assert "condition 1" in r.json()["detail"]["message"]
+
     def test_patch_rejects_an_unsafe_template(self, trig_env):
         env = trig_env
         t = _created(env)
@@ -330,6 +370,27 @@ class TestManagement:
 
 
 class TestFire:
+    def test_a_durable_delivery_creates_the_job_binding_and_run_once(self, trig_env, monkeypatch):
+        from app.chat import agent_jobs
+        from src.repositories import agent_runs_repo, jobs_repo
+
+        monkeypatch.setattr(agent_jobs, "durable_runs_enabled", lambda: True)
+        env = trig_env
+        t = _created(env)
+        r = _agnes_fire(env, t, {"ticket": "T-7"}, delivery="d-7")
+        again = _agnes_fire(env, t, {"ticket": "T-7"}, delivery="d-7")
+
+        assert r.status_code == 202, r.text
+        run_id = r.json()["run_id"]
+        assert again.json()["run_id"] == run_id
+        assert _jobs(env) == []
+        run = agent_runs_repo().get(run_id)
+        assert (run["trigger_kind"], run["trigger_ref"]) == ("webhook", t["id"])
+        job = jobs_repo().get(run["job_id"])
+        assert job["kind"] == "agent_run"
+        assert job["idempotency_key"] == f"agent-trigger:{t['id']}:d-7"
+        assert agent_jobs.protocol().get_binding(job["id"])["run_id"] == run_id
+
     def test_an_accepted_delivery_enqueues_one_run_as_the_owner(self, trig_env):
         env = trig_env
         t = _created(env)
@@ -346,7 +407,9 @@ class TestFire:
         assert p["owner_email"] == "owner@test.com"
         assert p["agent_id"] == "ag_coder"
         assert p["mode"] == "fresh"
+        assert p["origin"] == "webhook"
         assert "T-42" in p["prompt"]
+        assert jobs[0]["max_attempts"] == 1
         assert "<untrusted_external_content>T-42</untrusted_external_content>" in p["prompt"]
         assert p["metadata"] == {
             "trigger": "agent_trigger",
@@ -384,26 +447,19 @@ class TestFire:
         not publish a second run id for that one job."""
         env = trig_env
         t = _created(env)
-        import app.api.agent_triggers as mod
+        from app.chat import agent_jobs
 
-        real = mod.jobs_repo
+        real = agent_jobs.create_legacy_job
         calls = {"n": 0}
 
-        class _PersistThenFail:
-            def __init__(self, inner):
-                self._inner = inner
+        def _persist_then_fail(*a, **kw):
+            job = real(*a, **kw)
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("connection lost after insert")
+            return job
 
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-            def enqueue(self, *a, **kw):
-                job = self._inner.enqueue(*a, **kw)
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    raise RuntimeError("connection lost after insert")
-                return job
-
-        monkeypatch.setattr(mod, "jobs_repo", lambda: _PersistThenFail(real()))
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", _persist_then_fail)
         first = _agnes_fire(env, t, delivery="retry-me")
         assert first.status_code == 503
         retry = _agnes_fire(env, t, delivery="retry-me")
@@ -429,25 +485,18 @@ class TestFire:
         t = _created(env)
         import threading
 
-        import app.api.agent_triggers as mod
+        from app.chat import agent_jobs
 
-        real = mod.jobs_repo
+        real = agent_jobs.create_legacy_job
         claimed = threading.Event()
         release = threading.Event()
 
-        class _BlockThenFail:
-            def __init__(self, inner):
-                self._inner = inner
+        def _block_then_fail(*a, **kw):
+            claimed.set()
+            assert release.wait(timeout=10), "second delivery never observed the claim"
+            raise RuntimeError("simulated enqueue failure")
 
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-            def enqueue(self, *a, **kw):
-                claimed.set()
-                assert release.wait(timeout=10), "second delivery never observed the claim"
-                raise RuntimeError("simulated enqueue failure")
-
-        monkeypatch.setattr(mod, "jobs_repo", lambda: _BlockThenFail(real()))
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", _block_then_fail)
         results: dict[str, Any] = {}
 
         def _first() -> None:
@@ -466,7 +515,7 @@ class TestFire:
         assert second.status_code == 503
         assert second.json()["detail"]["code"] == "delivery_in_progress"
 
-        monkeypatch.setattr(mod, "jobs_repo", real)
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", real)
         retry = _agnes_fire(env, t, delivery="race")
         assert retry.status_code == 202, retry.text
         assert retry.json()["status"] == "accepted"
@@ -581,6 +630,39 @@ class TestFire:
         assert retry.status_code == 202
         assert retry.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
 
+    def test_a_narrowed_filter_does_not_strand_a_crashed_delivery(self, trig_env):
+        from src.repositories import agent_runs_repo, agent_triggers_repo
+
+        env = trig_env
+        t = _created(env)
+        job_id = self._crash_after_enqueue(env, t, "narrowed", job_status="queued")
+        agent_triggers_repo().update(t["id"], payload_filter=[{"path": "never", "op": "exists"}])
+        retry = _agnes_fire(env, t, delivery="narrowed")
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["status"] == "accepted"
+        assert agent_runs_repo().get(retry.json()["run_id"])["job_id"] == job_id
+
+    def test_an_abandoned_claim_that_no_longer_matches_starts_no_run(self, trig_env):
+        from datetime import timedelta as _td
+
+        from src.repositories import agent_triggers_repo
+        from src.repositories.agent_triggers_pg import _DISPATCH_LEASE_SECONDS
+
+        env = trig_env
+        t = _created(env)
+        crashed_at = datetime.now(UTC) - _td(seconds=_DISPATCH_LEASE_SECONDS + 5)
+        assert (
+            agent_triggers_repo().claim_accepted_within_limit(
+                t["id"], "abandoned", run_id="x", limit=60, since=crashed_at - _td(hours=1), received_at=crashed_at
+            )
+            == "dispatching"
+        )
+        agent_triggers_repo().update(t["id"], payload_filter=[{"path": "never", "op": "exists"}])
+        retry = _agnes_fire(env, t, delivery="abandoned")
+        assert retry.status_code == 202, retry.text
+        assert retry.json() == {"status": "ignored"}
+        assert _jobs(env) == []
+
     def test_a_delivery_stuck_dispatching_inside_the_lease_is_retryable_not_stuck(self, trig_env):
         env = trig_env
         t = _created(env)
@@ -664,37 +746,27 @@ class TestFire:
         assert again.json() == {"status": "accepted", "run_id": first.json()["run_id"]}
         assert len(_jobs(env)) == 1
 
-    def test_a_run_row_that_failed_to_record_is_repaired_by_the_retry(self, trig_env, monkeypatch):
-        """The job was queued but the run insert failed: the delivery answers
-        503, and the sender's retry opens the run bound to that same job."""
+    def test_a_job_an_older_replica_queued_without_its_run_is_bound_by_the_retry(self, trig_env, monkeypatch):
         env = trig_env
         t = _created(env)
-        import app.api.agent_triggers as mod
-        from src.repositories import agent_runs_repo
+        from app.chat import agent_jobs
+        from src.repositories import agent_runs_repo, jobs_repo
 
-        real = mod.agent_runs_repo
         calls = {"n": 0}
+        real = agent_jobs.create_legacy_job
 
-        class _FailFirstOpen:
-            def __init__(self, inner):
-                self._inner = inner
+        def _old_replica(payload, *, run, **kw):
+            calls["n"] += 1
+            if calls["n"] > 1:
+                return real(payload, run=run, **kw)
+            jobs_repo().enqueue("agent_response", payload, idempotency_key=kw["idempotency_key"], max_attempts=1)
+            raise RuntimeError("died before opening the run")
 
-            def open_run(self, **kw):
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    raise RuntimeError("run table briefly unavailable")
-                return self._inner.open_run(**kw)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
-        monkeypatch.setattr(mod, "agent_runs_repo", lambda: _FailFirstOpen(real()))
+        monkeypatch.setattr(agent_jobs, "create_legacy_job", _old_replica)
         first = _agnes_fire(env, t, delivery="lost-row")
         assert first.status_code == 503, first.text
-        assert first.json()["detail"]["code"] == "run_not_recorded"
         retry = _agnes_fire(env, t, delivery="lost-row")
         assert retry.status_code == 202, retry.text
-        assert retry.json()["status"] == "duplicate"
         run = agent_runs_repo().get(retry.json()["run_id"])
         assert run is not None and run["job_id"]
         assert len(_jobs(env)) == 1
@@ -745,6 +817,47 @@ class TestFire:
         assert _jobs(env) == []
         # A matching event on the same trigger still runs.
         assert _agnes_fire(env, t, event="ticket.updated", delivery="d-2").json()["status"] == "accepted"
+
+    def test_a_payload_that_fails_the_filter_is_ignored_and_not_counted(self, trig_env):
+        env = trig_env
+        t = _created(
+            env,
+            payload_filter=["data.labels[].name contains bot", "updatedFrom.labelIds exists"],
+            rate_limit_per_hour=1,
+        )
+        miss = {"data": {"labels": [{"name": "bug"}]}, "updatedFrom": {"labelIds": []}}
+        for n in range(3):
+            r = _agnes_fire(env, t, miss, delivery=f"miss-{n}")
+            assert r.status_code == 202
+            assert r.json() == {"status": "ignored"}
+        assert _jobs(env) == []
+        rows = env["client"].get(f"/api/v1/agents/coder/triggers/{t['id']}/deliveries", headers=env["owner"]).json()
+        assert {d["status"] for d in rows["data"]} == {"ignored"}
+        assert len(rows["data"]) == 3
+        hit = {"data": {"labels": [{"name": "bot"}]}, "updatedFrom": {"labelIds": ["l1"]}}
+        accepted = _agnes_fire(env, t, hit, delivery="hit-1")
+        assert accepted.status_code == 202 and accepted.json()["status"] == "accepted"
+        assert len(_jobs(env)) == 1
+
+    def test_the_payload_filter_runs_after_the_event_filter(self, trig_env):
+        env = trig_env
+        t = _created(env, event_filter=["ticket.created"], payload_filter=["ticket eq T-1"])
+        wrong_event = _agnes_fire(env, t, {"ticket": "T-1"}, event="ticket.closed", delivery="e-1")
+        assert wrong_event.json() == {"status": "ignored"}
+        wrong_payload = _agnes_fire(env, t, {"ticket": "T-2"}, delivery="e-2")
+        assert wrong_payload.json() == {"status": "ignored"}
+        assert _agnes_fire(env, t, {"ticket": "T-1"}, delivery="e-3").json()["status"] == "accepted"
+
+    def test_a_retry_of_an_accepted_delivery_after_a_payload_filter_change_is_a_duplicate(self, trig_env):
+        env = trig_env
+        t = _created(env, payload_filter=["ticket eq T-1"])
+        first = _agnes_fire(env, t, {"ticket": "T-1"}, delivery="d-pf")
+        assert first.json()["status"] == "accepted"
+        from src.repositories import agent_triggers_repo
+
+        agent_triggers_repo().update(t["id"], payload_filter=[{"path": "ticket", "op": "eq", "value": "T-9"}])
+        retry = _agnes_fire(env, t, {"ticket": "T-1"}, delivery="d-pf")
+        assert retry.json() == {"status": "duplicate", "run_id": first.json()["run_id"]}
 
     def test_the_rate_limit_is_per_trigger(self, trig_env):
         env = trig_env

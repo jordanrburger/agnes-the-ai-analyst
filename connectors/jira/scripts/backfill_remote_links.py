@@ -16,11 +16,12 @@ Usage:
     # Dry run:
     python -m connectors.jira.scripts.backfill_remote_links --dry-run
 
-Environment variables (loaded from .env):
-    JIRA_DOMAIN - Jira Cloud domain
-    JIRA_EMAIL - Email for API authentication
-    JIRA_API_TOKEN - API token from Atlassian
-    JIRA_DATA_DIR - Directory for storing data (default: /data/src_data/raw/jira)
+Configuration (read per call from instance.yaml and the vault; the legacy
+JIRA_* environment variables, loaded from .env, are a fallback while a value
+is missing there):
+    jira.domain, jira.email - Atlassian site host and the API token's account
+    vault jira/api_token - API token (`agnes admin jira-secret set api_token`)
+    JIRA_DATA_DIR - Directory for raw Jira data (default: /data/src_data/raw/jira)
 """
 
 import argparse
@@ -37,6 +38,7 @@ import httpx
 from dotenv import load_dotenv
 
 from app.logging_config import setup_logging
+from connectors.jira import config as jira_config
 from connectors.jira.service import JiraFetchError
 
 setup_logging(__name__)
@@ -44,7 +46,7 @@ logger = logging.getLogger(__name__)
 
 
 def load_config() -> dict:
-    """Load configuration from environment variables."""
+    """Load the Jira configuration from instance.yaml and the vault, the environment as fallback."""
     # Customer-specific install paths (e.g. /opt/<deployment>/.env) can be
     # injected via the AGNES_ENV_FILE env var without editing this list.
     env_paths = [
@@ -59,15 +61,14 @@ def load_config() -> dict:
             logger.info(f"Loaded environment from {env_path}")
             break
 
-    required = ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"]
-    missing = [var for var in required if not os.environ.get(var)]
-    if missing:
-        raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
+    settings = jira_config.load_settings()
+    if not settings.is_configured():
+        raise ValueError(jira_config.not_configured_message(settings))
 
     return {
-        "domain": os.environ["JIRA_DOMAIN"],
-        "email": os.environ["JIRA_EMAIL"],
-        "api_token": os.environ["JIRA_API_TOKEN"],
+        "domain": settings.domain,
+        "email": settings.email,
+        "api_token": settings.api_token,
         "data_dir": Path(os.environ.get("JIRA_DATA_DIR", "/data/src_data/raw/jira")),
     }
 

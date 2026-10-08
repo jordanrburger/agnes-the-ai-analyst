@@ -18,11 +18,12 @@ Usage:
     # Dry run (show what would be downloaded):
     python -m connectors.jira.scripts.backfill --dry-run
 
-Environment variables (loaded from .env or set manually):
-    JIRA_DOMAIN - Jira Cloud domain (e.g., your-org.atlassian.net)
-    JIRA_EMAIL - Email for API authentication
-    JIRA_API_TOKEN - API token from Atlassian
-    JIRA_DATA_DIR - Directory for storing data (default: /data/src_data/raw/jira)
+Configuration (read per call from instance.yaml and the vault; the legacy
+JIRA_* environment variables, loaded from .env, are a fallback while a value
+is missing there):
+    jira.domain, jira.email - Atlassian site host and the API token's account
+    vault jira/api_token - API token (`agnes admin jira-secret set api_token`)
+    JIRA_DATA_DIR - Directory for raw Jira data (default: /data/src_data/raw/jira)
 """
 
 import argparse
@@ -41,6 +42,7 @@ import httpx
 from dotenv import load_dotenv
 
 from app.logging_config import setup_logging
+from connectors.jira import config as jira_config
 from connectors.jira.service import (
     JiraFetchError,
     _incomplete_marker_path,
@@ -64,7 +66,7 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        """Load configuration from environment variables."""
+        """Load the Jira configuration from instance.yaml and the vault, the environment as fallback."""
         # Try to load .env file from common locations.
         # Customer-specific install paths (e.g. /opt/<deployment>/.env) can be
         # injected via the AGNES_ENV_FILE env var without editing this list.
@@ -80,16 +82,14 @@ class Config:
                 logger.info(f"Loaded environment from {env_path}")
                 break
 
-        # Validate required variables
-        required = ["JIRA_DOMAIN", "JIRA_EMAIL", "JIRA_API_TOKEN"]
-        missing = [var for var in required if not os.environ.get(var)]
-        if missing:
-            raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
+        settings = jira_config.load_settings()
+        if not settings.is_configured():
+            raise ValueError(jira_config.not_configured_message(settings))
 
         return cls(
-            jira_domain=os.environ["JIRA_DOMAIN"],
-            jira_email=os.environ["JIRA_EMAIL"],
-            jira_api_token=os.environ["JIRA_API_TOKEN"],
+            jira_domain=settings.domain,
+            jira_email=settings.email,
+            jira_api_token=settings.api_token,
             data_dir=Path(os.environ.get("JIRA_DATA_DIR", "/data/src_data/raw/jira")),
         )
 

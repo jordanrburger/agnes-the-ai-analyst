@@ -38,16 +38,36 @@ Rules:
 """
 
 
+def _spans(nodes: list[dict]) -> list[tuple[str, dict, dict]]:
+    """`(span_id, node, evidence)` for every quote on every node.
+
+    ONE span per (node, quote) pair, not per node. `GlinerArm.run()`
+    deduplicates nodes by id and appends EVERY occurrence to that node's
+    evidence list, so a node routinely carries several quotes from different
+    sentences. Exposing only `evidence[0]` meant the later sentences never
+    reached the LLM -- and when the only sentence stating an edge or an
+    attribute was one of those, the LLM could neither assert the fact nor
+    cite it, and the hybrid arm was blamed for a limit of its own catalogue.
+
+    Rendering and citation resolution share this one enumeration so their
+    span ids cannot drift apart.
+    """
+    out: list[tuple[str, dict, dict]] = []
+    for node in nodes:
+        for evidence in node.get("evidence") or [{}]:
+            out.append((f"s{len(out) + 1}", node, evidence))
+    return out
+
+
 def render_span_catalogue(nodes: list[dict]) -> str:
-    lines = []
-    for index, node in enumerate(nodes, start=1):
-        quote = (node.get("evidence") or [{}])[0].get("quote", "")
-        lines.append(f"s{index}\t{node['type']}\t{node['id']}\t{quote}")
-    return "\n".join(lines)
+    return "\n".join(
+        f"{span_id}\t{node['type']}\t{node['id']}\t{evidence.get('quote', '')}"
+        for span_id, node, evidence in _spans(nodes)
+    )
 
 
 def _span_index(nodes: list[dict]) -> dict[str, dict]:
-    return {f"s{index}": (node.get("evidence") or [{}])[0] for index, node in enumerate(nodes, start=1)}
+    return {span_id: evidence for span_id, _node, evidence in _spans(nodes)}
 
 
 def resolve_span_citations(facts: list[dict], nodes: list[dict]) -> list[dict]:

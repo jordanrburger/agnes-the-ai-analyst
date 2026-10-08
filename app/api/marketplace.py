@@ -48,10 +48,11 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.chat.session_principal_guard import refuse_principal_read
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
-from src.marketplace import is_safe_plugin_name
+from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _resolve_raw,
@@ -61,8 +62,9 @@ from src.marketplace_filter import (
     resolve_allowed_plugins,
     resolve_manifest_name,
 )
-from src.marketplace_listing import _FRONTMATTER_RE, _parse_frontmatter
+from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
+from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
@@ -179,6 +181,11 @@ class CategoriesResponse(BaseModel):
     items: List[CategoryEntry]
 
 
+class MarketplaceFormatGuide(BaseModel):
+    title: str
+    markdown: str
+
+
 class InnerItemSummary(BaseModel):
     name: str
     description: Optional[str] = None
@@ -262,6 +269,46 @@ class SampleInteraction(BaseModel):
     assistant_html: str
 
 
+class ContentSystemEntry(BaseModel):
+    ref: str
+    title: str
+    purpose: str
+    provenance: str
+    when_to_use: str | None = None
+    outline: list[str] = []
+    origin: Literal["built_in", "added"]
+
+
+ARTIFACT_PUBLISHER_PLUGIN = "artifact-publisher"
+
+
+def _content_systems_for(user: dict) -> list[ContentSystemEntry]:
+    from src.content_systems import resolve
+    from src.repositories import user_store_installs_repo
+
+    entries: list[ContentSystemEntry] = []
+    installs = user_store_installs_repo()
+    for item in resolve.list_available(str(user["id"]), limit=200):
+        if item["kind"] == "starter":
+            origin = "built_in"
+        elif installs.is_installed(str(user["id"]), item["ref"].split("@", 1)[0]):
+            origin = "added"
+        else:
+            continue
+        entries.append(
+            ContentSystemEntry(
+                ref=item["ref"],
+                title=item["title"],
+                purpose=item["purpose"],
+                provenance=item["provenance"],
+                when_to_use=item.get("when_to_use"),
+                outline=[section["title"] for section in item["sections"]],
+                origin=origin,
+            )
+        )
+    return entries
+
+
 class PluginDetailResponse(BaseModel):
     """Unified detail response for a plugin (curated *or* flea).
 
@@ -317,6 +364,7 @@ class PluginDetailResponse(BaseModel):
     # Bundle contents — used by the redesigned skill/agent/plugin detail pages
     files: List[FileEntry] = []
     docs: List[DocEntry] = []
+    content_systems: list[ContentSystemEntry] = []
     # v32+ quarantine: surface the entity's visibility so the JS install
     # path can refuse to render the install button when non-approved.
     # Curated entries omit (always live).
@@ -498,8 +546,8 @@ def _invalidate_etag() -> None:
 
 
 def _frontmatter_body(text: str) -> str:
-    m = _FRONTMATTER_RE.match(text)
-    return text[m.end() :].lstrip("\n") if m else text
+    m = match_frontmatter(text)
+    return text[m[2] :].lstrip("\n") if m else text
 
 
 def _to_iso(value: Any) -> Optional[str]:
@@ -1248,6 +1296,33 @@ async def list_items(
     )
 
 
+_FORMAT_GUIDE_TITLE = "Curated Marketplace format guide"
+_FORMAT_GUIDE_UNAVAILABLE = "The source markdown file is missing from this deployment."
+
+
+def _split_title(markdown: str) -> tuple[str, str]:
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if line.startswith("# "):
+            return line[2:].strip(), "\n".join(lines[index + 1 :]).lstrip("\n")
+        break
+    return _FORMAT_GUIDE_TITLE, markdown
+
+
+@router.get("/format-guide", response_model=MarketplaceFormatGuide)
+async def format_guide(user: dict = Depends(get_current_user)) -> MarketplaceFormatGuide:
+    """The Curated Marketplace authoring guide as Markdown, its first heading split off as the title."""
+    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "curated-marketplace-format.md"
+    try:
+        md_text = md_path.read_text(encoding="utf-8")
+    except OSError:
+        return MarketplaceFormatGuide(title=_FORMAT_GUIDE_TITLE, markdown=_FORMAT_GUIDE_UNAVAILABLE)
+    title, body = _split_title(md_text)
+    return MarketplaceFormatGuide(title=title, markdown=body)
+
+
 # ---------------------------------------------------------------------------
 # GET /api/marketplace/categories
 # ---------------------------------------------------------------------------
@@ -1882,6 +1957,11 @@ def curated_detail_payload(
             (marketplace_id, plugin_name),
             0,
         ),
+        content_systems=(
+            _content_systems_for(user)
+            if marketplace_id == BUILTIN_MARKETPLACE_SLUG and plugin_name == ARTIFACT_PUBLISHER_PLUGIN
+            else []
+        ),
     )
 
 
@@ -1939,6 +2019,7 @@ async def flea_detail(
     # through the marketplace JSON feed even though it's quarantined
     # and excluded from the public listing.
     _enforce_visibility(entity, user, conn)
+    refuse_principal_read(user)
 
     plugin_root = Path(get_store_dir()) / entity_id / "plugin"
 

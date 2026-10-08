@@ -7,7 +7,7 @@ remotely (no --select/--where parsing). Backs the auto-snapshot fallback.
 from unittest.mock import patch, MagicMock
 
 import pyarrow as pa
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.commands.snapshot import snapshot_app
 

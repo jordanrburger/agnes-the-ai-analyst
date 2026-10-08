@@ -197,6 +197,7 @@ def notify_sync_completed(synced_tables: dict[str, list[str]], *, error_count: i
                             "status": status,
                             "error_count": error_count,
                         },
+                        inbox=False,
                     )
                 except Exception:
                     logger.warning(

@@ -157,8 +157,14 @@ class TestUserInputIsEscaped:
         form = re.search(r"function scheduleFormHtml\(a\)(.*?)\n  \}", markup, re.S)
         assert form, "scheduleFormHtml not found"
         body = form.group(0)
-        for expr in ("esc(schedForm.name)", "esc(schedForm.schedule)", "esc(schedForm.prompt)"):
+        for expr in ("esc(schedForm.name)", "esc(schedForm.prompt)"):
             assert expr in body
+        # The cadence field moved into the preset picker's own renderer; its
+        # free-text value and every preset value are escaped there.
+        cad = re.search(r"function cadenceHtml\(\)(.*?)\n  \}", markup, re.S)
+        assert cad, "cadenceHtml not found"
+        for expr in ("esc(schedForm.schedule)", "esc(c.time)", "esc(String(c.n))"):
+            assert expr in cad.group(0)
 
     def test_error_messages_render_via_textcontent_not_innerhtml(self, markup):
         set_err = re.search(r"function setSchedErr\(msg\)(.*?)\n  \}", markup, re.S)
