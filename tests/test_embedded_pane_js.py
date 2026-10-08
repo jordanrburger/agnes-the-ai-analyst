@@ -19,6 +19,7 @@ const here = new URL(HERE);
 const loc = {
   get href() { return here.href; }, get origin() { return here.origin; },
   get pathname() { return here.pathname; }, get search() { return here.search; },
+  get hash() { return here.hash; },
   assign: (u) => assigned.push(u), replace: (u) => replaced.push(u),
 };
 global.window = global;
@@ -170,3 +171,27 @@ def test_opened_outside_a_frame_it_reloads_as_the_normal_page():
     out = _run("out.replaced = replaced; out.nav = typeof window.AgnesNav;", framed=False)
     assert out["replaced"] == ["http://agnes.test/admin/store/submissions/s1"]
     assert out["nav"] == "undefined"
+
+
+def test_a_deep_link_opens_at_the_top_of_its_section_not_mid_card():
+    out = _run(
+        "const scrolled = [];"
+        "const section = { scrollIntoView: (o) => scrolled.push(['section', o.block]) };"
+        "const note = { closest: (sel) => sel === 'section, .det-card' ? section : null,"
+        " scrollIntoView: () => scrolled.push(['note']) };"
+        "document.getElementById = (id) => id === 'lifecycle' ? note : null;"
+        "(winHandlers.load || []).forEach((f) => f());"
+        "out.scrolled = scrolled;",
+        here="http://agnes.test/artifacts/a1?embedded=1#lifecycle",
+    )
+    assert out["scrolled"] == [["section", "start"]]
+
+
+def test_without_a_deep_link_the_page_keeps_its_own_scroll():
+    out = _run(
+        "let calls = 0; document.getElementById = () => ({ scrollIntoView: () => calls++ });"
+        "(winHandlers.load || []).forEach((f) => f());"
+        "out.calls = calls;",
+        here="http://agnes.test/artifacts/a1?embedded=1",
+    )
+    assert out["calls"] == 0
