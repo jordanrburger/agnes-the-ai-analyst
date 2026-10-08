@@ -553,8 +553,12 @@ def install_passthrough(
             _passthrough_tools()
         )
 
-    async def _list_tools() -> list[Any]:
+    async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
+
+    async def _list_tools() -> list[Any]:
+        sdk_tools = await sdk_list_tools()
+        return sdk_tools + await asyncio.to_thread(_passthrough_tools)
 
     async def _call_passthrough(
         name: str, row: Dict[str, Any], arguments: Dict[str, Any], context: Any
@@ -613,7 +617,7 @@ def install_passthrough(
     mcp_instance.list_tools = _list_tools  # type: ignore[method-assign]
     mcp_instance.call_tool = _call_tool  # type: ignore[method-assign]
     mcp_instance.__dict__.pop(_UNAUDITED_CALL_TOOL_ATTR, None)
-    return _list_tools
+    return _filtered_list_tools
 
 
 def install_tool_call_audit(
