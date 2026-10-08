@@ -25,7 +25,6 @@ function after<T>(ms: number, settle: () => T) {
 
 export const PlainValue: Story = {
   args: {
-    id: 'redirect-url',
     label: 'Redirect URL to give the app',
     value: 'https://agnes.example.com/auth/mcp/callback',
   },
@@ -33,7 +32,6 @@ export const PlainValue: Story = {
 
 export const SecretValue: Story = {
   args: {
-    id: 'client-secret',
     label: 'Client secret',
     value: 'example-client-secret-value',
     secret: true,
