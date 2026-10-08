@@ -1816,6 +1816,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/store/guardrails": (
+        "web-page-only read backing the /store/examples SPA migration — the "
+        "content guardrail's thresholds only explain a rejected submission, "
+        "and the upload paths that enforce them already report each floor in "
+        "their error detail to the CLI and MCP callers"
+    ),
     "/api/marketplace/format-guide": (
         "web-page-only read backing the /marketplace/format-guide SPA "
         "migration (issue #3132) — it serves docs/curated-marketplace-format.md, "

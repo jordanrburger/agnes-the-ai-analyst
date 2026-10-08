@@ -90,7 +90,6 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.web import vocabulary
-from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
@@ -122,7 +121,7 @@ from src.repositories import (
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.store_guardrails import review_marker
-from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
+from src.sync_state_key import sync_state_row_for_registry_row
 
 
 def _resolved_home_route() -> str:
@@ -5468,133 +5467,6 @@ def library_graph_section(
         else "library_graph_standalone.html"
     )
     return templates.TemplateResponse(request, template, ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/catalog/t/{{table_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
-async def catalog_table_detail(
-    table_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-table drill-down — sample questions, columns, things to know,
-    pairs-well-with. Closes the "/catalog detail bounces into /admin"
-    UX gap: this is the user-facing surface for table docs, and admins
-    edit those docs inline on the same page instead of round-tripping
-    through /admin/tables.
-
-    RBAC: admin god-mode or grant on ANY data package containing this
-    table. Falls back to 403 otherwise — analysts only see tables that
-    belong to packages they're granted on.
-    """
-    from app.resource_types import ResourceType
-    from src.rbac import can_access_table, get_accessible_ids
-
-    table_repo = table_registry_repo()
-    table = table_repo.get(table_id)
-    if not table:
-        raise HTTPException(status_code=404, detail="table_not_found")
-
-    # Display healing: rows written by the pre-fix Data-sources wizard carry
-    # the full `bucket.table` id in source_table; the template renders
-    # `bucket`.`source_table`, which would double the bucket prefix. The sync
-    # path strips the prefix at use (normalize_source_table) — mirror it here
-    # so the page shows the id the export actually targets.
-    if table.get("bucket") and table.get("source_table"):
-        from connectors.keboola.storage_api import normalize_source_table
-
-        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
-
-    # Find every package that includes this table; gate access on
-    # admin god-mode OR a grant on ANY of those packages. Resolve the
-    # caller's accessible DATA_PACKAGE set ONCE (was a per-package
-    # `can_access` call) and the {package_id -> [table_id, ...]} member
-    # map in one bulk query (was a `list_tables(pkg_id)` call per
-    # package — the worst N+1 in this file).
-    pkg_repo = data_packages_repo()
-    accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)  # None => admin/all
-    is_admin = accessible_pkg_ids is None
-    parent_packages = []
-    has_grant = False
-    try:
-        # Bulk {package_id -> [table_id, ...]} membership map in one query
-        # (was a `list_tables(pkg_id)` call per package). Kept INSIDE the
-        # try/except so a bulk-query failure degrades gracefully (logged +
-        # fail-closed below) instead of 500ing the route — same contract as
-        # the per-package lookup it replaced.
-        member_map = pkg_repo.list_member_ids_bulk()
-        # Walk packages (instances are small enough that this is fine) —
-        # only to preserve name-ordering of `parent_packages` and find the
-        # ones that contain this table; membership itself is now a dict
-        # lookup, not a query.
-        for p in pkg_repo.list(limit=10000):
-            mem_ids = member_map.get(p["id"], [])
-            if table_id not in mem_ids:
-                continue
-            parent_packages.append({"slug": p["slug"], "name": p["name"]})
-            if not has_grant and not is_admin:
-                if p["id"] in accessible_pkg_ids:
-                    has_grant = True
-    except Exception:
-        logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
-        # Same door the package 403 opens, same reason: the route 404s a table
-        # that does not exist, so a 403 already confirms existence and naming
-        # it leaks nothing while making the request-access copy worth sending.
-        # can_access_table also covers an app-owned (source_type='data_app')
-        # table's owner (or admin, already short-circuited above), same as
-        # any other read path — see src/rbac.py.
-        raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
-
-    # Resolve any pairs_well_with ids to (id, name) pairs the template
-    # can render as links. Unknown ids (deleted tables) silently dropped.
-    pairs = []
-    for related_id in table.get("pairs_well_with") or []:
-        related = table_repo.get(related_id)
-        if related:
-            pairs.append({"id": related["id"], "name": related["name"]})
-
-    # Columns, exactly as this caller may see them — profile row, then
-    # schema introspection, then the access policy's own filter. Shared
-    # with the chat citation panel so the two can never list different
-    # columns for one table (app/web/catalog_view.py).
-    columns = table_columns(conn, user, table_id, table)
-
-    # #2606: same rule as the citation panel — the row this page shows must
-    # be one whose own provenance admits it belongs to this table.
-    last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
-
-    def _fmt_bytes(n):
-        if n is None or n <= 0:
-            return None
-        for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-            if n < 1024:
-                return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} {unit}"
-            n /= 1024
-        return f"{n:.1f} PiB"
-
-    rows_count = last_sync_state.get("rows")
-    size_bytes = last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        table=table,
-        parent_packages=parent_packages,
-        pairs_well_with=pairs,
-        columns=columns,
-        last_sync_display=(str(last_sync_state.get("last_sync"))[:19] if last_sync_state.get("last_sync") else None),
-        rows_display=(f"{rows_count:,}" if rows_count else None),
-        size_display=_fmt_bytes(size_bytes),
-        sample_questions=(table.get("sample_questions") or []),
-        things_to_know=table.get("things_to_know") or "",
-    )
-    return templates.TemplateResponse(request, "catalog_table_detail.html", ctx)
 
 
 def _memory_domain_entry_dict(

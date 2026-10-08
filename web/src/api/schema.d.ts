@@ -22044,6 +22044,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/store/guardrails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Guardrail Thresholds
+         * @description The content guardrail's length and word-count floors a submission must clear.
+         */
+        get: operations["guardrail_thresholds_api_store_guardrails_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/store/import-bundle": {
         parameters: {
             query?: never;
@@ -26491,34 +26511,6 @@ export interface paths {
          *     an anonymous 308 into it would only move the login bounce one hop later.
          */
         get: operations["catalog_semantics_catalog_semantics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/catalog/t/{table_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Table Detail
-         * @description Per-table drill-down — sample questions, columns, things to know,
-         *     pairs-well-with. Closes the "/catalog detail bounces into /admin"
-         *     UX gap: this is the user-facing surface for table docs, and admins
-         *     edit those docs inline on the same page instead of round-tripping
-         *     through /admin/tables.
-         *
-         *     RBAC: admin god-mode or grant on ANY data package containing this
-         *     table. Falls back to 403 otherwise — analysts only see tables that
-         *     belong to packages they're granted on.
-         */
-        get: operations["catalog_table_detail_catalog_t__table_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35552,6 +35544,17 @@ export interface components {
              * @default custom
              */
             origin: string;
+        };
+        /** GuardrailThresholds */
+        GuardrailThresholds: {
+            /** Min Body Chars */
+            min_body_chars: number;
+            /** Min Command Description Chars */
+            min_command_description_chars: number;
+            /** Min Description Chars */
+            min_description_chars: number;
+            /** Min Distinct Words */
+            min_distinct_words: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -85846,6 +85849,51 @@ export interface operations {
             };
         };
     };
+    guardrail_thresholds_api_store_guardrails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardrailThresholds"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     import_bundle_api_store_import_bundle_post: {
         parameters: {
             query?: never;
@@ -95224,39 +95272,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    catalog_table_detail_catalog_t__table_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                table_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;

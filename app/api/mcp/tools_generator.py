@@ -212,7 +212,7 @@ def _make_passthrough_callable(
     props: Dict[str, Dict[str, Any]] = (input_schema or {}).get("properties") or {}
     required = set((input_schema or {}).get("required") or [])
 
-    safe_props = [name for name in props if _safe_ident(name)]
+    safe_props = [name for name in props if _safe_ident(name) and not name.startswith("__")]
     fallback_kwargs = len(safe_props) != len(props)  # any unsafe key → use **kwargs
 
     # NOTE: only the genuine non-identifier case takes the **kwargs wrapper.
@@ -377,14 +377,18 @@ def register_passthrough_tools(
             continue
 
         input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
-        fn = _make_passthrough_callable(
-            source,
-            tool["original_name"],
-            input_schema,
-            caller_id_fn,
-            tool_id=tool["tool_id"],
-            caller_agent_fn=caller_agent_fn,
-        )
+        try:
+            fn = _make_passthrough_callable(
+                source,
+                tool["original_name"],
+                input_schema,
+                caller_id_fn,
+                tool_id=tool["tool_id"],
+                caller_agent_fn=caller_agent_fn,
+            )
+        except Exception:
+            logger.exception("passthrough %s skipped — its input_schema cannot be turned into arguments", exposed)
+            continue
         description = tool.get("description") or f"Passthrough to {source['name']}.{tool['original_name']}"
 
         try:

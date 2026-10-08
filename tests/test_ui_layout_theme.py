@@ -3430,29 +3430,6 @@ class TestDetailPageParity:
         assert 'class="detail-page"' in resp.text, "the shared detail template must render"
         assert 'class="lib-sec"' not in resp.text, "the retired legacy collection layout must not leak back in"
 
-    def _seed_table(self, name):
-        from src.repositories import table_registry_repo
-
-        table_registry_repo().register(
-            id=name,
-            name=name,
-            source_type="keboola",
-            bucket="in.c-test",
-            source_table=name,
-            query_mode="local",
-        )
-
-    def test_catalog_table_detail_renders_the_shared_detail_page(self, web_client, admin_cookie):
-        """Same guard as above, for the catalog table detail page — the
-        retired legacy layout keyed its back-link off ``td-back``;
-        ``catalog_table_detail_legacy.html`` is gone, so it must not
-        reappear."""
-        self._seed_table("parity_table")
-        resp = web_client.get("/catalog/t/parity_table", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'class="detail-page"' in resp.text, "the shared detail template must render"
-        assert "td-back" not in resp.text, "the retired legacy table-detail layout must not leak back in"
-
 
 class TestSidebarShortcutsMenusAndCounts:
     def _enable_chat(self, web_client, monkeypatch):
