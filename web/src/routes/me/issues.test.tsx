@@ -804,14 +804,13 @@ describe('MyIssuesPage thread', () => {
     const ours = cardOf(panel, 'Ours')
     const theirs = cardOf(panel, 'Theirs')
     const odd = cardOf(panel, 'Odd')
-    expect(mine).toHaveClass('iss-comment--left', 'tw:self-start')
+    expect(mine).toHaveClass('tw:self-start')
     for (const card of [ours, theirs, odd]) {
-      expect(card).toHaveClass('iss-comment--right', 'tw:self-end')
+      expect(card).toHaveClass('tw:self-end')
     }
-    expect(theirs).toHaveClass('iss-comment--support')
     expect(theirs.style.boxShadow).toContain('var(--ds-support-line)')
+    expect(theirs.style.background).toContain('var(--ds-support-soft)')
     for (const card of [mine, ours, odd]) {
-      expect(card).not.toHaveClass('iss-comment--support')
       expect(card.style.boxShadow).toBe('')
     }
     expect(within(mine).getByText('Reporter')).toBeInTheDocument()

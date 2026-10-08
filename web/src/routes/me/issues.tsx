@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
 import { ExclusiveFacetFilter, IndexPage, SidePanel, type ExclusiveFacet } from '../../patterns'
 import { useCommentComposer } from '../../features/issues/useCommentComposer'
-import { issuesApi } from '../../features/issues/api'
+import { DETAIL_REFRESH_MS, issuesApi, LIST_REFRESH_MS } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import {
   IssueDetailSheetBody,
@@ -33,10 +33,6 @@ const STATUS_FACET: ExclusiveFacet = {
 }
 
 const QUERY_BASE = ['my-issues'] as const
-
-const LIST_REFRESH_MS = 30_000
-
-const DETAIL_REFRESH_MS = 10_000
 
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 

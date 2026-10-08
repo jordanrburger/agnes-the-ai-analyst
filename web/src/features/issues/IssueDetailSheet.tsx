@@ -1,4 +1,4 @@
-import { useState, type ClipboardEvent, type ReactNode } from 'react'
+import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
 import {
   Badge,
   Button,
@@ -37,17 +37,17 @@ export const COMMENT_MAX_LENGTH = 8000
 
 interface CommentFacet {
   label: string
-  side: 'left' | 'right'
-  tone?: 'support'
+  align: 'tw:self-start' | 'tw:self-end'
+  style: CSSProperties
 }
 
 const COMMENT_FACETS = new Map<string, CommentFacet>([
-  ['reporter', { label: 'Reporter', side: 'left' }],
-  ['admin', { label: 'Admin', side: 'right' }],
-  ['support', { label: 'Support', side: 'right', tone: 'support' }],
+  ['reporter', { label: 'Reporter', align: 'tw:self-start', style: COMMENT }],
+  ['admin', { label: 'Admin', align: 'tw:self-end', style: COMMENT }],
+  ['support', { label: 'Support', align: 'tw:self-end', style: COMMENT_SUPPORT }],
 ])
 
-const UNKNOWN_FACET: CommentFacet = { label: 'Other', side: 'right' }
+const UNKNOWN_FACET: CommentFacet = { label: 'Other', align: 'tw:self-end', style: COMMENT }
 
 function commentFacet(kind: string): CommentFacet {
   return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
@@ -198,14 +198,8 @@ function CommentItem({
 
   return (
     <li
-      className={
-        'iss-comment iss-comment--' +
-        facet.side +
-        (facet.tone ? ' iss-comment--' + facet.tone : '') +
-        ' tw:flex tw:flex-col tw:gap-1 ' +
-        (facet.side === 'left' ? 'tw:self-start' : 'tw:self-end')
-      }
-      style={facet.tone === 'support' ? COMMENT_SUPPORT : COMMENT}
+      className={'iss-comment tw:flex tw:flex-col tw:gap-1 ' + facet.align}
+      style={facet.style}
     >
       <div className="iss-comment-meta tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span className="iss-comment-author" style={COMMENT_AUTHOR}>

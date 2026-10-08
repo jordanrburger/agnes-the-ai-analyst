@@ -9,5 +9,6 @@
   support's replies tinted, on both pages.
 - **My reports picks up new replies while a report is open.** The open report
   refreshes every 10 seconds while the tab is visible, as Issue reports already
-  did, and keeps an unsent comment and its files. A refresh that fails on
-  either page keeps the report on screen instead of replacing it with an error.
+  did, and a refresh leaves an unsent comment and its files alone. A refresh
+  that fails on either page keeps the report on screen instead of replacing it
+  with an error.

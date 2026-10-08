@@ -439,10 +439,10 @@ describe('AdminIssuesPage thread', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Mine')
     const card = (body: string) => within(panel).getByText(body).closest('li') as HTMLElement
-    expect(card('Mine')).toHaveClass('iss-comment--left', 'tw:self-start')
-    expect(card('Ours')).toHaveClass('iss-comment--right', 'tw:self-end')
-    expect(card('Ours')).not.toHaveClass('iss-comment--support')
-    expect(card('Theirs')).toHaveClass('iss-comment--right', 'iss-comment--support')
+    expect(card('Mine')).toHaveClass('tw:self-start')
+    expect(card('Ours')).toHaveClass('tw:self-end')
+    expect(card('Ours').style.boxShadow).toBe('')
+    expect(card('Theirs')).toHaveClass('tw:self-end')
     expect(card('Theirs').style.boxShadow).toContain('var(--ds-support-line)')
   })
 
