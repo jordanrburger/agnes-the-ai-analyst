@@ -870,6 +870,12 @@ def test_rendered_engine_boot_writes_the_vault_e2b_key_before_the_pull():
     pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
     assert export < sync < pull
     assert 'KAI_SANDBOX_BACKEND="e2b"' in rendered[export:sync]
+    fallback = rendered.index(
+        'printf \'%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
+        '"# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"'
+    )
+    assert sync < fallback < pull
+    assert '|| { echo "WARN: could not write the kai-agent E2B key from the vault"' in rendered[sync:fallback]
 
 
 def test_rendered_engine_boot_records_the_sandbox_backend_in_the_app_env():

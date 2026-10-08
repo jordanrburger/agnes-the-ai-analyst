@@ -2469,7 +2469,8 @@ if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
     AGNES_DIR="$APP_DIR" KAI_ENV_FILE="$KAI_DIR/.env" KAI_SANDBOX_BACKEND="${kai_sandbox_backend}" \
         "$APP_DIR/scripts/ops/agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG \
-        || echo "WARN: could not write the kai-agent E2B key from the vault" >&2
+        || { echo "WARN: could not write the kai-agent E2B key from the vault" >&2
+             printf '%s\n' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" "# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"; }
     KAI_AGENT_PULLED=1
     docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg || KAI_AGENT_PULLED=0
 %{ if kai_sandbox_backend == "e2b" ~}
