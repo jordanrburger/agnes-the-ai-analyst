@@ -1,85 +1,241 @@
-"""The C4 model stays sound, and the rendered figures stay tied to it.
-
-`docs/c4/` is the source; `docs/diagrams/agnes-c4-*.svg` is its output, produced
-by `scripts/dev/render_c4.sh`. Two things can rot here and neither is visible in
-a diff: the model can grow a dangling reference, and a view can be renamed or
-added without the figure being re-rendered or embedded. Both are covered.
-
-`scripts/validate_c4.py` is a lint, not the Structurizr compiler — the compiler
-runs in render_c4.sh, which needs a container runtime CI does not have.
-"""
-
 from __future__ import annotations
 
-import pathlib
-import re
 import subprocess
 import sys
+from pathlib import Path
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
-C4 = REPO / "docs" / "c4"
+import pytest
+
+from scripts.c4 import file_reader, load_workspace
+
+REPO = Path(__file__).resolve().parents[1]
+TOOL = REPO / "scripts" / "c4.py"
 DIAGRAMS = REPO / "docs" / "diagrams"
 
-VIEW_RE = re.compile(r'^\s*(?:systemContext|container|component|dynamic)\s+\S+\s+"([^"]+)"', re.M)
+TOY_MODEL = """workspace "Toy" "toy" {
+    properties {
+        "codeRoots" "src"
+        "codeExclude" "**/tests/**"
+    }
+    model {
+        sys = softwareSystem "Sys" "the system" {
+            app = container "App" "the app" "Python" {
+                alpha = component "Alpha" "does alpha" "Python" {
+                    properties {
+                        "code" "ALPHA_CODE"
+                    }
+                }
+                beta = component "Beta" "does beta" "Python" {
+                    properties {
+                        "code" "src/b/**"
+                    }
+                }
+            }
+        }
+        RELATIONSHIPS
+    }
+    views {
+        component app "toy-app" "the app" {
+            include *
+            autoLayout
+        }
+    }
+}
+"""
 
 
-def _view_keys() -> list[str]:
-    keys = VIEW_RE.findall((C4 / "views" / "views.dsl").read_text(encoding="utf-8"))
-    assert keys, "no views parsed from views.dsl — did the DSL syntax change?"
+def run_c4(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(TOOL), "--repo", str(repo), *args], capture_output=True, text=True, check=False
+    )
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, f"git {args} failed: {result.stderr}"
+    return result.stdout.strip()
+
+
+def write(repo: Path, files: dict[str, str]) -> None:
+    for relative, content in files.items():
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+def toy_model(alpha_code: str = "src/a.py", relationships: str = 'alpha -> beta "calls" "in-process"') -> str:
+    return TOY_MODEL.replace("ALPHA_CODE", alpha_code).replace("RELATIONSHIPS", relationships)
+
+
+def commit_all(repo: Path, message: str) -> str:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def toy(tmp_path: Path) -> Path:
+    repo = tmp_path / "toy"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", "ci@example.com")
+    git(repo, "config", "user.name", "CI Test")
+    write(
+        repo,
+        {
+            "docs/c4/workspace.dsl": toy_model(),
+            "src/a.py": "A = 1\n",
+            "src/b/x.py": "X = 1\n",
+            "src/b/y.py": "Y = 1\n",
+            "src/tests/test_a.py": "def test_a():\n    pass\n",
+        },
+    )
+    generated = run_c4(repo, "generate")
+    assert generated.returncode == 0, generated.stdout + generated.stderr
+    commit_all(repo, "toy model")
+    return repo
+
+
+def rewrite_model(repo: Path, model: str) -> None:
+    write(repo, {"docs/c4/workspace.dsl": model})
+    generated = run_c4(repo, "generate")
+    assert generated.returncode == 0, generated.stdout + generated.stderr
+
+
+def assert_check_fails(repo: Path, *needles: str) -> None:
+    result = run_c4(repo, "check")
+    assert result.returncode == 1, f"check passed but should have failed:\n{result.stdout}{result.stderr}"
+    for needle in needles:
+        assert needle in result.stdout, f"{needle!r} missing from:\n{result.stdout}"
+
+
+def test_the_repository_model_is_clean() -> None:
+    result = run_c4(REPO, "check")
+    assert result.returncode == 0, f"scripts/c4.py check failed:\n{result.stdout}{result.stderr}"
+
+
+def test_where_names_the_owner_of_a_real_file() -> None:
+    result = run_c4(REPO, "where", "src/orchestrator.py")
+    assert result.returncode == 0, result.stderr
+    assert "wkOrchestrator" in result.stdout
+
+
+def test_the_toy_model_is_clean(toy: Path) -> None:
+    result = run_c4(toy, "check")
+    assert result.returncode == 0, result.stdout
+
+
+def test_an_untracked_file_no_element_owns_fails(toy: Path) -> None:
+    write(toy, {"src/c.py": "C = 1\n"})
+    assert_check_fails(toy, "src/c.py: no element owns this file")
+
+
+def test_a_file_deleted_from_the_working_tree_is_not_demanded(toy: Path) -> None:
+    (toy / "src" / "b" / "y.py").unlink()
+    result = run_c4(toy, "check")
+    assert result.returncode == 0, result.stdout
+
+
+def test_the_most_specific_glob_wins(toy: Path) -> None:
+    rewrite_model(toy, toy_model(alpha_code="src/a.py src/b/x.py"))
+    result = run_c4(toy, "check")
+    assert result.returncode == 0, result.stdout
+    assert "alpha" in run_c4(toy, "where", "src/b/x.py").stdout
+
+
+def test_equally_specific_globs_of_two_elements_fail(toy: Path) -> None:
+    rewrite_model(toy, toy_model(alpha_code="src/a.py src/b/**"))
+    assert_check_fails(toy, "src/b/x.py: equally specific globs")
+
+
+def test_a_glob_that_owns_nothing_fails(toy: Path) -> None:
+    rewrite_model(toy, toy_model(alpha_code="src/a.py src/missing/**"))
+    assert_check_fails(toy, "glob 'src/missing/**' of 'alpha' owns no file")
+
+
+def test_a_dead_glob_outside_the_coverage_roots_fails(toy: Path) -> None:
+    rewrite_model(toy, toy_model(alpha_code="src/a.py docs/nothing.md"))
+    assert_check_fails(toy, "glob 'docs/nothing.md' of 'alpha' owns no file")
+
+
+def test_a_component_without_code_fails(toy: Path) -> None:
+    write(toy, {"docs/c4/workspace.dsl": toy_model().replace('"code" "src/b/**"', '"owner" "nobody"')})
+    assert_check_fails(toy, "component 'beta' has no \"code\" property")
+
+
+def test_a_dangling_reference_fails(toy: Path) -> None:
+    write(toy, {"docs/c4/workspace.dsl": toy_model(relationships='alpha -> ghost "goes nowhere"')})
+    assert_check_fails(toy, "undefined element 'ghost'")
+
+
+def test_a_stale_generated_file_fails(toy: Path) -> None:
+    write(toy, {"docs/c4/workspace.dsl": toy_model().replace('"Alpha"', '"Alpha renamed"')})
+    assert_check_fails(toy, "docs/c4/CODEMAP.md: out of date", "docs/c4/DIAGRAMS.md: out of date")
+
+
+def test_generate_is_deterministic(toy: Path) -> None:
+    before = {name: (toy / "docs" / "c4" / name).read_bytes() for name in ("CODEMAP.md", "DIAGRAMS.md")}
+    assert run_c4(toy, "generate").returncode == 0
+    after = {name: (toy / "docs" / "c4" / name).read_bytes() for name in ("CODEMAP.md", "DIAGRAMS.md")}
+    assert before == after
+
+
+def test_diff_reports_an_added_component_and_relationship(toy: Path) -> None:
+    base_model = toy_model(relationships="").replace(
+        """                beta = component "Beta" "does beta" "Python" {
+                    properties {
+                        "code" "src/b/**"
+                    }
+                }
+""",
+        "",
+    )
+    write(toy, {"docs/c4/workspace.dsl": base_model.replace('"code" "src/a.py"', '"note" "no code yet"')})
+    base = commit_all(toy, "base without beta and without code")
+    rewrite_model(toy, toy_model())
+    head = commit_all(toy, "add beta")
+    result = run_c4(toy, "diff", "--base", base, "--head", head)
+    assert result.returncode == 0, result.stderr
+    assert "### Added elements" in result.stdout
+    assert "`beta` component **Beta**" in result.stdout
+    assert "`alpha` → `beta`: calls [in-process]" in result.stdout
+    assert "code: +`src/a.py`" in result.stdout
+
+
+def test_diff_against_a_base_without_a_model_lists_every_element(toy: Path) -> None:
+    root = git(toy, "rev-list", "--max-parents=0", "HEAD")
+    git(toy, "checkout", "-q", "--orphan", "bare")
+    git(toy, "rm", "-rq", "--cached", ".")
+    write(toy, {"README.md": "no model\n"})
+    git(toy, "add", "README.md")
+    git(toy, "commit", "-q", "-m", "no model")
+    bare = git(toy, "rev-parse", "HEAD")
+    result = run_c4(toy, "diff", "--base", bare, "--head", root)
+    assert result.returncode == 0, result.stderr
+    for element in ("`sys`", "`app`", "`alpha`", "`beta`"):
+        assert element in result.stdout
+
+
+def figure_keys() -> list[str]:
+    workspace = load_workspace("docs/c4/workspace.dsl", file_reader(REPO))
+    keys = [view.key for view in workspace.views]
+    assert keys, "no views parsed from the model"
     return keys
 
 
-def test_model_validates():
-    result = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "validate_c4.py"), str(C4 / "workspace.dsl")],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, f"validate_c4.py failed:\n{result.stdout}{result.stderr}"
-
-
-def test_validator_catches_a_dangling_reference(tmp_path):
-    """A gate nobody has watched fail is not known to be a gate."""
-    broken = tmp_path / "workspace.dsl"
-    broken.write_text(
-        'workspace "t" "t" {\n'
-        "    model {\n"
-        '        a = softwareSystem "A" "a"\n'
-        '        a -> ghost "goes nowhere"\n'
-        "    }\n"
-        "}\n",
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "validate_c4.py"), str(broken)],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 1
-    assert "ghost" in result.stdout
-
-
-def test_every_view_has_a_rendered_figure():
-    """A view key IS its filename — render_c4.sh strips the structurizr- prefix."""
-    missing = [k for k in _view_keys() if not (DIAGRAMS / f"{k}.svg").is_file()]
+def test_every_figure_view_has_a_rendered_svg() -> None:
+    missing = [key for key in figure_keys() if not (DIAGRAMS / f"{key}.svg").is_file()]
     assert not missing, f"views with no rendered figure: {missing}. Run scripts/dev/render_c4.sh."
 
 
-def test_every_rendered_figure_is_embedded_in_architecture_md():
-    doc = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
-    missing = [k for k in _view_keys() if f"docs/diagrams/{k}.svg" not in doc]
+def test_every_rendered_figure_is_embedded_in_architecture_md() -> None:
+    document = (REPO / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    missing = [key for key in figure_keys() if f"docs/diagrams/{key}.svg" not in document]
     assert not missing, f"figures rendered but never embedded in ARCHITECTURE.md: {missing}"
 
 
-def test_c4_figures_are_not_hand_authored():
-    """The generator owns the three layered figures; the DSL owns the C4 five.
-
-    Both wrote SVGs into the same directory once, and the failure mode was
-    silent: a hand-drawn figure and a rendered one at the same path, with
-    whichever ran last winning.
-    """
-    gen = (REPO / "scripts" / "dev" / "gen_architecture_diagrams.py").read_text(encoding="utf-8")
-    assert "agnes-c4-" not in gen, (
-        "gen_architecture_diagrams.py names a C4 figure — those are rendered "
-        "from docs/c4/ by scripts/dev/render_c4.sh, not hand-laid-out here."
+def test_c4_figures_are_not_hand_authored() -> None:
+    generator = (REPO / "scripts" / "dev" / "gen_architecture_diagrams.py").read_text(encoding="utf-8")
+    assert "agnes-c4-" not in generator, (
+        "gen_architecture_diagrams.py names a C4 figure — those are rendered from docs/c4/ by scripts/dev/render_c4.sh."
     )

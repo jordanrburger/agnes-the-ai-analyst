@@ -1,55 +1,38 @@
 views {
 
-    # View keys ARE the rendered filenames: scripts/dev/render_c4.sh strips the
-    # "structurizr-" prefix, so `agnes-c4-context` lands at
-    # docs/diagrams/agnes-c4-context.svg. Renaming a view renames its figure —
-    # update the ARCHITECTURE.md embed in the same change.
-
     systemContext agnes "agnes-c4-context" "Who uses Agnes, and what Agnes talks to." {
         include *
         autoLayout
     }
 
-    # Cloud providers are excluded here for the reason the platform model
-    # excludes them: every container depends on the cloud it runs in, so the
-    # same three boxes on every diagram obscure the relationships that differ.
-    container agnes "agnes-c4-container" "The separately runnable pieces, and where state lives." {
+    container agnes "agnes-c4-container" "The separately runnable pieces, where state lives, and the analyst workstation." {
         include *
-        # The workstation is a separate software system, so `include *` does not
-        # pull its containers in. They belong here anyway: half of what Agnes
-        # does is put governed data onto that laptop.
-        include analyst
-        include cli
-        include localAnalytics
-        include claudeCode
+        include cli localAnalytics claudeCode codex
         exclude "element.tag==Vendor"
         autoLayout tb
     }
 
     component api "agnes-c4-component-app" "Inside role: api — how a request becomes an authorized read." {
-        include *
-        exclude "element.tag==CloudProvider"
+        include apiWeb apiMcp apiCatalog apiManifest apiQuery apiSqlGate apiPolicies apiRemoteEngines
+        include apiAuthProviders apiPatResolver apiAccess apiGrants apiAudit apiRepoFactory apiRepositories
+        include entra googleWorkspace oidcIdp bigquery databricks snowflake objectStore
+        include analytics extracts appState
         autoLayout tb
     }
 
     component worker "agnes-c4-component-data" "Inside role: worker — the data path and the document path, sharing one job runtime." {
-        include *
-        exclude "element.tag==CloudProvider"
-        exclude "element.tag==Identity"
-        exclude "element.tag==Messaging"
+        include wkRuntime wkKeboola wkBigQuery wkDatabricks wkSnowflake wkOrchestrator wkExtractContract wkMirror
+        include wkCrawler wkConvert wkAnonymize wkFacts wkLlmClient
+        include keboola bigquery databricks snowflake sharepoint anthropic vertex objectStore
+        include extracts analytics appState
         autoLayout tb
     }
 
-    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn, and the two chokepoints in front of the model." {
-        include *
-        exclude "element.tag==CloudProvider"
-        exclude "element.tag==DataSource"
+    component gateway "agnes-c4-component-agent" "Inside role: gateway — one agent turn from the session API to the sandbox, whose only exits are the broker in role: api and the egress proxy." {
+        include gwChatApi gwAgentSessions gwChatManager gwRouting gwReplay gwProvider gwWorkspace gwAgentRuns gwTurnHandoff gwArtifacts
+        include api appsRunner kaiAgent sandbox egressProxy coordination appState stateDisk objectStore anthropic vertex
         autoLayout tb
     }
-
-    # -------------------------------------------------------------------------
-    # Styles — aligned with the Keboola platform C4 model
-    # -------------------------------------------------------------------------
 
     styles {
         element "Person" {

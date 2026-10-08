@@ -79,9 +79,13 @@ workspace "Agnes" "…" {
 Rules, enforced by `scripts/c4.py check`:
 
 - every tracked or untracked-but-not-ignored file under a `codeRoots` entry
-  that no `codeExclude` glob matches is matched by the `code` globs of
-  **exactly one** element;
-- every `code` glob matches at least one existing file — tracked, or untracked
+  that no `codeExclude` glob matches is owned by **exactly one** element.
+  When globs of several elements match a file, the most specific glob wins —
+  the one with the longest literal part before its first wildcard, an exact
+  path beating any wildcard — so `app/web/static/js/chat*.js` can carve the
+  chat client out of `app/web/static/**`; equally specific globs of two
+  elements are an error;
+- every `code` glob owns at least one existing file — tracked, or untracked
   and not ignored, anywhere in the repository (no dead globs). A glob may point
   outside the roots (`migrations/**`, `Caddyfile`); it is then not required but
   still checked for life;

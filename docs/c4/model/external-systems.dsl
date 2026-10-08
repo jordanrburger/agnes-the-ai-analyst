@@ -1,0 +1,135 @@
+aws = softwareSystem "Amazon Web Services" "S3-compatible object storage for the distribution mirror and artifacts." {
+    tags "Vendor" "CloudProvider"
+}
+
+azure = softwareSystem "Microsoft Azure" "Can host an instance; Entra ID and Microsoft Graph." {
+    tags "Vendor" "CloudProvider"
+}
+
+gcp = softwareSystem "Google Cloud" "Hosts the fleet instances; BigQuery, Vertex AI, Cloud Storage and the metadata server." {
+    tags "Vendor" "CloudProvider"
+}
+
+keboola = softwareSystem "Keboola" "Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server." {
+    tags "Vendor" "DataSource"
+}
+
+bigquery = softwareSystem "Google BigQuery" "Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap." {
+    tags "Vendor" "DataSource"
+}
+
+databricks = softwareSystem "Databricks" "SQL warehouse through the Statement Execution API; Unity Catalog metric views." {
+    tags "Vendor" "DataSource"
+}
+
+snowflake = softwareSystem "Snowflake" "Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views." {
+    tags "Vendor" "DataSource"
+}
+
+jira = softwareSystem "Atlassian Jira" "HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks." {
+    tags "Vendor" "DataSource"
+}
+
+sharepoint = softwareSystem "Microsoft SharePoint" "Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants." {
+    tags "Vendor" "DataSource"
+}
+
+entra = softwareSystem "Microsoft Entra ID" "Single-tenant OIDC sign-in, Graph group sync and app-only tokens for SharePoint." {
+    tags "Vendor" "Identity"
+}
+
+googleWorkspace = softwareSystem "Google Workspace" "OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough." {
+    tags "Vendor" "Identity"
+}
+
+oidcIdp = softwareSystem "OIDC identity provider" "Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync." {
+    tags "Vendor" "Identity"
+}
+
+anthropic = softwareSystem "Anthropic API" "Claude models, reached through the broker or by server-side components." {
+    tags "Vendor" "AI"
+}
+
+vertex = softwareSystem "Google Vertex AI" "Claude models on Vertex with workload identity." {
+    tags "Vendor" "AI"
+}
+
+openaiCompat = softwareSystem "OpenAI-compatible endpoint" "LiteLLM, OpenRouter, vLLM or a self-hosted detector: any endpoint the LLM client or anonymization reaches by base URL." {
+    tags "Vendor" "AI"
+}
+
+llmDispatcher = softwareSystem "LLM dispatcher" "Optional proxy the broker forwards /v1/messages to instead of Anthropic." {
+    tags "Vendor" "AI"
+}
+
+geminiLive = softwareSystem "Gemini Live API" "Realtime voice model for phone and browser calls." {
+    tags "Vendor" "AI"
+}
+
+objectStore = softwareSystem "Object store" "S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files." {
+    tags "Vendor" "Storage"
+}
+
+marketplaceRepos = softwareSystem "Marketplace git repositories" "Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to." {
+    tags "Vendor"
+}
+
+gitHosts = softwareSystem "Git hosts" "Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes." {
+    tags "Vendor"
+}
+
+duckdbExtensions = softwareSystem "DuckDB extension repository" "Community and core extensions installed at startup and named by _remote_attach." {
+    tags "Vendor"
+}
+
+externalMcpServers = softwareSystem "Upstream MCP servers" "Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints." {
+    tags "Vendor"
+}
+
+slack = softwareSystem "Slack" "Events over HTTP or Socket Mode, threaded replies and artifact watch digests." {
+    tags "Vendor" "Messaging"
+}
+
+telegram = softwareSystem "Telegram" "Bot API: verification codes, notifications and watch digests." {
+    tags "Vendor" "Messaging"
+}
+
+twilio = softwareSystem "Twilio" "Phone calls: signed webhooks and media streams in, enrolment calls out." {
+    tags "Vendor" "Messaging"
+}
+
+smtpRelay = softwareSystem "SMTP relay" "Magic links, invites and mention, expiry and grant emails." {
+    tags "Vendor" "Messaging"
+}
+
+webhookReceivers = softwareSystem "Webhook receivers" "Owner-registered agent and artifact webhooks, operator chat webhooks and the conversation-export endpoint." {
+    tags "Vendor"
+}
+
+supportTracker = softwareSystem "Support tracker" "External issue tracker that receives mirrored problem reports and pushes status changes back." {
+    tags "Vendor"
+}
+
+otlpCollector = softwareSystem "OTLP collector" "Admin-configured endpoint for LLM traces and artifact usage logs." {
+    tags "Vendor"
+}
+
+evmChain = softwareSystem "EVM chain (Base)" "JSON-RPC node for USDC state and wallet reconciliation." {
+    tags "Vendor"
+}
+
+x402Network = softwareSystem "x402 merchants and discovery" "Merchants selling access over x402 payment headers, and the discovery catalog." {
+    tags "Vendor"
+}
+
+e2b = softwareSystem "E2B" "Remote microVM sandboxes the kai-agent engine can run turns in." {
+    tags "Vendor"
+}
+
+clientApp = softwareSystem "Client application" "Calls a named agent profile with a PAT, or fires a signed trigger webhook, and gets a one-shot or streamed answer." {
+    tags "Vendor"
+}
+
+mcpClients = softwareSystem "MCP client" "An MCP-capable tool such as Claude Desktop or Cursor connected to Agnes's MCP server with OAuth 2.1 or a PAT." {
+    tags "Vendor"
+}

@@ -30,7 +30,8 @@ uses it, and what it talks to. No internals, so it survives almost any refactor.
 
 **Level 2 — containers.** The separately runnable pieces and the stores they
 keep state in: one image running the `api`, `gateway` and `worker` roles, the
-sidecars, the containers Agnes spawns per session, and — outside the server
+React SPA in the browser, the sidecars, the containers Agnes spawns per
+session, and — outside the server
 boundary — the analyst's own workstation. Cloud vendors are excluded here for
 the reason the platform model excludes them: every container depends on the
 cloud it runs in, so the same boxes on every diagram obscure what differs.
@@ -46,8 +47,8 @@ where a request becomes an authorized read:
 
 [![Agnes data-plane components](docs/diagrams/agnes-c4-component-data.svg)](docs/diagrams/agnes-c4-component-data.svg)
 
-`role: gateway` — one agent turn, and the two fail-closed chokepoints in front
-of the model:
+`role: gateway` — one agent turn, from the session API to the sandbox, whose
+only exits are the secret broker in `role: api` and the egress proxy:
 
 [![Agnes agent-runtime components](docs/diagrams/agnes-c4-component-agent.svg)](docs/diagrams/agnes-c4-component-agent.svg)
 
@@ -73,12 +74,19 @@ view `agnes-c4-context` lands at `docs/diagrams/agnes-c4-context.svg`; renaming 
 view renames its figure and the embed above must move with it (a test enforces
 that). The parser is the real gate — it rejects dangling references, duplicate
 relationships and views scoped to elements that do not exist.
-[`scripts/validate_c4.py`](scripts/validate_c4.py) is a fast lint over the same
-class of error for CI, which has no container runtime.
 
 The DSL matters more than the pictures: it is what a reviewer diffs, a validator
 checks, and a model reads. It also matches the format of the Keboola platform's
 own C4 model, so the two are queryable the same way.
+
+The model is also the **map of the source**: every file under `src/`, `app/`,
+`cli/`, `connectors/`, `services/` and `web/` belongs to exactly one element
+through the globs in its `code` property, and CI fails when a file has no owner.
+[`docs/c4/CODEMAP.md`](docs/c4/CODEMAP.md) lists every container and component
+with its code and relationships, [`docs/c4/DIAGRAMS.md`](docs/c4/DIAGRAMS.md)
+draws them in Mermaid, and [`scripts/c4.py`](scripts/c4.py) answers `where` a
+file belongs and what a branch changes in the model (`diff`). See
+[`docs/c4/README.md`](docs/c4/README.md).
 
 The three layered figures at the top are different — hand-laid-out by
 [`scripts/dev/gen_architecture_diagrams.py`](scripts/dev/gen_architecture_diagrams.py),

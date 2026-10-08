@@ -1,0 +1,38 @@
+spaShell -> apiWeb "Bootstrap JSON (user, CSRF token, routes) and the hashed bundle" "HTML + JSON"
+spaShell -> caddy "Same-origin JSON REST with the session cookie and X-CSRF-Token" "HTTPS"
+
+spaWallet -> apiWalletApi "/api/v1/wallet and /api/v1/wallet/finance" "HTTPS"
+spaWallet -> spaPatterns "Page patterns" "in-process"
+
+spaAdminData -> apiInstanceAdmin "Registry, database state, agents and jobs" "HTTPS"
+spaAdminData -> apiManifest "Sync status and trigger" "HTTPS"
+spaAdminData -> apiStackApi "Data packages" "HTTPS"
+spaAdminData -> apiMcpSources "MCP sources and tool grants" "HTTPS"
+spaAdminData -> apiVaultSecrets "Datasource credentials" "HTTPS"
+spaAdminData -> apiIdentityApi "Tokens and groups" "HTTPS"
+spaAdminData -> apiUsage "Live tail of a chat session" "WebSocket"
+spaAdminData -> spaPatterns "Page patterns" "in-process"
+
+spaAdminStore -> apiMarketplaceApi "Store moderation, marketplaces and contributed skills" "HTTPS"
+spaAdminStore -> apiKnowledgeApi "Studio domains, authoring suggestions and digests" "HTTPS"
+spaAdminStore -> apiIdentityApi "Share requests and grants" "HTTPS"
+spaAdminStore -> spaPatterns "Page patterns" "in-process"
+
+spaCatalog -> apiCatalog "Catalog tables and samples" "HTTPS"
+spaCatalog -> apiStackApi "Data packages, subscriptions and recipes" "HTTPS"
+spaCatalog -> apiSemanticApi "Semantic models" "HTTPS"
+spaCatalog -> apiMcpSources "MCP sources and passthrough" "HTTPS"
+spaCatalog -> apiSourceConnections "Personal source credentials" "HTTPS"
+spaCatalog -> apiOnboarding "MCP connect, advanced setup and documentation" "HTTPS"
+spaCatalog -> apiDataApps "Hosted data apps" "HTTPS"
+spaCatalog -> spaPatterns "Page patterns" "in-process"
+
+spaArtifacts -> apiArtifacts "Artifacts, sharing, design systems and content systems" "HTTPS"
+spaArtifacts -> gwChatApi "Deck island reads a session's deck file" "HTTPS"
+spaArtifacts -> spaPatterns "Page patterns" "in-process"
+
+spaPersonal -> apiAgentsApi "Agent memories, schedules and runs" "HTTPS"
+spaPersonal -> apiKnowledgeApi "Memory mining" "HTTPS"
+spaPersonal -> apiIssues "Issue reports" "HTTPS"
+spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
+spaPersonal -> spaPatterns "Page patterns" "in-process"
