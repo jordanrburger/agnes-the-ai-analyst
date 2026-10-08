@@ -179,7 +179,8 @@ own reporting form instead, and it collects the same details.
 
 To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
-files to a comment (browse, drop them, or paste a screenshot).
+files to a comment: browse for them, drop them anywhere on the comment box
+(the text you are writing included), or paste a screenshot.
 A comment can be formatted: select some text and a toolbar offers bold,
 italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
 work too, as does Markdown you type (`**bold**`, `- ` for a list). The box shows

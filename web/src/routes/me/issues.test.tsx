@@ -5,7 +5,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
-import { typeComment } from '../../features/issues/commentEditorTesting'
+import {
+  dragOn,
+  dropOn,
+  pasteInto,
+  placeCaretAtEnd,
+  typeComment,
+} from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/me/issues'
@@ -597,6 +603,133 @@ describe('MyIssuesPage attachments', () => {
     expect(within(panel).queryByText('a.txt')).toBeNull()
     expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled()
     expect(postsAndUploads()).toEqual([])
+  })
+
+  describe('dropped and pasted files', () => {
+    const SHOT = () => new File(['png'], 'shot.png', { type: 'image/png' })
+    const LOG = () => new File(['line one'], 'trace.log', { type: 'text/plain' })
+
+    async function editorIn(panel: HTMLElement) {
+      const box = await within(panel).findByLabelText('Add a comment')
+      typeComment(box, 'Half a sentence')
+      await within(panel).findByText('15 / 8000')
+      return box
+    }
+
+    function chipNames() {
+      const chips = document.getElementById('iss-attach-chips')
+      return chips
+        ? within(chips)
+            .queryAllByText(/\.(png|log)$/)
+            .map((n) => n.textContent)
+        : []
+    }
+
+    it('attaches an image dropped on the editor and leaves the text alone', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const drop = dropOn(box, { files: [SHOT()] })
+      expect(drop.defaultPrevented).toBe(true)
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+      expect(postsAndUploads()).toEqual([])
+    })
+
+    it('attaches a text file dropped on the editor instead of inserting its contents', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      dropOn(box, { files: [LOG()] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+      expect(box.textContent).toBe('Half a sentence')
+      expect(within(panel).getByText('15 / 8000')).toBeInTheDocument()
+    })
+
+    it('attaches a file dropped anywhere on the reply area', async () => {
+      const panel = await openPanel()
+      await editorIn(panel)
+      dropOn(within(panel).getByRole('button', { name: 'Post comment' }), { files: [LOG()] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+    })
+
+    it('attaches a file dropped on the drop zone once', async () => {
+      const panel = await openPanel()
+      const zone = panel.querySelector('[data-slot="file-upload-dropzone"]') as HTMLElement
+      dropOn(zone, { files: [LOG()] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+    })
+
+    it('leaves a text drop to the editor', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const drop = dropOn(box, { text: 'moved words' })
+      expect(drop.defaultPrevented).toBe(false)
+      expect(document.getElementById('iss-attach-chips')).toBeNull()
+    })
+
+    it('keeps the browser from opening a file dragged over the reply area', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      expect(dragOn(box, 'dragover', { files: [SHOT()] }).defaultPrevented).toBe(true)
+    })
+
+    it('marks the reply area while a file is dragged over it', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const form = box.closest('form') as HTMLElement
+      const button = within(panel).getByRole('button', { name: 'Post comment' })
+      expect(form).not.toHaveAttribute('data-dropping')
+      dragOn(box, 'dragenter', { files: [SHOT()] })
+      expect(form).toHaveAttribute('data-dropping')
+      dragOn(button, 'dragenter', { files: [SHOT()] })
+      dragOn(box, 'dragleave', { files: [SHOT()] })
+      expect(form).toHaveAttribute('data-dropping')
+      dragOn(button, 'dragleave', { files: [SHOT()] })
+      expect(form).not.toHaveAttribute('data-dropping')
+      dragOn(box, 'dragenter', { files: [SHOT()] })
+      dropOn(box, { files: [SHOT()] })
+      expect(form).not.toHaveAttribute('data-dropping')
+    })
+
+    it('does not mark the reply area for a text drag', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      dragOn(box, 'dragenter', { text: 'words' })
+      expect(box.closest('form')).not.toHaveAttribute('data-dropping')
+    })
+
+    it('attaches a pasted screenshot once', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      const paste = pasteInto(box, { files: [SHOT()] })
+      expect(paste.defaultPrevented).toBe(true)
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('attaches a pasted file that also carries text without inserting the text', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      pasteInto(box, { files: [SHOT()], text: 'shot.png' })
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('leaves a plain text paste to the editor', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      pasteInto(box, { text: ' and more' })
+      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
+      expect(document.getElementById('iss-attach-chips')).toBeNull()
+    })
   })
 
   it('refuses a file over the limit the server reports for this instance', async () => {

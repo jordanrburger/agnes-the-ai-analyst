@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
-import { typeComment } from '../../features/issues/commentEditorTesting'
+import { dropOn, typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/admin/issues'
@@ -255,6 +255,30 @@ describe('AdminIssuesPage', () => {
     )
     expect(within(panel).queryByLabelText('Reply')).toBeNull()
     expect(toasts.at(-1)?.kind).toBe('error')
+  })
+
+  it('attaches a screenshot dropped on the reply editor', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    const box = await within(panel).findByLabelText('Reply')
+    typeComment(box, 'See attached')
+    dropOn(box, { files: [new File(['png'], 'shot.png', { type: 'image/png' })] })
+    await within(panel).findByText('shot.png')
+    expect(box.textContent).toBe('See attached')
+  })
+
+  it('attaches nothing dropped on a closed report', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    const notice = await within(panel).findByText(
+      'This report is closed in the support tracker, so replies are turned off.',
+    )
+    dropOn(notice, { files: [new File(['png'], 'shot.png', { type: 'image/png' })] })
+    expect(within(panel).queryByText('shot.png')).toBeNull()
+    expect(document.getElementById('iss-attach-chips')).toBeNull()
   })
 
   it('starts the resolve note and the clear reason empty on another report', async () => {
