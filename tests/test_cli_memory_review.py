@@ -17,6 +17,7 @@ class _Resp:
 
 PROPOSAL = {
     "id": "prop_1",
+    "target_kind": "memory",
     "action": "create",
     "target_id": None,
     "status": "unverified",
@@ -120,3 +121,26 @@ def test_items_retire(monkeypatch):
     )
     assert result.exit_code == 0, result.output
     assert sent == [("/api/memory/items/mem_1/retire", {"note": "outdated"})]
+
+
+def test_proposals_show_strips_control_characters_and_handles_missing_evidence_origin(monkeypatch):
+    from cli.commands import memory_admin
+
+    row = {
+        **PROPOSAL,
+        "audience": "group:\x1b[2JFinance",
+        "domain_ids": ["md_\x1b[31mfinance"],
+        "evidence": [
+            {"source": "chat\x1b[1A", "thread_id": "c1\r", "evidence_quote": "bench is is_bench"},
+            {"source": None, "thread_id": None, "evidence_quote": "from the legacy store"},
+        ],
+    }
+    monkeypatch.setattr(memory_admin, "api_get", lambda path, params=None: _Resp(200, row))
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
+    assert result.exit_code == 0, result.output
+    assert "\x1b" not in result.output and "\r" not in result.output
+    assert "Audience: group:[2JFinance" in result.output
+    assert "md_[31mfinance" in result.output
+    assert "chat[1A/c1:" in result.output
+    assert "None" not in result.output
+    assert '  - -: "from the legacy store"' in result.output

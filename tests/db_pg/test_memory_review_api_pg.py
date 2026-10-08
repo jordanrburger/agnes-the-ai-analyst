@@ -548,3 +548,18 @@ def test_a_reject_ignores_edits_and_does_not_record_them(api):
     params = rows[0]["params"]
     params = _json.loads(params) if isinstance(params, str) else params
     assert params["edited"] == []
+
+
+def test_a_proposal_carries_its_target_kind_and_another_kind_is_not_found(api, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    proposal = api["propose"]()
+    c = api["client"]
+    assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["target_kind"] == "memory"
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+    assert c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"] == []
+    assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).status_code == 404
+    decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert decided.status_code == 404
+    assert decided.json()["detail"]["error"] == "proposal_not_found"

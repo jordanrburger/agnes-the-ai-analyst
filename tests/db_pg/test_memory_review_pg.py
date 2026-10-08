@@ -488,3 +488,44 @@ def test_an_approved_edit_keeps_a_multi_line_statement_verbatim(store):
     assert result["item"]["statement"] == statement
     assert result["item"]["title"] == "Revenue rules"
     assert result["proposal"]["payload"]["statement"] == statement
+
+
+def _insert_raw_proposal(engine, proposal_id, *, target_kind="memory", action="create"):
+    import json
+
+    import sqlalchemy as sa
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload) "
+                "VALUES (:id, :kind, :action, 'unverified', 'bench', CAST(:payload AS JSONB))"
+            ),
+            {"id": proposal_id, "kind": target_kind, "action": action, "payload": json.dumps(_payload())},
+        )
+
+
+def test_a_proposal_for_another_target_kind_is_invisible_and_cannot_be_decided(store, pg_engine_with_schema):
+    from src.corporate_memory.review import ReviewError, decide
+
+    proposals, items = store
+    _insert_raw_proposal(pg_engine_with_schema, "prop_semantic", target_kind="semantic_model")
+    assert proposals.get("prop_semantic") is None
+    assert "prop_semantic" not in {p["id"] for p in proposals.list()}
+    assert "prop_semantic" not in {p["id"] for p in proposals.list(domain_ids=["md_finance"])}
+    with pytest.raises(ReviewError) as excinfo:
+        decide("prop_semantic", decision="approve", actor_id="admin1")
+    assert (excinfo.value.code, excinfo.value.status) == ("proposal_not_found", 404)
+    assert items.count() == 0
+
+
+def test_an_unexpected_action_is_refused_rather_than_applied_as_an_update(store, pg_engine_with_schema):
+    from src.corporate_memory.review import ReviewError, decide
+
+    proposals, items = store
+    _insert_raw_proposal(pg_engine_with_schema, "prop_odd", action="merge")
+    with pytest.raises(ReviewError) as excinfo:
+        decide("prop_odd", decision="approve", actor_id="admin1")
+    assert (excinfo.value.code, excinfo.value.status) == ("unsupported_action", 422)
+    assert items.count() == 0
+    assert proposals.get("prop_odd")["status"] == "unverified"

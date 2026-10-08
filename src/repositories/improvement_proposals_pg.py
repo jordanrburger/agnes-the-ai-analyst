@@ -13,6 +13,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 
+TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer")
 STATUS_UNVERIFIED = "unverified"
@@ -144,8 +145,11 @@ class ImprovementProposalsPgRepository:
         )
         return [dict(r._mapping) for r in rows]
 
+    def _memory(self) -> sa.Select:
+        return sa.select(self._proposals).where(self._proposals.c.target_kind == TARGET_KIND_MEMORY)
+
     def _get(self, conn: Connection, proposal_id: str) -> dict | None:
-        row = conn.execute(sa.select(self._proposals).where(self._proposals.c.id == proposal_id)).first()
+        row = conn.execute(self._memory().where(self._proposals.c.id == proposal_id)).first()
         if row is None:
             return None
         out = dict(row._mapping)
@@ -165,7 +169,7 @@ class ImprovementProposalsPgRepository:
         limit: int = 50,
     ) -> list[dict]:
         proposals = self._proposals
-        stmt = sa.select(proposals).order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)
+        stmt = self._memory().order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)
         if status is not None:
             stmt = stmt.where(proposals.c.status == status)
         if domain_ids is not None:
@@ -180,7 +184,7 @@ class ImprovementProposalsPgRepository:
 
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
+            self._memory().where(self._proposals.c.id == proposal_id).with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 

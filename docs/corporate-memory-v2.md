@@ -19,7 +19,9 @@ cuts over to the new store — nothing here replaces it yet.
   conflict resolutions, each carrying its evidence and how many distinct
   users support it. A proposal is `unverified`, `verified`, `rejected` or
   `applied`. Each carries a `target_kind` (default `memory`); only memory
-  proposals exist in M2a. Nothing writes to `memory_items` except an applied
+  proposals exist in M2a, and the review queue reads, lists and decides
+  memory proposals only — a proposal of any other kind answers
+  `404 proposal_not_found` there. Nothing writes to `memory_items` except an applied
   proposal, a reviewer retiring an item directly, and the legacy import
   (which inserts items that do not exist yet and retires an unrevised
   imported item whose legacy source was withdrawn).
@@ -132,6 +134,10 @@ account or scheduler credential gets `403`.
   runs under the same lock as the write, so a domain change made between
   reading and deciding is caught. An item or proposal with no domain at all
   can only be decided by an admin.
+- The grant exposes content, not just decisions: a curator reads every
+  proposal and item touching their domains, including other users' verbatim
+  conversation quotes with their user and thread ids in proposal evidence,
+  and items whose audience is a group the curator is not in.
 - The `memory_domain_curation` grant is one of the withheld resource types:
   it can never be given to the `Everyone` group, only to a named group.
 

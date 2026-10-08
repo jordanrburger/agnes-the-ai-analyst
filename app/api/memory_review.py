@@ -36,6 +36,7 @@ class MemoryEvidenceOut(BaseModel):
 
 class MemoryProposalSummaryOut(BaseModel):
     id: str
+    target_kind: str
     action: str
     target_id: str | None
     status: str
@@ -151,6 +152,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
     payload = row.get("payload") or {}
     return {
         "id": row["id"],
+        "target_kind": row["target_kind"],
         "action": row["action"],
         "target_id": row.get("target_id"),
         "status": row["status"],

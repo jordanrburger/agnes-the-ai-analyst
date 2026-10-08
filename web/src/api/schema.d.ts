@@ -38264,6 +38264,8 @@ export interface components {
             support_distinct_users: number;
             /** Target Id */
             target_id: string | null;
+            /** Target Kind */
+            target_kind: string;
             /** Title */
             title: string;
         };
@@ -38303,6 +38305,8 @@ export interface components {
             support_distinct_users: number;
             /** Target Id */
             target_id: string | null;
+            /** Target Kind */
+            target_kind: string;
             /** Title */
             title: string;
         };

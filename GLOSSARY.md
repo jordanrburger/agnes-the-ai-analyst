@@ -306,7 +306,7 @@ One approved statement of organizational knowledge — a definition, a source of
 _Avoid_: Knowledge item (the legacy store), memory (alone), fact
 
 **Improvement Proposal**:
-A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.
+A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal, a reviewer retiring it, or the legacy import.
 _Avoid_: Suggestion, candidate, pending item
 
 **Memory Curator**:

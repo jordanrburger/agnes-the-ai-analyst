@@ -1312,8 +1312,10 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Memory domain curation",
         description=(
             "Who may decide corporate-memory proposals and retire items in a domain without "
-            "being an admin. It grants no extra visibility; reading a domain is the Memory "
-            "domains type. With no grant only admins decide."
+            "being an admin. The holder reads every proposal and item touching the domain, "
+            "including other users' verbatim conversation quotes and user and thread ids in "
+            "proposal evidence, and items whose audience is a group they are not in. With no "
+            "grant only admins decide."
         ),
         id_format="<memory_domain_id>",
         list_blocks=_memory_domain_curation_blocks,

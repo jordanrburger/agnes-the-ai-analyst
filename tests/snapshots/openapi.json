@@ -28007,6 +28007,10 @@
             ],
             "title": "Target Id"
           },
+          "target_kind": {
+            "title": "Target Kind",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -28014,6 +28018,7 @@
         },
         "required": [
           "id",
+          "target_kind",
           "action",
           "target_id",
           "status",
@@ -28153,6 +28158,10 @@
             ],
             "title": "Target Id"
           },
+          "target_kind": {
+            "title": "Target Kind",
+            "type": "string"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -28160,6 +28169,7 @@
         },
         "required": [
           "id",
+          "target_kind",
           "action",
           "target_id",
           "status",
