@@ -58,6 +58,36 @@ tenant costs a payment card, 30 days of trial, and **about five weeks to delete*
 | 9 | Restricted folders (optional) | [references/permissions.md](references/permissions.md) |
 | 10 | Teardown | [references/teardown.md](references/teardown.md) |
 
+## Scripts
+
+All of them source `scripts/common.sh`, which fails closed when the m365 CLI is
+signed into any tenant other than `TENANT_ID`.
+
+- `browser.sh [url]` launches a visible Chrome with its own profile
+  (`M365_PROFILE`, default `~/.chrome-profiles/m365-test-tenant`) and CDP port
+  (`M365_CDP_PORT`, default 9333). A fresh profile is the point: a browser that
+  already holds a production Microsoft session can silently open the production
+  admin center. `cdp.py` runs a snippet from stdin against that browser's page.
+- `create-cli-app.sh` creates the "CLI for M365" app registration the way
+  `m365 setup` would, but pinned to the tenant and signed in with a device code.
+  It requests the full scope set of `m365 setup` minus Azure management and
+  Dynamics, whose service principals do not exist in a fresh M365 tenant. Open
+  `https://login.microsoft.com/device` in the isolated browser and sign in as the
+  Global Admin.
+- `setup-apps.sh` (`SECRETS_DIR`, `CRAWLER_PERMS` optional) creates `sp-loader`
+  (`Sites.ReadWrite.All`, uploads the corpus) and `sp-crawler` (`Sites.Read.All`,
+  what Agnes connects with). It is idempotent: an existing app with the same name
+  is reused and an existing key pair is kept. `CRAWLER_PERMS` is a comma-separated
+  list of Graph application permissions. Each app gets a `.pem` with certificate
+  and private key concatenated, the format Agnes's connector reads.
+- `fill-corpus.sh` needs the m365 CLI signed in (it creates the sites) and
+  `setup-apps.sh` done (the upload uses `sp-loader`). `CORPUS_DIR` is optional.
+- `attach-cert.sh <appId> <file.crt>` attaches a colleague's public certificate.
+  They generate the key pair and send only the `.crt`, so the private key never
+  leaves their machine. Graph's PATCH replaces `keyCredentials` wholesale and
+  existing key material is never returned for re-sending, so the script only
+  attaches to an app that has no keys yet.
+
 Record every non-secret ID as you go (tenant ID, domain, app IDs, thumbprints,
 order number, trial end date) in `SECRETS_DIR/tenant.md` and repeat them to the
 user at the end.

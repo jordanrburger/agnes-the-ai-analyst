@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Step 7: fill the tenant with the fictional enterprise corpus from
-# github.com/keboola/agnes-sharepoint-corpus (10 department sites, ~1,700 files).
-#
-# Usage: TENANT_ID=<guid> TARGET=<short-name> SP_HOST=<t>.sharepoint.com \
-#        OWNER_UPN=<admin upn> [CORPUS_DIR=...] ./fill-corpus.sh
-# Needs: the m365 CLI logged into the tenant (it creates the sites) and
-# setup-apps.sh done (the upload uses the sp-loader app).
 source "$(dirname "$0")/common.sh"
 require_tenant
 : "${TARGET:?short name for this tenant, e.g. acme-test}"

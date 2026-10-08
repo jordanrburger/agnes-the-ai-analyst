@@ -27,7 +27,6 @@ async def main(code: str) -> None:
         pages = [pg for pg in context.pages if not pg.url.startswith(("chrome", "devtools"))]
         page = pages[-1] if pages else await context.new_page()
         ns: dict[str, Any] = {"page": page}
-        # the snippet is the operator's own stdin on their own machine; running it is the tool's purpose
         exec("async def _f():\n" + "\n".join("    " + line for line in code.splitlines()), ns)  # noqa: S102
         result = await ns["_f"]()
         if result is not None:

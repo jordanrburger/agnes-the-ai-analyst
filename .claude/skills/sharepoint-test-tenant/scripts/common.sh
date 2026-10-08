@@ -1,5 +1,4 @@
 # shellcheck shell=bash
-# Sourced by the other scripts. Fails closed on the wrong tenant.
 set -euo pipefail
 : "${TENANT_ID:?set TENANT_ID to the test tenant id (a GUID), never 'common'}"
 SECRETS_DIR="${SECRETS_DIR:-$HOME/.local/share/agnes-sharepoint/$TENANT_ID}"

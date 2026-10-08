@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Step 5: certificate-based app registrations for Graph app-only access.
-#   sp-loader  Sites.ReadWrite.All  (uploads the corpus)
-#   sp-crawler Sites.Read.All       (what Agnes connects with; read-only)
-# Idempotent: an existing app with the same name is reused, an existing key pair is kept.
-#
-# Usage: TENANT_ID=<guid> [SECRETS_DIR=...] [CRAWLER_PERMS=Sites.Read.All] ./setup-apps.sh
-# CRAWLER_PERMS is a comma-separated list of Graph application permissions; add
-# Sites.FullControl.All,GroupMember.Read.All only if you need Agnes's ACL snapshot/mirroring.
 source "$(dirname "$0")/common.sh"
 require_tenant
 CRAWLER_PERMS="${CRAWLER_PERMS:-Sites.Read.All}"
@@ -18,7 +10,6 @@ create_app() {
       -keyout "$SECRETS_DIR/$name.key" -out "$SECRETS_DIR/$name.crt" -subj "/CN=$name" 2>/dev/null
     chmod 600 "$SECRETS_DIR/$name.key"
   fi
-  # Agnes's SharePoint connector wants certificate + private key concatenated in one PEM.
   cat "$SECRETS_DIR/$name.crt" "$SECRETS_DIR/$name.key" > "$SECRETS_DIR/$name.pem"
   chmod 600 "$SECRETS_DIR/$name.pem"
 
