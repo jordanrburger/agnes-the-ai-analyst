@@ -82,7 +82,9 @@ def _own(id_: str, name: str) -> dict:
     return {"id": id_, "slug": name.lower(), "name": name, "role": f"{name} role", "mine": True, "status": "ready"}
 
 
-def _shared(id_: str, name: str, owner: str = "Dana Novak", **extra) -> dict:
+def _shared(id_: str, name: str, owner: str = "Dana Novak", ownership=None, **extra) -> dict:
+    """A shared row in the REAL API shape: no top-level owner_name, and the
+    ownership block nested under `card` (as `GET /api/v1/agents` returns it)."""
     return {
         "id": id_,
         "slug": name.lower().replace(" ", "-"),
@@ -90,12 +92,17 @@ def _shared(id_: str, name: str, owner: str = "Dana Novak", **extra) -> dict:
         "role": "hidden role",
         "mine": False,
         "status": "ready",
-        "owner_name": owner,
+        "tools_unavailable": [],
+        "card": {
+            "status": "ready",
+            "ownership": {"kind": "shared", "owner_name": owner, "owner_active": True,
+                          "via_groups": [], "via_everyone": False, **(ownership or {})},
+        },
         **extra,
     }
 
 
-def _picker(own: list, runnable: list, *, sessions=(), current_id=None) -> dict:
+def _picker(own: list, runnable: list, *, sessions=(), current_id=None, filter_text="") -> dict:
     src = _src()
     script = "\n".join(
         [
@@ -111,6 +118,8 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None) -> dict:
             "const _syncMemoryControl = () => {}, _renderAgentHero = () => {};",
             "REGISTRY['chat-agent-select'] = mkEl('div'); REGISTRY['chat-agent-select'].dataset.brand = 'Agnes';",
             "REGISTRY['chat-agent-select-list'] = mkEl('ul');",
+            _slice(src, "function _agentOwnership(a) {"),
+            _slice(src, "function _sharedOwnerName(a) {"),
             _slice(src, "function _agentLabel("),
             _slice(src, "function _defaultAgent() {"),
             _slice(src, "function _rankedNamedAgents() {"),
@@ -119,7 +128,7 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None) -> dict:
             _slice(src, "function _rankByRecency(named) {"),
             _slice(src, "function _agentSelectRows() {"),
             _slice(src, "function _renderAgentSelectMenu(filter) {"),
-            "_renderAgentSelectMenu('');",
+            "_renderAgentSelectMenu(%s);" % json.dumps(filter_text),
             "const list = REGISTRY['chat-agent-select-list'];",
             """const rows = [];
             walk(list, (e) => { if (e._attrs.role === 'option') rows.push({
@@ -131,11 +140,13 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None) -> dict:
               listRole: e.children[1]._attrs.role, labelledby: e.children[1]._attrs['aria-labelledby'],
               headId: e.children[0].id, options: e.children[1].children.length }); });
             const top = list.children.map((c) => c.className);
+            const heads = list.children.filter((c) => c.className.includes('own-head')).map((c) => text(c));
+            const headAt = list.children.findIndex((c) => c.className.includes('own-head'));
             // pick the last option and report what it would post
             let picked = null;
             walk(list, (e) => { if (e._attrs.role === 'option') picked = e; });
-            picked._on.click();
-            console.log(JSON.stringify({rows, groups, top,
+            if (picked) picked._on.click();
+            console.log(JSON.stringify({rows, groups, top, heads, headAt,
               pending: [_pendingAgentSlug, _pendingAgentId, _pendingAgentPicked]}));""",
         ]
     )
@@ -143,6 +154,31 @@ def _picker(own: list, runnable: list, *, sessions=(), current_id=None) -> dict:
 
 
 class TestPicker:
+    def test_own_agents_get_a_heading_only_when_shared_group_is_shown(self):
+        got = _picker([_own("a1", "Mine")], [_own("a1", "Mine"), _shared("s1", "Pipeline digest")])
+        assert got["heads"] == ["Your agents"]
+        assert got["headAt"] == 1  # after the default row, before the first own agent
+        assert got["top"][-1] == "cloud-chat-agent-select-group"
+
+    def test_no_heading_without_shared_agents(self):
+        got = _picker([_own("a1", "Mine")], [_own("a1", "Mine")])
+        assert got["heads"] == []
+
+    def test_no_own_heading_when_the_caller_owns_nothing(self):
+        got = _picker([], [_shared("s1", "Pipeline digest")])
+        assert got["heads"] == []
+
+    def test_filter_matches_the_owner_name_of_shared_rows(self):
+        runnable = [_own("a1", "Mine"), _shared("s1", "Pipeline digest"), _shared("s2", "Other", owner="Finn Ek")]
+        got = _picker([_own("a1", "Mine")], runnable, filter_text="dana")
+        assert [r["name"] for r in got["rows"]] == ["Pipeline digest"]
+        got = _picker([_own("a1", "Mine")], runnable, filter_text="finn")
+        assert [r["name"] for r in got["rows"]] == ["Other"]
+
+    def test_owner_name_comes_from_card_ownership_in_the_picker(self):
+        got = _picker([], [_shared("s1", "Pipeline digest")])
+        assert got["rows"][1]["secondary"] == "Dana Novak"
+
     def test_shared_group_sits_under_own_agents_with_owner_as_secondary_text(self):
         got = _picker(
             [_own("a1", "Mine")],
@@ -196,6 +232,8 @@ def _line(agent: dict) -> dict:
     script = "\n".join(
         [
             _FAKE_DOM,
+            _slice(src, "function _agentOwnership(a) {"),
+            _slice(src, "function _sharedOwnerName(a) {"),
             _slice(src, "function _viaGroupsPhrase(groups) {"),
             _slice(src, "function _paintSharedAgentLine(host, agent) {"),
             "const host = mkEl('p');",
@@ -208,7 +246,7 @@ def _line(agent: dict) -> dict:
 
 
 def _owner(**kw) -> dict:
-    return {"kind": "shared", "owner_name": "Dana Novak", "via_groups": [], "via_everyone": False, **kw}
+    return kw
 
 
 class TestSharedHeaderLine:
@@ -232,8 +270,20 @@ class TestSharedHeaderLine:
         assert got["text"] == "Dana Novak's agent · via Sales Ops · About"
 
     def test_degrades_when_ownership_details_are_absent(self):
-        got = _line(_shared("s1", "P"))
+        row = _shared("s1", "P")
+        row["card"]["ownership"] = {"kind": "shared", "owner_name": "Dana Novak"}
+        got = _line(row)
         assert got["text"] == "Dana Novak's agent · About"
+
+    def test_reads_ownership_from_the_card_where_the_api_puts_it(self):
+        row = _shared("s1", "P", ownership=_owner(via_groups=[{"name": "Sales Ops"}]))
+        assert "ownership" not in row and "owner_name" not in row
+        assert _line(row)["text"] == "Dana Novak's agent · via Sales Ops · About"
+
+    def test_row_level_ownership_still_wins_when_present(self):
+        row = _shared("s1", "P", ownership=_owner(via_groups=[{"name": "Card"}]))
+        row["ownership"] = {"owner_name": "Row Owner", "via_groups": [{"name": "Row"}]}
+        assert _line(row)["text"] == "Row Owner's agent · via Row · About"
 
     def test_tools_unavailable_chip_links_to_about(self):
         one = _line(_shared("s1", "P", tools_unavailable=[{"connection": "K", "tool": "t"}]))
@@ -251,7 +301,34 @@ class TestSharedHeaderLine:
         assert got["text"] == ""
 
 
+class TestDraftIdentity:
+    def test_a_shared_draft_resolves_by_id_but_stays_out_of_the_picker(self):
+        src = _src()
+        draft = _shared("d1", "Half built")
+        draft["status"] = "draft"
+        script = "\n".join([
+            "let _agentsCache = [], _runnableAgents = [], _knownAgents = %s;" % json.dumps([draft]),
+            _slice(src, "function _agentById(id) {"),
+            "console.log(JSON.stringify({found: (_agentById('d1') || {}).name, none: _agentById('zz')}));",
+        ])
+        assert _run(script) == {"found": "Half built", "none": None}
+
+    def test_refresh_keeps_drafts_in_the_lookup_list_only(self):
+        body = _slice(_src(), "async function _refreshAgents() {")
+        assert "_knownAgents = (res.data || [])" in body
+        assert "_runnableAgents = usable" in body
+        assert 'a.status === "ready"' in body
+
+
 class TestWiring:
+    def test_warn_chip_uses_tokens_that_exist(self):
+        css = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
+        block = css[css.index(".cloud-chat-shared-line-warn {"):]
+        block = block[: block.index("}")]
+        for tok in ("--ds-accent-warn-bg", "--ds-accent-warn-ink", "--ds-accent-warn-line"):
+            assert tok in block
+        assert "--ds-warning-" not in block
+
     def test_stale_404_comment_is_gone(self):
         assert "would produce a 404" not in _src()
 
@@ -262,3 +339,41 @@ class TestWiring:
         src = _src()
         body = _slice(src, "function _pendingPickChangesAgent() {")
         assert "_agentPostKey(bound)" in body
+
+
+FIXTURE = Path("tests/fixtures/chat_shared_agent_rows.json")
+
+
+class TestRealApiRows:
+    """Rows captured from `GET /api/v1/agents?runnable=true` as a recipient
+    (trimmed, nesting kept): `via_*` live only under `card.ownership`."""
+
+    def _rows(self) -> dict:
+        return {r["name"]: r for r in json.loads(FIXTURE.read_text(encoding="utf-8"))}
+
+    def test_fixture_has_the_real_nesting(self):
+        row = self._rows()["Pipeline digest"]
+        assert "ownership" not in row and "via_groups" not in row
+        assert row["card"]["ownership"]["via_groups"][0]["name"] == "Sales Ops"
+
+    def test_header_lines_for_every_real_row(self):
+        rows = self._rows()
+        assert _line(rows["Pipeline digest"])["text"] == "Dana Novak's agent · via Sales Ops · About"
+        assert _line(rows["Monthly close checker"])["text"] == "Dana Novak's agent · via Finance and Sales Ops · About"
+        assert _line(rows["Data catalog guide"])["text"] == "Admin's agent · shared with everyone · About"
+        assert _line(rows["Table finder"])["text"] == "Finn Okafor's agent · via Finance · About"
+
+    def test_shared_draft_line_links_to_about_by_id(self):
+        row = self._rows()["Table finder"]
+        got = _line(row)
+        assert got["links"][0][0] == f"/agents?open={row['id']}"
+
+    def test_picker_lists_ready_real_rows_with_owner_names(self):
+        rows = [r for r in self._rows().values() if r["status"] == "ready"]
+        got = _picker([], rows)
+        names = [r["name"] for r in got["rows"]]
+        assert "Table finder" not in names
+        assert "Pipeline digest" in names
+        secondary = {r["name"]: r["secondary"] for r in got["rows"]}
+        assert secondary["Pipeline digest"] == "Dana Novak"
+        assert secondary["Partner deal-desk"] == "Maximilian van den Berg-Oppenheimer"

@@ -6433,6 +6433,7 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   text-transform: uppercase;
 }
 .cloud-chat-agent-select-group-list { list-style: none; margin: 0; padding: 0; }
+.cloud-chat-agent-select-own-head { list-style: none; border-top: 0; margin-top: 4px; }
 
 /* Second line for an agent someone else built: "Dana's agent · via Sales Ops ·
    About", plus a warning chip when tools are unavailable. Used under the hero
@@ -6464,8 +6465,9 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   margin-left: 8px;
   padding: 1px 8px;
   border-radius: var(--ds-radius-pill);
-  background: var(--ds-warning-light, var(--ds-surface-dim));
-  color: var(--ds-warning-dark, var(--ds-text-primary));
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+  border: 1px solid var(--ds-accent-warn-line);
   font-weight: 600;
   text-decoration: none;
 }

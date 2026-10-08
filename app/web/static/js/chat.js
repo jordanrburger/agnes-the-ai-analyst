@@ -5148,6 +5148,10 @@ let _agentsLoaded = Promise.resolve();
  * unique inside its owner's namespace. */
 let _agentsCache = [];
 let _runnableAgents = [];
+/** Every row the caller may run, drafts included. Only identity lookups read
+ * it (`_agentById`): a draft is kept out of the picker, but a chat opened on
+ * one from its About page still has to show whose agent it is. */
+let _knownAgents = [];
 /** `agents.id` this conversation runs as — null before any session opens. */
 let _currentAgentId = null;
 /** Whether the open conversation has any turns yet. Drives the disabled
@@ -5271,7 +5275,7 @@ function _agentLabel(a) {
 
 function _agentById(id) {
   if (!id) return null;
-  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || null;
+  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || _knownAgents.find(a => a.id === id) || null;
 }
 
 function _defaultAgent() {
@@ -5381,6 +5385,15 @@ function _rankedNamedAgents() {
   return _rankByRecency(_agentsCache.filter(a => !a.is_default && a.slug));
 }
 
+/** `ownership` sits under `card` on real API rows; older shapes put it on the row. */
+function _agentOwnership(a) {
+  return (a && (a.ownership || (a.card && a.card.ownership))) || {};
+}
+
+function _sharedOwnerName(a) {
+  return (a && a.owner_name) || _agentOwnership(a).owner_name || "";
+}
+
 /** Ready agents other people built that the caller can use, ranked the same
  * way as their own. Drafts never reach `_runnableAgents` (see `_refreshAgents`). */
 function _rankedSharedAgents() {
@@ -5457,7 +5470,8 @@ function _renderAgentSelectMenu(filter) {
   const q = (filter || "").trim().toLowerCase();
   const rows = _agentSelectRows().filter(a => {
     if (!q) return true;
-    return `${a._label} ${a.role || ""}`.toLowerCase().includes(q);
+    const owner = a._shared ? _sharedOwnerName(a) : "";
+    return `${a._label} ${a.role || ""} ${owner}`.toLowerCase().includes(q);
   });
   // What the landing is SHOWING, which before the first turn is the pick —
   // `_namedAgentForSession()` here ticked the session's own agent, so an
@@ -5475,6 +5489,9 @@ function _renderAgentSelectMenu(filter) {
   // option: no tabindex, `role="presentation"`, and the group is labelled by
   // it, so Tab and screen readers move between agents only.
   let sharedList = null;
+  // "Your agents" only appears once there is a second group to tell it from.
+  const hasShared = rows.some(a => a._shared);
+  let ownHeadAdded = false;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
@@ -5508,7 +5525,7 @@ function _renderAgentSelectMenu(filter) {
     text.appendChild(name);
     const hint = a.is_default
       ? `The general chat — delegates to your other agents`
-      : (a._shared ? (a.owner_name || (a.ownership && a.ownership.owner_name) || "") : (a.role || ""));
+      : (a._shared ? _sharedOwnerName(a) : (a.role || ""));
     if (hint) {
       const role = document.createElement("span");
       role.className = "cloud-chat-agent-select-item-role";
@@ -5576,6 +5593,14 @@ function _renderAgentSelectMenu(filter) {
       }
       sharedList.appendChild(li);
     } else {
+      if (hasShared && !a.is_default && !ownHeadAdded) {
+        ownHeadAdded = true;
+        const own = document.createElement("li");
+        own.setAttribute("role", "presentation");
+        own.className = "cloud-chat-agent-select-group-head cloud-chat-agent-select-own-head";
+        own.textContent = "Your agents";
+        list.appendChild(own);
+      }
       list.appendChild(li);
     }
   }
@@ -6062,8 +6087,8 @@ function _viaGroupsPhrase(groups) {
 function _paintSharedAgentLine(host, agent) {
   host.textContent = "";
   if (!agent || agent.mine !== false) return false;
-  const own = agent.ownership || {};
-  const owner = agent.owner_name || own.owner_name || "";
+  const own = _agentOwnership(agent);
+  const owner = _sharedOwnerName(agent);
   const aboutHref = `/agents?open=${encodeURIComponent(agent.id)}`;
   const parts = [owner ? `${owner}'s agent` : "Shared agent"];
   const via = _viaGroupsPhrase(own.via_groups);
@@ -6300,6 +6325,7 @@ async function _refreshAgents() {
       a => a.slug && (a.status === "ready" || a.is_default)
     );
     _runnableAgents = usable;
+    _knownAgents = (res.data || []).filter(a => a.slug);
     _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
