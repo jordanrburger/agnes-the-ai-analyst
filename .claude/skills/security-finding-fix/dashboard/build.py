@@ -174,7 +174,7 @@ def enrich(findings, by_id, details, prs):
 
 
 def bi(cs, en, tag="span", cls=""):
-    c = f' class="{cls}"' if cls else ""
+    c = " class=" + '"' + cls + '"' if cls else ""
     return f'<{tag}{c}><span class="l-cs" lang="cs">{cs}</span><span class="l-en" lang="en">{en}</span></{tag}>'
 
 
