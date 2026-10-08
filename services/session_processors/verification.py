@@ -159,11 +159,9 @@ class VerificationProcessor:
         from src.db import ENGAGEMENT_SCOPED_DOMAIN_SLUG
 
         loop_start = time.monotonic()
-        items_dropped = 0
-        for idx, v in enumerate(verifications):
-            if time.monotonic() - loop_start > _TIME_BUDGET_SECONDS:
-                items_dropped = len(verifications) - idx
-                break
+        items_stored_unchecked = 0
+        for v in verifications:
+            over_budget = time.monotonic() - loop_start > _TIME_BUDGET_SECONDS
             item_id = _generate_id(v["title"], v["content"])
             existing = repo.get_by_id(item_id)
             if existing:
@@ -212,7 +210,7 @@ class VerificationProcessor:
             domain_slug = ENGAGEMENT_SCOPED_DOMAIN_SLUG if routed_to_engagement else v.get("domain")
 
             duplicate_target = None
-            if v.get("detection_type") != "correction":
+            if not over_budget and v.get("detection_type") != "correction":
                 try:
                     duplicate_target = find_duplicate_target(
                         repo,
@@ -302,6 +300,10 @@ class VerificationProcessor:
             )
             items_created += 1
 
+            if over_budget:
+                items_stored_unchecked += 1
+                continue
+
             # Record duplicate-candidate hints inline. Heuristic-only (no
             # LLM call) so it stays cheap; failures must never abort
             # session processing — log and continue. Issue #62.
@@ -338,10 +340,10 @@ class VerificationProcessor:
             items_created,
         )
         budget_note = None
-        if items_dropped:
+        if items_stored_unchecked:
             budget_note = (
-                f"time budget exceeded on {session_key}: {items_dropped}/{len(verifications)} "
-                "verifications dropped"
+                f"time budget exceeded on {session_key}: {items_stored_unchecked}/{items_created} "
+                "created items stored without duplicate or contradiction checks"
             )
             logger.warning(budget_note)
         record_detection_run(

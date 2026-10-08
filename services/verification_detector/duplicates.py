@@ -103,8 +103,11 @@ _DECISIVE_TOKEN_RE = re.compile(
     r"\d[\w.:/,-]*"
     r"|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day"
     r"|\b(?:january|february|march|april|june|july|august|september|october|november|december)\b"
-    r"|\b(?:not|no|never|none|nobody|nothing|cannot)\b|n't\b"
 )
+
+_NEGATION_RE = re.compile(r"\b(?:not|no|never|none|nobody|nothing|cannot)\b|n['\u2019]t\b")
+
+_SPACED_CLOCK_SUFFIX_RE = re.compile(r"(\d)\s*([ap])\.?\s?m\b\.?")
 
 
 def _lexical_ratio(a: str, b: str) -> float:
@@ -112,7 +115,11 @@ def _lexical_ratio(a: str, b: str) -> float:
 
 
 def _decisive_tokens(text: str) -> frozenset:
-    return frozenset(token.rstrip(".,") for token in _DECISIVE_TOKEN_RE.findall(text))
+    text = _SPACED_CLOCK_SUFFIX_RE.sub(r"\1\2m", text)
+    tokens = {token.rstrip(".,") for token in _DECISIVE_TOKEN_RE.findall(text)}
+    if _NEGATION_RE.search(text):
+        tokens.add("not")
+    return frozenset(tokens)
 
 
 def _same_decisive_tokens(a: str, b: str) -> bool:

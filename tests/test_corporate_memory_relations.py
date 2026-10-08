@@ -403,6 +403,39 @@ class TestLexicalRatio:
         assert target["id"] == "kv_old"
         conn.close()
 
+    @pytest.mark.parametrize(
+        ("original", "equivalent"),
+        [
+            ("friday at 9am", "friday at 9 am"),
+            ("friday at 9am", "friday at 9 a.m."),
+            ("open risks, budget burn", "open risks, never budget burn"),
+        ],
+    )
+    def test_equivalent_spelling_of_decisive_values_still_merges(self, tmp_path, monkeypatch, original, equivalent):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        stored = self.LONG_FACT.replace(original, original.replace("budget", "not budget"))
+        repo.create(
+            id="kv_old",
+            title="Steering committee cadence",
+            content=stored,
+            category="x",
+            entities=["Acme", "steerco"],
+            domain="product",
+            status="approved",
+        )
+        target = find_duplicate_target(
+            repo,
+            item_id="kv_new",
+            title="Steering committee cadence",
+            content=self.LONG_FACT.replace(original, equivalent),
+            domain="product",
+            entities=None,
+        )
+        assert target is not None
+        assert target["id"] == "kv_old"
+        conn.close()
+
     @pytest.mark.parametrize("entities", [["Acme", "steerco"], None])
     def test_long_fact_with_a_changed_value_is_not_merged(self, tmp_path, monkeypatch, entities):
         conn = _fresh_db(tmp_path, monkeypatch)
