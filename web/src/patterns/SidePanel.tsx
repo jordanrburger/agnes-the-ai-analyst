@@ -1,5 +1,6 @@
 import { Sheet } from '@keboola/design'
 import { useRef, type ReactNode } from 'react'
+import { spaPortalContainer } from './spaPortalContainer'
 
 export interface SidePanelProps {
   open: boolean
@@ -16,10 +17,6 @@ const PANEL_STYLE = {
   wide: { width: 'min(46rem, 100vw)' },
 } as const
 
-function spaPortalContainer(): HTMLElement | undefined {
-  if (typeof document === 'undefined') return undefined
-  return document.querySelector<HTMLElement>('[data-agnes-spa-portal]') ?? undefined
-}
 export function SidePanel({
   open,
   onOpenChange,
