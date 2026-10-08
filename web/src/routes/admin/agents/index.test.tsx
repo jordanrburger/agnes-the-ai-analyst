@@ -168,11 +168,11 @@ describe('AdminAgentsPage', () => {
     const active = within(rowOf('Revenue helper'))
     expect(active.getByRole('link', { name: 'Ada' })).toHaveAttribute('href', '/admin/users/u1')
     expect(active.getByText('Narrowed')).toBeInTheDocument()
-    expect(active.getByText(/2 sources, 1 tool/)).toBeInTheDocument()
+    expect(active.getByText(/2 sources, 1 skill or connection/)).toBeInTheDocument()
     expect(active.getByRole('link', { name: 'Finance' })).toHaveAttribute('href', '/admin/access')
     expect(active.queryByRole('button', { name: 'Revoke tokens' })).toBeNull()
     const leaver = within(rowOf('Churn digger'))
-    expect(leaver.getByText('Left')).toBeInTheDocument()
+    expect(leaver.getByText('Deactivated')).toBeInTheDocument()
     expect(leaver.getByText('Everything the owner has')).toBeInTheDocument()
     expect(leaver.getByRole('link', { name: '2' })).toHaveAttribute(
       'href',
@@ -446,7 +446,7 @@ describe('AdminAgentsPage', () => {
         expect(within(panel).getByText('Owned by Dana Novak · Draft')).toBeInTheDocument()
         expect(within(panel).getByText('Keeps pipeline notes')).toBeInTheDocument()
         expect(within(panel).getByText('Knowledge: Sales wiki')).toBeInTheDocument()
-        expect(within(panel).getByText('Tools: Chart maker')).toBeInTheDocument()
+        expect(within(panel).getByText('Skills and connections: Chart maker')).toBeInTheDocument()
         expect(within(panel).getAllByTestId('pending-request')).toHaveLength(2)
         expect(
           within(panel).getByRole('link', { name: 'Change who can use it on Access' }),
@@ -483,7 +483,7 @@ describe('AdminAgentsPage', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Open “Pipeline notes”' }))
         const panel = await screen.findByRole('dialog', { name: 'Pipeline notes' })
         expect(within(panel).getByText('2 knowledge sources')).toBeInTheDocument()
-        expect(within(panel).getByText('1 tool')).toBeInTheDocument()
+        expect(within(panel).getByText('1 skill or connection')).toBeInTheDocument()
       })
 
       it('lists the history in plain sentences, quoting only real reasons', async () => {
@@ -532,42 +532,13 @@ describe('AdminAgentsPage', () => {
         expect(within(panel).getByText('Loading history…')).toBeInTheDocument()
       })
 
-      it('opens the decline dialog above the panel, not behind it', async () => {
-        let body: unknown
-        const panel = await openPanel({
-          'PATCH /api/admin/share-requests/r1': async (req) => {
-            body = await req.json()
-            return json({ id: 'r1' })
-          },
-        })
-        await userEvent.click(
-          within(panel).getByRole('button', {
-            name: 'Decline sharing “Pipeline notes” with Finance',
-          }),
-        )
-        const dialog = await within(panel).findByRole('dialog', {
-          name: 'Decline sharing “Pipeline notes” with Finance?',
-        })
-        // It lives inside the panel's own layer, so it stacks above it and the
-        // panel's focus trap does not swallow its clicks.
-        expect(panel.contains(dialog)).toBe(true)
-        await userEvent.type(within(dialog).getByRole('textbox'), 'Later')
-        await userEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
-        await screen.findByText('Declined. Dana gets a notification with your reason.')
-        expect(body).toEqual({ decision: 'reject', note: 'Later' })
-      })
-
-      it('asks for the Everyone confirmation inside the panel too', async () => {
+      it('points waiting requests to the Requests tab instead of deciding in place', async () => {
         const panel = await openPanel()
-        await userEvent.click(
-          within(panel).getByRole('button', {
-            name: 'Approve sharing “Pipeline notes” with everyone',
-          }),
-        )
-        const dialog = await within(panel).findByRole('dialog', {
-          name: 'Let everyone use “Pipeline notes”?',
-        })
-        expect(panel.contains(dialog)).toBe(true)
+        expect(within(panel).queryByRole('button', { name: /^Approve/ })).toBeNull()
+        expect(within(panel).queryByRole('button', { name: /^Decline/ })).toBeNull()
+        const links = within(panel).getAllByRole('link', { name: /^Review request to share/ })
+        expect(links).toHaveLength(2)
+        expect(links[0]!.getAttribute('href')).toMatch(/^\/admin\/agents\/requests#request-/)
       })
 
       it('returns focus to the agent name when the panel closes', async () => {
