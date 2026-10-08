@@ -245,7 +245,8 @@ def install_snowflake_adbc_driver(*, missing_ok: bool = True) -> None:
             if not _driver_missing_logged:
                 logger.warning(
                     "adbc_driver_snowflake not found; Snowflake extension may fail to load. "
-                    "Install it (scripts/install-adbc-driver.sh) or set LD_LIBRARY_PATH."
+                    "Install the locked dependencies (INSTALL_PYTHON=<python> scripts/ci/install-from-lock.sh server) "
+                    "or set LD_LIBRARY_PATH."
                 )
                 _driver_missing_logged = True
             return

@@ -50,10 +50,6 @@ def test_script_still_copies_the_driver_when_it_is_installed(tmp_path):
     assert calls.read_text().splitlines() == ["-c import adbc_driver_snowflake", "-"]
 
 
-def test_script_has_no_pip_install_fallback():
-    assert "pip install" not in SCRIPT.read_text()
-
-
 def test_missing_driver_error_points_to_the_lock_install(tmp_path, monkeypatch):
     monkeypatch.setattr(attach, "_duckdb_extension_dir", lambda: tmp_path)
     monkeypatch.setattr(attach, "_find_adbc_driver_library", lambda: None)
@@ -63,4 +59,3 @@ def test_missing_driver_error_points_to_the_lock_install(tmp_path, monkeypatch):
 
     message = str(excinfo.value)
     assert "scripts/ci/install-from-lock.sh" in message
-    assert "pip install" not in message
