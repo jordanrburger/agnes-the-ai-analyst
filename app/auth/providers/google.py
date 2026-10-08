@@ -253,5 +253,5 @@ async def google_callback(request: Request):
         return response
 
     except Exception as e:
-        logger.error(f"Google OAuth error: {e}")
+        logger.error("Google OAuth error: %s", type(e).__name__)
         return RedirectResponse(url="/login?error=oauth_failed")
