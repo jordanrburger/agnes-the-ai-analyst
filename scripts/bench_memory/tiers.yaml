@@ -1,0 +1,31 @@
+regression:
+  locomo:
+    conversations: [conv-26]
+  longmemeval:
+    variant: oracle
+    per_type: 5
+    seed: 42
+  e2e_questions_per_item:
+    locomo: 25
+    longmemeval: 1
+
+prepublication:
+  locomo:
+    conversations: all
+  longmemeval:
+    variant: s
+    per_type: 5
+    seed: 42
+  e2e_questions_per_item:
+    locomo: 25
+    longmemeval: 1
+
+publication:
+  locomo:
+    conversations: all
+  longmemeval:
+    variant: s
+    per_type: all
+  e2e_questions_per_item:
+    locomo: 0
+    longmemeval: 0

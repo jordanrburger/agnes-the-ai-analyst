@@ -1,53 +1,104 @@
 from __future__ import annotations
 
+import json
+import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from scripts.eval.arms import ChatSurface
 
+TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
+
+
+@dataclass(frozen=True)
+class BenchUser:
+    email: str
+    user_id: str
+    agent_id: str
+    pat: str
+
 
 @dataclass(frozen=True)
 class Notebook:
     text: str
+    all_notes_text: str
     active_notes: int
     delivered_notes: int
     shadowed_notes: int
     delivered_chars: int
 
 
-class AgnesInstance:
-    def __init__(self, base_url: str, token: str, *, agent_slug: str = "default") -> None:
+class Admin:
+    def __init__(self, base_url: str, token: str) -> None:
         self.base_url = base_url.rstrip("/")
         self.token = token
-        self.agent_slug = agent_slug
-        self.surface = ChatSurface(self.base_url, agent_slug)
 
-    def _get(self, path: str, **params: Any) -> Any:
-        response = httpx.get(
-            f"{self.base_url}{path}",
-            params=params,
-            headers={"Authorization": f"Bearer {self.token}"},
-            timeout=30.0,
-        )
+    def request(self, method: str, path: str, *, token: str | None = None, **kwargs: Any) -> httpx.Response:
+        headers = {"Authorization": f"Bearer {token or self.token}"}
+        response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=60.0, **kwargs)
         response.raise_for_status()
-        return response.json()
+        return response
 
-    def default_agent(self) -> dict[str, Any]:
-        agents = self._get("/api/v1/agents", include_default="true").get("data") or []
-        for agent in agents:
-            if agent.get("is_default"):
-                return agent
-        raise RuntimeError("the bench user has no default agent; create a chat session once to provision it")
+    def user_costs(self) -> dict[str, dict[str, float]]:
+        body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "1d", "by": "user"}).json()
+        return {str(g.get("key")): {k: float(g.get(k) or 0) for k in TOKEN_KINDS} for g in body.get("groups", [])}
 
-    def relay(self, prompt: str, *, timeout_s: float) -> dict[str, Any]:
-        started = time.monotonic()
-        result = self.surface.ask(prompt, token=self.token, timeout_s=timeout_s)
-        result["seconds"] = round(time.monotonic() - started, 1)
-        result["session_id"] = ChatSurface._session_id(result)
-        return result
+    def _create_user(self, email: str) -> str:
+        existing = [u for u in self.request("GET", "/api/users").json() if u.get("email") == email]
+        if existing:
+            return str(existing[0]["id"])
+        return str(self.request("POST", "/api/users", json={"email": email, "name": email.split("@")[0]}).json()["id"])
+
+    def provision(self, email: str) -> BenchUser:
+        user_id = self._create_user(email)
+        password = secrets.token_hex(16)
+        self.request("POST", f"/api/users/{user_id}/set-password", json={"password": password})
+        login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
+        jwt = login["access_token"]
+        pat = self.request("POST", "/auth/tokens", token=jwt, json={"name": "memory-bench"}).json()["token"]
+        self.request("POST", "/api/chat/sessions", token=pat, json={})
+        agents = self.request("GET", "/api/v1/agents", token=pat, params={"include_default": "true"}).json()
+        agent_id = next(str(a["id"]) for a in agents.get("data") or [] if a.get("is_default"))
+        self.request("PUT", f"/api/v1/agents/{agent_id}", token=pat, json={"memory_write_mode": "auto"})
+        return BenchUser(email=email, user_id=user_id, agent_id=agent_id, pat=pat)
+
+
+def load_pool(instance_dir: Path) -> list[BenchUser]:
+    path = instance_dir / "users.json"
+    if not path.exists():
+        return []
+    return [BenchUser(**row) for row in json.loads(path.read_text())]
+
+
+def provision_pool(admin: Admin, instance_dir: Path, size: int) -> list[BenchUser]:
+    pool = load_pool(instance_dir)
+    for index in range(len(pool), size):
+        pool.append(admin.provision(f"bench-user-{index + 1}@bench.invalid"))
+        if index + 1 < size:
+            time.sleep(7)
+    path = instance_dir / "users.json"
+    path.write_text(json.dumps([asdict(u) for u in pool], indent=2))
+    path.chmod(0o600)
+    return pool
+
+
+def relay(base_url: str, user: BenchUser, prompt: str, *, timeout_s: float) -> dict[str, Any]:
+    surface = ChatSurface(base_url, "default")
+    started = time.monotonic()
+    result = surface.ask(prompt, token=user.pat, timeout_s=timeout_s)
+    result["seconds"] = round(time.monotonic() - started, 1)
+    result["session_id"] = ChatSurface._session_id(result)
+    return result
+
+
+def reset_notebook(agent_id: str) -> None:
+    from src.repositories import agent_memories_repo
+
+    agent_memories_repo().delete_for_agent(agent_id)
 
 
 def read_notebook(agent_id: str) -> Notebook:
@@ -58,11 +109,18 @@ def read_notebook(agent_id: str) -> Notebook:
 
     active = agent_memories_repo().list_active(agent_id)
     delivered = _active_notes_in_budget(agent_id, None)
-    _in_budget, shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)
+    shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)[1]
     return Notebook(
         text=render_user_memory_rules(delivered),
+        all_notes_text=render_user_memory_rules(active),
         active_notes=len(active),
         delivered_notes=len(delivered),
         shadowed_notes=len(shadowed),
         delivered_chars=sum(len(str(note.get("content") or "")) for note in delivered),
     )
+
+
+def cost_delta(before: dict[str, dict[str, float]], after: dict[str, dict[str, float]], user_id: str) -> dict:
+    empty = dict.fromkeys(TOKEN_KINDS, 0.0)
+    b, a = before.get(user_id, empty), after.get(user_id, empty)
+    return {k: round(a[k] - b[k], 6) for k in TOKEN_KINDS}

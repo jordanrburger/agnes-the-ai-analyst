@@ -172,13 +172,11 @@ bootstrap() {
     [ -n "$jwt" ] && [ "$jwt" != null ] || { echo "admin bootstrap failed" >&2; return 1; }
     api POST /auth/tokens "$jwt" '{"name":"memory-bench"}' | jq -r .token > "$STATE/pat"
   fi
-  local pat everyone agent
+  local pat everyone
   pat=$(cat "$STATE/pat")
   everyone=$(api GET /api/admin/groups "$pat" | jq -r '(if type == "array" then . else .groups end)[] | select(.name == "Everyone") | .id')
   api POST /api/admin/grants "$pat" "{\"group_id\":\"$everyone\",\"resource_type\":\"chat\",\"resource_id\":\"chat\"}" >/dev/null
-  api POST /api/chat/sessions "$pat" '{}' >/dev/null
-  agent=$(api GET "/api/v1/agents?include_default=true" "$pat" | jq -r '.data[] | select(.is_default) | .id')
-  api PUT "/api/v1/agents/$agent" "$pat" '{"memory_write_mode":"auto"}' | jq -c '{slug, memory_write_mode}'
+  echo "admin ready; bench users are provisioned by the first ingest"
 }
 
 status() {

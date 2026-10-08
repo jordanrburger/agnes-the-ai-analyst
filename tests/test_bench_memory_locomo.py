@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.bench_memory import locomo, scoring
+from scripts.bench_memory.items import Item
 
 SAMPLE = [
     {
@@ -30,32 +31,44 @@ SAMPLE = [
 
 
 @pytest.fixture
-def conversation(tmp_path: Path) -> locomo.Conversation:
+def item(tmp_path: Path) -> Item:
     path = tmp_path / "locomo.json"
     path.write_text(json.dumps(SAMPLE))
     return locomo.load(path)[0]
 
 
-def test_sessions_are_ordered_by_date(conversation: locomo.Conversation) -> None:
-    assert [s.index for s in conversation.sessions] == [1, 2]
-    assert conversation.reference_date.isoformat().startswith("2023-06-02")
+def test_sessions_are_ordered_by_date_and_today_is_the_last_session(item: Item) -> None:
+    assert [s.index for s in item.sessions] == [1, 2]
+    assert item.questions[0].today == "02 June 2023"
 
 
-def test_image_turns_keep_the_caption_and_drop_the_annotator_query(conversation: locomo.Conversation) -> None:
-    rendered = locomo.render_full_history(conversation)
+def test_image_turns_keep_the_caption_and_drop_the_annotator_query(item: Item) -> None:
+    rendered = item.history()
     assert "[shares an image: a grey cat]" in rendered
     assert "grey cat photo" not in rendered
 
 
-def test_relay_names_the_owner_the_partner_and_the_date(conversation: locomo.Conversation) -> None:
-    relay = locomo.render_relay(conversation, conversation.sessions[0])
+def test_relay_names_the_owner_the_partner_and_the_date(item: Item) -> None:
+    relay = item.relay(item.sessions[0], instructed=False)
     assert relay.startswith("This is my conversation with Ben from 1:56 pm on 8 May, 2023. I am Ana.")
+    assert not relay.endswith("Keep anything worth remembering about me.")
 
 
-def test_adversarial_questions_carry_their_adversarial_answer(conversation: locomo.Conversation) -> None:
-    adversarial = [q for q in conversation.questions if q.category == 5]
+def test_instructed_relay_appends_the_instruction(item: Item) -> None:
+    assert item.relay(item.sessions[0], instructed=True).endswith("Keep anything worth remembering about me.")
+
+
+def test_adversarial_questions_are_abstentions_with_their_adversarial_answer(item: Item) -> None:
+    adversarial = [q for q in item.questions if q.category_code == 5]
     assert adversarial[0].answer == "a dog"
-    assert adversarial[0].category_name == "adversarial"
+    assert adversarial[0].abstention
+    assert adversarial[0].kind == "adversarial"
+
+
+def test_select_refuses_unknown_conversations(item: Item) -> None:
+    assert locomo.select([item], ["conv-x"]) == [item]
+    with pytest.raises(ValueError, match="conv-y"):
+        locomo.select([item], ["conv-y"])
 
 
 def test_f1_matches_the_official_normalisation() -> None:

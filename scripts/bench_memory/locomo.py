@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-import urllib.request
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+from scripts.bench_memory.items import Item, Question, Session, Turn, download_pinned
 
 LOCOMO_URL = (
     "https://raw.githubusercontent.com/snap-research/locomo/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/data/locomo10.json"
@@ -16,71 +15,15 @@ LOCOMO_FILE = "locomo10.json"
 
 CATEGORY_NAMES = {1: "multi-hop", 2: "temporal", 3: "open-domain", 4: "single-hop", 5: "adversarial"}
 
+RELAY_TEMPLATE = "This is my conversation with {partner} from {date}. I am {owner}."
+HISTORY_TEMPLATE = "Conversation between {owner} and {partner} at {date}:"
+
 _SESSION_KEY = re.compile(r"^session_(\d+)$")
 _DATE_FORMAT = "%I:%M %p on %d %B, %Y"
 
 
-@dataclass(frozen=True)
-class Turn:
-    speaker: str
-    dia_id: str
-    text: str
-
-
-@dataclass(frozen=True)
-class Session:
-    index: int
-    date_text: str
-    date: datetime
-    turns: tuple[Turn, ...]
-
-
-@dataclass(frozen=True)
-class Question:
-    question_id: str
-    question: str
-    answer: str
-    category: int
-    evidence: tuple[str, ...]
-
-    @property
-    def category_name(self) -> str:
-        return CATEGORY_NAMES[self.category]
-
-
-@dataclass(frozen=True)
-class Conversation:
-    sample_id: str
-    speaker_a: str
-    speaker_b: str
-    sessions: tuple[Session, ...]
-    questions: tuple[Question, ...]
-
-    @property
-    def reference_date(self) -> datetime:
-        return self.sessions[-1].date
-
-
-def sha256_of(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def download(data_dir: Path) -> Path:
-    data_dir.mkdir(parents=True, exist_ok=True)
-    target = data_dir / LOCOMO_FILE
-    if not target.exists():
-        partial = target.with_suffix(".part")
-        with urllib.request.urlopen(LOCOMO_URL, timeout=120) as response, partial.open("wb") as out:
-            out.write(response.read())
-        partial.rename(target)
-    digest = sha256_of(target)
-    if digest != LOCOMO_SHA256:
-        raise ValueError(f"{target} sha256 {digest} does not match the pinned {LOCOMO_SHA256}")
-    return target
+    return download_pinned(LOCOMO_URL, data_dir / LOCOMO_FILE, LOCOMO_SHA256)
 
 
 def _turn_text(raw: dict) -> str:
@@ -99,62 +42,59 @@ def _sessions(conversation: dict) -> tuple[Session, ...]:
             continue
         index = int(match.group(1))
         date_text = str(conversation[f"session_{index}_date_time"])
-        turns = tuple(Turn(str(t["speaker"]), str(t["dia_id"]), _turn_text(t)) for t in value)
-        sessions.append(
-            Session(index, date_text, datetime.strptime(date_text, _DATE_FORMAT).replace(tzinfo=UTC), turns)
-        )
+        turns = tuple(Turn(str(t["speaker"]), _turn_text(t), str(t["dia_id"])) for t in value)
+        date = datetime.strptime(date_text, _DATE_FORMAT).replace(tzinfo=UTC)
+        sessions.append(Session(index, date_text, date, turns))
     return tuple(sorted(sessions, key=lambda s: (s.date, s.index)))
 
 
-def _questions(sample_id: str, qa: list[dict]) -> tuple[Question, ...]:
+def _questions(sample_id: str, qa: list[dict], today: str) -> tuple[Question, ...]:
     questions = []
     for position, item in enumerate(qa):
-        category = int(item["category"])
-        answer = item.get("answer", item.get("adversarial_answer", ""))
+        code = int(item["category"])
         questions.append(
             Question(
                 question_id=f"{sample_id}:q{position}",
                 question=str(item["question"]),
-                answer=str(answer),
-                category=category,
+                answer=str(item.get("answer", item.get("adversarial_answer", ""))),
+                kind=CATEGORY_NAMES[code],
+                today=today,
+                category_code=code,
+                abstention=code == 5,
                 evidence=tuple(str(e) for e in item.get("evidence") or ()),
             )
         )
     return tuple(questions)
 
 
-def load(path: Path) -> list[Conversation]:
-    raw = json.loads(path.read_text())
-    conversations = []
-    for sample in raw:
+def load(path: Path) -> list[Item]:
+    items = []
+    for sample in json.loads(path.read_text()):
         conversation = sample["conversation"]
         sample_id = str(sample["sample_id"])
-        conversations.append(
-            Conversation(
-                sample_id=sample_id,
-                speaker_a=str(conversation["speaker_a"]),
-                speaker_b=str(conversation["speaker_b"]),
-                sessions=_sessions(conversation),
-                questions=_questions(sample_id, sample["qa"]),
+        sessions = _sessions(conversation)
+        today = sessions[-1].date.strftime("%d %B %Y")
+        items.append(
+            Item(
+                dataset="locomo",
+                item_id=sample_id,
+                sessions=sessions,
+                questions=_questions(sample_id, sample["qa"], today),
+                owner=str(conversation["speaker_a"]),
+                partner=str(conversation["speaker_b"]),
+                relay_template=RELAY_TEMPLATE,
+                history_template=HISTORY_TEMPLATE,
             )
         )
-    return conversations
+    return items
 
 
-def render_session(conversation: Conversation, session: Session) -> str:
-    lines = "\n".join(f"{turn.speaker}: {turn.text}" for turn in session.turns)
-    return (
-        f"Conversation between {conversation.speaker_a} and {conversation.speaker_b} at {session.date_text}:\n{lines}"
-    )
-
-
-def render_relay(conversation: Conversation, session: Session) -> str:
-    lines = "\n".join(f"{turn.speaker}: {turn.text}" for turn in session.turns)
-    return (
-        f"This is my conversation with {conversation.speaker_b} from {session.date_text}. "
-        f"I am {conversation.speaker_a}.\n\n{lines}"
-    )
-
-
-def render_full_history(conversation: Conversation) -> str:
-    return "\n\n".join(render_session(conversation, session) for session in conversation.sessions)
+def select(items: list[Item], conversations: list[str] | str) -> list[Item]:
+    if conversations == "all":
+        return items
+    wanted = set(conversations)
+    chosen = [item for item in items if item.item_id in wanted]
+    missing = wanted - {item.item_id for item in chosen}
+    if missing:
+        raise ValueError(f"unknown LoCoMo conversations: {sorted(missing)}")
+    return chosen

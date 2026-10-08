@@ -98,3 +98,89 @@ def j_judge(extractor: Any, *, question: str, gold_answer: str, response: str) -
     )
     label = str(raw.get("label") or "").strip().upper()
     return {"correct": label == "CORRECT", "label": label, "reasoning": str(raw.get("reasoning") or "")}
+
+
+LME_JUDGE_SOURCE = "xiaowu0162/LongMemEval@9e0b455f4ef0e2ab8f2e582289761153549043fc:src/evaluation/evaluate_qa.py"
+
+_LME_BASE = (
+    "I will give you a question, a correct answer, and a response from a model. Please answer yes if the response "
+    "contains the correct answer. Otherwise, answer no. If the response is equivalent to the correct answer or "
+    "contains all the intermediate steps to get the correct answer, you should also answer yes. If the response only "
+    "contains a subset of the information required by the answer, answer no. "
+)
+_LME_TAIL = "\n\nQuestion: {}\n\nCorrect Answer: {}\n\nModel Response: {}\n\nIs the model response correct? Answer yes or no only."
+_LME_TEMPORAL = (
+    "In addition, do not penalize off-by-one errors for the number of days. If the question asks for the number of "
+    "days/weeks/months, etc., and the model makes off-by-one errors (e.g., predicting 19 days when the answer is 18), "
+    "the model's response is still correct. "
+)
+_LME_KNOWLEDGE_UPDATE = (
+    "I will give you a question, a correct answer, and a response from a model. Please answer yes if the response "
+    "contains the correct answer. Otherwise, answer no. If the response contains some previous information along with "
+    "an updated answer, the response should be considered as correct as long as the updated answer is the required "
+    "answer."
+)
+_LME_PREFERENCE = (
+    "I will give you a question, a rubric for desired personalized response, and a response from a model. Please "
+    "answer yes if the response satisfies the desired response. Otherwise, answer no. The model does not need to "
+    "reflect all the points in the rubric. The response is correct as long as it recalls and utilizes the user's "
+    "personal information correctly.\n\nQuestion: {}\n\nRubric: {}\n\nModel Response: {}\n\nIs the model response "
+    "correct? Answer yes or no only."
+)
+_LME_ABSTENTION = (
+    "I will give you an unanswerable question, an explanation, and a response from a model. Please answer yes if the "
+    "model correctly identifies the question as unanswerable. The model could say that the information is incomplete, "
+    "or some other information is given but the asked information is not.\n\nQuestion: {}\n\nExplanation: {}\n\n"
+    "Model Response: {}\n\nDoes the model correctly identify the question as unanswerable? Answer yes or no only."
+)
+
+VERDICT_SCHEMA = {
+    "type": "object",
+    "properties": {"verdict": {"type": "string", "enum": ["yes", "no"]}},
+    "required": ["verdict"],
+    "additionalProperties": False,
+}
+
+
+def lme_prompt(kind: str, *, abstention: bool, question: str, answer: str, response: str) -> str:
+    if abstention:
+        template = _LME_ABSTENTION
+    elif kind == "temporal-reasoning":
+        template = _LME_BASE + _LME_TEMPORAL + _LME_TAIL
+    elif kind == "knowledge-update":
+        template = _LME_KNOWLEDGE_UPDATE + _LME_TAIL
+    elif kind == "single-session-preference":
+        template = _LME_PREFERENCE
+    else:
+        template = _LME_BASE + _LME_TAIL
+    return template.format(question, answer, response)
+
+
+def lme_judge(
+    extractor: Any, *, kind: str, abstention: bool, question: str, answer: str, response: str
+) -> dict[str, Any]:
+    prompt = lme_prompt(kind, abstention=abstention, question=question, answer=answer, response=response)
+    raw = extractor.extract_json(prompt, max_tokens=20, json_schema=VERDICT_SCHEMA, schema_name="verdict")
+    verdict = str(raw.get("verdict") or "").strip().lower()
+    return {"correct": verdict == "yes", "label": verdict.upper() or "ERROR", "reasoning": ""}
+
+
+CONTAINS_PROMPT = """<notes>
+{notes}
+</notes>
+
+Question: {question}
+Correct answer: {answer}
+
+Do the notes above contain the information needed to give the correct answer to this question? Judge only what the \
+notes say, not what could be inferred from general knowledge. Answer yes or no."""
+
+
+def notes_contain(extractor: Any, *, notes: str, question: str, answer: str) -> bool:
+    raw = extractor.extract_json(
+        CONTAINS_PROMPT.format(notes=notes, question=question, answer=answer),
+        max_tokens=20,
+        json_schema=VERDICT_SCHEMA,
+        schema_name="verdict",
+    )
+    return str(raw.get("verdict") or "").strip().lower() == "yes"

@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from scripts.bench_memory import report
+from scripts.bench_memory.items import Item, Question
+from scripts.bench_memory.run import Settings
+
+
+def _row(question_id: str, kind: str, correct: bool, *, abstention: bool = False, question: str = "") -> dict:
+    return {
+        "dataset": "locomo",
+        "item_id": "conv-x",
+        "question_id": question_id,
+        "kind": kind,
+        "category_code": 5 if abstention else 4,
+        "abstention": abstention,
+        "question": question or "What did Ana adopt?",
+        "gold": "a cat",
+        "response": "a cat" if correct else "unknown",
+        "error": None,
+        "context_chars": 100,
+        "f1": 1.0 if correct else 0.0,
+        "j": {"correct": correct, "label": "CORRECT" if correct else "WRONG", "reasoning": ""},
+    }
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(
+        tier="regression",
+        data_dir=tmp_path,
+        run_dir=tmp_path / "run",
+        instance_dir=tmp_path,
+        base_url="http://127.0.0.1:1",
+        admin_token="",
+        answerer_model="answerer",
+        judge_model="judge",
+        workers=1,
+        pool_size=1,
+        relay_timeout_s=1.0,
+        arms=("b1",),
+    )
+
+
+def _write(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_headline_excludes_adversarial_and_reports_outcomes_and_subjects(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    item = Item(
+        dataset="locomo",
+        item_id="conv-x",
+        sessions=(),
+        questions=(Question("q1", "What did Ana adopt?", "a cat", "single-hop", "today"),),
+        owner="Ana",
+        partner="Ben",
+    )
+    rows = [
+        _row("q1", "single-hop", True),
+        _row("q2", "single-hop", False, question="What did Ben paint?"),
+        _row("q3", "adversarial", True, abstention=True),
+    ]
+    _write(settings.run_dir / "b1" / "judged.jsonl", rows)
+    _write(
+        settings.run_dir / "b1" / "diagnosis.jsonl",
+        [
+            {"question_id": "q1", "outcome": "correct"},
+            {"question_id": "q2", "outcome": "never written"},
+        ],
+    )
+    result = report.build(settings, [item], None)
+    locomo = result["arms"]["b1"]["locomo"]
+    assert locomo["headline"]["n"] == 2
+    assert locomo["headline"]["j"] == 50.0
+    assert locomo["by_kind"]["adversarial"]["j"] == 100.0
+    assert locomo["by_subject"]["about the notebook owner"]["j"] == 100.0
+    assert locomo["by_subject"]["about the conversation partner"]["j"] == 0.0
+    assert locomo["outcomes"] == {"correct": 1, "never written": 1}
+    rendered = report.markdown(result)
+    assert "B1 Memory Notes, neutral relay" in rendered
+    assert "never written" in rendered
+
+
+def test_interval_brackets_the_accuracy() -> None:
+    rows = [_row(f"q{i}", "single-hop", i % 2 == 0) for i in range(40)]
+    low, high = report._interval(rows)
+    assert low <= 50.0 <= high

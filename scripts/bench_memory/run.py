@@ -1,60 +1,88 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 import time
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory import answer as answerer
-from scripts.bench_memory import cost, locomo, scoring
-from scripts.bench_memory.agnes import AgnesInstance, read_notebook
+import yaml
 
-ARMS = ("a0", "a1", "b1", "b1i")
+from scripts.bench_memory import agnes, locomo, longmemeval, retrieval, scoring
+from scripts.bench_memory import answer as answerer
+from scripts.bench_memory.items import Item, Question
+
 NOTEBOOK_ARMS = ("b1", "b1i")
+CONTEXT_ARMS = ("a0", "a1", "a2", "b1", "b1i")
+E2E_ARM = "b1e2e"
+ALL_ARMS = (*CONTEXT_ARMS, E2E_ARM)
 ARM_NAMES = {
     "a0": "A0 no memory",
     "a1": "A1 full context",
-    "b1": "B1 Memory Notes (neutral relay)",
-    "b1i": "B1 Memory Notes (instructed relay, diagnostic)",
+    "a2": "A2 raw-turn RAG (lexical, k=10)",
+    "b1": "B1 Memory Notes, neutral relay",
+    "b1i": "B1 Memory Notes, instructed relay (diagnostic)",
+    "b1e2e": "B1 end-to-end agent answer (secondary)",
 }
-INSTRUCTED_SUFFIX = "\n\nKeep anything worth remembering about me."
+A2_TOP_K = 10
+TIERS_FILE = Path(__file__).with_name("tiers.yaml")
+_write_lock = threading.Lock()
 
 
 @dataclass
 class Settings:
+    tier: str
     data_dir: Path
     run_dir: Path
+    instance_dir: Path
     base_url: str
-    token: str
-    conversation: str
+    admin_token: str
     answerer_model: str
     judge_model: str
     workers: int
+    pool_size: int
     relay_timeout_s: float
-    reset_notebook: bool = False
+    arms: tuple[str, ...]
+    tier_config: dict = field(default_factory=dict)
 
 
-def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+def tier_config(name: str) -> dict:
+    tiers = yaml.safe_load(TIERS_FILE.read_text())
+    if name not in tiers:
+        raise SystemExit(f"unknown tier {name!r}; known: {sorted(tiers)}")
+    return tiers[name]
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def _append_jsonl(path: Path, row: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as handle:
-        handle.write(json.dumps(row, default=str) + "\n")
+def append_jsonl(path: Path, row: dict[str, Any]) -> None:
+    with _write_lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.write(json.dumps(row, default=str) + "\n")
 
 
-def _conversation(settings: Settings) -> locomo.Conversation:
-    path = locomo.download(settings.data_dir)
-    for conversation in locomo.load(path):
-        if conversation.sample_id == settings.conversation:
-            return conversation
-    raise SystemExit(f"no LoCoMo conversation {settings.conversation!r}")
+def load_items(settings: Settings) -> list[Item]:
+    config = settings.tier_config
+    items: list[Item] = []
+    if "locomo" in config:
+        all_locomo = locomo.load(locomo.download(settings.data_dir))
+        items += locomo.select(all_locomo, config["locomo"]["conversations"])
+    if "longmemeval" in config:
+        spec = config["longmemeval"]
+        all_lme = longmemeval.load(longmemeval.download(settings.data_dir, spec["variant"]))
+        if spec["per_type"] == "all":
+            items += all_lme
+        else:
+            items += longmemeval.stratified(all_lme, per_type=int(spec["per_type"]), seed=int(spec["seed"]))
+    return items
 
 
 def _extractor(model: str) -> Any:
@@ -63,35 +91,38 @@ def _extractor(model: str) -> Any:
     return create_extractor_from_env_or_config(None, model=model)
 
 
-def ingest(settings: Settings, arm: str) -> dict[str, Any]:
-    conversation = _conversation(settings)
-    instance = AgnesInstance(settings.base_url, settings.token)
-    agent = instance.default_agent()
-    if agent.get("memory_write_mode") != "auto":
-        raise SystemExit("the bench user's default agent must have memory_write_mode=auto")
-    log = settings.run_dir / arm / "ingest.jsonl"
-    done = {row["session_index"] for row in _read_jsonl(log) if row.get("status") == "ok"}
-    if not done and read_notebook(agent["id"]).active_notes:
-        if not settings.reset_notebook:
-            raise SystemExit("the bench notebook is not empty; pass --reset-notebook to clear it before this ingest")
-        from src.repositories import agent_memories_repo
+def _item_dir(settings: Settings, arm: str, item: Item) -> Path:
+    return settings.run_dir / arm / "items" / item.dataset / item.item_id.replace("/", "_")
 
-        agent_memories_repo().delete_for_agent(agent["id"])
-    for session in conversation.sessions:
-        if session.index in done:
-            continue
-        before_cost = cost.instance_cost(settings.base_url, settings.token)
-        before_notes = read_notebook(agent["id"]).active_notes
-        prompt = locomo.render_relay(conversation, session)
-        if arm == "b1i":
-            prompt += INSTRUCTED_SUFFIX
+
+def _e2e_questions(settings: Settings, item: Item) -> list[Question]:
+    limit = int(settings.tier_config.get("e2e_questions_per_item", {}).get(item.dataset, 0))
+    return [q for q in item.questions if not q.abstention][:limit]
+
+
+def _relay_with_retry(settings: Settings, user: agnes.BenchUser, prompt: str) -> dict[str, Any]:
+    try:
+        return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
+    except Exception:  # noqa: BLE001
+        time.sleep(30)
+        return agnes.relay(settings.base_url, user, prompt, timeout_s=settings.relay_timeout_s)
+
+
+def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, arm: str, item: Item) -> None:
+    directory = _item_dir(settings, arm, item)
+    if (directory / "notebook.json").exists():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "ingest.jsonl").unlink(missing_ok=True)
+    agnes.reset_notebook(user.agent_id)
+    for session in item.sessions:
+        before_costs = admin.user_costs()
+        before_notes = agnes.read_notebook(user.agent_id).active_notes
         try:
-            result = instance.relay(prompt, timeout_s=settings.relay_timeout_s)
+            result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
             status, error = "ok", None
         except Exception as exc:  # noqa: BLE001
-            result, status, error = {"answer": None, "seconds": None, "session_id": None}, "error", str(exc)[:500]
-        after_notes = read_notebook(agent["id"]).active_notes
-        delta = cost.instance_cost_delta(before_cost, cost.instance_cost(settings.base_url, settings.token))
+            result, status, error = {}, "error", str(exc)[:500]
         row = {
             "session_index": session.index,
             "session_date": session.date_text,
@@ -99,233 +130,206 @@ def ingest(settings: Settings, arm: str) -> dict[str, Any]:
             "error": error,
             "seconds": result.get("seconds"),
             "chat_session_id": result.get("session_id"),
-            "reply_chars": len(result.get("answer") or ""),
             "notes_before": before_notes,
-            "notes_after": after_notes,
-            "cost": delta,
+            "notes_after": agnes.read_notebook(user.agent_id).active_notes,
+            "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
         }
-        _append_jsonl(log, row)
-        print(
-            f"session {session.index:>2} {session.date_text}: {status} "
-            f"{row['seconds']}s notes {before_notes}->{after_notes} ${delta['cost_usd']:.3f}",
-            flush=True,
-        )
+        append_jsonl(directory / "ingest.jsonl", row)
         if status != "ok":
-            raise SystemExit(f"relay of session {session.index} failed: {error}")
-    notebook = read_notebook(agent["id"])
-    (settings.run_dir / arm / "notebook.md").write_text(notebook.text)
-    (settings.run_dir / arm / "notebook.json").write_text(
-        json.dumps({k: v for k, v in notebook.__dict__.items() if k != "text"})
+            (directory / "failed.json").write_text(json.dumps(row))
+            return
+    if arm == "b1" and E2E_ARM in settings.arms:
+        _e2e_item(settings, admin, user, item)
+    notebook = agnes.read_notebook(user.agent_id)
+    (directory / "notebook.md").write_text(notebook.text)
+    (directory / "notebook_all.md").write_text(notebook.all_notes_text)
+    (directory / "notebook.json").write_text(
+        json.dumps({k: v for k, v in notebook.__dict__.items() if not k.endswith("text")})
     )
-    return {"agent_id": agent["id"], "notebook": notebook.__dict__ | {"text": None}}
+    print(
+        f"{arm} {item.dataset}/{item.item_id}: {len(item.sessions)} sessions, {notebook.active_notes} notes", flush=True
+    )
 
 
-def _context(arm: str, conversation: locomo.Conversation, settings: Settings) -> dict[str, Any]:
+def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item) -> None:
+    path = settings.run_dir / E2E_ARM / "answers.jsonl"
+    for question in _e2e_questions(settings, item):
+        before_costs = admin.user_costs()
+        try:
+            result = _relay_with_retry(settings, user, f"On {question.today}: {question.question}")
+            response, error = str(result.get("answer") or "").strip(), None
+        except Exception as exc:  # noqa: BLE001
+            response, error = "", str(exc)[:300]
+        append_jsonl(
+            path,
+            _answer_row(item, question, response, error, 0)
+            | {"cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)},
+        )
+
+
+def ingest(settings: Settings, items: list[Item]) -> None:
+    admin = agnes.Admin(settings.base_url, settings.admin_token)
+    pool = agnes.provision_pool(admin, settings.instance_dir, settings.pool_size)
+    for arm in NOTEBOOK_ARMS:
+        if arm not in settings.arms:
+            continue
+        work: queue.Queue[Item] = queue.Queue()
+        for item in items:
+            work.put(item)
+
+        def worker(user: agnes.BenchUser, arm: str = arm, work: queue.Queue[Item] = work) -> None:
+            while True:
+                try:
+                    item = work.get_nowait()
+                except queue.Empty:
+                    return
+                _ingest_item(settings, admin, user, arm, item)
+
+        with ThreadPoolExecutor(max_workers=len(pool)) as executor:
+            list(executor.map(worker, pool))
+
+
+def _answer_row(item: Item, question: Question, response: str, error: str | None, context_chars: int) -> dict:
+    return {
+        "dataset": item.dataset,
+        "item_id": item.item_id,
+        "question_id": question.question_id,
+        "kind": question.kind,
+        "category_code": question.category_code,
+        "abstention": question.abstention,
+        "question": question.question,
+        "gold": question.answer,
+        "response": response,
+        "error": error,
+        "context_chars": context_chars,
+    }
+
+
+def _context(settings: Settings, arm: str, item: Item, question: Question) -> tuple[str, dict] | None:
     if arm == "a0":
-        return {"text": "", "chars": 0}
+        return "", {}
     if arm == "a1":
-        text = locomo.render_full_history(conversation)
-        return {"text": text, "chars": len(text)}
-    frozen = settings.run_dir / arm / "notebook.md"
-    if not frozen.exists():
-        raise SystemExit(f"{arm}: no frozen notebook at {frozen}; run its ingest first")
-    text = frozen.read_text()
-    diagnostics = json.loads((settings.run_dir / arm / "notebook.json").read_text())
-    return {"text": text, "chars": len(text)} | diagnostics
+        return item.history(), {}
+    if arm == "a2":
+        turns = retrieval.top_turns(item, question.question, k=A2_TOP_K)
+        retrieved = [t["turn_id"] for t in turns if t["turn_id"]]
+        recall = None
+        if question.evidence and item.dataset == "locomo":
+            recall = round(sum(1 for e in question.evidence if e in retrieved) / len(question.evidence), 3)
+        return retrieval.render(turns), {"evidence_recall": recall}
+    directory = _item_dir(settings, arm, item)
+    if not (directory / "notebook.json").exists():
+        return None
+    return (directory / "notebook.md").read_text(), {}
 
 
-def answer(settings: Settings, arm: str) -> None:
+def answer(settings: Settings, items: list[Item], arm: str) -> None:
     from src.observability.llm_context import llm_context
 
-    conversation = _conversation(settings)
-    context = _context(arm, conversation, settings)
-    (settings.run_dir / arm).mkdir(parents=True, exist_ok=True)
-    (settings.run_dir / arm / "context.json").write_text(json.dumps({k: v for k, v in context.items() if k != "text"}))
     path = settings.run_dir / arm / "answers.jsonl"
-    done = {row["question_id"] for row in _read_jsonl(path)}
-    questions = [q for q in conversation.questions if q.category != 5 and q.question_id not in done]
+    done = {row["question_id"] for row in read_jsonl(path)}
     extractor = _extractor(settings.answerer_model)
-    today = conversation.reference_date.strftime("%d %B %Y")
+    pending = [(item, q) for item in items for q in item.questions if q.question_id not in done]
 
-    def one(question: locomo.Question) -> dict[str, Any]:
-        started = time.monotonic()
+    def one(pair: tuple[Item, Question]) -> dict | None:
+        item, question = pair
+        context = _context(settings, arm, item, question)
+        if context is None:
+            return None
+        text, extra = context
         with llm_context(workload="memory_benchmark", purpose=f"answer:{arm}"):
             try:
-                response, error = (
-                    answerer.answer(extractor, context=context["text"], today=today, question=question.question),
-                    None,
-                )
+                response = answerer.answer(extractor, context=text, today=question.today, question=question.question)
+                error = None
             except Exception as exc:  # noqa: BLE001
                 response, error = "", str(exc)[:300]
-        return {
-            "question_id": question.question_id,
-            "category": question.category,
-            "category_name": question.category_name,
-            "question": question.question,
-            "gold": question.answer,
-            "response": response,
-            "error": error,
-            "seconds": round(time.monotonic() - started, 2),
-        }
+        return _answer_row(item, question, response, error, len(text)) | extra
 
-    with ThreadPoolExecutor(max_workers=settings.workers) as pool:
-        for row in pool.map(one, questions):
-            _append_jsonl(path, row)
-    print(f"{arm}: answered {len(questions)} questions ({len(done)} already done)", flush=True)
+    with ThreadPoolExecutor(max_workers=settings.workers) as executor:
+        for row in executor.map(one, pending):
+            if row is not None:
+                append_jsonl(path, row)
+    print(f"{arm}: answered {len(pending)} questions", flush=True)
+
+
+def _judge_row(extractor: Any, row: dict) -> dict:
+    if row["dataset"] == "longmemeval":
+        verdict = scoring.lme_judge(
+            extractor,
+            kind=row["kind"],
+            abstention=row["abstention"],
+            question=row["question"],
+            answer=row["gold"],
+            response=row["response"],
+        )
+        return row | {"j": verdict, "f1": None}
+    f1 = scoring.locomo_f1(row["response"], row["gold"], row["category_code"])
+    if row["abstention"]:
+        verdict = scoring.lme_judge(
+            extractor, kind=row["kind"], abstention=True, question=row["question"], answer="", response=row["response"]
+        )
+    else:
+        verdict = scoring.j_judge(
+            extractor, question=row["question"], gold_answer=row["gold"], response=row["response"]
+        )
+    return row | {"j": verdict, "f1": f1}
 
 
 def judge(settings: Settings, arm: str) -> None:
     from src.observability.llm_context import llm_context
 
-    answers = _read_jsonl(settings.run_dir / arm / "answers.jsonl")
+    answers = read_jsonl(settings.run_dir / arm / "answers.jsonl")
     path = settings.run_dir / arm / "judged.jsonl"
-    done = {row["question_id"] for row in _read_jsonl(path)}
+    done = {row["question_id"] for row in read_jsonl(path)}
     pending = [row for row in answers if row["question_id"] not in done]
     extractor = _extractor(settings.judge_model)
 
-    def one(row: dict[str, Any]) -> dict[str, Any]:
+    def one(row: dict) -> dict:
         with llm_context(workload="memory_benchmark", purpose=f"judge:{arm}"):
             try:
-                verdict = scoring.j_judge(
-                    extractor, question=row["question"], gold_answer=row["gold"], response=row["response"]
-                )
+                return _judge_row(extractor, row)
             except Exception as exc:  # noqa: BLE001
-                verdict = {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}
-        return row | {"f1": scoring.locomo_f1(row["response"], row["gold"], row["category"]), "j": verdict}
+                return row | {"j": {"correct": False, "label": "ERROR", "reasoning": str(exc)[:300]}, "f1": None}
 
-    with ThreadPoolExecutor(max_workers=settings.workers) as pool:
-        for row in pool.map(one, pending):
-            _append_jsonl(path, row)
-    print(f"{arm}: judged {len(pending)} answers ({len(done)} already done)", flush=True)
-
-
-def _subject(question: str, owner: str, partner: str) -> str:
-    mentions_owner = owner.lower() in question.lower()
-    mentions_partner = partner.lower() in question.lower()
-    if mentions_owner and not mentions_partner:
-        return "about the notebook owner"
-    if mentions_partner and not mentions_owner:
-        return "about the conversation partner"
-    return "about both or neither"
+    with ThreadPoolExecutor(max_workers=settings.workers) as executor:
+        for row in executor.map(one, pending):
+            append_jsonl(path, row)
+    print(f"{arm}: judged {len(pending)} answers", flush=True)
 
 
-def _summary(rows: list[dict[str, Any]], owner: str, partner: str) -> dict[str, Any]:
-    by_category: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    by_subject: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for row in rows:
-        by_category[row["category_name"]].append(row)
-        by_subject[_subject(row["question"], owner, partner)].append(row)
+def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
+    from src.observability.llm_context import llm_context
 
-    def score(items: list[dict[str, Any]]) -> dict[str, Any]:
-        return {
-            "n": len(items),
-            "j": round(100 * sum(1 for r in items if r["j"]["correct"]) / len(items), 1) if items else None,
-            "f1": round(100 * sum(r["f1"] for r in items) / len(items), 1) if items else None,
-            "judge_errors": sum(1 for r in items if r["j"]["label"] == "ERROR"),
-            "answer_errors": sum(1 for r in items if r.get("error")),
-        }
+    by_id = {item.item_id: item for item in items}
+    judged = read_jsonl(settings.run_dir / arm / "judged.jsonl")
+    path = settings.run_dir / arm / "diagnosis.jsonl"
+    done = {row["question_id"] for row in read_jsonl(path)}
+    extractor = _extractor(settings.judge_model)
 
-    return {
-        "overall": score(rows),
-        "by_category": {name: score(items) for name, items in sorted(by_category.items())},
-        "by_subject": {name: score(items) for name, items in sorted(by_subject.items())},
-    }
+    def one(row: dict) -> dict:
+        if row["j"]["correct"]:
+            return {"question_id": row["question_id"], "outcome": "correct"}
+        if row["abstention"]:
+            return {"question_id": row["question_id"], "outcome": "abstention missed"}
+        directory = _item_dir(settings, arm, by_id[row["item_id"]])
+        delivered = (directory / "notebook.md").read_text()
+        meta = json.loads((directory / "notebook.json").read_text())
+        with llm_context(workload="memory_benchmark", purpose=f"diagnose:{arm}"):
+            if scoring.notes_contain(extractor, notes=delivered, question=row["question"], answer=row["gold"]):
+                outcome = "written, not used"
+            elif meta["shadowed_notes"] and scoring.notes_contain(
+                extractor,
+                notes=(directory / "notebook_all.md").read_text(),
+                question=row["question"],
+                answer=row["gold"],
+            ):
+                outcome = "shadowed by the budget"
+            else:
+                outcome = "never written"
+        return {"question_id": row["question_id"], "outcome": outcome}
 
-
-def report(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "conversation": settings.conversation,
-        "answerer_model": settings.answerer_model,
-        "judge_model": settings.judge_model,
-        "judges": {"j": scoring.J_JUDGE_SOURCE, "f1": scoring.F1_SOURCE},
-        "dataset": {"url": locomo.LOCOMO_URL, "sha256": locomo.LOCOMO_SHA256},
-        "arms": {},
-    }
-    conversation = _conversation(settings)
-    result["owner"] = conversation.speaker_a
-    result["partner"] = conversation.speaker_b
-    for arm in ARMS:
-        rows = _read_jsonl(settings.run_dir / arm / "judged.jsonl")
-        if not rows:
-            continue
-        context_path = settings.run_dir / arm / "context.json"
-        result["arms"][arm] = _summary(rows, conversation.speaker_a, conversation.speaker_b) | {
-            "context": json.loads(context_path.read_text()) if context_path.exists() else None
-        }
-    result["ingest"] = {}
-    for arm in NOTEBOOK_ARMS:
-        ingest_rows = _read_jsonl(settings.run_dir / arm / "ingest.jsonl")
-        if not ingest_rows:
-            continue
-        result["ingest"][arm] = {
-            "sessions": sum(1 for r in ingest_rows if r["status"] == "ok"),
-            "attempts": len(ingest_rows),
-            "seconds": round(sum(r["seconds"] or 0 for r in ingest_rows), 1),
-            "cost_usd": round(sum(r["cost"]["cost_usd"] for r in ingest_rows), 4),
-            "llm_calls": int(sum(r["cost"]["calls"] for r in ingest_rows)),
-            "notes_written": ingest_rows[-1]["notes_after"] - ingest_rows[0]["notes_before"],
-        }
-    cost_log = settings.run_dir / "harness_cost.jsonl"
-    if ledger is not None and ledger.snapshot():
-        _append_jsonl(cost_log, ledger.snapshot())
-        ledger.by_purpose.clear()
-    totals: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for snapshot in _read_jsonl(cost_log):
-        for purpose, row in snapshot.items():
-            for key, value in row.items():
-                totals[purpose][key] += value
-    result["harness_llm_cost"] = {purpose: dict(row) for purpose, row in totals.items()}
-    (settings.run_dir / "bench.json").write_text(json.dumps(result, indent=2))
-    (settings.run_dir / "bench.md").write_text(_markdown(result))
-    return result
-
-
-def _markdown(result: dict[str, Any]) -> str:
-    lines = [
-        f"# LoCoMo {result['conversation']} — memory benchmark spike",
-        "",
-        f"Answerer `{result['answerer_model']}`, judge `{result['judge_model']}` (J prompt: `{result['judges']['j']}`).",
-        "Categories 1–4 only. J = LLM-judged accuracy, F1 = official LoCoMo token F1.",
-        "",
-    ]
-    categories = sorted({c for arm in result["arms"].values() for c in arm["by_category"]})
-    header = (
-        "| Arm | Overall J | Overall F1 | " + " | ".join(f"{c} J / F1 (n)" for c in categories) + " | Context chars |"
-    )
-    lines += [header, "|" + "---|" * (4 + len(categories))]
-    for arm, data in result["arms"].items():
-        cells = []
-        for c in categories:
-            s = data["by_category"].get(c)
-            cells.append(f"{s['j']} / {s['f1']} ({s['n']})" if s else "—")
-        context = (data.get("context") or {}).get("chars")
-        lines.append(
-            f"| {ARM_NAMES[arm]} | {data['overall']['j']} | {data['overall']['f1']} | "
-            + " | ".join(cells)
-            + f" | {context} |"
-        )
-    subjects = sorted({c for arm in result["arms"].values() for c in arm["by_subject"]})
-    lines += [
-        "",
-        f"By question subject (notebook owner = {result['owner']}, partner = {result['partner']}), J accuracy:",
-        "",
-        "| Arm | " + " | ".join(f"{c} (n)" for c in subjects) + " |",
-        "|" + "---|" * (1 + len(subjects)),
-    ]
-    for arm, data in result["arms"].items():
-        cells = [f"{data['by_subject'][c]['j']} ({data['by_subject'][c]['n']})" for c in subjects]
-        lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
-    for arm, i in result.get("ingest", {}).items():
-        lines += [
-            "",
-            (
-                f"{ARM_NAMES[arm]} ingest: {i['sessions']} relayed sessions ({i['attempts']} attempts), "
-                f"{i['notes_written']} notes written, "
-                f"{i['llm_calls']} instance LLM calls, ${i['cost_usd']}, {i['seconds']} s."
-            ),
-        ]
-    if result.get("harness_llm_cost"):
-        lines += ["", "| Harness purpose | Calls | Cost (USD) |", "|---|---|---|"]
-        for purpose, row in sorted(result["harness_llm_cost"].items()):
-            lines.append(f"| {purpose} | {int(row['calls'])} | {row['cost_usd']:.4f} |")
-    return "\n".join(lines) + "\n"
+    pending = [row for row in judged if row["question_id"] not in done and row["item_id"] in by_id]
+    with ThreadPoolExecutor(max_workers=settings.workers) as executor:
+        for result in executor.map(one, pending):
+            append_jsonl(path, result)
+    print(f"{arm}: diagnosed {len(pending)} answers", flush=True)
