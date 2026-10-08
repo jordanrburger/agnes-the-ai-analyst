@@ -126,10 +126,10 @@ def _balance_shortfalls(
 
     try:
         balances = physical_balances(repo.wallets_to_scan())
+        finance = wallet_finance_repo()
     except Exception:
-        logger.exception("wallet-reconcile: listing wallets for the balance check failed")
+        logger.exception("wallet-reconcile: preparing the balance check failed")
         return
-    finance = wallet_finance_repo()
     for wallet in balances:
         try:
             observation = observe_balance(wallet, cached, partial(finance.finance_snapshot, wallet["id"], now), now)

@@ -127,9 +127,9 @@ def test_later_observations_update_the_incident_without_delivering_again(env):
 
 def test_reserved_and_released_purchases_do_not_excuse_a_shortfall(env):
     _started(env, ledger=10 * USD, balance=5 * USD)
-    reserved = _reserve_only(env, 5 * USD)
     signed = _signed(env, amount=USD)
     assert env["repo"].mark_released(signed["id"], "canceled")
+    reserved = _reserve_only(env, 5 * USD)
     _run(env)
     assert _open(env)[0]["payload"]["shortfall_atomic"] == 5 * USD
     assert reserved["state"] == "reserved"
@@ -223,6 +223,21 @@ def test_the_check_runs_when_the_scan_is_halted(env):
 
 
 def test_a_balance_rpc_failure_does_not_break_the_scan(env):
+    chain = env["chain"]
+    _run(env)
+    chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
+    report = _run(env)
+    assert report.topups == 1
+    assert _incidents(env) == []
+
+
+def test_an_unavailable_finance_repository_does_not_break_the_scan(env, monkeypatch):
+    from src.repositories import RequiresPostgresBackend
+
+    def unavailable():
+        raise RequiresPostgresBackend("wallet_finance")
+
+    monkeypatch.setattr("src.wallet.reconcile.wallet_finance_repo", unavailable)
     chain = env["chain"]
     _run(env)
     chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
