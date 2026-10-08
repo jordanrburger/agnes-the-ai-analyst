@@ -81,6 +81,7 @@ from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.conversation_link import conversation_url
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -1347,6 +1348,7 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
+        "url": conversation_url(row.get("session_id")),
         "job_id": row.get("job_id"),
         "error_code": row.get("error_code"),
         "error_message": row.get("error_message"),
@@ -1429,6 +1431,7 @@ class AgentRunOut(BaseModel):
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
+    url: str | None = None
     job_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None

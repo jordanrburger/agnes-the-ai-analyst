@@ -2114,6 +2114,17 @@
             ],
             "title": "Triggered By User Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -2357,6 +2368,17 @@
               }
             ],
             "title": "Triggered By User Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -35378,6 +35400,17 @@
           "turn_id": {
             "title": "Turn Id",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"

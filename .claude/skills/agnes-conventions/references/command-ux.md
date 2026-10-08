@@ -69,6 +69,27 @@ already exist but are never added to new commands.
 Dependent flags must not be silently ignored — either make the implied flag
 implicit (`catalog --show` implies `--metrics`) or error loudly.
 
+## `--json` list shapes
+
+Existing `--json` list shapes are a compatibility promise and do not change:
+some commands print the server body verbatim (a bare array, `{"data": …}`,
+`{"sessions": …, "next_cursor"}`), some unwrap an envelope to a bare array,
+and some build their own (`{"items", "count"}`, `{"allowances", "total",
+"complete"}`). Scripts read them with `jq '.[]'` or `.items`, so unifying them
+would break those scripts.
+
+- A **new** REST list contract returns the standard envelope
+  `{"data": [...], "has_more": bool, "next_cursor": str | null}` (the shape of
+  `AgentRunListOut` in `app/api/agent_runtime.py`), and a new CLI list
+  command's `--json` passes that body through unchanged.
+- Changing an existing shape is a deliberate `**BREAKING**` changelog entry,
+  never a side effect of another change.
+- Adding a field to an existing row is not a shape change. A row that names
+  something the web app can open carries a relative `url` (conversations and
+  agent runs: `/chat?session=<id>`, `null` when there is none); `--json`
+  keeps it relative and human output prints the absolute link
+  (`cli.config.conversation_link`).
+
 ## Error hints ("not found" must point forward)
 
 A discovery/query command that fails to resolve a name must tell the user the
@@ -115,6 +136,9 @@ next correct step, not just echo the server error:
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.
+- [ ] A new list contract uses the `{"data", "has_more", "next_cursor"}`
+      envelope; no existing `--json` shape changed without a `**BREAKING**`
+      changelog entry.
 - [ ] "Not found" paths hint the next step (shared helpers where they exist).
 - [ ] MCP: foundation tool added via `foundation_tools.py` +
       `FOUNDATION_TOOL_NAMES`; parity test green; docstring documents scope.
