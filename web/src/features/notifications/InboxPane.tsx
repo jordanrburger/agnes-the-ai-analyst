@@ -8,6 +8,7 @@ import { activityAt, relativeTime } from './format'
 import type { PaneContent } from './paneContent'
 import { KindTile } from './KindTile'
 import { NativePage } from './NativePage'
+import { PaneSkeleton } from './skeletons'
 
 export interface InboxPaneProps {
   item: NotificationItem | undefined
@@ -243,7 +244,7 @@ export function InboxPane({
       </div>
       <div style={BODY_STYLE}>
         {!item && loading ? (
-          <StateView state="loading" message="Loading the notification…" />
+          <PaneSkeleton />
         ) : !item ? (
           <StateView
             state="not_found"

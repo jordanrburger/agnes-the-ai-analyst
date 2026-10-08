@@ -468,7 +468,7 @@ describe('Inbox', () => {
       return json({ items: [], next_cursor: null })
     })
     mount([], [], { at: `${PAGE}?item=gone` })
-    expect(await screen.findByText('Loading the notification…')).toBeInTheDocument()
+    await waitFor(() => expect(document.querySelector('[data-pane-skeleton]')).not.toBeNull())
     release()
     expect(
       await screen.findByText(
@@ -785,8 +785,45 @@ describe('Inbox', () => {
         at: `${PAGE}?tab=updates`,
         updatesUnread: 0,
       })
-      expect(await screen.findByText('You are all caught up')).toBeInTheDocument()
+      expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /need you/ })).not.toBeInTheDocument()
     })
+  })
+
+  it('offers a link to Needs you from an empty Updates', async () => {
+    const router = mount([request('r1', 'Lucie wants access')], [[]], {
+      at: `${PAGE}?tab=updates`,
+      updatesUnread: 0,
+    })
+    expect(await screen.findByText('Nothing new in Updates')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: '1 needs you' }))
+    await waitFor(() => expect(router.state.location.search).toEqual({}))
+  })
+
+  it('shows six skeleton rows while the list loads, with the toolbar in place', async () => {
+    handlers.set(`GET ${LIST}`, () => new Promise<Response>(() => undefined))
+    mount([], [])
+    await waitFor(() => expect(document.querySelectorAll('[data-skeleton-row]')).toHaveLength(6))
+    expect(screen.getByRole('button', { name: 'Filter' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Display' })).toBeInTheDocument()
+    expect(screen.queryByText(/Loading what needs you/)).not.toBeInTheDocument()
+  })
+
+  it('does not offer the older-items summary as a type to filter by', async () => {
+    mount(
+      [
+        queue('q1', 'Pack A was blocked'),
+        backlog('b1', '3 store submissions were already waiting'),
+        request('r1', 'Lucie wants access', { read_at: read }),
+      ],
+      [[]],
+      { admin: true },
+    )
+    await screen.findByText('Lucie wants access')
+    await userEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const menu = await screen.findByRole('menu', { name: 'Filter the Inbox' })
+    expect(within(menu).getByText('Store submission')).toBeInTheDocument()
+    expect(within(menu).queryByText('Admin queue')).not.toBeInTheDocument()
   })
 
   it('loads older updates with the cursor', async () => {

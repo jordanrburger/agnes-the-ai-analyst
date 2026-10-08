@@ -41,7 +41,8 @@ import { cappedCount } from './format'
 import { InboxPane } from './InboxPane'
 import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
-import { kindLabel } from './kinds'
+import { isBacklog, kindLabel } from './kinds'
+import { ListSkeleton } from './skeletons'
 import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
@@ -58,7 +59,7 @@ const REFRESH_MS = 60_000
 const TYPE_FACET: Facet<NotificationItem> = {
   key: 'type',
   label: 'Type',
-  values: (item) => [kindLabel(item)],
+  values: (item) => (isBacklog(item) ? [] : [kindLabel(item)]),
 }
 
 const UNAVAILABLE =
@@ -154,7 +155,13 @@ function Hint() {
   )
 }
 
-function EmptyPane({ text }: { text: string }) {
+function EmptyPane({
+  text,
+  link,
+}: {
+  text: string
+  link?: { label: string; onClick: () => void }
+}) {
   return (
     <div
       className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center"
@@ -172,6 +179,17 @@ function EmptyPane({ text }: { text: string }) {
       >
         {text}
       </p>
+      {link && (
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          style={{ fontSize: 13 }}
+          onClick={link.onClick}
+        >
+          {link.label}
+        </Button>
+      )}
       <Hint />
     </div>
   )
@@ -191,7 +209,7 @@ export function emptyPaneText({
   forYou: number
 }): string {
   if (tab === 'updates')
-    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'You are all caught up'
+    return updatesUnread > 0 ? `${cappedCount(updatesUnread)} unread` : 'Nothing new in Updates'
   if (needsYou <= 0) return 'Nothing needs you right now'
   const lead = `${cappedCount(needsYou)} ${needsYou === 1 ? 'needs' : 'need'} you`
   if (!isAdmin) return lead
@@ -653,10 +671,7 @@ export function InboxPage({
   const cellState: CellState = { isNew, needsYouTab: tab === 'needs_you', phone }
 
   const listBody = query.isPending ? (
-    <StateView
-      state="loading"
-      message={tab === 'updates' ? 'Loading updates…' : 'Loading what needs you…'}
-    />
+    <ListSkeleton phone={phone} />
   ) : listError ? (
     <StateView
       state="failed"
@@ -725,18 +740,16 @@ export function InboxPage({
         updatesCount={updatesUnread}
         onTab={(next) => setTab(next)}
         filter={
-          tabRows.length > 0 ? (
-            <FacetFilter
-              label="Filter the Inbox"
-              facets={[TYPE_FACET]}
-              rows={tabRows}
-              selection={selection}
-              onChange={setSelection}
-              menu={menu}
-              counts
-              trigger="icon"
-            />
-          ) : null
+          <FacetFilter
+            label="Filter the Inbox"
+            facets={[TYPE_FACET]}
+            rows={tabRows}
+            selection={selection}
+            onChange={setSelection}
+            menu={menu}
+            counts
+            trigger="icon"
+          />
         }
         display={display}
         onDisplay={setDisplay}
@@ -793,6 +806,14 @@ export function InboxPage({
         {pane ??
           (counts.data ? (
             <EmptyPane
+              link={
+                tab === 'updates' && updatesUnread === 0 && needsYouCount > 0
+                  ? {
+                      label: `${cappedCount(needsYouCount)} ${needsYouCount === 1 ? 'needs' : 'need'} you`,
+                      onClick: () => setTab('needs_you'),
+                    }
+                  : undefined
+              }
               text={emptyPaneText({
                 tab,
                 isAdmin,
