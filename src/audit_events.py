@@ -512,6 +512,12 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.secrets.read": AuditEvent(
         "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
     ),
+    "wallet.catalog.read": AuditEvent(
+        "wallet.catalog.read", "read", "The freshness of the x402 discovery catalog copy was read."
+    ),
+    "wallet.catalog.refresh": AuditEvent(
+        "wallet.catalog.refresh", "mutation", "A refresh of the x402 discovery catalog copy was queued."
+    ),
     "wallet.allowance.set": AuditEvent(
         "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
     ),

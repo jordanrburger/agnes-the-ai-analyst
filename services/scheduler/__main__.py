@@ -667,7 +667,9 @@ def _wallet_catalog_sync_schedule() -> "str | None":
     except Exception:
         logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
         return None
-    return "every 1h"
+    from src.wallet import catalog
+
+    return f"every {int(catalog.CATALOG_SYNC_INTERVAL.total_seconds() // 3600)}h"
 
 
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":

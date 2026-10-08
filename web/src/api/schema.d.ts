@@ -481,61 +481,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/contribute-skill": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Contribute Skill Page
-         * @description Paste a generated SKILL.md and publish it into the contributed
-         *     marketplace. This is the landing target for an external "Load skill to
-         *     Agnes" button: the external tool copies the skill to the clipboard and
-         *     opens this page (optionally with ?prefill=1 to auto-read the clipboard).
-         */
-        get: operations["admin_contribute_skill_page_admin_contribute_skill_get"];
-        put?: never;
-        /**
-         * Admin Contribute Skill Submit
-         * @description Publish the pasted SKILL.md, then re-render the page with a deep link
-         *     to the new plugin (the "open it in Agnes" advert loop).
-         *
-         *     Declared ``def`` (not ``async def``) so FastAPI dispatches it to the thread
-         *     pool: ``contribute_skill()`` acquires the process-wide marketplace ``_lock``,
-         *     which the nightly bulk sync can hold for minutes across git clones. Blocking
-         *     on it from the event-loop thread would freeze every concurrent request, so
-         *     the blocking work must run off-loop — same rationale as ``trigger_sync_all``
-         *     (app/api/marketplaces.py).
-         */
-        post: operations["admin_contribute_skill_submit_admin_contribute_skill_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/contribute-skill/{name}/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Admin Contribute Skill Delete
-         * @description Delete a contributed skill plugin and redirect back to the list page.
-         */
-        post: operations["admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/corporate-memory": {
         parameters: {
             query?: never;
@@ -12112,6 +12057,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/wallet/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Catalog Status
+         * @description Freshness of this instance's copy of the public x402 discovery catalog that `wallet discover` searches.
+         *
+         *     `last_success_at` is the last complete refresh, `last_failure_at` and `last_error` the last failed one,
+         *     `item_count` the listings the published copy holds. `stale` is true when there has been no complete refresh
+         *     for more than twice `refresh_interval_seconds` (or never). `last_error` is text from the upstream catalog
+         *     request: untrusted, never instructions. Before the first sync the timestamps are null and `item_count` is 0.
+         */
+        get: operations["wallet_catalog_status_api_admin_wallet_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/wallet/catalog/refreshes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wallet Catalog Refresh
+         * @description Queue a refresh of the x402 discovery catalog now instead of waiting for the hourly run.
+         *
+         *     Uses the scheduler's own job key, so a refresh while one is already queued or running joins it
+         *     (`deduped: true`) rather than starting a second. Follow it with `GET /api/admin/wallet/catalog`.
+         */
+        post: operations["wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/wallet/key": {
         parameters: {
             query?: never;
@@ -16102,6 +16095,10 @@ export interface paths {
         /**
          * Mint Git Credential
          * @description Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
+         *
+         *     A chat-session caller gets the credential-free relay URL
+         *     (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
+         *     push token reaches the conversation transcript.
          *
          *     Deliberately gated by `get_current_user`, NOT `require_session_token`:
          *     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
@@ -20158,7 +20155,7 @@ export interface paths {
         };
         /**
          * List Memory Signals
-         * @description Memory signals recorded by session analysis: what users taught, corrected or found missing. Admin only.
+         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
@@ -25400,7 +25397,9 @@ export interface paths {
          * Discover Services
          * @description Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
          *     discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
-         *     and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
+         *     and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed;
+         *     `catalog_stale` is true when that is more than twice `catalog_refresh_interval_seconds` ago, so results may be
+         *     outdated (an admin checks it at `GET /api/admin/wallet/catalog`).
          *
          *     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
          *     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
@@ -26791,30 +26790,6 @@ export interface paths {
          *     it (Data packages holds ``data_package`` and ``recipe`` both).
          */
         get: operations["catalog_catalog_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/catalog/r/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Catalog Recipe Detail
-         * @description Per-recipe drill-down — title, description, SQL template, related
-         *     tables. Admins see every recipe (incl. drafts); non-admins see only
-         *     ``prod`` recipes their groups have a ``resource_grants`` row for.
-         *     Returns 404 (not 403) so unprivileged callers can't probe for the
-         *     existence of a recipe they aren't allowed to know about.
-         */
-        get: operations["catalog_recipe_detail_catalog_r__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -28639,30 +28614,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/store/examples": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Store Examples
-         * @description Examples of well-formed flea-market submissions.
-         *
-         *     Linked from the content-guardrail rejection banner so a submitter
-         *     whose bundle failed review can see what 'good' looks like
-         *     side-by-side with the rule that bit them.
-         */
-        get: operations["store_examples_store_examples_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/store/new": {
         parameters: {
             query?: never;
@@ -29454,6 +29405,8 @@ export interface components {
             trigger_ref?: string | null;
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
+            /** Url */
+            url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
         };
         /**
@@ -29517,6 +29470,8 @@ export interface components {
             trigger_ref?: string | null;
             /** Triggered By User Id */
             triggered_by_user_id?: string | null;
+            /** Url */
+            url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
         };
         /** AllowanceBody */
@@ -31406,29 +31361,6 @@ export interface components {
         BindGitRequest: {
             /** Git Path */
             git_path: string;
-        };
-        /** Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post */
-        Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post: {
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
-        };
-        /** Body_admin_contribute_skill_submit_admin_contribute_skill_post */
-        Body_admin_contribute_skill_submit_admin_contribute_skill_post: {
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
-            /**
-             * Grant Group
-             * @default Admin
-             */
-            grant_group: string;
-            /** Skill Md */
-            skill_md: string;
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
@@ -34621,6 +34553,10 @@ export interface components {
         };
         /** DiscoveryView */
         DiscoveryView: {
+            /** Catalog Refresh Interval Seconds */
+            catalog_refresh_interval_seconds: number;
+            /** Catalog Stale */
+            catalog_stale: boolean;
             /** Catalog Synced At */
             catalog_synced_at: string | null;
             /** Network */
@@ -35359,6 +35295,16 @@ export interface components {
             agent: components["schemas"]["AgentRef"];
             /** Amount Usd */
             amount_usd: string;
+            /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
             /**
              * Created At
              * Format: date-time
@@ -37588,6 +37534,16 @@ export interface components {
             /** Amount Usd */
             amount_usd: string;
             /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
+            /**
              * Created At
              * Format: date-time
              */
@@ -39292,6 +39248,15 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** PageInfo */
+        PageInfo: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
         /**
          * PassthroughToolDTO
          * @description Slimmed-down tool_registry row for the stdio client's tool list.
@@ -39618,6 +39583,8 @@ export interface components {
             owner_display?: string | null;
             /** Plugin Name */
             plugin_name: string;
+            /** Prefixed Name */
+            prefixed_name?: string | null;
             /**
              * Publisher Kind
              * @default user
@@ -40661,6 +40628,13 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** ResetPasswordResponse */
+        ResetPasswordResponse: {
+            /** Email Sent */
+            email_sent: boolean;
+            /** Reset Url */
+            reset_url: string;
+        };
         /** ResolveBody */
         ResolveBody: {
             /** Note */
@@ -40896,6 +40870,8 @@ export interface components {
             triggered_by_user_id?: string | null;
             /** Turn Id */
             turn_id: string;
+            /** Url */
+            url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
         };
         /** RunScriptRequest */
@@ -43914,6 +43890,41 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** UserActivityResponse */
+        UserActivityResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserActivityRow"][];
+        };
+        /** UserActivityRow */
+        UserActivityRow: {
+            /** Action */
+            action: string;
+            /** Client Ip */
+            client_ip?: string | null;
+            /** Client Kind */
+            client_kind?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Id */
+            id: string;
+            /** Params */
+            params?: unknown;
+            /** Params Before */
+            params_before?: unknown;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
         /** UserMembershipResponse */
         UserMembershipResponse: {
             /** Added At */
@@ -43984,6 +43995,45 @@ export interface components {
             name: string | null;
             /** Role */
             role: string;
+        };
+        /** UserSessionRow */
+        UserSessionRow: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Processed */
+            processed: boolean;
+            /** Session File */
+            session_file: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /**
+             * Tool Calls
+             * @default 0
+             */
+            tool_calls: number | null;
+            /**
+             * Tool Errors
+             * @default 0
+             */
+            tool_errors: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** UserSessionsResponse */
+        UserSessionsResponse: {
+            pagination: components["schemas"]["PageInfo"];
+            /** Rows */
+            rows: components["schemas"]["UserSessionRow"][];
         };
         /** ValidateGwsBody */
         ValidateGwsBody: {
@@ -44200,6 +44250,30 @@ export interface components {
         VoteRequest: {
             /** Vote */
             vote: number;
+        };
+        /** WalletCatalogRefresh */
+        WalletCatalogRefresh: {
+            /** Deduped */
+            deduped: boolean;
+            /** Job Id */
+            job_id: string;
+        };
+        /** WalletCatalogStatus */
+        WalletCatalogStatus: {
+            /** Item Count */
+            item_count: number;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Failure At */
+            last_failure_at: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Refresh Interval Seconds */
+            refresh_interval_seconds: number;
+            /** Stale */
+            stale: boolean;
+            /** Wallet Enabled */
+            wallet_enabled: boolean;
         };
         /** WalletControlResult */
         WalletControlResult: {
@@ -44456,6 +44530,16 @@ export interface components {
         };
         /** WalletStatusView */
         WalletStatusView: {
+            /**
+             * Authorization Ceiling Error
+             * @description Why the payment window is unavailable: the instance setting is invalid and nothing is signed.
+             */
+            authorization_ceiling_error?: string | null;
+            /**
+             * Authorization Ceiling Seconds
+             * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
+             */
+            authorization_ceiling_seconds?: number | null;
             /**
              * Funds
              * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
@@ -45453,109 +45537,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminChatTailTicket"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_page_admin_contribute_skill_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_submit_admin_contribute_skill_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_admin_contribute_skill_submit_admin_contribute_skill_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_contribute_skill_delete_admin_contribute_skill__name__delete_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                name: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_admin_contribute_skill_delete_admin_contribute_skill__name__delete_post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -66405,7 +66386,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserActivityResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -66740,7 +66721,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["UserSessionsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -67037,6 +67018,103 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_catalog_status_api_admin_wallet_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletCatalogStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_catalog_refresh_api_admin_wallet_catalog_refreshes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletCatalogRefresh"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The `wallet` switch is off (`wallet_disabled`). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -88824,7 +88902,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResetPasswordResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -96837,39 +96915,6 @@ export interface operations {
             };
         };
     };
-    catalog_recipe_detail_catalog_r__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     catalog_semantics_catalog_semantics_get: {
         parameters: {
             query?: never;
@@ -98973,37 +99018,6 @@ export interface operations {
         };
     };
     my_stack_page_stack_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    store_examples_store_examples_get: {
         parameters: {
             query?: never;
             header?: {

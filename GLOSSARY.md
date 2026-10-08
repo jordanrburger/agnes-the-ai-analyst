@@ -302,7 +302,7 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that knowledge about the organization was taught, corrected, discovered after a long search, or found missing — stored with a verbatim quote as evidence. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
 **Memory Notebook**:
@@ -394,6 +394,10 @@ _Avoid_: Registry, directory
 **Settlement**:
 The on-chain transfer that completes a Wallet Purchase, proven by its receipt.
 _Avoid_: Confirmation
+
+**Payment Window**:
+How long a Merchant can collect a payment the Agent Wallet signed: the Merchant's own timeout, up to the instance's ceiling, fixed when the payment is signed. Cancelling or revoking does not shorten it for a payment the Merchant already holds.
+_Avoid_: Validity, expiry, timeout (that is how long the wallet waits for the Merchant's answer)
 
 **Payment State**:
 Where a Wallet Purchase's money stands: reserved, signed, settled or released. Released returns the reservation and is not a refund.

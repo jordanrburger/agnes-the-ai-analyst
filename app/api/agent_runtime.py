@@ -81,6 +81,7 @@ from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
 from app.chat.agent_usage import agent_config_hash, usage_for_session
+from app.chat.conversation_link import ConversationLinks, viewer_email
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
@@ -103,6 +104,7 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
+from src.agent_tool_preflight import tools_unavailable_to_caller
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -278,6 +280,29 @@ def require_agent_runtime_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _is_agent_not_found(exc: HTTPException) -> bool:
+    return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
+
+
+def require_agent_creation_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentRuntimePrincipal:
+    try:
+        return require_agent_runtime_principal(slug, request, user, conn)
+    except HTTPException as exc:
+        if (
+            _is_agent_not_found(exc)
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and agent_id_from_request(request) is None
+            and not can_access(user["id"], ResourceType.CHAT.value, "chat", conn)
+        ):
+            raise HTTPException(status_code=403, detail={"code": "chat_access_denied"}) from None
+        raise
 
 
 def require_agent_usage_principal(
@@ -461,7 +486,7 @@ async def create_agent_response(
     body: AgentResponseRequest,
     request: Request,
     response: Response,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     """Audit wrapper around `_create_agent_response_impl` (F2b — audit-
     full-coverage plan, Task 4): writes one `agent.invoke` row right after
@@ -998,6 +1023,9 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
+                    unavailable = tools_unavailable_to_caller(agent, user["id"])
+                    if unavailable:
+                        result_body["tools_unavailable"] = unavailable
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the
@@ -1140,6 +1168,8 @@ def _durable_sync_response(
         }
         if response_format is not None:
             body["parsed"] = result.get("parsed")
+        if result.get("tools_unavailable"):
+            body["tools_unavailable"] = result["tools_unavailable"]
         return 200, body
     error = str(job.get("error") or "")
     if error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
@@ -1297,7 +1327,13 @@ async def get_agent_usage(
 # needs me" spans an owner's agents rather than belonging to any one of them.
 
 
-def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
+async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> ConversationLinks:
+    return await asyncio.to_thread(
+        ConversationLinks.resolve, viewer_email(user), [row.get("session_id") for row in rows]
+    )
+
+
+def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1318,6 +1354,7 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
+        "url": links.url_for(row.get("session_id")) if links is not None else None,
         "job_id": row.get("job_id"),
         "error_code": row.get("error_code"),
         "error_message": row.get("error_message"),
@@ -1400,6 +1437,7 @@ class AgentRunOut(BaseModel):
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
+    url: str | None = None
     job_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None
@@ -1481,8 +1519,9 @@ async def list_agent_runs(
     )
     has_more = len(rows) > page_size
     rows = rows[:page_size]
+    links = await _conversation_links(principal.user, rows)
     return {
-        "data": [_serialize_run(r) for r in rows],
+        "data": [_serialize_run(r, links) for r in rows],
         "has_more": has_more,
         # Only meaningful when `has_more`; None once the list is exhausted so
         # a caller paging on a non-null cursor terminates.
@@ -1503,7 +1542,8 @@ async def get_agent_run(
     list both wide and expensive.
     """
     row = _load_own_run(principal.agent, run_id)
-    return {**_serialize_run(row), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+    links = await _conversation_links(principal.user, [row])
+    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
 @router.post("/agents/{slug}/runs/{run_id}/acknowledge", response_model=AgentRunOut)
@@ -1523,7 +1563,8 @@ async def acknowledge_agent_run(
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
         resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
-    return _serialize_run(_load_own_run(principal.agent, run_id))
+    acknowledged = _load_own_run(principal.agent, run_id)
+    return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
 
 class ScheduleRunOut(BaseModel):
@@ -1821,7 +1862,7 @@ async def record_agent_run_outcome(
 
     updated = _load_own_run(agent, run_id)
     return {
-        **_serialize_run(updated),
+        **_serialize_run(updated, await _conversation_links(principal.user, [updated])),
         "outcome": updated.get("outcome_json"),
         "feedback_id": feedback["id"],
         "turn_id": turn_id,
@@ -1843,7 +1884,8 @@ async def list_agent_run_attention(
         raise HTTPException(status_code=403, detail={"code": "session_required"})
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
-    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+    links = await _conversation_links(user, rows)
+    return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r, links) for r in rows]}
 
 
 class AttentionAcknowledgeRequest(BaseModel):

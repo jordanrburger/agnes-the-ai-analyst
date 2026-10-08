@@ -38,6 +38,7 @@ from app.chat.artifact_sources import (
     derivation_guard,
 )
 from app.chat.audit import write_audit
+from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
@@ -767,6 +768,7 @@ def _session_row(
         # show the same "Discussing" line it opened with. None otherwise.
         "subject": subject_of(s) if subject_of is not None else None,
         "memory_off": bool(getattr(s, "memory_off", False) or False),
+        "url": conversation_url(s.id),
     }
     bound = _companion_bound_version(s)
     if bound is not None:

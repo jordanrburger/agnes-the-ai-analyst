@@ -1370,6 +1370,7 @@ class ChatManager:
         self._prewarm_started_at: dict[str, float] = {}
         self._prewarm_inflight: set[str] = set()
         self._prewarm_tasks: set[asyncio.Task] = set()
+        self._audit_writes: set[asyncio.Task] = set()
         # Chat sandbox secret broker: chat_ids this process has itself pushed
         # a current-protocol ticket to (see RELAY_PROTOCOL_VERSION /
         # _push_ticket_frame). Tier 1 (restart-invariant reuse): the
@@ -2776,6 +2777,17 @@ class ChatManager:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
             await self._settle_bound_outcomes(_remaining())
+            await self._settle_audit_writes(_remaining())
+
+    async def _settle_audit_writes(self, remaining: float | None) -> None:
+        writes = list(self._audit_writes)
+        if not writes:
+            return
+        _done, pending = await asyncio.wait(writes, timeout=None if remaining is None else max(remaining, 0.0))
+        if pending:
+            logger.warning(
+                "chat shutdown: %d tool-call audit write(s) not finished within the drain budget", len(pending)
+            )
 
     async def _drain_live_sessions(self, deadline: float | None, _remaining: Callable[[], float | None]) -> None:
         handled: set[str] = set()
@@ -5768,7 +5780,9 @@ class ChatManager:
         if not tool_use_id:
             # Explicit None: nothing was measured, and the repository must
             # not autofill a request age this pump task may have inherited.
-            write_audit(user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None)
+            self._write_audit_off_loop(
+                user_email=live.user_email, action="chat.tool_call", details=details, duration_ms=None
+            )
             return
         live.pending_tool_audits[tool_use_id] = (arrived, _producer_stamp(frame), details)
 
@@ -5795,13 +5809,23 @@ class ChatManager:
             duration_ms = int((result_stamp - call_stamp) * 1000)
         else:
             duration_ms = int((arrived - call_arrived) * 1000)
-        write_audit(
+        self._write_audit_off_loop(
             user_email=live.user_email,
             action="chat.tool_call",
             details=details,
             duration_ms=duration_ms,
             result="error" if frame.get("is_error") else "success",
         )
+
+    def _write_audit_off_loop(self, **kwargs: Any) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            write_audit(**kwargs)
+            return
+        task = loop.create_task(asyncio.to_thread(write_audit, **kwargs))
+        self._audit_writes.add(task)
+        task.add_done_callback(self._audit_writes.discard)
 
     def _flush_pending_tool_audits(self, live: LiveSession) -> None:
         """Record every call still awaiting a result — without a duration.

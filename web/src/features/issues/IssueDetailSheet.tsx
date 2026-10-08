@@ -1,12 +1,18 @@
-import { useState, type ClipboardEvent, type CSSProperties, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useState,
+  type ClipboardEvent,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   Badge,
   Button,
   ButtonInline,
   FileUpload,
-  Label,
   Link,
-  Textarea,
+  Skeleton,
   TooltipProvider,
 } from '@keboola/design'
 import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
@@ -32,6 +38,10 @@ import {
   UPLOAD_LINK,
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
+
+const IssueCommentEditor = lazy(() =>
+  import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),
+)
 
 export const COMMENT_MAX_LENGTH = 8000
 
@@ -200,7 +210,7 @@ function CommentItem({
     <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
       <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
         <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
-        <Badge variant="tag">{facet.label}</Badge>
+        <Badge variant="pill">{facet.label}</Badge>
         <span>{fmtTime(comment.created_at)}</span>
       </div>
       {comment.body ? (
@@ -359,6 +369,7 @@ export function IssueDetailSheetBody({
   const errors = recentErrors(detail)
   const { attachments } = composer
   const reply = viewer === 'admin'
+  const canSend = composer.canPost && composer.draft.length <= COMMENT_MAX_LENGTH
 
   const pickFrom = (list: FileList | null | undefined) => {
     if (list && list.length > 0) attachments.onPick(Array.from(list))
@@ -456,20 +467,25 @@ export function IssueDetailSheetBody({
             className="tw:flex tw:flex-col tw:gap-2"
             onSubmit={(event) => {
               event.preventDefault()
-              if (composer.canPost) composer.submit()
+              if (canSend) composer.submit()
             }}
             onPaste={onPaste}
           >
-            <Label htmlFor="issue-comment-draft">{reply ? 'Reply' : 'Add a comment'}</Label>
-            <Textarea
-              id="issue-comment-draft"
-              value={composer.draft}
-              onValueChange={composer.setDraft}
-              placeholder={
-                reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
-              }
-              maxLength={COMMENT_MAX_LENGTH}
-            />
+            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+              <IssueCommentEditor
+                id="issue-comment-draft"
+                label={reply ? 'Reply' : 'Add a comment'}
+                value={composer.draft}
+                onChange={composer.setDraft}
+                onSubmit={() => {
+                  if (canSend) composer.submit()
+                }}
+                placeholder={
+                  reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+                }
+                maxLength={COMMENT_MAX_LENGTH}
+              />
+            </Suspense>
             <PendingChips attachments={attachments} />
             <FileUpload multiple onFilesChange={attachments.onPick}>
               <FileUpload.DropZone inputId="iss-attach-input">
@@ -477,7 +493,7 @@ export function IssueDetailSheetBody({
               </FileUpload.DropZone>
             </FileUpload>
             <div>
-              <Button type="submit" disabled={!composer.canPost}>
+              <Button type="submit" disabled={!canSend}>
                 {composer.posting ? 'Posting…' : reply ? 'Send reply' : 'Post comment'}
               </Button>
             </div>

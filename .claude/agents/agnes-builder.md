@@ -13,14 +13,13 @@ PR descriptions and CHANGELOG stay English.
 ## Non-negotiable rules (check before every change)
 
 1. **TDD-first.** Write the failing test, watch it fail, then the minimal
-   implementation. Before claiming done, run the lanes — NOT the full suite,
-   which is CI's job on the push:
-   `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
-   then `--lane fast` (2:57) — but only if you are the sole test runner on this
-   host: parallel builders skip it and leave the one `fast` lane to the
-   integrator (one full lane per machine, #2295). Reach for the full suite only when you touched
-   a merge magnet (`src/db.py`, `tests/conftest.py`, `app/main.py`) or are
-   reproducing a CI failure a lane will not show.
+   implementation. Before claiming done, run the impacted lane — NOT a broad
+   suite, which is CI's job on the PR and in the merge queue:
+   `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`,
+   or the test files you changed by path. A broad local run (the fast lane, the
+   whole suite, an impacted lane too broad to target) stops before collection;
+   that stop is the answer, not an obstacle — push and let CI run it.
+   `--broad-local` is only for reproducing a CI failure a narrower run will not show.
 2. **New app-state repo/schema = Postgres-only (A3 PG-first ratchet).** The
    DuckDB app-state backend is frozen — a NEW `src/repositories/<name>.py`
    DuckDB module, a NEW `_REGISTRY` entry with a DuckDB backend, and a NEW

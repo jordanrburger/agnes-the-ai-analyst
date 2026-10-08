@@ -195,6 +195,15 @@ person signs in with their own login offers three choices under
   changes as you.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
+Someone the agent is shared with sees, on the agent's card and under each
+connection, which of its tools are **not available to you** and why — the
+owner kept the connection to themselves, or your groups have no grant on the
+tool. A tool or connection your groups may not see at all is counted, not
+named. `agnes agent show <id>` prints the same warning, `agnes agent ask`
+prints it before the answer, and the agent itself is told at the start of a
+conversation, so it says so in its first reply instead of promising a step it
+cannot take.
+
 A token you gave the agent itself for a connection is the agent's own and
 works for everyone, whatever you choose. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
@@ -244,7 +253,7 @@ agnes agent memory archive <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
-agnes agent runs <slug>                   # recent runs and their status
+agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
 agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
 agnes agent job <job-id> --wait           # fetch a background run's answer
 ```
@@ -274,8 +283,10 @@ closes the existing one, whatever happens. If the agent is still working on an e
 message in that conversation, the command says so and exits without sending.
 
 **When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
-answers `agent_not_found`, the agent may not exist, or you may not have access to it or
-to chat. If you expected it to be available, ask your admin to check your access.
+answers `agent_not_found`, the agent may not exist, or you may not have access to it.
+If it answers `chat_access_denied`, your account cannot use chat, so no agent can be
+started for you. In either case, if you expected it to work, ask your admin to check
+your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting

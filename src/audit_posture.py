@@ -322,6 +322,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/wallet/key": "wallet.key.set",
     "DELETE /api/admin/wallet/key": "wallet.key.delete",
     "PUT /api/admin/wallet/rpc-url": "wallet.rpc.set",
+    "POST /api/admin/wallet/catalog/refreshes": "wallet.catalog.refresh",
     "PUT /api/v1/wallet/allowances/{user_id}": "wallet.allowance.set",
     "PUT /api/v1/wallet/allowances/{user_id}/freeze": "wallet.allowance.freeze",
     "POST /api/v1/wallet/mandates": "wallet.mandate.create",
@@ -905,8 +906,6 @@ POSTURE: dict[str, str] = {
     # branch, still a real cataloged row on its own path.
     "POST /marketplace.git/{path:path}": "marketplace.git_fetch",
     # -- app.web.router --------------------------------------------------------
-    "POST /admin/contribute-skill": "contributed_skill.create",
-    "POST /admin/contribute-skill/{name}/delete": "contributed_skill.delete",
     "POST /auth/logout": "logout",
     "POST /me/profile/refetch-groups": "exempt:debug_dry_run_no_write",
     "POST /slack/bind": "slack.bind",
@@ -1317,6 +1316,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_slack_secrets --
     "GET /api/admin/slack-secrets": "slack.secret.read",
     "GET /api/admin/wallet/secrets": "wallet.secrets.read",
+    "GET /api/admin/wallet/catalog": "wallet.catalog.read",
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
@@ -2004,7 +2004,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog": "exempt:ui_support",
     "GET /catalog/p/{slug}": "exempt:ui_support",
     "GET /catalog/r/{slug}": "exempt:ui_support",
-    "GET /_legacy/catalog/r/{slug}": "exempt:ui_support",
     "GET /catalog/semantics": "exempt:ui_support",
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
@@ -2610,6 +2609,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_status": "wallet.status.read",
     "wallet_my_purchases": "wallet.history.read",
     "wallet_discover": "wallet.discover.read",
+    "wallet_catalog_status": "wallet.catalog.read",
     "wallet_buy_access": "wallet.access.buy",
     "wallet_access_list": "wallet.access.read",
     "wallet_access_share": "wallet.access.share",

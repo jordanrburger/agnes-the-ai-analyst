@@ -23,6 +23,7 @@ from cli.client import (
     error_detail,
     error_detail_object,
 )
+from cli.config import get_server_url
 from cli.query_hints import purchased_access_hint
 
 wallet_app = typer.Typer(help="Agent Wallet: spending mandates for your agents (experimental)", no_args_is_help=True)
@@ -49,10 +50,29 @@ def _error_code(resp) -> str | None:
     return detail.get("code") if isinstance(detail, dict) else None
 
 
+def _duration(seconds: int) -> str:
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}m"
+    return f"{seconds}s"
+
+
+def _window(m: dict) -> str | None:
+    seconds = m.get("authorization_ceiling_seconds")
+    if isinstance(seconds, int) and not isinstance(seconds, bool):
+        return _duration(seconds)
+    return None
+
+
 def _line(m: dict) -> str:
-    return (
-        f"{m['id']}  {m['status']:<8}  ${m['amount_usd']}  agent={m['agent_id']}  until={m['expires_at']}  {m['task']}"
-    )
+    line = f"{m['id']}  {m['status']:<8}  ${m['amount_usd']}  agent={m['agent_id']}  until={m['expires_at']}"
+    window = _window(m)
+    if window is not None:
+        line += f"  window<={window} (new payments)"
+    elif m.get("authorization_ceiling_error"):
+        line += "  window misconfigured"
+    return f"{line}  {m['task']}"
 
 
 @mandate_app.command("create")
@@ -454,6 +474,11 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
     else:
         typer.echo(f"Mandate {status['mandate_id']}: {status.get('task')}")
     typer.echo(f"Remaining ${status.get('remaining_usd')}  outstanding ${status.get('outstanding_usd')}")
+    window = _window(status)
+    if window is not None:
+        typer.echo(f"Payment window for new payments: up to {window}")
+    elif status.get("authorization_ceiling_error"):
+        typer.echo(f"Payment window for new payments: unavailable ({status['authorization_ceiling_error']})")
     for p in status.get("recent") or []:
         typer.echo(f"{p['purchase_id']}  {p['state']:<8}  ${p['amount_usd']}  {p['reserved_at']}  {p['url']}")
 
@@ -553,17 +578,53 @@ def wallet_discover(
         return
     services = found.get("services") or []
     synced = found.get("catalog_synced_at") or "never"
+    typer.echo(
+        f"Searched {get_server_url().rstrip('/')} — catalog snapshot on {found.get('network')}, "
+        f"last refreshed {synced}."
+    )
+    _warn_if_stale(found)
     if not services:
-        typer.echo(f"No services found on {found.get('network')} (server catalog snapshot, refreshed {synced}).")
+        typer.echo("No services found.")
         typer.echo("source: server")
         return
-    typer.echo(f"Server catalog snapshot on {found.get('network')}, last refreshed {synced}.")
     for s in services:
         typer.echo(
             f"${s['price_usd']:<10}  {s['method']:<6}  {s['resource']}  pay to {s.get('pay_to') or '-'}  {s.get('description') or ''}"
         )
     typer.echo("Listed services are not an endorsement; quote one with `agnes wallet buy --quote` before buying.")
     typer.echo("source: server")
+
+
+def _interval_text(seconds: int) -> str:
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}m"
+    return f"{seconds}s"
+
+
+def _age_text(synced: object) -> str:
+    if not isinstance(synced, str):
+        return "never refreshed"
+    try:
+        at = datetime.fromisoformat(synced)
+    except ValueError:
+        return "of unknown age"
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return f"{int((datetime.now(UTC) - at).total_seconds() // 3600)}h old"
+
+
+def _warn_if_stale(found: dict) -> None:
+    interval = found.get("catalog_refresh_interval_seconds")
+    if found.get("catalog_stale") is not True or not isinstance(interval, int) or interval <= 0:
+        return
+    typer.echo(
+        f"warning: the catalog snapshot is {_age_text(found.get('catalog_synced_at'))} "
+        f"(refreshes every {_interval_text(interval)}); results may be outdated — "
+        "an admin can check with `agnes admin wallet catalog status`",
+        err=True,
+    )
 
 
 def _access_error(resp) -> tuple[str, str | None]:

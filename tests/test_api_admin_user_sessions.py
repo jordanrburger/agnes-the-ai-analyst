@@ -90,6 +90,8 @@ class TestListUserSessions:
         assert row["session_file"] == "sess-abc-123.jsonl"
         assert row["processed"] is False
         assert row["tool_calls"] == 0
+        assert "mcp_calls" not in row
+        assert "subagent_dispatches" not in row
 
     def test_upload_api_dir_file_appears_as_unprocessed(self, seeded_app, admin_user, session_data_dir):
         """Sessions uploaded via /api/upload/sessions land under

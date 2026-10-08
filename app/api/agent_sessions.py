@@ -89,7 +89,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.agent_runtime import AgentRuntimePrincipal, concurrency_cap_detail, require_agent_runtime_principal
+from app.api.agent_runtime import AgentRuntimePrincipal, concurrency_cap_detail, require_agent_creation_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
@@ -505,7 +505,7 @@ async def create_agent_session(
     slug: str,
     body: CreateAgentSessionBody,
     request: Request,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     user, agent = principal.user, principal.agent
     manager = get_current_chat_manager()
