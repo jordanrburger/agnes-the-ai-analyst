@@ -671,6 +671,18 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     return payload.get("jti") or None
 
 
+def is_chat_session_credential(request: Request) -> bool:
+    token = bearer_token(request.headers.get("authorization", ""))
+    if not token:
+        token = request.cookies.get("access_token")
+    if not token:
+        return False
+    from app.auth.jwt import verify_token
+
+    payload = verify_token(token) or {}
+    return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
+
+
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
     """Like get_current_user but rejects every non-interactive token kind —
     for endpoints that must not be callable via a long-lived service or CI

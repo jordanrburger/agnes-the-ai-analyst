@@ -59,6 +59,7 @@ from typer.core import TyperGroup
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
+from cli.config import conversation_link
 from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.query_hints import chat_session_not_found_hint
@@ -2303,9 +2304,10 @@ def _render_sessions_table(rows: list[dict]) -> None:
             ]
         )
         agent = row.get("agent_label") or "Default agent"
+        link = conversation_link(row.get("url"), row.get("id"))
         typer.echo(
             f"{flags}  {row.get('id', ''):20s} {row.get('title') or '(untitled)':40.40s} "
-            f"{agent:20.20s} msgs={row.get('message_count', 0)}"
+            f"{agent:20.20s} msgs={row.get('message_count', 0)}" + (f"  {link}" if link else "")
         )
 
 

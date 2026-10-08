@@ -49,10 +49,29 @@ def _error_code(resp) -> str | None:
     return detail.get("code") if isinstance(detail, dict) else None
 
 
+def _duration(seconds: int) -> str:
+    if seconds % 3600 == 0:
+        return f"{seconds // 3600}h"
+    if seconds % 60 == 0:
+        return f"{seconds // 60}m"
+    return f"{seconds}s"
+
+
+def _window(m: dict) -> str | None:
+    seconds = m.get("authorization_ceiling_seconds")
+    if isinstance(seconds, int) and not isinstance(seconds, bool):
+        return _duration(seconds)
+    return None
+
+
 def _line(m: dict) -> str:
-    return (
-        f"{m['id']}  {m['status']:<8}  ${m['amount_usd']}  agent={m['agent_id']}  until={m['expires_at']}  {m['task']}"
-    )
+    line = f"{m['id']}  {m['status']:<8}  ${m['amount_usd']}  agent={m['agent_id']}  until={m['expires_at']}"
+    window = _window(m)
+    if window is not None:
+        line += f"  window<={window} (new payments)"
+    elif m.get("authorization_ceiling_error"):
+        line += "  window misconfigured"
+    return f"{line}  {m['task']}"
 
 
 @mandate_app.command("create")
@@ -454,6 +473,11 @@ def wallet_status(as_json: bool = typer.Option(False, "--json", help="Machine-re
     else:
         typer.echo(f"Mandate {status['mandate_id']}: {status.get('task')}")
     typer.echo(f"Remaining ${status.get('remaining_usd')}  outstanding ${status.get('outstanding_usd')}")
+    window = _window(status)
+    if window is not None:
+        typer.echo(f"Payment window for new payments: up to {window}")
+    elif status.get("authorization_ceiling_error"):
+        typer.echo(f"Payment window for new payments: unavailable ({status['authorization_ceiling_error']})")
     for p in status.get("recent") or []:
         typer.echo(f"{p['purchase_id']}  {p['state']:<8}  ${p['amount_usd']}  {p['reserved_at']}  {p['url']}")
 

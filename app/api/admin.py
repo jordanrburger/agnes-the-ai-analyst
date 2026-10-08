@@ -81,6 +81,7 @@ from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
 from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
+from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization_ceiling
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -1574,7 +1575,12 @@ def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
 
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
-    if not isinstance(patch, dict) or "network" not in patch:
+    if not isinstance(patch, dict):
+        return
+    ceiling = patch.get("authorization_validity_seconds")
+    if ceiling not in (None, "") and not valid_authorization_ceiling(ceiling):
+        raise HTTPException(status_code=422, detail=AUTHORIZATION_CEILING_ERROR)
+    if "network" not in patch:
         return
     value = patch["network"]
     if value is None or value == "":
@@ -3666,8 +3672,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "authorization_validity_seconds": {
             "kind": "int",
-            "default": 120,
-            "hint": "How long a signed payment authorization stays valid.",
+            "default": 900,
+            "hint": "Longest time a merchant can collect a payment the wallet signs. The wallet uses the merchant's maxTimeoutSeconds (60 if unset), up to this value. Applies to payments signed after the change. A whole number of seconds above 0.",
         },
         "reserved_lease_seconds": {
             "kind": "int",
@@ -4206,9 +4212,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The paste-a-SKILL.md publish page (/admin/contribute-skill), the "
                 'landing target for an external "Load skill to Agnes" button. '
                 "OFF by default since the admin cleanup — the Library's skill "
-                "builder is the supported path. Both POST handlers carry the gate "
-                "too, so a stale external button gets a redirect home rather than "
-                "a silent publish."
+                "builder is the supported path. A stale external button lands on the "
+                "home page rather than a publish form."
             ),
         },
         "chat_stream_block_sealing": {

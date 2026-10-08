@@ -1,12 +1,10 @@
 """Shared foundation-tool registry for Agnes MCP servers.
 
 The SSE MCP server (``app/api/mcp_http.py``) and the Streamable-HTTP MCP
-server (``app/api/mcp_streamable.py``) each expose the same 24 server-side
+server (``app/api/mcp_streamable.py``) each expose the same server-side
 tools — catalog/schema/query, Collections, knowledge search, skills, stack
 subscription, store, and admin surfaces — but authenticate callers through
-different mechanisms (PAT context var vs. OAuth access token). Historically
-each transport hand-duplicated the ``@mcp.tool()`` definitions, and the
-duplicates drifted: the streamable transport silently lost 18 of 24 tools.
+different mechanisms (PAT context var vs. OAuth access token).
 
 This module is the single source of truth. ``register_foundation_tools``
 registers every tool onto a caller-supplied ``FastMCP`` instance, parameterized
@@ -7514,9 +7512,13 @@ def register_foundation_tools(
         agent that started there got `404 data_app_not_found` and had no way
         forward — REST and the CLI both had a create, this surface did not.
 
-        The app is created empty. Seed it before deploying: clone the repo with
-        `data_app_git_credential`, copy the baked scaffold from
-        `/work/scaffolds/nodejs-dashboard/`, push to `main`, then
+        The app is created empty. Seed it before deploying: in a chat sandbox
+        clone the repo through the relay (`git clone
+        "$AGNES_SERVER_BASE/data-apps.git/<slug>"`, no credential in the URL); a
+        client outside the chat sandbox clones with the URL from
+        `data_app_git_credential`. Then copy the baked scaffold from
+        `scaffolds/nodejs-dashboard/` inside the `agnes-data-apps-extras` skill
+        directory, push to `main`, then
         `data_app_create_draft` and `data_app_deploy(draft_slug, mode="dev")`
         — every dev deploy needs a draft, the very first included
         (`dev_requires_draft` otherwise). A prod deploy of a brand-new app
@@ -7557,8 +7559,11 @@ def register_foundation_tools(
             branch: Iteration branch name (default ``"init"``).
 
         Returns ``{"id", "slug", "branch", "git_clone_url"}`` — the draft's
-        slug and a git push credential embedded in the clone URL. Mirrors
-        ``POST /api/data-apps/{slug}/drafts`` and ``agnes app draft create``.
+        slug and the clone URL. From a chat sandbox the URL is the credential-free
+        relay (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and no push credential
+        is minted; from any other client it embeds a 24-hour push credential.
+        Mirrors ``POST /api/data-apps/{slug}/drafts`` and
+        ``agnes app draft create``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -7601,6 +7606,10 @@ def register_foundation_tools(
     async def data_app_git_credential(slug: str) -> dict:
         """Mint a fresh git push credential for a data app — app owner or Admin only.
 
+        From a chat sandbox this mints nothing and returns the credential-free
+        relay URL (`$AGNES_SERVER_BASE/data-apps.git/<slug>`), so a push token
+        never lands in the conversation; clone and push through that URL.
+
         Args:
             slug: The app's slug (a prod app; drafts push through the same
                   parent-repo credential minted here or at draft-create time).
@@ -7609,22 +7618,10 @@ def register_foundation_tools(
         push credential. Mirrors ``POST /api/data-apps/{slug}/git-credential``
         and ``agnes app git-credential``.
 
-        Not gated to an interactive session, and deliberately so — note the
-        contrast with ``agent_list`` above, which 403s on this PAT-authenticated
-        SSE transport. The mint is not what grants push authority: the git
-        surface admits a plain PAT for a push directly (``allowed = is_owner or
-        admin`` in ``app/api/data_apps_git.py``, pinned by
-        ``tests/test_data_apps_git.py::test_push_allowed_for_owner``), so the
-        same caller reaches the same repo one ``git push`` away with no tool
-        call at all. Refusing here would break ``agnes app git-credential``
-        (PAT-authenticated) for a boundary that does not exist.
-
-        What the credential no longer is, since the parent-binding fix, is
-        durable past its minter: it carries the caller's own token id and dies
-        when that credential is revoked. Still, the returned URL embeds a live
-        24-hour push credential and a tool result is archived in the
-        conversation transcript — prefer the CLI when a human is at a terminal,
-        and revoke the parent PAT if a transcript leaks.
+        For clients outside the chat sandbox (an analyst's own machine, an
+        external MCP client) the URL embeds a live 24-hour push credential,
+        pinned to the app's slug, usable for git only, and dead with the token
+        that minted it. Revoke the parent PAT if a transcript leaks.
         """
         async with httpx.AsyncClient() as c:
             r = await c.post(

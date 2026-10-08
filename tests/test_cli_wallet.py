@@ -989,3 +989,56 @@ def test_update_other_errors_still_print_the_server_message():
     result, _get, _p = _update("--expected-revision", "4", "--amount", "8", patched=refused)
     assert result.exit_code == 1
     assert "retry in a moment" in result.output
+
+
+WINDOW = {"authorization_ceiling_seconds": 900, "authorization_ceiling_error": None}
+BROKEN_WINDOW = {
+    "authorization_ceiling_seconds": None,
+    "authorization_ceiling_error": "wallet.authorization_validity_seconds must be a whole number of seconds above 0",
+}
+
+
+@pytest.mark.parametrize(("seconds", "shown"), [(900, "window<=15m"), (90, "window<=90s"), (7200, "window<=2h")])
+def test_mandate_list_shows_the_payment_window_for_new_payments(seconds, shown):
+    row = {**MANDATE, **WINDOW, "authorization_ceiling_seconds": seconds}
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, [row])):
+        result = runner.invoke(app, ["wallet", "mandate", "list"])
+    assert result.exit_code == 0, result.output
+    assert f"{shown} (new payments)" in result.output
+
+
+def test_mandate_list_says_when_the_payment_window_is_misconfigured():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, [{**MANDATE, **BROKEN_WINDOW}])):
+        result = runner.invoke(app, ["wallet", "mandate", "list"])
+    assert "window misconfigured" in result.output
+
+
+def test_mandate_list_json_carries_the_raw_window():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, [{**MANDATE, **WINDOW}])):
+        result = runner.invoke(app, ["wallet", "mandate", "list", "--json"])
+    assert json.loads(result.output)[0]["authorization_ceiling_seconds"] == 900
+
+
+def test_status_prints_the_payment_window_for_new_payments():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**STATUS, **WINDOW})):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert "Payment window for new payments: up to 15m" in result.output
+
+
+def test_status_prints_the_window_error():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**STATUS, **BROKEN_WINDOW})):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert "Payment window for new payments: unavailable" in result.output
+    assert "wallet.authorization_validity_seconds" in result.output
+
+
+def test_status_json_carries_the_raw_window():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, {**STATUS, **WINDOW})):
+        result = runner.invoke(app, ["wallet", "status", "--json"])
+    assert json.loads(result.output)["authorization_ceiling_seconds"] == 900
+
+
+def test_status_from_an_older_server_prints_no_window():
+    with patch("cli.commands.wallet.api_get", return_value=_resp(200, STATUS)):
+        result = runner.invoke(app, ["wallet", "status"])
+    assert "Payment window" not in result.output

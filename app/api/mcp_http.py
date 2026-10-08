@@ -38,19 +38,6 @@ Cowork bundle settings.json points to:
     {server_url}/api/mcp/sse
 
 with header  Authorization: Bearer <PAT>  set by Claude Code.
-
-Tools available: the 29 foundation tools registered by
-``app/api/mcp/foundation_tools.py`` — server_info, catalog, collections_list,
-collection_get, collections_search, knowledge_search, collections_reingest,
-schema, describe, query, skills, chat_skills, stack_browse, stack_subscribe,
-stack_unsubscribe, store_rate, store_status, store_publish_markdown,
-documentation_api, list_contributed_skills, contribute_skill,
-delete_contributed_skill, admin_config_surface, admin_source_connections_list,
-admin_knowledge_digests_list, admin_knowledge_digest_get,
-admin_knowledge_digest_create, admin_knowledge_digest_update,
-admin_knowledge_digest_delete.
-(query_local and pull require a local analyst filesystem — not available
- in the server context.)
 """
 
 from __future__ import annotations

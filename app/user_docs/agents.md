@@ -249,7 +249,7 @@ agnes agent memory archive <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
-agnes agent runs <slug>                   # recent runs and their status
+agnes agent runs <slug>                   # recent runs, their status and a link to each conversation
 agnes agent ask <slug> "…" --background   # start a long run, print job and run ids, exit
 agnes agent job <job-id> --wait           # fetch a background run's answer
 ```

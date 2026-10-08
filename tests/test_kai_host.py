@@ -1104,6 +1104,42 @@ def test_the_workspace_archive_never_walks_the_uploads_directory(seeded_app, kai
     assert not [n for n in names if n.startswith("uploads/")], names
 
 
+def test_the_workspace_archive_carries_the_data_app_kit_under_a_template_override(
+    seeded_app, kai_env, monkeypatch, tmp_path
+):
+    import tarfile
+
+    from app.api import kai as kai_module
+    from app.chat.marketplace_payload import materialize_plugin_components
+    from src.marketplace import _BUILTIN_CONTENT_DIR
+
+    override = tmp_path / "override"
+    override.mkdir()
+    (override / "CLAUDE.md").write_text("operator template\n", encoding="utf-8")
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (override, True))
+    plugin = {
+        "marketplace_id": "agnes-builtin",
+        "prefixed_name": "agnes-builtin-data-app-builder",
+        "manifest_name": "data-app-builder",
+        "plugin_dir": _BUILTIN_CONTENT_DIR / "plugins" / "data-app-builder",
+    }
+    monkeypatch.setattr(
+        kai_module,
+        "_marketplace_components",
+        lambda conn, owner: materialize_plugin_components(conn, owner, plugins=[plugin]),
+    )
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    resp = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"})
+    assert resp.status_code == 200, resp.text
+    with tarfile.open(fileobj=io.BytesIO(resp.content), mode="r:gz") as tar:
+        names = set(tar.getnames())
+    skill_dir = ".claude/skills/agnes-data-apps-extras"
+    assert f"{skill_dir}/SKILL.md" in names
+    assert f"{skill_dir}/scaffolds/nodejs-dashboard/package.json" in names
+    assert f"{skill_dir}/scaffolds/nodejs-dashboard/server/index.ts" in names
+
+
 def _mint_agent_session(seeded_app, agent_kwargs, memories=()):
     """An engine credential for a session BOUND to an agent — the shape
     `ChatManager.create_session(agent_id=...)` produces on an engine instance
