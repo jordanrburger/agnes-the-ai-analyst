@@ -4134,6 +4134,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "telemetry_session_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_session_download", False),
+            "hint": (
+                "Offer Download in the Activity center for a session received over telemetry, "
+                "which has no uploaded file. The session is rebuilt as JSONL from its stored "
+                "events and served only to the person who owns it. OFF lists telemetry sessions "
+                "without a Download link. Needs a Postgres-backed instance."
+            ),
+        },
         "agent_job_durable_runs": {
             "kind": "bool",
             "default": _flag_default("features", "agent_job_durable_runs", False),
