@@ -56,9 +56,6 @@ DYNAMIC_CHROME_LINKS = {
 # reason; an entry without one is drift, not a decision.
 KNOWN_UNLINKED = {
     "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
-    "/marketplace/format-guide": (
-        "linked from the React Flea Market guide (/marketplace/guide/flea), which this template sweep does not read"
-    ),
 }
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.
