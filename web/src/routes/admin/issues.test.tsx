@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/admin/issues'
@@ -192,7 +193,7 @@ describe('AdminIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).getByText('Reported by ada@example.com')).toBeInTheDocument()
-    expect(within(panel).getByLabelText('Reply')).toBeInTheDocument()
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Send reply' })).toBeInTheDocument()
   })
 
@@ -247,7 +248,7 @@ describe('AdminIssuesPage', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Reply'), 'Any update?')
+    typeComment(await within(panel).findByLabelText('Reply'), 'Any update?')
     await userEvent.click(within(panel).getByRole('button', { name: 'Send reply' }))
     await within(panel).findByText(
       'This report is closed in the support tracker, so replies are turned off.',

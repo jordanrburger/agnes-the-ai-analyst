@@ -1198,9 +1198,8 @@ def get_contribute_skill_enabled() -> bool:
     nav entry are exposed.
 
     **Off by default** since the admin cleanup — the Library's skill builder is
-    the supported path. Both POST handlers read this gate too, not just the GET:
-    a stale external button must get a redirect home rather than silently
-    publish into the contributed marketplace.
+    the supported path. While it is off the page redirects home, so a stale
+    external button cannot open a publish form.
 
     Resolution: env var > ``features.contribute_skill_enabled`` YAML > False.
     """

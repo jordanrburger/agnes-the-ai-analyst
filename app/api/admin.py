@@ -3013,8 +3013,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How many chat conversations ONE person may have live at the "
                 "same time, across every surface (web, Slack, agent API). "
                 "Reaching it refuses the NEXT new conversation with a 429 "
-                "until one is closed or goes idle (chat.idle_ttl_seconds); "
-                "conversations already running are never cut short. Live "
+                "(code concurrency_cap, with open/cap counts) until one of them "
+                "finishes its turn or is deleted; conversations already running "
+                "are never cut short. People see their own count on GET /api/me "
+                "and in `agnes status`. Live "
                 "sessions of one person share one workspace directory, so "
                 "raising this also raises the chance two agents write the same "
                 "files. Takes effect on the next new conversation — no restart "
@@ -3263,6 +3265,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "with 413 sql_too_long before any parsing, so one oversized statement cannot tie up "
                 "the server. Default 1048576 (1 MiB). Read on every request; a save applies without "
                 "a restart."
+            ),
+        },
+        "max_inspected_sql_bytes": {
+            "kind": "int",
+            "default": 262_144,
+            "hint": (
+                "Largest SQL text, in bytes, that is checked against access rules by parsing it. "
+                "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
+                "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
+                "Read on every request; a save applies without a restart."
             ),
         },
     },
@@ -4194,9 +4206,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The paste-a-SKILL.md publish page (/admin/contribute-skill), the "
                 'landing target for an external "Load skill to Agnes" button. '
                 "OFF by default since the admin cleanup — the Library's skill "
-                "builder is the supported path. Both POST handlers carry the gate "
-                "too, so a stale external button gets a redirect home rather than "
-                "a silent publish."
+                "builder is the supported path. A stale external button lands on the "
+                "home page rather than a publish form."
             ),
         },
         "chat_stream_block_sealing": {

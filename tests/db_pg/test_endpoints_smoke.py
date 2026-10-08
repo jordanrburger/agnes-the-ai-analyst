@@ -1443,7 +1443,6 @@ class TestUserDocumentationSmoke:
     COVERED_ROUTES = {
         "GET /api/documentation",
         "GET /api/documentation/{slug}",
-        "GET /documentation/{slug}",
     }
 
     def test_api_list_and_get(self, seeded_app_both):
@@ -4369,8 +4368,6 @@ KNOWN_UNTESTED = {
     # covered by tests/test_skill_contribution.py and
     # tests/test_admin_contributed_skills_api.py; not duplicated in this smoke sweep.
     "GET /admin/contribute-skill",
-    "POST /admin/contribute-skill",
-    "POST /admin/contribute-skill/{name}/delete",
     "GET /api/admin/contributed-skills",
     "POST /api/admin/contributed-skills",
     "DELETE /api/admin/contributed-skills/{name}",

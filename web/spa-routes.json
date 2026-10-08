@@ -78,6 +78,15 @@
       "admin": true
     },
     {
+      "path": "/admin/contribute-skill",
+      "spa": true,
+      "legacy": false,
+      "title": "Contribute a skill",
+      "chrome": "admin",
+      "guard": "contribute_skill",
+      "admin": true
+    },
+    {
       "path": "/admin/studio",
       "spa": true,
       "legacy": false,
@@ -249,7 +258,8 @@
     },
     {
       "path": "/documentation/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Documentation",
       "chrome": "app",
       "admin": false,
@@ -350,7 +360,8 @@
     },
     {
       "path": "/catalog/r/{slug}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
       "title": "Recipe",
       "chrome": "app",
       "admin": false,

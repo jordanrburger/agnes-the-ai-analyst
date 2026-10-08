@@ -685,6 +685,7 @@ def _auth_status_payload() -> dict:
         "account_id": body.get("account_id"),
         "instance_id": (body.get("instance") or {}).get("id"),
         "expires_at": expires_at_iso,
+        "conversations": body.get("conversations"),
     }
 
 

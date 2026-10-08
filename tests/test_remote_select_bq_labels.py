@@ -12,6 +12,7 @@ from unittest.mock import MagicMock
 import pyarrow as pa
 
 from app.api import query as query_module
+from tests.helpers.analytics_catalog import GateCatalog
 
 
 class _FakeAnalytics:
@@ -46,7 +47,11 @@ def _common_patches(monkeypatch, analytics):
     # Admin (allowed is None) → skip the per-view RBAC loop and its
     # information_schema query.
     monkeypatch.setattr(query_module, "get_accessible_tables", lambda user, conn: None)
-    monkeypatch.setattr(query_module, "get_analytics_db_readonly", lambda: analytics)
+    monkeypatch.setattr(
+        query_module,
+        "get_analytics_db_readonly",
+        lambda: GateCatalog(analytics, views=["web_view", "local_view"]),
+    )
     monkeypatch.setattr(query_module, "find_internal_refs", lambda sql: False)
     # No BQ dry-run set → skip the estimate/quota-record branch.
     monkeypatch.setattr(
