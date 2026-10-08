@@ -268,6 +268,22 @@ def _all_prompt_bindings() -> dict[str, str]:
     return {r["agent_id"]: r["git_path"] for r in rows}
 
 
+def _all_artifact_bindings() -> dict[str, str]:
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        return agent_prompt_bindings_repo().list_artifact_bound()
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _instructions_artifact(row: dict[str, Any], uid: str) -> dict[str, Any]:
+    from src.voice.instructions import instruction_artifact_status
+
+    status = instruction_artifact_status(row, {"id": uid, "is_admin": is_user_admin(uid)})
+    return {key: status[key] for key in ("artifact_id", "title", "editors", "warning")}
+
+
 def _prompt_binding_git_path(agent_id: str) -> str | None:
     """Repo path this agent's prompt is bound to, or None when unbound.
 
@@ -343,6 +359,7 @@ def _serialize(
     *,
     scope_rows: list[dict[str, Any]] | None = None,
     prompt_bindings: dict[str, str] | None = None,
+    artifact_bindings: dict[str, str] | None = None,
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
@@ -438,6 +455,16 @@ def _serialize(
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
+    out["instructions_artifact"] = None
+    if disclose and uid is not None:
+        if artifact_bindings is None:
+            from src.voice.instructions import bound_artifact_id
+
+            bound_artifact = bound_artifact_id(row)
+        else:
+            bound_artifact = artifact_bindings.get(agent_key)
+        if bound_artifact is not None:
+            out["instructions_artifact"] = _instructions_artifact(row, uid)
     if uid is not None:
         mine = row.get("owner_user_id") == uid
         out["mine"] = mine
@@ -808,6 +835,7 @@ async def list_agents(
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
     bindings_by_agent = _all_prompt_bindings() if rows else {}
+    artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
     # ONE schedule count for the whole page, same reason.
     schedules_by_agent = _schedule_counts(uid) if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
@@ -829,6 +857,7 @@ async def list_agents(
                 r,
                 scope_rows=scope_by_agent.get(r["id"], []),
                 prompt_bindings=bindings_by_agent,
+                artifact_bindings=artifact_bindings_by_agent,
                 uid=uid,
                 owner_names=owner_names,
                 auth=auth,

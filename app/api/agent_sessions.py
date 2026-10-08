@@ -121,6 +121,7 @@ from src.source_access.session_origin import (
     mark_driven_by_foreign_principal,
     origin_for_request,
 )
+from src.voice.instructions import InstructionAccessDenied
 
 logger = logging.getLogger(__name__)
 
@@ -527,6 +528,8 @@ async def create_agent_session(
         )
     except ConcurrencyCapHit as exc:
         raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
     except RuntimeError as exc:
         # `ChatManager.create_session` raises this specific message when
         # `chat.enabled` is false at the config level — normally unreachable

@@ -4103,6 +4103,9 @@ class TestWalletFinanceR2:
 
 
 KNOWN_UNTESTED = {
+    "GET /api/v1/agents/{agent_id}/instruction-artifact",
+    "PUT /api/v1/agents/{agent_id}/instruction-artifact",
+    "DELETE /api/v1/agents/{agent_id}/instruction-artifact",
     # Chat-upload cross-chat attach (TEAG-212): GET needs a real caller with
     # uploads to be meaningful (not parameter-free for this sweep in spirit —
     # an empty list is a valid but uninteresting 200); POST needs a path

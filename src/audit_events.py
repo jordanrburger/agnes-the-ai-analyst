@@ -316,6 +316,16 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
     ),
+    "agent.instructions.bind_artifact": AuditEvent(
+        "agent.instructions.bind_artifact",
+        "mutation",
+        "An agent was set to take its instructions from an artifact.",
+    ),
+    "agent.instructions.unbind_artifact": AuditEvent(
+        "agent.instructions.unbind_artifact",
+        "mutation",
+        "An agent stopped taking its instructions from an artifact.",
+    ),
     "agent_prompt.bind": AuditEvent(
         "agent_prompt.bind",
         "mutation",

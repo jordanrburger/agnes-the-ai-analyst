@@ -102,6 +102,7 @@ from src.session_purge import PurgeReport, purge_chat_sessions
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
+from src.voice.instructions import InstructionAccessDenied
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -488,6 +489,8 @@ async def create_session(
         )
     except ConcurrencyCapHit as exc:
         raise _concurrency_cap_http(exc) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"kind": exc.code, "hint": str(exc)}) from exc
     attached = attach_uploads_to_new_chat(user["email"], carried, s.id) if carried else []
     ticket = _issue_ticket(s.id, user["email"])
     audit_params: dict[str, Any] = {"surface": body.surface}
