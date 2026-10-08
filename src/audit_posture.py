@@ -441,6 +441,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
+    "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
     # -- app.api.agent_credentials ---------------------------------------------
@@ -2367,6 +2368,7 @@ WS_POSTURE: dict[str, str] = {
     # The caller's OWN conversations' status changes (running / awaiting input /
     # idle) — no content, no other user's data; its ticket issuance is audited.
     "WS /api/chat/status/stream": "exempt:self",
+    "WS /api/v1/agents/{slug}/voice": "exempt:self",
     # -- app.api.mcp_streamable / app.api.mcp_sse --------------------------------
     # Transport-level mounts; the actual tool invocations they carry are audited
     # per-call elsewhere (`mcp.tool_call`, `mcp.passthrough_call`).

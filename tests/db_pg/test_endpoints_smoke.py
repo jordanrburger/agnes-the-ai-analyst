@@ -4148,6 +4148,7 @@ class TestWalletFinanceR2:
 
 
 KNOWN_UNTESTED = {
+    "POST /api/v1/agents/{slug}/voice/ticket",
     "GET /api/v1/agents/{agent_id}/voice-settings",
     "PUT /api/v1/agents/{agent_id}/voice-settings",
     "GET /api/v1/agents/{agent_id}/instruction-artifact",
