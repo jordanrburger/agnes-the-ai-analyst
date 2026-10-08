@@ -10,6 +10,12 @@ _SENSITIVE_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _HEADER_LINE_RE = re.compile(r"([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)")
+_CREDENTIAL_HEADER_RE = re.compile(
+    r"(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature",
+    re.IGNORECASE,
+)
+_CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
+_CREDENTIAL_VALUE_RE = re.compile(r"\S+")
 MASKED_HEADER_VALUE = "•" * 8
 
 
@@ -28,7 +34,12 @@ def _mask_header_line(line: str) -> str:
     ending = "\r" if line.endswith("\r") else ""
     body = line[: len(line) - len(ending)]
     match = _HEADER_LINE_RE.fullmatch(body)
-    if match is None or not match.group(4).strip() or not _SENSITIVE_HEADER_RE.search(match.group(2)):
+    if match is None or not match.group(4).strip():
+        return line
+    name, value = match.group(2), match.group(4).strip()
+    exact = _CREDENTIAL_HEADER_RE.fullmatch(name) is not None
+    suffixed = _CREDENTIAL_SUFFIX_RE.fullmatch(name) is not None and _CREDENTIAL_VALUE_RE.fullmatch(value) is not None
+    if not exact and not suffixed:
         return line
     return f"{match.group(1)}{match.group(2)}{match.group(3)}{MASKED_HEADER_VALUE}{ending}"
 

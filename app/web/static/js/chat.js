@@ -4242,21 +4242,40 @@ function _transcriptToolPart(part) {
   return out;
 }
 
+function _transcriptCompact(text) {
+  return text.replace(/\s+/g, "");
+}
+
+function _transcriptAfterCompactPrefix(text, length) {
+  let seen = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (seen === length) return text.slice(i);
+    if (!/\s/.test(text[i])) seen += 1;
+  }
+  return "";
+}
+
 function _transcriptInterruptionNotice(m, parts) {
   const interrupted = (m.tool_calls || []).some((tc) => tc && tc.interrupted);
   if (!interrupted) return "";
-  const written = parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join("");
+  const written = _transcriptCompact(parts.filter((p) => p.type === "text" && typeof p.text === "string").map((p) => p.text).join(""));
   let text = (m.content || "").trim();
-  if (text.startsWith(written.trim())) text = text.slice(written.trim().length).trim();
-  return !text || written.includes(text) ? "" : text;
+  let compact = _transcriptCompact(text);
+  if (written && compact.startsWith(written)) {
+    text = _transcriptAfterCompactPrefix(text, written.length).trim();
+    compact = _transcriptCompact(text);
+  }
+  return !compact || written.includes(compact) ? "" : text;
 }
 
 function _transcriptPartsLines(m) {
   const stored = m.parts.filter((p) => p && typeof p === "object");
   const notice = _transcriptInterruptionNotice(m, stored);
-  const parts = notice ? [...stored, { type: "text", text: notice }] : stored;
+  const kept = stored.slice(0, _TRANSCRIPT_MAX_PARTS - (notice ? 1 : 0));
+  const parts = notice ? [...kept, { type: "text", text: notice }] : kept;
+  const omitted = stored.length - kept.length;
   const out = [];
-  for (const part of parts.slice(0, _TRANSCRIPT_MAX_PARTS)) {
+  for (const part of parts) {
     if (part.type === "tool") {
       out.push(..._transcriptToolPart(part));
       continue;
@@ -4265,7 +4284,7 @@ function _transcriptPartsLines(m) {
     out.push(stripNextActionsFence(text.slice(0, _TRANSCRIPT_TEXT_PART_MAX_CHARS).trim()), "");
     if (text.length > _TRANSCRIPT_TEXT_PART_MAX_CHARS) out.push(`… truncated (${text.length} chars)`, "");
   }
-  if (parts.length > _TRANSCRIPT_MAX_PARTS) out.push(`… ${parts.length - _TRANSCRIPT_MAX_PARTS} more parts not shown`, "");
+  if (omitted > 0) out.push(`… ${omitted} more parts not shown`, "");
   return out;
 }
 
@@ -10015,12 +10034,20 @@ const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
 const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature)$/i;
+const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
+const _CREDENTIAL_VALUE_RE = /^\S+$/;
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
   const body = ending ? line.slice(0, -1) : line;
   const match = _HEADER_LINE_RE.exec(body);
-  if (!match || !match[4].trim() || !_SENSITIVE_HEADER_RE.test(match[2])) return line;
+  if (!match || !match[4].trim()) return line;
+  const name = match[2];
+  const value = match[4].trim();
+  const exact = _CREDENTIAL_HEADER_RE.test(name);
+  const suffixed = _CREDENTIAL_SUFFIX_RE.test(name) && _CREDENTIAL_VALUE_RE.test(value);
+  if (!exact && !suffixed) return line;
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 

@@ -176,8 +176,34 @@ class TestIdempotentAndInterrupted:
             tool_calls=[{"interrupted": True, "reason": "timeout"}],
         )
         assert out[:2] == parts
-        assert out[2] == {"type": "text", "text": "This answer was interrupted: the question timed out."}
+        assert out[2] == {
+            "type": "text",
+            "text": "This answer was interrupted: the question timed out.",
+            "notice": True,
+        }
 
     def test_a_normal_answer_does_not_repeat_its_content(self):
         parts = [{"type": "text", "text": "Done."}]
         assert tp.synthesize_parts(content="Done.", parts=parts, tool_calls=None) == parts
+
+    def test_text_split_by_tool_calls_is_not_repeated_as_a_notice(self):
+        parts = [{"type": "text", "text": "First part."}, _tool(), {"type": "text", "text": "Second part."}]
+        out = tp.synthesize_parts(
+            content="First part.\n\nSecond part.\n\nStopped: the turn timed out.",
+            parts=parts,
+            tool_calls=[{"interrupted": True}],
+        )
+        assert out[-1]["text"] == "Stopped: the turn timed out."
+
+    def test_a_notice_alone_in_content_is_kept_whole(self):
+        parts = [{"type": "text", "text": "Partial."}]
+        out = tp.synthesize_parts(content="Interrupted.", parts=parts, tool_calls=[{"interrupted": True}])
+        assert out[-1]["text"] == "Interrupted."
+
+    def test_the_notice_survives_the_part_cap(self):
+        many = [{"type": "text", "text": str(i)} for i in range(tp.MAX_PARTS_PER_MESSAGE + 5)]
+        parts = tp.synthesize_parts(content="0 Interrupted now.", parts=many, tool_calls=[{"interrupted": True}])
+        bounded, omitted = tp.bound_parts(parts)
+        assert len(bounded) == tp.MAX_PARTS_PER_MESSAGE
+        assert bounded[-1]["text"].endswith("Interrupted now.")
+        assert omitted == len(many) - (tp.MAX_PARTS_PER_MESSAGE - 1)

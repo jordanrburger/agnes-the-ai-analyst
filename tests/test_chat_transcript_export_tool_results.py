@@ -199,3 +199,46 @@ def test_web_export_keeps_the_interruption_notice_and_applies_the_cli_limits():
     )
     assert "z" * 32001 not in long_text
     assert "… truncated (33000 chars)" in long_text
+
+
+SPLIT_INTERRUPTED = [
+    {
+        "role": "assistant",
+        "content": "First part.\n\nSecond part.\n\nStopped: the turn timed out.",
+        "created_at": "t",
+        "tool_calls": [{"interrupted": True, "reason": "timeout"}],
+        "parts": [
+            {"type": "text", "text": "First part."},
+            {"type": "tool", "tool": "Bash", "args": {"command": "ls"}, "state": "input-available"},
+            {"type": "text", "text": "Second part."},
+        ],
+    }
+]
+
+
+def test_cli_notice_after_split_text_is_not_a_repeat_of_the_answer():
+    md = chat_mod.render_transcript(SPLIT_INTERRUPTED)
+    assert md.count("First part.") == 1
+    assert md.count("Second part.") == 1
+    assert "Stopped: the turn timed out." in md
+
+
+@needs_node
+def test_web_notice_after_split_text_is_not_a_repeat_and_survives_the_cap():
+    md = _web_markdown(SPLIT_INTERRUPTED)
+    assert md.count("First part.") == 1
+    assert "Stopped: the turn timed out." in md
+    many = [{"type": "text", "text": f"p{i}"} for i in range(205)]
+    capped = _web_markdown(
+        [
+            {
+                "role": "assistant",
+                "content": "Cut off.",
+                "created_at": "t",
+                "tool_calls": [{"interrupted": True}],
+                "parts": many,
+            }
+        ]
+    )
+    assert "Cut off." in capped
+    assert "… 6 more parts not shown" in capped
