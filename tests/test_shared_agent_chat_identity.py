@@ -1,5 +1,3 @@
-"""Web chat names the shared agent it runs as, and Preview works for shared agents (#3671, #3657)."""
-
 from __future__ import annotations
 
 import json
@@ -28,26 +26,17 @@ def _make_agent(client, token: str, name: str) -> dict:
 
 
 def _share(agent_id: str, member: str) -> str:
-    from src.db import get_system_db
-    from src.repositories.resource_grants import ResourceGrantsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    conn = get_system_db()
-    grp = UserGroupsRepository(conn).create(name=f"share-{uuid.uuid4().hex[:8]}", created_by="admin1")
-    UserGroupMembersRepository(conn).add_member(member, grp["id"], source="admin", added_by="admin1")
-    grant_id = ResourceGrantsRepository(conn).create(grp["id"], "agent", agent_id, assigned_by="admin1")
-    conn.close()
-    return grant_id
+    grp = user_groups_repo().create(name=f"share-{uuid.uuid4().hex[:8]}", created_by="admin1")
+    user_group_members_repo().add_member(member, grp["id"], source="admin", added_by="admin1")
+    return resource_grants_repo().create(grp["id"], "agent", agent_id, assigned_by="admin1")
 
 
 def _revoke(grant_id: str) -> None:
-    from src.db import get_system_db
-    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories import resource_grants_repo
 
-    conn = get_system_db()
-    ResourceGrantsRepository(conn).delete(grant_id)
-    conn.close()
+    resource_grants_repo().delete(grant_id)
 
 
 def _runnable(client, token: str) -> list[dict]:
@@ -67,7 +56,8 @@ def _refused(uid: str, agent_slug: str) -> dict:
 
     with pytest.raises(HTTPException) as exc:
         _bind(uid, agent_slug)
-    return {"status": exc.value.status_code, "kind": exc.value.detail["kind"]}
+    detail: dict = exc.value.detail  # type: ignore[assignment]
+    return {"status": exc.value.status_code, "kind": detail["kind"]}
 
 
 class TestCardNavigationBindsTheSharedAgent:
@@ -180,7 +170,7 @@ def _slice(src: str, opener: str, closer: str = "\n}\n") -> str:
 
 
 def _run_node(script: str) -> dict:
-    out = subprocess.run([_node(), "-e", script], capture_output=True, text=True)
+    out = subprocess.run([_node(), "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
 
@@ -287,7 +277,37 @@ class TestDeepLinkRefusal:
         assert "(_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession" in block
         assert "const refused = !_artifactId && _isAgentRefusal(err);" in block
         assert "if (!refused && !handleExpiredSession(err) && window.appToast)" in block
-        assert block.index("_syncAgentIdentity();") < block.index("if (refused) _setAgentRefusal(true);")
+        assert block.index("_syncAgentIdentity();") < block.index(
+            "if (refused && !currentChatId) _setAgentRefusal(true);"
+        )
+
+    def _late_catch(self, current_chat_id: str | None) -> dict:
+        src = CHAT_JS.read_text(encoding="utf-8")
+        block = _slice(src, "  const _agentSlug = _takeAgentSlugFromUrl();", "\n  }\n")
+        start = block.index(
+            '        .catch((err) => {\n          console.error("chat: could not start a session for this deep link"'
+        )
+        handler = block[start + len("        .catch(") : block.index("\n        });", start) + len("\n        }")]
+        script = "\n".join(
+            [
+                "const host = { textContent: '', hidden: true, appendChild() {} };",
+                "const $ = (id) => (id === 'chat-agent-refusal' ? host : null);",
+                "const window = {}; const console = { error() {} };",
+                f"let currentChatId = {json.dumps(current_chat_id)}; const _artifactId = null;",
+                "const handleExpiredSession = () => false; const showCapabilities = () => {};",
+                "const _syncAgentIdentity = () => {}; const requestErrorTone = () => 'error';",
+                _slice(src, "const AGENT_REFUSAL_TEXT", "\n"),
+                _slice(src, "function _isAgentRefusal(err)"),
+                _slice(src, "function _setAgentRefusal(on)"),
+                f"({handler})({{ status: 404, code: 'agent_not_found' }});",
+                "process.stdout.write(JSON.stringify({ hidden: host.hidden }) + '\\n');",
+            ]
+        )
+        return _run_node(script)
+
+    def test_a_late_refusal_does_not_cover_a_newer_chat(self):
+        assert self._late_catch("newer-session") == {"hidden": True}
+        assert self._late_catch(None) == {"hidden": False}
 
     def test_the_page_has_the_refusal_slot(self):
         html = CHAT_HTML.read_text(encoding="utf-8")
@@ -328,13 +348,12 @@ class TestAgentsPreview:
             f"const a = {json.dumps(agent)};\n"
             "const current = () => a; const syncHeaderState = () => {}; const agentPayload = (x) => x;\n"
             "const preview = { state: { session: null, socket: null } };\n"
-            f"global.fetch = (url, init) => {{ puts.push(init.method); return Promise.resolve({json.dumps(response)}).then((r) => "
+            f"global.fetch = (url, init) => {{ puts.push((init && init.method) || 'GET'); return Promise.resolve({json.dumps(response)}).then((r) => "
             "({ ok: r.ok, status: r.status, json: async () => r.body })); };\n"
             + _agents_fn(markup, "cardOf")
             + _agents_fn(markup, "snapshot")
             + _agents_fn(markup, "saveErrorText")
             + _agents_fn(markup, "mayEdit")
-            + _agents_fn(markup, "savedConfig")
             + _agents_fn(markup, "deepCopy")
             + _agents_fn(markup, "runtimeFingerprint")
             + _agents_fn(markup, "saveAgent")
@@ -369,16 +388,25 @@ class TestAgentsPreview:
             "card": card,
         }
 
-    def test_a_grantee_previews_the_saved_configuration_without_a_put(self):
+    def test_a_grantee_previews_the_owners_current_configuration_without_a_put(self):
+        current = dict(self._agent(_card("shared", False)), greeting="Owner changed this")
         got = self._drive(
             self._agent(_card("shared", False)),
-            {"ok": False, "status": 404, "body": {}},
+            {"ok": True, "status": 200, "body": current},
             edit={"greeting": "Unsaved hello"},
         )
-        assert got["puts"] == []
+        assert got["puts"] == ["GET"]
         assert got["slug"] == "shr"
         assert got["error"] is None
-        assert got["greeting"] == "Hi"
+        assert got["greeting"] == "Owner changed this"
+
+    def test_a_grantee_preview_that_cannot_load_the_agent_says_why(self):
+        got = self._drive(
+            self._agent(_card("shared", False)),
+            {"ok": False, "status": 404, "body": {"detail": {"code": "agent_not_found", "message": "Agent not found"}}},
+        )
+        assert got["puts"] == ["GET"]
+        assert got["error"] == "The agent could not be loaded, so the preview did not start: Agent not found"
 
     def test_an_admin_managed_system_agent_is_still_saved_first(self):
         got = self._drive(

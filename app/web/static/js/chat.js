@@ -16946,7 +16946,7 @@ if (_recoveredDraftAttachments.length) {
           }
           showCapabilities();
           _syncAgentIdentity();
-          if (refused) _setAgentRefusal(true);
+          if (refused && !currentChatId) _setAgentRefusal(true);
         });
     }
   }

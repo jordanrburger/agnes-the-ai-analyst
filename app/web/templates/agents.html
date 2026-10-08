@@ -543,10 +543,6 @@
     var edit = card.management && card.management.edit;
     return !!(edit && edit.available);
   }
-  function savedConfig(a) {
-    var saved = baseline !== null && current() === a ? JSON.parse(baseline) : {};
-    return Object.assign(deepCopy(a), saved, { slug: a.slug });
-  }
   function current() { return agents.find(function (a) { return a.id === currentId; }) || null; }
   /* Delegated, not duplicated: two escapers across two builder pages is two
      chances for one of them to be the weaker one. */
@@ -2562,8 +2558,15 @@
     resolveSlug: function () {
       var a = current(); if (!a) return null;
       if (!mayEdit(a)) {
-        pendingConfigKey = runtimeFingerprint(savedConfig(a));
-        return a.slug;
+        return fetch('/api/v1/agents/' + encodeURIComponent(a.id), { credentials: 'same-origin' }).then(function (r) {
+          return r.json().catch(function () { return null; }).then(function (b) {
+            if (!r.ok || !b) {
+              throw new Error('The agent could not be loaded, so the preview did not start: ' + saveErrorText(b, r.status));
+            }
+            pendingConfigKey = runtimeFingerprint(Object.assign(deepCopy(a), b, { slug: a.slug }));
+            return a.slug;
+          });
+        });
       }
       /* What the save SENDS, copied before it is sent: an edit made while
          the PUT is in flight never reached the server, so it must read as a
