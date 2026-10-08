@@ -1,10 +1,17 @@
-import { useState, type ClipboardEvent, type ReactNode } from 'react'
-import { Badge, Button, ButtonInline, FileUpload, Link, TooltipProvider } from '@keboola/design'
+import { lazy, Suspense, useState, type ClipboardEvent, type ReactNode } from 'react'
+import {
+  Badge,
+  Button,
+  ButtonInline,
+  FileUpload,
+  Link,
+  Skeleton,
+  TooltipProvider,
+} from '@keboola/design'
 import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
-import { IssueCommentEditor } from './IssueCommentEditor'
 import { IssueMarkdown } from './IssueMarkdown'
 import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
 import {
@@ -19,6 +26,10 @@ import {
   UPLOAD_LINK,
 } from './styles'
 import { isInlineImage, uploadUrl } from './uploads'
+
+const IssueCommentEditor = lazy(() =>
+  import('./IssueCommentEditor').then((module) => ({ default: module.IssueCommentEditor })),
+)
 
 export const COMMENT_MAX_LENGTH = 8000
 
@@ -429,16 +440,18 @@ export function IssueDetailSheetBody({
             }}
             onPaste={onPaste}
           >
-            <IssueCommentEditor
-              id="issue-comment-draft"
-              label={reply ? 'Reply' : 'Add a comment'}
-              value={composer.draft}
-              onChange={composer.setDraft}
-              placeholder={
-                reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
-              }
-              maxLength={COMMENT_MAX_LENGTH}
-            />
+            <Suspense fallback={<Skeleton height="2xl" count={2} />}>
+              <IssueCommentEditor
+                id="issue-comment-draft"
+                label={reply ? 'Reply' : 'Add a comment'}
+                value={composer.draft}
+                onChange={composer.setDraft}
+                placeholder={
+                  reply ? 'Reply to the reporter…' : 'Add more detail, or answer a question…'
+                }
+                maxLength={COMMENT_MAX_LENGTH}
+              />
+            </Suspense>
             <PendingChips attachments={attachments} />
             <FileUpload multiple onFilesChange={attachments.onPick}>
               <FileUpload.DropZone inputId="iss-attach-input">

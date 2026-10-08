@@ -193,7 +193,7 @@ describe('AdminIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).getByText('Reported by ada@example.com')).toBeInTheDocument()
-    expect(within(panel).getByLabelText('Reply')).toBeInTheDocument()
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Send reply' })).toBeInTheDocument()
   })
 

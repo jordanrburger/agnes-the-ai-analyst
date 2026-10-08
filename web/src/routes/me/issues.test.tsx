@@ -337,7 +337,7 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
-    typeComment(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await vi.waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
