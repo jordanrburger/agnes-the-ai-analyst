@@ -1592,6 +1592,7 @@ class ArtifactsService:
                 _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
             if resulting_status == "trashed":
                 _resolve_code_review_notices(artifact_id, "Moved to the bin")
+                _resolve_access_request_notices(artifact_id, "Artifact moved to the bin")
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -1927,6 +1928,9 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.lifecycle.action": "status.draft"},
         )
+        from src.artifacts.access_requests import rearm_notices_after_restore
+
+        rearm_notices_after_restore(artifact_id)
         return self._decorated(restored)
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:
@@ -1939,11 +1943,15 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        from src.artifacts.access_requests import pending_request_ids
+
+        request_ids = pending_request_ids(artifact_id)
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
+        _resolve_access_request_notices(artifact_id, "Artifact deleted", request_ids)
 
     # ------------------------------------------------------------------
     # comments — the one way someone else contributes
@@ -3397,6 +3405,12 @@ def _resolve_expiry_notices(artifact_id: str, outcome: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications("artifact_expiry", "artifact", artifact_id, outcome)
+
+
+def _resolve_access_request_notices(artifact_id: str, outcome: str, request_ids: list[str] | None = None) -> None:
+    from src.artifacts.access_requests import resolve_notices_for_gone_artifact
+
+    resolve_notices_for_gone_artifact(artifact_id, outcome, request_ids)
 
 
 def _resolve_code_review_notices(artifact_id: str, outcome: str) -> None:

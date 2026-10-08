@@ -259,6 +259,9 @@ CATALOG: dict[str, AuditEvent] = {
     "notification.read_all": AuditEvent(
         "notification.read_all", "mutation", "A user marked every notification in their own inbox as read."
     ),
+    "notification.seen": AuditEvent(
+        "notification.seen", "mutation", "A user recorded that they looked at their own Inbox."
+    ),
     "notification.unread": AuditEvent(
         "notification.unread", "mutation", "A user marked one of their own inbox notifications as unread."
     ),

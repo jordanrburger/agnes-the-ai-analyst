@@ -66,6 +66,27 @@ class ArtifactAccessRequestsPgRepository:
             conn,
         )
 
+    def pending_in_scope(
+        self, *, artifact_id: str | None = None, requester_user_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        if artifact_id is None and requester_user_id is None:
+            raise ValueError("pending_in_scope needs an artifact or a requester")
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM artifact_access_requests r WHERE r.status = 'pending' "
+                        "AND (CAST(:aid AS text) IS NULL OR r.artifact_id = :aid) "
+                        "AND (CAST(:uid AS text) IS NULL OR r.requester_user_id = :uid) "
+                        "ORDER BY r.created_at, r.id"
+                    ),
+                    {"aid": artifact_id, "uid": requester_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def latest_for(
         self,
         artifact_id: str,

@@ -359,6 +359,35 @@ def test_outcomes_of_the_other_queues_name_who_decided(env):
     assert env.item_row(admin, "issue_reports", iss)["resolution"] == "Resolved by Admin"
 
 
+def test_a_decision_keeps_the_id_of_the_admin_who_made_it(env):
+    ver = env.verification()
+    sug = env.suggestion()
+    iss, _ = env.issue()
+    sid = env.submission()
+    env.run()
+    env.sql("UPDATE store_entities SET verification_state = 'verified', verified_by = 'admin1' WHERE id = :id", id=ver)
+    env.sql(
+        "UPDATE authoring_suggestions SET status = 'approved', resolved_by = 'admin@test.com' WHERE id = :id", id=sug
+    )
+    env.sql("UPDATE issue_reports SET status = 'resolved', resolved_by = 'admin@test.com' WHERE id = :id", id=iss)
+    env.set_submission(sid, "overridden", override_by="admin1")
+    env.run()
+    admin = env.admins[0]
+    assert env.item_row(admin, "store_verification", ver)["resolved_by"] == "admin1"
+    assert env.item_row(admin, "studio_suggestions", sug)["resolved_by"] == "admin1"
+    assert env.item_row(admin, "issue_reports", iss)["resolved_by"] == "admin1"
+    assert env.item_row(admin, "store_submissions", sid)["resolved_by"] == "admin1"
+
+
+def test_a_deleted_item_has_no_deciding_admin(env):
+    sid = env.submission()
+    env.run()
+    env.sql("DELETE FROM store_submissions WHERE id = :id", id=sid)
+    env.run()
+    row = env.item_row(env.admins[0], "store_submissions", sid)
+    assert row["resolution"] == "Deleted" and row["resolved_by"] is None
+
+
 def test_a_share_request_whose_agent_was_deleted_leaves_the_queue(env):
     shr = env.share()
     env.run()

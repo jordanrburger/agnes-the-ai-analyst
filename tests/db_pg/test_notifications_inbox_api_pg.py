@@ -82,6 +82,7 @@ def test_list_returns_only_the_callers_items_with_a_reason(env):
         "read_at",
         "resolved_at",
         "resolution",
+        "resolved_by_you",
         "needs_you",
     }
 
@@ -320,13 +321,92 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "needs_you_new": 2,
         "updates_unread": 1,
     }
-    c.post(f"{_BASE}/read-all", params={"section": "needs_you"}, headers=h)
+    assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
     assert c.get(f"{_BASE}/unread-count", headers=h).json() == {
-        "count": 1,
+        "count": 3,
         "needs_you": 2,
         "needs_you_new": 0,
         "updates_unread": 1,
     }
+
+
+def test_marking_the_inbox_seen_does_not_read_anything(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    c.post(f"{_BASE}/seen", headers=h)
+    item = c.get(_BASE, headers=h).json()["items"][0]
+    assert item["read_at"] is None and item["needs_you"] is True
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["count"] == 1
+
+
+def test_an_item_that_arrives_after_the_inbox_was_seen_is_new(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    c.post(f"{_BASE}/seen", headers=h)
+    _add(env, env["analyst"], "artifact_access_request", "r2")
+    counts = c.get(f"{_BASE}/unread-count", headers=h).json()
+    assert counts["needs_you"] == 2 and counts["needs_you_new"] == 1
+
+
+def test_a_rearmed_item_is_new_again_after_the_inbox_was_seen(env):
+    c, h = env["c"], env["analyst_h"]
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    c.post(f"{_BASE}/seen", headers=h)
+    env["repo"].resolve("r1", "Done")
+    env["repo"].upsert_rolling(
+        user_id=env["analyst"]["id"], kind="artifact_access_request", title="r1", event_key="r1", rearm=True
+    )
+    assert c.get(f"{_BASE}/unread-count", headers=h).json()["needs_you_new"] == 1
+
+
+def test_seen_is_per_user_and_read_all_keeps_working(env):
+    c = env["c"]
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    _add(env, env["admin"], "artifact_access_request", "a1")
+    c.post(f"{_BASE}/seen", headers=env["analyst_h"])
+    assert c.get(f"{_BASE}/unread-count", headers=env["admin_h"]).json()["needs_you_new"] == 1
+    assert c.post(f"{_BASE}/read-all", params={"section": "needs_you"}, headers=env["admin_h"]).json() == {"marked": 1}
+    assert c.get(f"{_BASE}/unread-count", headers=env["admin_h"]).json()["count"] == 0
+
+
+def test_seen_needs_a_signed_in_caller(env):
+    assert env["c"].post(f"{_BASE}/seen").status_code == 401
+
+
+def test_your_own_decision_reads_by_you_and_everyone_elses_keeps_the_name(env):
+    c = env["c"]
+    for user in (env["analyst"], env["admin"]):
+        env["repo"].add(
+            user_id=user["id"],
+            kind="admin_queue",
+            title="Q3 churn",
+            event_key=f"admin_queue:x:{user['id']}",
+            target_type="admin_queue",
+            target_id="x",
+        )
+    env["repo"].resolve_target("admin_queue", "admin_queue", "x", "Approved by Dana Novak", by_user_id=env["admin"]["id"])
+    mine = c.get(_BASE, headers=env["admin_h"]).json()["items"][0]
+    theirs = c.get(_BASE, headers=env["analyst_h"]).json()["items"][0]
+    assert mine["resolution"] == "Approved by you" and mine["resolved_by_you"] is True
+    assert theirs["resolution"] == "Approved by Dana Novak" and theirs["resolved_by_you"] is False
+
+
+def test_a_resolution_with_no_actor_is_left_alone_for_the_resolver(env):
+    c = env["c"]
+    _add(env, env["admin"], "admin_queue", "k1")
+    env["repo"].resolve("k1", "Deleted", env["admin"]["id"])
+    item = c.get(_BASE, headers=env["admin_h"]).json()["items"][0]
+    assert item["resolution"] == "Deleted"
+
+
+def test_a_rearmed_row_forgets_who_resolved_it(env):
+    _add(env, env["analyst"], "artifact_access_request", "r1")
+    env["repo"].resolve("r1", "Approved by Dana", env["analyst"]["id"])
+    env["repo"].upsert_rolling(
+        user_id=env["analyst"]["id"], kind="artifact_access_request", title="r1", event_key="r1", rearm=True
+    )
+    item = env["c"].get(_BASE, headers=env["analyst_h"]).json()["items"][0]
+    assert item["resolution"] is None and item["resolved_by_you"] is False
 
 
 def test_marking_updates_read_leaves_new_work_alone(env):

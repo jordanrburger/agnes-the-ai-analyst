@@ -102,8 +102,9 @@ from src.agent_runs import (
     unattended_denial_outcome,
     unattended_denied_tool,
 )
-from src.audit_helpers import log_safe
 from src.agent_tool_preflight import tools_unavailable_to_caller
+from src.audit_helpers import log_safe
+from src.notification_wording import person_name
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -1528,7 +1529,12 @@ async def acknowledge_agent_run(
     repo = agent_runs_repo()
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
-        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
+        resolve_if_settled(
+            row.get("trigger_ref"),
+            principal.user["id"],
+            f"Dismissed by {person_name(principal.user)}",
+            by_user_id=str(principal.user["id"]),
+        )
     return _serialize_run(_load_own_run(principal.agent, run_id))
 
 
@@ -1890,7 +1896,9 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
-    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
+    resolve_schedule_attention(
+        schedule_id, f"Dismissed by {person_name(user)}", owner_id=user["id"], by_user_id=str(user["id"])
+    )
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
