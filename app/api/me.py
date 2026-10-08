@@ -134,10 +134,6 @@ async def get_me(
 
 
 def _conversation_slots(request: Request, user_email: str) -> dict | None:
-    """``{running, limit}`` for the per-person conversation cap — the same
-    count ``ChatManager.create_session`` refuses on, read the way the Slack
-    ``/agnes-status`` command reads it; ``None`` when this process cannot
-    count (chat off, or no chat state at all)."""
     from app.chat.config import ChatConfig, concurrency_cap
 
     state = request.app.state
@@ -149,11 +145,11 @@ def _conversation_slots(request: Request, user_email: str) -> dict | None:
                 "limit": concurrency_cap(manager.config),
             }
         repo = getattr(state, "chat_repo", None)
-        if repo is None:
+        config = getattr(state, "chat_config", None) or ChatConfig()
+        if repo is None or not config.enabled:
             return None
         from app.chat.manager import count_foreign_lease_sessions
 
-        config = getattr(state, "chat_config", None) or ChatConfig()
         return {"running": count_foreign_lease_sessions(repo, user_email), "limit": concurrency_cap(config)}
     except Exception:
         logger.warning("conversation slot count failed for %s", user_email, exc_info=True)

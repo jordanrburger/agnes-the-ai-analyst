@@ -2406,10 +2406,7 @@ class ChatManager:
         # under, or the two could still race each other the same way two
         # concurrent resumes used to (see _enforce_concurrency_cap_on_resume).
         async with self._get_cap_lock(user_email):
-            active_ids = {
-                chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))
-            }
-            active_ids |= self._resuming_chat_ids & open_ids
+            active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
             # Resolved per create, not read off the boot config — an admin who
             # raises the cap in /admin/server-config must not have to restart the
@@ -2611,7 +2608,11 @@ class ChatManager:
         here, since refusing a conversation over a coordination outage is the
         worse error."""
         open_ids, _ = self._open_session_ids(user_email)
-        return sum(1 for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id)))
+        return len(self._cap_counted_ids(open_ids))
+
+    def _cap_counted_ids(self, open_ids: set[str]) -> set[str]:
+        active_ids = {chat_id for chat_id in open_ids if session_counts_toward_cap(chat_id, self._live.get(chat_id))}
+        return active_ids | (self._resuming_chat_ids & open_ids)
 
     def active_count_for_user(self, user_email: str) -> int:
         """Public wrapper over the private cap predicate so callers
@@ -6603,8 +6604,7 @@ class ChatManager:
             return False
         async with self._get_cap_lock(sender):
             open_ids, _ = self._open_session_ids(sender)
-            active_ids = {cid for cid in open_ids if session_counts_toward_cap(cid, self._live.get(cid))}
-            active_ids |= self._resuming_chat_ids & open_ids
+            active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
             cap = concurrency_cap(self._config)
             if active >= cap:

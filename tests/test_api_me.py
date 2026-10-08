@@ -124,6 +124,25 @@ def test_conversations_reports_the_callers_running_count_against_the_live_cap(cl
     assert manager.asked_for == ["analyst@test.com"]
 
 
+def test_conversations_is_null_when_chat_is_off_even_though_chat_state_exists(client):
+    from app.chat.config import ChatConfig
+
+    state = client["client"].app.state
+    previous = (
+        getattr(state, "chat_manager", None),
+        getattr(state, "chat_repo", None),
+        getattr(state, "chat_config", None),
+    )
+    state.chat_manager = None
+    state.chat_repo = object()
+    state.chat_config = ChatConfig(enabled=False)
+    try:
+        body = _get(client, client["analyst_token"]).json()
+    finally:
+        state.chat_manager, state.chat_repo, state.chat_config = previous
+    assert body["conversations"] is None
+
+
 def test_conversations_is_null_rather_than_an_error_when_the_count_fails(client):
     class BrokenManager(_CountingManager):
         def active_count_for_user(self, user_email: str) -> int:
