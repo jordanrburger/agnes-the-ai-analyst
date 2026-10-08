@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
-from src.wallet.chain import Block, ChainEvent, ChainRateLimited, ChainUnavailable
+from src.wallet.chain import Block, ChainBudgetExhausted, ChainEvent, ChainRateLimited, ChainUnavailable
 from src.wallet.networks import BASE_SEPOLIA
 
 TOKEN_NAME = "USDC"
@@ -99,10 +99,19 @@ class FakeChain:
         )
 
     def receipt_events(
-        self, asset: str, address: str, number: int, *, expected_parent: str | None = None, timeout: float = 15.0
+        self,
+        asset: str,
+        address: str,
+        number: int,
+        *,
+        expected_parent: str | None = None,
+        remaining: Callable[[], float] | None = None,
     ) -> tuple[Block, list[ChainEvent]]:
         self._enter("receipt_events")
-        self.receipt_calls.append((number, timeout))
+        left = 15.0 if remaining is None else remaining()
+        if left <= 0:
+            raise ChainBudgetExhausted(f"block {number}: receipt budget exhausted")
+        self.receipt_calls.append((number, min(15.0, left)))
         if self.on_receipt is not None:
             self.on_receipt(number)
         if self.receipt_failure_at is not None and number >= self.receipt_failure_at:

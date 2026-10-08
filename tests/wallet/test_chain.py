@@ -6,7 +6,7 @@ from eth_abi import encode
 from eth_utils import keccak
 
 from src.wallet import chain as chain_mod
-from src.wallet.chain import ChainClient, ChainRangeRefused, ChainRateLimited, ChainUnavailable
+from src.wallet.chain import ChainBudgetExhausted, ChainClient, ChainRangeRefused, ChainRateLimited, ChainUnavailable
 from src.wallet.networks import BASE_SEPOLIA
 from src.wallet.refusals import Refusal, WalletRefused
 
@@ -398,7 +398,8 @@ def test_a_provider_range_refusal_is_chain_range_refused(status, body):
     with pytest.raises(ChainRangeRefused) as exc:
         _logs_client(status, body).events(USDC, ME, 1, 2000)
     assert "SECRETKEY" not in str(exc.value)
-    assert str(exc.value) == "eth_getLogs: range refused"
+    assert exc.value.http_status == status
+    assert str(exc.value).startswith(f"eth_getLogs: HTTP {status}")
 
 
 @pytest.mark.parametrize(
@@ -552,6 +553,7 @@ def test_a_message_naming_any_part_of_the_rpc_url_is_dropped(segment):
         ("invalid password p@ss.word9", "https://alice:p%40ss.word9@rpc.example/endpoint"),
         ("unknown user al ice", "https://al%20ice:pw@rpc.example/endpoint"),
         ("no project k/ey", "https://rpc.example/v1/k%2Fey"),
+        ("bad key a@b", "https://rpc.example/v1/a%2540b"),
     ],
 )
 def test_a_message_naming_a_percent_decoded_part_of_the_rpc_url_is_dropped(message, url):
@@ -801,5 +803,45 @@ def test_the_request_timeout_is_bounded_by_the_caller():
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
 
     client = ChainClient("https://rpc.example", transport=httpx.MockTransport(handler))
-    client.receipt_events(USDC, ME, 10, timeout=2.5)
+    client.receipt_events(USDC, ME, 10, remaining=lambda: 2.5)
     assert {t["read"] for t in seen} == {2.5}
+
+
+def test_the_receipts_request_gets_only_the_time_left_after_the_header():
+    seen = []
+    left = iter([5.0, 1.0])
+
+    def handler(request):
+        seen.append(request.extensions["timeout"]["read"])
+        body = json.loads(request.content)
+        result = rc_header(txs=[]) if body["method"] == "eth_getBlockByNumber" else []
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    client = ChainClient("https://rpc.example", transport=httpx.MockTransport(handler))
+    client.receipt_events(USDC, ME, 10, remaining=lambda: next(left))
+    assert seen == [5.0, 1.0]
+
+
+def test_no_receipts_request_starts_once_the_budget_is_spent():
+    seen = []
+    left = iter([5.0, 0.0])
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body["method"])
+        result = rc_header(txs=[]) if body["method"] == "eth_getBlockByNumber" else []
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
+
+    client = ChainClient("https://rpc.example", transport=httpx.MockTransport(handler))
+    with pytest.raises(ChainBudgetExhausted):
+        client.receipt_events(USDC, ME, 10, remaining=lambda: next(left))
+    assert seen == ["eth_getBlockByNumber"]
+
+
+def test_a_range_refusal_keeps_the_providers_answer():
+    with pytest.raises(ChainRangeRefused) as exc:
+        _logs_client(400, _rpc_error(-32600, "You can make eth_getLogs requests with up to a 10 block range.")).events(
+            USDC, ME, 1, 2000
+        )
+    assert exc.value.rpc_code == -32600
+    assert "10 block range" in exc.value.display

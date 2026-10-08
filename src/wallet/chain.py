@@ -1,6 +1,6 @@
 import itertools
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -56,6 +56,10 @@ class ChainUnavailable(Exception):
 
 
 class ChainRangeRefused(ChainUnavailable):
+    pass
+
+
+class ChainBudgetExhausted(ChainUnavailable):
     pass
 
 
@@ -162,6 +166,7 @@ _QUERY = re.compile(r"\?\S*")
 _SECRET_ASSIGNMENT = re.compile(r"[\w-]*(?:key|token|secret|password|auth)[\w-]*=\S*", re.IGNORECASE)
 _TOKEN = re.compile(r"[A-Za-z0-9_\-+/=]{20,}")
 _REDACTED = "[redacted]"
+_MAX_UNQUOTE_ROUNDS = 5
 
 
 def _rate_limited_message(message: str | None) -> bool:
@@ -197,8 +202,17 @@ def _url_fragments(rpc_url: str) -> list[str]:
             fragments += [key, value]
     except ValueError:
         pass
-    fragments += [unquote(fragment) for fragment in fragments]
+    fragments += [_fully_unquoted(fragment) for fragment in fragments]
     return [fragment.lower() for fragment in fragments if fragment]
+
+
+def _fully_unquoted(text: str) -> str:
+    for _ in range(_MAX_UNQUOTE_ROUNDS):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text
 
 
 def _sanitized_message(message: str | None, rpc_url: str) -> str | None:
@@ -285,7 +299,7 @@ class ChainClient:
         if status == 429 or _rate_limited_message(raw_message):
             raise failure(ChainRateLimited) from None
         if ranged and _range_refused(status, body):
-            raise ChainRangeRefused(f"{method}: range refused") from None
+            raise failure(ChainRangeRefused) from None
         if response.is_error:
             raise failure(ChainUnavailable) from None
         if body is None:
@@ -386,9 +400,17 @@ class ChainClient:
         number: int,
         *,
         expected_parent: str | None = None,
-        timeout: float = REQUEST_TIMEOUT_S,
+        remaining: Callable[[], float] | None = None,
     ) -> tuple[Block, list[ChainEvent]]:
-        raw = self._call("eth_getBlockByNumber", [hex(number), False], timeout=timeout)
+        def timeout() -> float:
+            if remaining is None:
+                return REQUEST_TIMEOUT_S
+            left = remaining()
+            if left <= 0:
+                raise ChainBudgetExhausted(f"block {number}: receipt budget exhausted")
+            return min(REQUEST_TIMEOUT_S, left)
+
+        raw = self._call("eth_getBlockByNumber", [hex(number), False], timeout=timeout())
         if not isinstance(raw, dict):
             raise ChainUnavailable(f"block {number} not found")
         block = _block(raw)
@@ -399,7 +421,7 @@ class ChainClient:
         transactions = raw.get("transactions")
         if not isinstance(transactions, list) or not all(isinstance(tx, str) for tx in transactions):
             raise ChainUnavailable(f"block {number}: transaction list malformed")
-        receipts = self._call("eth_getBlockReceipts", [hex(number)], timeout=timeout)
+        receipts = self._call("eth_getBlockReceipts", [hex(number)], timeout=timeout())
         if not isinstance(receipts, list):
             raise ChainUnavailable(f"block {number}: receipts missing")
         try:

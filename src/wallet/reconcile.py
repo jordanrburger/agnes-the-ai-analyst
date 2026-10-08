@@ -14,8 +14,8 @@ from src.repositories import wallet_repo
 from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.attention import ScanFailure
 from src.wallet.chain import (
-    REQUEST_TIMEOUT_S,
     Block,
+    ChainBudgetExhausted,
     ChainClient,
     ChainEvent,
     ChainRangeRefused,
@@ -69,12 +69,14 @@ class _Run:
         self.ceilings.setdefault(network, ceiling)
         self.limits.setdefault(network, limited)
 
-    def start_block(self) -> float | None:
-        remaining = RECEIPT_RUN_SECONDS - (self.clock() - self.started)
-        if self.blocks_left <= 0 or remaining <= 0:
-            return None
+    def remaining(self) -> float:
+        return RECEIPT_RUN_SECONDS - (self.clock() - self.started)
+
+    def start_block(self) -> bool:
+        if self.blocks_left <= 0 or self.remaining() <= 0:
+            return False
         self.blocks_left -= 1
-        return min(REQUEST_TIMEOUT_S, remaining)
+        return True
 
 
 class _Halted(Exception):
@@ -344,18 +346,21 @@ def _scan_receipts(
 ) -> tuple[Block, Exception | None]:
     scanned = 0
     while cursor.number < finalized.number:
-        timeout = run.start_block()
-        if timeout is None:
+        if not run.start_block():
             if scanned == 0:
                 return cursor, run.limits.get(wallet["network"])
             break
         number = cursor.number + 1
         try:
             block, events = chain.receipt_events(
-                wallet["asset"], wallet["address"], number, expected_parent=cursor.hash, timeout=timeout
+                wallet["asset"], wallet["address"], number, expected_parent=cursor.hash, remaining=run.remaining
             )
             if number == finalized.number and block.hash.lower() != finalized.hash.lower():
                 raise ChainUnavailable(f"block {number} is not the finalized block")
+        except ChainBudgetExhausted:
+            if scanned == 0:
+                return cursor, run.limits.get(wallet["network"])
+            break
         except ChainUnavailable as exc:
             return cursor, exc
         try:
