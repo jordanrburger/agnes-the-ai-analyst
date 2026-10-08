@@ -43,7 +43,12 @@ export function PendingBlock({
       data-testid="pending-request"
     >
       <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-sm tw:font-medium">
-        <span>Wants to share with {target}</span>
+        <span>
+          {target.charAt(0).toUpperCase() + target.slice(1)}
+          {typeof request.member_count === 'number'
+            ? ` · ${request.member_count} ${request.member_count === 1 ? 'person' : 'people'}`
+            : ''}
+        </span>
         {row.status !== 'ready' && (
           <Badge variant="pill" color="gray-inverse">
             Draft

@@ -17,24 +17,19 @@ import {
   type ShareRequest,
 } from './requests'
 
-export const STALE_CLASS = 'tw:font-semibold tw:text-warning-800'
+export const STALE_CLASS = 'tw:font-semibold tw:text-warning'
 
 const FILTERS: readonly { value: RequestFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'risk', label: 'Needs a closer look' },
   { value: 'everyone', label: 'Everyone' },
-  { value: 'stale', label: 'Waiting over 2 days' },
+  { value: 'stale', label: 'Over 2 days' },
 ]
 
 function Chips({ item }: { item: ShareRequest }) {
   const chips = requestChips(item.row, item.request)
   return (
     <div className="tw:flex tw:flex-wrap tw:gap-1">
-      {chips.neutral.map((c) => (
-        <Badge key={c} variant="pill" color="gray-inverse">
-          {c}
-        </Badge>
-      ))}
       {chips.risk.map((c) => (
         <Badge key={c} variant="pill" color="red">
           {c}
@@ -42,6 +37,11 @@ function Chips({ item }: { item: ShareRequest }) {
       ))}
       {chips.caution.map((c) => (
         <Badge key={c} variant="pill" color="amber-inverse">
+          {c}
+        </Badge>
+      ))}
+      {chips.neutral.map((c) => (
+        <Badge key={c} variant="pill" color="gray-inverse">
           {c}
         </Badge>
       ))}

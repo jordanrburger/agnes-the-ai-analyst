@@ -291,15 +291,13 @@ describe('ShareRequestDecisions list', () => {
       within(filters).getByRole('radio', { name: 'Needs a closer look 1' }),
     ).toBeInTheDocument()
     expect(within(filters).getByRole('radio', { name: 'Everyone 1' })).toBeInTheDocument()
-    expect(
-      within(filters).getByRole('radio', { name: 'Waiting over 2 days 1' }),
-    ).toBeInTheDocument()
+    expect(within(filters).getByRole('radio', { name: 'Over 2 days 1' })).toBeInTheDocument()
 
     await userEvent.click(within(filters).getByRole('radio', { name: /Needs a closer look/ }))
     expect(await rows()).toHaveLength(1)
     expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
 
-    await userEvent.click(within(filters).getByRole('radio', { name: /Waiting over 2 days/ }))
+    await userEvent.click(within(filters).getByRole('radio', { name: /Over 2 days/ }))
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText('Monthly close checker')).toBeInTheDocument()
 
