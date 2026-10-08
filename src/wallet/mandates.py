@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from src.wallet.settings import authorization_ceiling_view
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 PERIODS = frozenset({"none", "monthly"})
@@ -386,4 +387,5 @@ def mandate_view(row: dict) -> dict:
         "revoked_by": row["revoked_by"],
         "created_at": row["created_at"],
         "revision": row["revision"],
+        **authorization_ceiling_view(),
     }

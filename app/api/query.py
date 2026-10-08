@@ -583,6 +583,57 @@ def _ungranted_passthrough_view_names(registry_rows, allowed_ids: set) -> set[st
     }
 
 
+def _ungranted_bigquery_names_read_unqualified(sql_lower: str, registry_rows, allowed_ids: set) -> list[str]:
+    from src.source_access.modes import is_bigquery_row
+    from src.sql_gate import Refusal
+    from src.sql_gate.parse import parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+
+    ungranted = {
+        view_name_for_registry_row(r).lower(): view_name_for_registry_row(r)
+        for r in registry_rows
+        if r.get("name")
+        and r.get("id") not in allowed_ids
+        and is_bigquery_row(r)
+        and (r.get("query_mode") or "") == "remote"
+    }
+    if not ungranted:
+        return []
+    parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
+    if isinstance(parsed, Refusal):
+        unqualified = _bigquery_dialect_unqualified_names(sql_lower, parsed)
+    else:
+        unqualified = {r.name for r in parsed.relations if not r.catalog and not r.schema}
+    return sorted({ungranted[name] for name in unqualified if name in ungranted})
+
+
+def _bigquery_dialect_unqualified_names(sql_lower: str, duckdb_refusal) -> set[str]:
+    from src.source_access.catalog_names import table_position_names
+    from src.sql_gate import refusal_to_http
+
+    try:
+        names = table_position_names(sql_lower)
+    except Exception as exc:
+        raise refusal_to_http(duckdb_refusal) from exc
+    if not names:
+        raise refusal_to_http(duckdb_refusal)
+    unqualified = {parts[0].lower() for parts in names if len(parts) == 1}
+    return unqualified - _googlesql_cte_names(sql_lower)
+
+
+_GOOGLESQL_RECURSIVE = re.compile(r"\bwith\s+recursive\b", re.IGNORECASE)
+_GOOGLESQL_CTE = re.compile(r"(?:\bwith\b|,)\s*(`?)([a-z_][a-z0-9_]*)\1\s+as\s*\(", re.IGNORECASE)
+
+
+def _googlesql_cte_names(sql: str) -> set[str]:
+    from src.sql_masking import mask_engine_sql
+
+    masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
+    if _GOOGLESQL_RECURSIVE.search(masked):
+        return set()
+    return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
+
+
 def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
@@ -640,6 +691,13 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
                 raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
 
     _extra_deny("view_names", sql_lower, view_names)
+
+    def bigquery_rows() -> None:
+        unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
+        for table in sorted(set(unqualified) - allowed_view_names):
+            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+
+    _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
     # (c) internal extract metadata tables (audit M1) — see
     # _assert_no_ungranted_catalog_ref for why base tables slip the view denylist.
@@ -3656,8 +3714,8 @@ def _plan_bq_routing(sql: str, conn) -> _BqRouting:
 
 def _sql_gate_verdict(sql: str, *, analytics, user, sys_conn, allowed, view=None):
     from connectors.internal.access import internal_table_ids
+    from src.db import CatalogSnapshotUnavailable
     from src.sql_gate import (
-        CatalogSnapshotUnavailable,
         CatalogView,
         Refusal,
         catalog_unavailable_refusal,

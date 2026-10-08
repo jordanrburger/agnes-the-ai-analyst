@@ -635,8 +635,8 @@ def test_monthly_mandate_usage_resets_at_month_boundary(repo, seeded):
     _purchase(seeded, amount=100, state="reserved", mandate="md3", reserved_at=NOW)
     row = _mandate_rows(repo, MandateFilter(mandate_id="md3"))["md3"]
     assert row["settled_atomic"] == 200
-    assert row["pending_atomic"] == 100
-    assert row["remaining_atomic"] == 10_000 - 300
+    assert row["pending_atomic"] == 400
+    assert row["remaining_atomic"] == 10_000 - 600
     assert row["usage_window_start"] == OCT
     assert row["usage_window_end"] == NOV
     assert row["funding_user_name"] == "Ann"
@@ -758,7 +758,7 @@ def test_allowance_usage_reservation_basis(repo, seeded):
             )
         )
     usage = repo.allowance_usage(NOW)
-    assert usage["u1"] == {"today_settled": 20, "today_pending": 50, "month_settled": 420, "month_pending": 50}
+    assert usage["u1"] == {"today_settled": 20, "today_pending": 59, "month_settled": 420, "month_pending": 59}
     assert usage["u2"] == {"today_settled": 0, "today_pending": 7, "month_settled": 0, "month_pending": 7}
     assert usage["u3"] == {"today_settled": 0, "today_pending": 0, "month_settled": 0, "month_pending": 0}
 
@@ -986,3 +986,21 @@ def test_reimported_wallet_carries_every_generation(repo, seeded):
     assert repo.exposure("wallet", "w2")["reserved"] == 500
     _reimport(seeded, "w3", network="base")
     assert repo.finance_snapshot("w3", NOW).ledger_balance is None
+
+
+def test_headroom_counts_exposure_reserved_before_the_window(repo, seeded):
+    _mandate(seeded, "md3", "u1", "a2", period="monthly", amount=10_000)
+    with seeded.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO wallet_allowances (id, user_id, daily_atomic, monthly_atomic, set_by)"
+                " VALUES ('al1', 'u1', 1000, 20000, 'u2')"
+            )
+        )
+    _purchase(seeded, amount=250, state="signed", mandate="md3", reserved_at=OCT - timedelta(days=2))
+    limits = repo.mandate_limits("md3", NOW)
+    assert limits["mandate"]["pending_atomic"] == 250
+    assert limits["mandate"]["remaining_atomic"] == 10_000 - 250
+    assert limits["allowance"]["today_pending"] == 250
+    assert limits["allowance"]["daily_remaining"] == 750
+    assert limits["allowance"]["monthly_remaining"] == 20_000 - 250

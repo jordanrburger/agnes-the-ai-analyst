@@ -22,7 +22,12 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ListToolsResult, ToolAnnotations
 
-from app.api.mcp_policy import SourceUrlRefused, caller_safe_upstream_error
+from app.api.mcp_policy import (
+    SourceUrlRefused,
+    source_unavailable_text,
+    tool_error_text,
+    upstream_failure_text,
+)
 from connectors.mcp.client import call_tool_async, exc_summary
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -136,7 +141,7 @@ async def _forward_with_gates(
         # is only a fallback for the caller-less unit-test path (tool_id=None).
         live_source = mcp_sources_repo().get(fresh["source_id"])
         if live_source is None or not live_source.get("enabled", True):
-            raise RuntimeError(f"upstream MCP source for tool {tool_id!r} missing or disabled")
+            raise RuntimeError(source_unavailable_text(live_source or source, original_name, fresh["source_id"]))
         source = live_source
         try:
             enforce_source_url_runtime_policy(source)
@@ -173,9 +178,11 @@ async def _forward_with_gates(
         raise _source_url_refused(exc, source) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", source.get("id"), exc_summary(exc), exc_info=True)
-        raise RuntimeError(caller_safe_upstream_error(exc, source, is_admin=caller_is_admin)) from exc
+        raise RuntimeError(upstream_failure_text(exc, source, is_admin=caller_is_admin)) from exc
     if result.is_error:
-        raise RuntimeError(f"upstream tool {original_name!r} returned error: {result.text[:300]}")
+        raise RuntimeError(
+            tool_error_text(source, original_name, result.text, is_admin=caller_is_admin, scrubbed=result.error_text)
+        )
     if pii_fields:
         from app.api.mcp_policy import redact_response
 

@@ -903,6 +903,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
     "notification_mark_unread": "Update Notification As Unread",
+    "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
     "remember": "Add A Note To Remember",
     "catalog": "List Available Tables",
@@ -924,6 +925,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_status": "Check My Spending Budget",
     "wallet_my_purchases": "List What I Have Bought",
     "wallet_discover": "Search Paid Services (x402 Catalog)",
+    "wallet_catalog_status": "Check The x402 Catalog Freshness",
     "wallet_buy_access": "Buy Purchased Access With Company Wallet",
     "wallet_access_list": "List Purchased Access I Can Use",
     "wallet_access_share": "Update Purchased Access Sharing",

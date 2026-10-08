@@ -122,6 +122,45 @@ def test_engagement_scoped_item_is_routed_never_dropped(tmp_path, monkeypatch):
     conn.close()
 
 
+def test_engagement_paraphrase_merges_into_the_stored_engagement_item(tmp_path, monkeypatch):
+    conn = _fresh_db(tmp_path, monkeypatch)
+    _seed_engagement_domain(conn)
+    from src.db import ENGAGEMENT_SCOPED_DOMAIN_SEED
+    from src.repositories.knowledge import KnowledgeRepository
+
+    knowledge_repo = KnowledgeRepository(conn)
+    knowledge_repo.create(
+        id="kv_stored",
+        title="Client steerco cadence",
+        content="The client steerco meets every Friday at 9am ET to review delivery status and open risks.",
+        category="business_logic",
+        entities=["Client", "steerco"],
+        domain=ENGAGEMENT_SCOPED_DOMAIN_SEED[1],
+        status="pending",
+    )
+    golden = {
+        "verifications": [
+            {
+                "detection_type": "confirmation",
+                "title": "Client steerco cadence",
+                "content": "The client steerco meets every Friday at 9am ET to review delivery status and risks.",
+                "user_quote": "yes, steerco is Fridays 9am",
+                "domain": "operations",
+                "entities": ["Client", "steerco"],
+                "scope": "engagement",
+            }
+        ]
+    }
+    _write_session(tmp_path, "dave", [{"role": "user", "content": "hi"}])
+
+    _run_verification_processor(conn, _mock_extractor(golden), tmp_path / "user_sessions")
+
+    items = knowledge_repo.list_items(source_type=None)
+    assert [it["id"] for it in items] == ["kv_stored"]
+    assert len(knowledge_repo.list_evidence("kv_stored")) == 1
+    conn.close()
+
+
 def test_side_domain_items_are_never_required_and_never_distributed():
     """The side domain must be non-required so distribution already
     excludes it in the modes that respect domains — proven here against

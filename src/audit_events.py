@@ -328,6 +328,21 @@ CATALOG: dict[str, AuditEvent] = {
     "facts.stats.rebuild": AuditEvent(
         "facts.stats.rebuild", "mutation", "The fact-graph collection-stats summary was rebuilt."
     ),
+    "agent.instructions.bind_artifact": AuditEvent(
+        "agent.instructions.bind_artifact",
+        "mutation",
+        "An agent was set to take its instructions from an artifact.",
+    ),
+    "agent.instructions.unbind_artifact": AuditEvent(
+        "agent.instructions.unbind_artifact",
+        "mutation",
+        "An agent stopped taking its instructions from an artifact.",
+    ),
+    "agent.voice_settings.update": AuditEvent(
+        "agent.voice_settings.update",
+        "mutation",
+        "An agent's voice-call settings (on/off, voice, language, phone number) were changed.",
+    ),
     "agent_prompt.bind": AuditEvent(
         "agent_prompt.bind",
         "mutation",
@@ -509,6 +524,12 @@ CATALOG: dict[str, AuditEvent] = {
     "wallet.secrets.read": AuditEvent(
         "wallet.secrets.read", "read", "The Agent Wallet key and RPC URL presence status was read."
     ),
+    "wallet.catalog.read": AuditEvent(
+        "wallet.catalog.read", "read", "The freshness of the x402 discovery catalog copy was read."
+    ),
+    "wallet.catalog.refresh": AuditEvent(
+        "wallet.catalog.refresh", "mutation", "A refresh of the x402 discovery catalog copy was queued."
+    ),
     "wallet.allowance.set": AuditEvent(
         "wallet.allowance.set", "mutation", "A user's Agent Wallet Spending Allowance was set or changed."
     ),
@@ -669,6 +690,71 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "support.secret.read": AuditEvent(
         "support.secret.read", "read", "The support-mirror secrets' presence/source status was read."
+    ),
+    "voice.secret.set": AuditEvent(
+        "voice.secret.set",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was set/rotated in the vault.",
+    ),
+    "voice.secret.clear": AuditEvent(
+        "voice.secret.clear",
+        "mutation",
+        "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
+    ),
+    "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "phone.enrolment.start": AuditEvent(
+        "phone.enrolment.start",
+        "mutation",
+        "A user asked to register a phone number; a verification call was placed to it.",
+    ),
+    "phone.enrolment.verify": AuditEvent(
+        "phone.enrolment.verify",
+        "mutation",
+        "A user entered the code from a verification call to register a phone number.",
+    ),
+    "phone.number.delete": AuditEvent(
+        "phone.number.delete", "mutation", "A user removed one of their registered phone numbers."
+    ),
+    "phone.number.read": AuditEvent("phone.number.read", "read", "A user listed their registered phone numbers."),
+    "phone.call.report": AuditEvent(
+        "phone.call.report",
+        "mutation",
+        "A user reported a phone call to an agent they did not make; its chat session was deleted.",
+    ),
+    "voice.call.admit": AuditEvent(
+        "voice.call.admit",
+        "mutation",
+        "A voice call to an agent was admitted and given its minute allowance.",
+    ),
+    "voice.call.reject": AuditEvent(
+        "voice.call.reject",
+        "mutation",
+        "A voice call to an agent was refused before it started (configuration, access, or line busy).",
+    ),
+    "voice.call.end": AuditEvent(
+        "voice.call.end",
+        "mutation",
+        "A voice call reached its terminal state (ended or failed) and its minutes were counted.",
+    ),
+    "voice.call.ticket": AuditEvent(
+        "voice.call.ticket",
+        "mutation",
+        "A browser call to an agent was admitted and a one-shot ticket for its audio WebSocket was issued.",
+    ),
+    "voice.twilio.incoming": AuditEvent(
+        "voice.twilio.incoming",
+        "mutation",
+        "Twilio delivered a phone call to an agent's number; the calling number and the outcome were recorded.",
+    ),
+    "voice.twilio.status": AuditEvent(
+        "voice.twilio.status",
+        "mutation",
+        "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
+    ),
+    "voice.call.current_read": AuditEvent(
+        "voice.call.current_read",
+        "read",
+        "A user read their own active voice call.",
     ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
@@ -1185,6 +1271,17 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person ran an agent schedule once, outside its cadence (Run now).",
     ),
+    "agent_run.transcript_view": AuditEvent(
+        "agent_run.transcript_view",
+        "read",
+        "A person read an agent run's transcript: its messages, tool calls with their results, and purchases.",
+    ),
+    "agent_run.transcript_denied": AuditEvent(
+        "agent_run.transcript_denied",
+        "read",
+        "A person who may run an agent was refused one of its run transcripts: they neither started the run "
+        "as themselves nor own the agent the run ran as, and are not an Admin.",
+    ),
     "agent_run.acknowledge_bulk": AuditEvent(
         "agent_run.acknowledge_bulk",
         "mutation",
@@ -1318,6 +1415,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "collection.file_move": AuditEvent(
         "collection.file_move", "mutation", "A file was moved between knowledge collections."
+    ),
+    "collection.folder_reindex_requested": AuditEvent(
+        "collection.folder_reindex_requested",
+        "mutation",
+        "A folder of a SharePoint-fed knowledge collection was queued for reindexing.",
     ),
     "collection.file_reingest": AuditEvent(
         "collection.file_reingest", "mutation", "A knowledge collection file was queued for re-ingestion."
@@ -1694,6 +1796,26 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.signals_browse",
         "read",
         "An admin read memory signals: cross-user verbatim conversation quotes.",
+    ),
+    "memory.proposals_browse": AuditEvent(
+        "memory.proposals_browse",
+        "read",
+        "A reviewer read memory proposals, including cross-user conversation quotes as evidence.",
+    ),
+    "memory.items_browse": AuditEvent(
+        "memory.items_browse",
+        "read",
+        "A reviewer read the corporate memory item store.",
+    ),
+    "memory.proposal_decide": AuditEvent(
+        "memory.proposal_decide",
+        "mutation",
+        "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
+    ),
+    "memory.item_retire": AuditEvent(
+        "memory.item_retire",
+        "mutation",
+        "A reviewer retired a memory item.",
     ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
@@ -2256,6 +2378,12 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.password.clear": AuditEvent("artifact.password.clear", "mutation", "An artifact's password was removed."),
     "artifact.link.rotate": AuditEvent(
         "artifact.link.rotate", "mutation", "An artifact's share_id was rotated, invalidating the old link."
+    ),
+    "artifact.cover.set": AuditEvent(
+        "artifact.cover.set", "mutation", "An artifact's author cover image was set or replaced."
+    ),
+    "artifact.cover.clear": AuditEvent(
+        "artifact.cover.clear", "mutation", "An artifact's author cover image was removed."
     ),
     "artifact.trash": AuditEvent("artifact.trash", "mutation", "An artifact was moved to trash."),
     "artifact.restore": AuditEvent("artifact.restore", "mutation", "A trashed artifact was restored."),

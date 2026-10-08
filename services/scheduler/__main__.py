@@ -593,6 +593,19 @@ def _next_action_mining_schedule() -> "str | None":
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
 
 
+def _corporate_memory_import_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-import row")
+        return None
+    return _seconds_to_schedule(3600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
@@ -645,6 +658,18 @@ def _agent_job_deliveries_schedule() -> "str | None":
     return "every 1m"
 
 
+def _voice_call_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no voice-call-sweep row")
+        return None
+    return "every 1m"
+
+
 def _wallet_catalog_sync_schedule() -> "str | None":
     try:
         from app.switches import switch_value
@@ -655,7 +680,9 @@ def _wallet_catalog_sync_schedule() -> "str | None":
     except Exception:
         logger.exception("scheduler: could not read the wallet switch; no wallet-catalog-sync row")
         return None
-    return "every 1h"
+    from src.wallet import catalog
+
+    return f"every {int(catalog.CATALOG_SYNC_INTERVAL.total_seconds() // 3600)}h"
 
 
 def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
@@ -948,6 +975,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "next-action-mining",
         "idempotency_key": "next-action-mining",
     },
+    "corporate-memory-import": {
+        "kind": "corporate-memory-import",
+        "idempotency_key": "corporate-memory-import",
+    },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
     # session_analysis.clustering is off, the embeddings extra is absent, or
@@ -984,6 +1015,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "agent-job-sweep": {
         "kind": "agent-job-sweep",
         "idempotency_key": "agent-job-sweep",
+    },
+    "voice-call-sweep": {
+        "kind": "voice-call-sweep",
+        "idempotency_key": "voice-call-sweep",
     },
     # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
     # outbox is a Postgres-only table; both handlers no-op while
@@ -1485,6 +1520,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    import_sched = _corporate_memory_import_schedule()
+    if import_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-import",
+                import_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-import"],
+            )
+        )
+
     # design 2026-09-16: conversation-topic clustering. Only ONE row — the
     # fit is job-chained off the assign tick, not cron'd (see
     # _session_topics_schedule) — omitted entirely when
@@ -1566,6 +1614,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["agent-job-sweep"],
+            )
+        )
+
+    voice_sweep_sched = _voice_call_sweep_schedule()
+    if voice_sweep_sched is not None:
+        jobs.append(
+            (
+                "voice-call-sweep",
+                voice_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["voice-call-sweep"],
             )
         )
 

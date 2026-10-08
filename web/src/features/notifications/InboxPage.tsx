@@ -47,7 +47,7 @@ import { LoadMore } from './LoadMore'
 import { syncRailBadge } from './railBadge'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
-import { PHONE_QUERY, useNarrow } from './useNarrow'
+import { PHONE_QUERY, useNarrow } from '../../patterns/useNarrow'
 
 const SPLIT_QUERY = '(max-width: 1023px)'
 
