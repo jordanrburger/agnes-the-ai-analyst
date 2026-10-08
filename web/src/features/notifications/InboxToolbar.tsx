@@ -8,6 +8,7 @@ import {
   ORDERINGS,
   type InboxDisplay,
 } from './display'
+import { spaPortalContainer } from '../../patterns/spaPortalContainer'
 import { cappedCount } from './format'
 import type { InboxTab } from './inboxSearch'
 
@@ -54,7 +55,18 @@ export function DisplayMenu({
           </Button>
         </Popover.Trigger>
       </Tooltip>
-      <Popover.Content align="end" collisionPadding={16} className="tw:w-72 tw:p-4">
+      <Popover.Content
+        align="end"
+        collisionPadding={16}
+        className="tw:w-72 tw:p-4"
+        container={spaPortalContainer()}
+        tabIndex={-1}
+        style={{ outline: 'none' }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+        }}
+      >
         <div className="tw:flex tw:flex-col tw:gap-4">
           <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
             <span id={`${id}-ordering`} className="tw:text-sm tw:text-muted-foreground">
