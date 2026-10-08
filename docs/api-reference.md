@@ -6648,7 +6648,12 @@ so a client always has an absolute URL to open), onboarding
 counters `app.services.journey.resolve_journey_rail` gives the web rail's
 onboarding card), and `external_identity` (nullable — the same shape as
 `GET /api/me/external-identity` below, `null` when unresolvable or when this
-instance's app-state backend does not support it). Backs `agnes whoami --json`
+instance's app-state backend does not support it), and `conversations`
+(`{running, limit}` — how many of the caller's conversations currently count
+against the per-person cap `ChatManager.create_session` enforces, and that
+cap as resolved now; the same numbers Slack's `/agnes-status` reports and
+`agnes status` prints as `Conversations: 2/5 running`; `null` when this process
+has no chat state to count from). Backs `agnes whoami --json`
 (a top-level alias of `agnes auth whoami`) and the `whoami` MCP foundation
 tool — the desktop's one bootstrap read to learn who it is signed in as and
 which instance it is talking to.
@@ -6806,6 +6811,34 @@ is refused `413` with `detail.error: "sql_too_long"`, `sql_bytes` and
 `POST /api/query/hybrid` (the statement and each `register_bq` sub-query) and
 to the `where` and `from_query` of `POST /api/v2/scan` and
 `/api/v2/scan/estimate`.
+
+Before a statement runs, Agnes parses it with DuckDB and checks every table and
+function it uses. Refusals:
+
+| Status | `error` | Meaning |
+|---|---|---|
+| 400 | `sql_not_parseable` | DuckDB cannot parse the statement; `message` carries DuckDB's error. |
+| 400 | `sql_not_inspectable` | The statement cannot be checked (a `PIVOT`/`UNPIVOT` statement); rewrite it with `CASE WHEN` and `GROUP BY`. |
+| 400 | `sql_not_select`, `sql_multi_statement` | Not a single read-only `SELECT`. |
+| 413 | `sql_too_long_to_inspect` | Longer than `query.max_inspected_sql_bytes` (default 256 KiB). |
+| 400 | `sql_function_not_allowed` | `function` is not on the allowlist. |
+| 400 | `sql_file_reference` | `path` is read by DuckDB as a file, including database files such as `.duckdb`, `.db`, `.ddb` and `.sqlite`. |
+| 400 | `sql_reference_not_found` | Admins only: `table` does not exist. |
+| 400 | `sql_catalog_metadata` | Catalog listings (`information_schema`, `duckdb_*`, every `SHOW TABLES`/`SHOW SCHEMAS`/`SHOW DATABASES` form, also inside a subquery), for every caller; `detail` is a plain string. Use `agnes catalog` or the `catalog` MCP tool instead. |
+| 503 | `catalog_gate_unavailable` | `detail` is `{reason, hint}`; the catalog inventory could not be read, retry later. |
+
+A table outside your stack, or one that does not exist, answers a non-admin
+`403` with the same text. Direct paths into the `bq`, `sf`, `kbc` and `dbx`
+catalogs keep their per-engine refusals above; named Keboola connection
+catalogs `kbc_<id>` are refused for non-admins. A statement that runs whole on
+BigQuery or the Databricks warehouse is not inspected by this check; the
+BigQuery and Databricks guards above apply to it.
+
+`POST /api/query/hybrid` (admin-only) applies the same check to its statement:
+literal file paths, functions off the allowlist and unparseable SQL are
+refused `400`, a statement over the inspection limit `413`
+(`sql_too_long_to_inspect`), and an unreadable catalog inventory `503`
+(`catalog_gate_unavailable`).
 
 A statement that runs on BigQuery is refused `400` with
 `detail.reason: "bq_sql_read_differently"` when BigQuery would read one of its
@@ -7448,7 +7481,7 @@ Multi-turn counterpart to the one-shot runtime above: create a session bound to 
 
 A credential minted for one chat session (a chat-session token, an agent credential running in that session, or a data-app viewer token minted from it) that calls a session-driving route for a different session — `POST /api/v1/sessions/{id}/messages`, `/approvals/{request_id}`, `/questions/{request_id}`, a chat ticket reissue or a co-session join ticket — answers `403 {"code": "session_credential_mismatch", "hint": ...}` on every instance. Reads keep their own rules.
 
-`POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. `429 {"code": "concurrency_cap"}` on the same per-user concurrency cap `/responses` and the web chat UI enforce.
+`POST /api/v1/agents/{slug}/sessions` — `{}` → `201 {"session_id": "..."}`. Creates an API-surface (`Surface.API`) chat session bound to the agent; no prompt is sent yet. `429 {"code": "concurrency_cap", "hint", "open", "cap", "sessions"}` on the same per-user concurrency cap `/responses`, `POST /api/v1/sessions/{id}/messages` (when the send would resume an idle session into a running turn) and the web chat UI enforce — `open` and `cap` are the counted conversations and the limit, `sessions` the ids holding the slots, so a client can say "3 of 3" and name them instead of parsing `hint`. No `Retry-After`: the cap has no reset clock, a slot frees when a counted conversation finishes its turn or is deleted. The caller's standing before the call is `GET /api/me` → `conversations`.
 
 `POST /api/v1/sessions/{id}/messages` — `{input: str (required), response_format?: dict, interactive?: bool (default false)}` → `200 text/event-stream`. Attaches a fresh sink for this one turn, sends `input`, and streams AG-UI events (`RUN_STARTED`, `TEXT_MESSAGE_CONTENT` deltas, `TOOL_CALL_START`/`TOOL_CALL_END`, then a terminal `RUN_FINISHED` or `RUN_ERROR`) until the turn ends. Each SSE record carries an `id: {session_id}:{seq}` line (monotonic per session). `response_format` is accepted on the wire but not yet enforced (full structured-output support lands in V1b Task 7). A second concurrent `POST .../messages` for the same session is rejected with `409 {"code": "turn_in_flight"}` — only one turn may be in flight per session. Disconnecting the SSE client does NOT cancel the turn — the run keeps going server-side (and burns budget) until it finishes or `POST .../cancel` is called explicitly; a turn that never emits a terminal frame is force-terminated with `RUN_ERROR{code: "idle_timeout"}` after a bounded idle window.
 
@@ -7469,11 +7502,11 @@ Event vocabulary on this stream:
 | `QUESTION_RESOLVED` | `request_id`, `decision` (`answered`\|`dismissed`\|`timeout`\|`cancelled`\|`unattended`), `answers?`, `reason?` | no |
 | `CONFIRMATION_REQUIRED` | `reason` (`tool_call_budget`), `budget` (int) | no — the run's own `RUN_FINISHED` follows |
 | `RUN_FINISHED` | — | yes |
-| `RUN_ERROR` | `message`, `code?` | yes |
+| `RUN_ERROR` | `message`, `code?`, `retry_after_seconds?` | yes |
 
 `APPROVAL_RESOLVED`/`QUESTION_RESOLVED` say the card is retired and carry the decision that was SUBMITTED for it — never that the runtime applied it. The embedded engine emits the resolution as soon as it claims the decision, ahead of the hand-over to the engine, so a tool line can never complete under a card that still has live buttons; if that hand-over then fails, a `RUN_ERROR` follows carrying the same `request_id` with `card_state: "delivery_failed"`. The card stays retired either way — do not re-answer it.
 
-`request_id` is opaque (`appr-…`/`ques-…` from the native runner, or the engine's toolCallId) — use it, never the SSE envelope's `id:` line, which is the per-session frame sequence. Every terminal event retires all outstanding cards on the client. `RUN_ERROR.code` is **informational and unstable**: it is the frame's `code` when that is a non-empty string, else its `kind`, else absent; internal categories (`idle_timeout`, `lease_lost`, `stream_overflow`, `engine_approval_failed`, …) are forwarded unmapped, clients must tolerate unknown values and must never infer execution state from one.
+`request_id` is opaque (`appr-…`/`ques-…` from the native runner, or the engine's toolCallId) — use it, never the SSE envelope's `id:` line, which is the per-session frame sequence. Every terminal event retires all outstanding cards on the client. `RUN_ERROR.code` is **informational and unstable**: it is the frame's `code` when that is a non-empty string, else its `kind`, else absent; internal categories (`idle_timeout`, `lease_lost`, `stream_overflow`, `engine_approval_failed`, …) are forwarded unmapped, clients must tolerate unknown values and must never infer execution state from one. When the runtime knows how long the caller should wait before the next message — the embedded engine's burst limit, `code: "rate_limited"` — the event also carries `retry_after_seconds` (a positive integer, absent otherwise), the same number the `message` quotes.
 
 There is no artifact event on this stream. Sandbox artifacts are harvested by a detached task after the turn's terminal event, so a live "artifacts updated" event would fire before the harvest could back it up; clients fetch `GET /api/v1/sessions/{id}/artifacts` after `RUN_FINISHED`/`RUN_ERROR` instead (bounded backoff — 1, 2, 4, 8 s, then stop — with a manual refresh always available).
 

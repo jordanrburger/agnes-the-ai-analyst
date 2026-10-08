@@ -254,14 +254,26 @@ def unregistered_table_hint(error_text: str) -> str | None:
     name = _table_not_exist_name(error_text)
     if name is None:
         return None
+    return unregistered_table_name_hint(name)
+
+
+def source_system_path_hint(name: str) -> str | None:
     name = name.strip()
-    if _looks_like_source_system_path(name):
-        return (
-            f"Hint: `{name}` looks like a source-system path (e.g. a Keboola "
-            "bucket.table id or a BigQuery dataset.table), not a registered "
-            "Agnes table id. Run `catalog` to find the table's registered "
-            "id, then query that instead."
-        )
+    if not _looks_like_source_system_path(name):
+        return None
+    return (
+        f"Hint: `{name}` looks like a source-system path (e.g. a Keboola "
+        "bucket.table id or a BigQuery dataset.table), not a registered "
+        "Agnes table id. Run `catalog` to find the table's registered "
+        "id, then query that instead."
+    )
+
+
+def unregistered_table_name_hint(name: str) -> str:
+    name = name.strip()
+    source_path = source_system_path_hint(name)
+    if source_path is not None:
+        return source_path
     return (
         f"Hint: `{name}` is not a registered table. Run `catalog` to see "
         "what's available (or `catalog --json` for machine-readable output)."

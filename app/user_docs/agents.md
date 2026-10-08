@@ -230,6 +230,7 @@ agnes agent update <slug> --prompt-file prompt.txt --status ready
 agnes agent update <slug> --clear-model --clear-budget
 agnes chat <slug>                         # interactive terminal chat with the agent
 agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+agnes chat --session <id> --once "And for last month?"   # one more message to an existing conversation
 printf 'Line one\nLine two' | agnes chat --session <id>   # piped input is sent as one message
 agnes chat --session <id> --jsonl         # machine mode for scripts: JSON lines on stdin and stdout
 agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
@@ -262,6 +263,15 @@ the turn finished, the conversation is kept instead, because the agent may still
 working on it. The error names the session: read what it saved with
 `agnes chat transcript <id>` before you send the prompt again, so an action the agent
 already took is not repeated.
+
+`agnes chat --session <id> --once "<prompt>"` sends one message to a conversation you
+already have and exits with the answer. It never opens a new conversation and never
+closes the existing one, whatever happens. If the agent is still working on an earlier
+message in that conversation, the command says so and exits without sending.
+
+**When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
+answers `agent_not_found`, the agent may not exist, or you may not have access to it or
+to chat. If you expected it to be available, ask your admin to check your access.
 
 **Runs that wait too long are not started.** A background run, a scheduled run or a
 triggered run waits in a queue until the server has room for it. If it is still waiting
@@ -309,6 +319,16 @@ once.
 
 If {{ brand }} cannot record the run, the call answers `503` with
 `run_record_unavailable` and nothing runs; retry it.
+
+**Limits a script runs into.** Every run opens a conversation, and conversations
+are limited per person, across every surface — see
+[If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).
+A start the limit refuses answers `429` with `code: concurrency_cap`, `open`, `cap`
+and the ids of the conversations holding the slots (`agnes agent ask` and `agnes
+chat` print the same); `agnes status` and `GET /api/me` show the count before you
+start. A message sent too soon after the previous one ends the turn with a
+`RUN_ERROR` whose code is `rate_limited` and whose `retry_after_seconds` says how
+long to wait. Neither refusal is a lost message — the conversation is unchanged.
 
 **Fetching a run's generated files.** A one-shot run (`agent_ask` /
 `POST /responses`) that writes a file — a report, a spreadsheet, a generated

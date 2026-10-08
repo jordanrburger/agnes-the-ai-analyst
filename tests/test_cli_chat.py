@@ -3610,6 +3610,9 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
         elif mode == "resumed":
             monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
             args = ["chat", "--session", "sess-1", *extra]
+        elif mode == "resumed-once":
+            monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+            args = ["chat", "--session", "sess-1", "--once", "hi", *extra]
         else:
             args = ["chat", "myagent", "--once", "hi", *extra]
         with (
@@ -3675,8 +3678,9 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
             _interrupted,
         ],
     )
-    def test_a_resumed_session_is_never_deleted(self, monkeypatch, fake_sse):
-        _result, deleted = self._run(monkeypatch, "resumed", fake_sse)
+    @pytest.mark.parametrize("mode", ["resumed", "resumed-once"])
+    def test_a_resumed_session_is_never_deleted(self, monkeypatch, mode, fake_sse):
+        _result, deleted = self._run(monkeypatch, mode, fake_sse)
         assert deleted == []
 
     def test_stream_interruption_names_itself_and_the_traceback(self, monkeypatch):
@@ -3708,3 +3712,229 @@ class TestSingleTurnKeepsSessionWhenCompletionUnknown:
         assert deleted == []
         assert isinstance(json.loads(result.stdout), list)
         assert _UNKNOWN_SENTENCE in " ".join(_clean(result.stderr).split())
+
+
+def _turn_in_flight(path, json=None, on_headers=None, **_kwargs):
+    from cli.client import ApiSseError
+
+    raise ApiSseError(409, {"detail": {"code": "turn_in_flight"}})
+    yield
+
+
+_END_ONLY = _events(*EVENTS_NO_DELTA)
+_BUSY_SENTENCE = (
+    "A previous turn on this session is still running — wait for it to finish before sending another message."
+)
+
+
+class TestResumedOnce:
+    _HISTORY: ClassVar[dict] = {
+        "session_id": "sess-1",
+        "agent_id": "a1",
+        "state": "active",
+        "messages": [{"role": "user", "content": "earlier question"}],
+    }
+
+    def _run(self, monkeypatch, fake_sse, *, extra=(), resume=None):
+        monkeypatch.setattr(chat_mod, "_stdin_is_piped", lambda: True)
+        resume_resp = resume if resume is not None else _resp(200, self._HISTORY)
+        with (
+            patch("cli.commands.chat.api_get", return_value=resume_resp),
+            patch("cli.commands.chat.api_post", return_value=_resp(201, {"session_id": "new"})) as mock_post,
+            patch("cli.commands.chat.api_post_sse", side_effect=fake_sse) as mock_sse,
+            patch("cli.commands.chat._best_effort_cancel") as mock_cancel,
+            patch("cli.commands.chat._sandbox_api_delete", return_value=_resp(204)) as mock_delete,
+        ):
+            result = runner.invoke(
+                app,
+                ["chat", "--session", "sess-1", "--once", "hi", *extra],
+                input="stdin must be ignored\n",
+            )
+        return result, {
+            "posted": [c.args[0] for c in mock_post.call_args_list],
+            "sent": [(c.args[0], c.kwargs.get("json")) for c in mock_sse.call_args_list],
+            "cancelled": mock_cancel.call_count,
+            "deleted": [c.args[0] for c in mock_delete.call_args_list],
+        }
+
+    def _assert_session_untouched(self, calls):
+        assert calls["posted"] == []
+        assert calls["deleted"] == []
+
+    def test_success_sends_exactly_one_message_and_prints_the_answer(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _SUCCESS)
+        assert result.exit_code == 0, result.output
+        assert calls["sent"] == [("/api/v1/sessions/sess-1/messages", {"input": "hi"})]
+        self._assert_session_untouched(calls)
+        assert "Hello world" in result.stdout
+        assert "stdin must be ignored" not in result.output
+        assert "earlier question" not in result.output
+        assert "Resuming" not in result.output
+        assert "Chatting with" not in result.output
+        assert result.stderr == ""
+
+    def test_success_json_is_the_raw_event_array(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _SUCCESS, extra=("--json",))
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == EVENTS_HI
+        assert result.stderr == ""
+        self._assert_session_untouched(calls)
+
+    def test_end_only_answer_is_printed(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _END_ONLY)
+        assert result.exit_code == 0, result.output
+        assert "echo: hi" in result.stdout
+        assert "(no answer)" not in result.stdout
+        self._assert_session_untouched(calls)
+
+    def test_end_only_answer_json(self, monkeypatch):
+        result, _calls = self._run(monkeypatch, _END_ONLY, extra=("--json",))
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == EVENTS_NO_DELTA
+
+    @pytest.mark.parametrize("fake_sse", [_RUNNER_ERROR, _RUNNER_WATCHDOG], ids=["runner-error", "runner-watchdog"])
+    def test_runtime_error_exits_one(self, monkeypatch, fake_sse):
+        result, calls = self._run(monkeypatch, fake_sse)
+        assert result.exit_code == 1
+        assert "Error:" in result.stderr
+        self._assert_session_untouched(calls)
+
+    @pytest.mark.parametrize("fake_sse", [_RUNNER_ERROR, _RUNNER_WATCHDOG], ids=["runner-error", "runner-watchdog"])
+    def test_runtime_error_json_keeps_stdout_parseable(self, monkeypatch, fake_sse):
+        result, calls = self._run(monkeypatch, fake_sse, extra=("--json",))
+        assert result.exit_code == 1
+        assert isinstance(json.loads(result.stdout), list)
+        self._assert_session_untouched(calls)
+
+    def test_turn_in_flight_explains_and_does_not_retry(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _turn_in_flight)
+        assert result.exit_code == 1
+        assert len(calls["sent"]) == 1
+        assert calls["cancelled"] == 0
+        self._assert_session_untouched(calls)
+        assert _BUSY_SENTENCE in " ".join(_clean(result.stderr).split())
+        assert "turn_in_flight" in result.stderr
+
+    def test_turn_in_flight_json_prints_an_empty_array(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _turn_in_flight, extra=("--json",))
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == []
+        assert _BUSY_SENTENCE in " ".join(_clean(result.stderr).split())
+        self._assert_session_untouched(calls)
+
+    def test_message_rejection_json_prints_an_empty_array(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _rejected, extra=("--json",))
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == []
+        self._assert_session_untouched(calls)
+
+    @pytest.mark.parametrize("status", [403, 404])
+    @pytest.mark.parametrize("extra", [(), ("--json",)], ids=["text", "json"])
+    def test_resume_failure_sends_nothing(self, monkeypatch, status, extra):
+        resume = _resp(status, {"detail": {"code": "session_not_found" if status == 404 else "forbidden"}})
+        result, calls = self._run(monkeypatch, _SUCCESS, extra=extra, resume=resume)
+        assert result.exit_code == 1
+        assert calls["sent"] == []
+        self._assert_session_untouched(calls)
+        assert result.stdout == ""
+        assert "Error" in result.stderr
+        assert "ask your admin to check your access" not in result.stderr
+
+    def test_ctrl_c_cancels_best_effort_and_exits_130(self, monkeypatch):
+        result, calls = self._run(monkeypatch, _interrupted)
+        assert result.exit_code == 130
+        assert calls["cancelled"] == 1
+        self._assert_session_untouched(calls)
+        assert "Cancelled." in result.stderr
+
+    @pytest.mark.parametrize(
+        "fake_sse",
+        [_mid_stream_cut, _connect_failure, _no_response_before_headers, _TRUNCATED, _IDLE_TIMEOUT, _STREAM_OVERFLOW],
+        ids=[
+            "transport-mid-stream",
+            "transport-connect",
+            "transport-before-headers",
+            "truncated-eof",
+            "idle-timeout",
+            "stream-overflow",
+        ],
+    )
+    @pytest.mark.parametrize("extra", [(), ("--json",)], ids=["text", "json"])
+    def test_unknown_completion_keeps_the_session_and_exits_one(self, monkeypatch, fake_sse, extra):
+        result, calls = self._run(monkeypatch, fake_sse, extra=extra)
+        assert result.exit_code == 1
+        self._assert_session_untouched(calls)
+        assert len(calls["sent"]) == 1
+        assert _UNKNOWN_SENTENCE in " ".join(_clean(result.stderr).split())
+        if extra:
+            assert isinstance(json.loads(result.stdout), list)
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["chat", "--session", "sess-1", "--once", "hi", "--jsonl"],
+            ["chat", "--session", "sess-1", "--json"],
+            ["chat", "--agent", "myagent", "--session", "sess-1", "--once", "hi"],
+        ],
+        ids=["once-with-jsonl", "json-without-once", "slug-and-session"],
+    )
+    def test_invalid_combinations_still_exit_two(self, args):
+        with (
+            patch("cli.commands.chat.api_get") as mock_get,
+            patch("cli.commands.chat.api_post_sse") as mock_sse,
+        ):
+            result = runner.invoke(app, args)
+        assert result.exit_code == 2
+        mock_get.assert_not_called()
+        mock_sse.assert_not_called()
+
+
+_ACCESS_HINT = (
+    "If you expected this agent to be available, ask your admin to check your access to the agent and to chat. "
+    "This error does not establish whether the agent exists."
+)
+
+
+class TestAgentNotFoundAccessHint:
+    @pytest.mark.parametrize("slug", ["default", "research-bot"])
+    @pytest.mark.parametrize("extra", [("--once", "hi"), ("--once", "hi", "--json")], ids=["text", "json"])
+    def test_chat_creation_agent_not_found_appends_the_hint(self, slug, extra):
+        with (
+            patch(
+                "cli.commands.chat.api_post", return_value=_resp(404, {"detail": {"code": "agent_not_found"}})
+            ) as mock_post,
+            patch("cli.commands.chat.api_get") as mock_get,
+            patch("cli.commands.chat.api_post_sse") as mock_sse,
+        ):
+            result = runner.invoke(app, ["chat", slug, *extra])
+        assert result.exit_code == 1
+        assert mock_post.call_count == 1
+        mock_get.assert_not_called()
+        mock_sse.assert_not_called()
+        assert result.stdout == ""
+        stderr = " ".join(_clean(result.stderr).split())
+        assert "agent_not_found" in stderr
+        assert "agnes agent list" in stderr
+        assert stderr.endswith(_ACCESS_HINT)
+
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [
+            (404, {"detail": {"code": "not_found"}}),
+            (404, {"detail": "Not Found"}),
+            (403, {"detail": {"code": "agent_not_found"}}),
+            (403, {"detail": {"code": "chat_access_denied"}}),
+        ],
+    )
+    def test_chat_creation_other_errors_get_no_hint(self, status, body):
+        with patch("cli.commands.chat.api_post", return_value=_resp(status, body)):
+            result = runner.invoke(app, ["chat", "myagent", "--once", "hi"])
+        assert result.exit_code == 1
+        assert "ask your admin to check your access" not in result.output
+
+    def test_session_not_found_on_resume_gets_no_hint(self):
+        with patch("cli.commands.chat.api_get", return_value=_resp(404, {"detail": {"code": "session_not_found"}})):
+            result = runner.invoke(app, ["chat", "--session", "sess-1"])
+        assert result.exit_code == 1
+        assert "Session unavailable" in result.output
+        assert "ask your admin to check your access" not in result.output

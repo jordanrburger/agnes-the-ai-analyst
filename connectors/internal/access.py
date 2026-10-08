@@ -503,6 +503,10 @@ def is_internal_table(table_id: str) -> bool:
     return table_id in INTERNAL_TABLES_BY_ID
 
 
+def internal_table_ids() -> tuple[str, ...]:
+    return tuple(INTERNAL_TABLES_BY_ID)
+
+
 # ---------------------------------------------------------------------------
 # RBAC filter resolution
 # ---------------------------------------------------------------------------
