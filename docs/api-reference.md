@@ -5694,6 +5694,33 @@ is that file's content — see `/api/artifacts` above for the response
 shape and error codes. `403` when the caller has no personal account (a
 restricted principal cannot own an artifact).
 
+`POST …/folder-reindex` (Folder Reindex, #3622) queues a reindex of one
+SharePoint folder of the collection, apart from the connection's background
+sync. Body `{path, confirm_large}`: the folder's drive-relative path as the
+collection shows it in file paths, and `confirm_large` (default `false`). Any reader of the collection may call it; the caller must
+also be able to read every collection the folder's files are routed to. It
+answers `202 {job_id, state, files_in_folder, size_level}` — `size_level` is
+`null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
+`files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
+`confirm_large` false queues nothing and answers `409 {"error":
+"folder_is_large", path, files_in_folder, size_level}`; the caller asks the
+person and repeats the request with `confirm_large: true`. Every refusal (a path the collection
+does not show, an anonymised or ambiguous source, an excluded subtree, a
+folder routed to another collection, a destination the caller cannot read)
+is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
+be used to probe for folders; the reason goes to the server log. `403` for an
+agent or co-session principal, `502 sharepoint_unavailable` when Graph does
+not answer, `501` on the DuckDB app-state backend. A second request for the
+same folder while one is queued or running returns that job.
+`GET …/folder-reindex/{job_id}` reports `state` (`queued`/`running`/`done`/
+`failed`), `counts` once done (`files_seen`, `files_indexed`,
+`files_unchanged`, `files_failed`, `files_removed`), `error` when failed —
+a fixed code, never the server's error text: `folder_moved`,
+`destinations_changed`, `access_revoked`, `scope_gone` or `reindex_failed` —
+and `up_to_date_as_of`: the start of the latest
+connection sync that covered the folder's Scope without an error for it, or
+of the latest clean reindex of the folder or a folder above it.
+
 - /api/collections
 - /api/collections/search
 - /api/collections/{collection_id}
@@ -5704,6 +5731,8 @@ restricted principal cannot own an artifact).
 - /api/collections/{collection_id}/files/{file_id}/publish
 - /api/collections/{collection_id}/files/{file_id}/raw
 - /api/collections/{collection_id}/files/{file_id}/reingest
+- /api/collections/{collection_id}/folder-reindex
+- /api/collections/{collection_id}/folder-reindex/{job_id}
 
 ### `/api/graph` — Node graph over Collections
 
@@ -7410,6 +7439,7 @@ fanned out into group members' installs and cannot be uninstalled
 ### `/api/users` — User administration
 
 - /api/users
+- /api/users/summary
 - /api/users/{user_id}
 - /api/users/{user_id}/activate
 - /api/users/{user_id}/deactivate

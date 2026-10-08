@@ -240,6 +240,25 @@ class TestVoiceCurrentCallSmoke:
         assert r.json() is None
 
 
+class TestCollectionFolderReindexSmoke:
+    COVERED_ROUTES = {
+        "POST /api/collections/{collection_id}/folder-reindex",
+        "GET /api/collections/{collection_id}/folder-reindex/{job_id}",
+    }
+
+    def test_a_collection_without_a_sharepoint_source_refuses_and_an_unknown_job_is_404(self, seeded_app_both):
+        client, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        collection_id = client.post("/api/collections", json={"name": "Folder Reindex Smoke"}, headers=h).json()["id"]
+
+        r = client.post(f"/api/collections/{collection_id}/folder-reindex", json={"path": "Projects"}, headers=h)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+        else:
+            assert r.status_code == 404 and r.json() == {"error": "folder_not_reindexable"}
+        r = client.get(f"/api/collections/{collection_id}/folder-reindex/job_unknown", headers=h)
+        assert r.status_code == 404, r.text
+
+
 class TestSourceCredentialsSmoke:
     COVERED_ROUTES = {
         "GET /api/source-credentials",
@@ -901,6 +920,7 @@ class TestMeStatsSmoke:
 class TestUsersSmoke:
     COVERED_ROUTES = {
         "GET /api/users",
+        "GET /api/users/summary",
         "GET /api/users/{user_id}",
         "POST /api/users",
         "PATCH /api/users/{user_id}",
@@ -915,6 +935,11 @@ class TestUsersSmoke:
         r = seeded_app_both["client"].get("/api/users", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
         assert isinstance(r.json(), list)
+
+    def test_users_summary(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/users/summary", headers=_admin_headers(seeded_app_both))
+        assert r.status_code == 200
+        assert set(r.json()) == {"total", "allowed_domains", "google_synced_group_count"}
 
     def test_get_user(self, seeded_app_both):
         r = seeded_app_both["client"].get("/api/users/admin1", headers=_admin_headers(seeded_app_both))

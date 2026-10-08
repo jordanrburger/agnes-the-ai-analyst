@@ -3651,7 +3651,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis."
+                "turning it off again triggers no new analysis. While on, the legacy corporate "
+                "memory pipeline (CLAUDE.local.md collector, transcript verification detector, "
+                "next-action mining, memory mining) does not run, and the legacy corporate_memory "
+                "section is hidden from this page."
             ),
         },
     },
@@ -6601,6 +6604,14 @@ def _chat_flag_runtime_view(flag) -> tuple:
     return effective, ("config" if has_key else "default")
 
 
+def _visible_server_config_sections() -> list[str]:
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if legacy_corporate_memory_enabled():
+        return list(_EDITABLE_SECTIONS)
+    return [section for section in _EDITABLE_SECTIONS if section != "corporate_memory"]
+
+
 @router.get("/server-config")
 async def get_server_config(
     user: dict = Depends(require_admin),
@@ -6618,7 +6629,8 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS}
+    visible_sections = _visible_server_config_sections()
+    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in visible_sections}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)
@@ -6637,7 +6649,7 @@ async def get_server_config(
     )
     return {
         "sections": sections,
-        "editable_sections": list(_EDITABLE_SECTIONS),
+        "editable_sections": visible_sections,
         "danger_sections": list(_DANGER_SECTIONS),
         "danger_fields": {section: list(fields) for section, fields in _DANGER_FIELDS.items()},
         "secret_key_patterns": list(_SECRET_KEY_PATTERNS),

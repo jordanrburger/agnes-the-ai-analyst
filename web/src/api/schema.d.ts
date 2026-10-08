@@ -15563,6 +15563,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/collections/{collection_id}/folder-reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Folder Reindex
+         * @description Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's
+         *     background sync: new and changed files are indexed and files deleted from the folder are removed.
+         *     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
+         *     more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.
+         */
+        post: operations["request_folder_reindex_api_collections__collection_id__folder_reindex_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/collections/{collection_id}/folder-reindex/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Folder Reindex
+         * @description Progress of a folder reindex requested through this collection, and how current the folder is.
+         */
+        get: operations["get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connectors/manifest": {
         parameters: {
             query?: never;
@@ -22985,6 +23028,28 @@ export interface paths {
         put?: never;
         /** Create User */
         post: operations["create_user_api_users_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Users Summary
+         * @description Headline numbers for the /admin/users page: total accounts, the
+         *     sign-in domains the instance allows, and how many groups the Google
+         *     Workspace sync owns.
+         */
+        get: operations["users_summary_api_users_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -35488,6 +35553,64 @@ export interface components {
             /** Sharing */
             sharing: string[];
         };
+        /** FolderReindexCounts */
+        FolderReindexCounts: {
+            /** Files Failed */
+            files_failed: number;
+            /** Files Indexed */
+            files_indexed: number;
+            /** Files Removed */
+            files_removed: number;
+            /** Files Seen */
+            files_seen: number;
+            /** Files Unchanged */
+            files_unchanged: number;
+        };
+        /** FolderReindexQueued */
+        FolderReindexQueued: {
+            /** Files In Folder */
+            files_in_folder: number;
+            /** Job Id */
+            job_id: string;
+            /** Size Level */
+            size_level: ("notice" | "warning") | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed";
+        };
+        /** FolderReindexRequest */
+        FolderReindexRequest: {
+            /**
+             * Confirm Large
+             * @default false
+             */
+            confirm_large: boolean;
+            /** Path */
+            path: string;
+        };
+        /** FolderReindexStatus */
+        FolderReindexStatus: {
+            counts: components["schemas"]["FolderReindexCounts"] | null;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Job Id */
+            job_id: string;
+            /** Path */
+            path: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "running" | "done" | "failed";
+            /** Up To Date As Of */
+            up_to_date_as_of: string | null;
+        };
         /**
          * FollowUpIn
          * @description One follow-up: the prompt and the typed catalog refs it applies to
@@ -35757,6 +35880,8 @@ export interface components {
         };
         /** GroupBrief */
         GroupBrief: {
+            /** Display Name */
+            display_name: string;
             /** Id */
             id: string;
             /**
@@ -44034,6 +44159,15 @@ export interface components {
             pagination: components["schemas"]["PageInfo"];
             /** Rows */
             rows: components["schemas"]["UserSessionRow"][];
+        };
+        /** UsersSummaryResponse */
+        UsersSummaryResponse: {
+            /** Allowed Domains */
+            allowed_domains: string[];
+            /** Google Synced Group Count */
+            google_synced_group_count: number;
+            /** Total */
+            total: number;
         };
         /** ValidateGwsBody */
         ValidateGwsBody: {
@@ -74215,6 +74349,140 @@ export interface operations {
             };
         };
     };
+    request_folder_reindex_api_collections__collection_id__folder_reindex_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderReindexRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderReindexQueued"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description an agent or co-session principal cannot request a folder reindex yet */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the path is not a folder of this collection that can be reindexed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the folder holds more than 5,000 files; nothing was queued. The body names the folder, files_in_folder and size_level; repeat the request with confirm_large=true once the person agrees to wait */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description the instance runs the DuckDB app-state backend */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SharePoint did not answer */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_folder_reindex_api_collections__collection_id__folder_reindex__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderReindexStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no folder reindex with this id was requested through this collection */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_manifest_api_connectors_manifest_get: {
         parameters: {
             query?: never;
@@ -88617,6 +88885,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    users_summary_api_users_summary_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsersSummaryResponse"];
                 };
             };
             /** @description Not authenticated */

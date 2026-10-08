@@ -100,6 +100,7 @@ class TestRegisterAllKinds:
         "corpus-extraction-shard",
         "sharepoint-acl-sync",
         "sharepoint-subtree-sweep",
+        "sharepoint-folder-reindex",
         "sharepoint-facts-extraction",
         "conversation-export",
         "artifacts-blob-delete",

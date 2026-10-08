@@ -176,6 +176,7 @@ class TestRegistration:
             "corpus-extraction-shard",
             "sharepoint-acl-sync",
             "sharepoint-subtree-sweep",
+            "sharepoint-folder-reindex",
             "sharepoint-facts-extraction",
             "next-action-mining",
             "support-sync",

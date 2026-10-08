@@ -83,6 +83,30 @@ With live (`remote`) tables, the question you ask is what counts:
 - Very large scans are stopped by a safety cap. If that happens, narrow the question and try again. The agent can also take a filtered snapshot and work from that.
 - Refer to a live table by its name from the catalog. A query that names a warehouse table by its own path (`dataset.table`) only runs when that path is a registered table you have access to; otherwise it is refused, and a table with an access policy is only available under its catalog name.
 
+## Bringing a SharePoint folder up to date
+
+A collection fed by SharePoint is kept in sync in the background. When you have just added, changed or deleted files in a SharePoint folder and need {{ brand }} to know now, you can reindex that one folder yourself. You do not need to be an admin: reading the collection is enough.
+
+1. Open the collection in the [Library](/library).
+2. Show only the folder: type the folder's path into the collection's search box, for example `Projects/Aurora`, and search.
+3. Next to the **Reindex folder** button you see **Files up to date as of** a date and time. Everything that was in that SharePoint folder at that moment is in {{ brand }}. Something added later may be missing.
+4. Click **Reindex folder**. The status shows **Queued**, then **Indexing…**. A small folder takes seconds. When it finishes, the page reloads with the new files and a new **Files up to date as of** time.
+
+What to know:
+
+- The date is when the last sync or reindex that covered this folder *started*. A sync that failed or is still running does not move it, so an old date tells you the background sync has not reached your folder. That is when reindexing helps.
+- **Never synced** means nothing has covered this folder yet.
+- Reindexing a folder also covers every folder inside it.
+- Files deleted from the folder in SharePoint disappear from the collection with the reindex.
+- A file moved to another folder of the same collection keeps its old place until the next sync, or a reindex of the folder it moved to. A file moved out of everything the collection is fed from disappears.
+- Reindex after your upload has finished. A file that is still uploading when the reindex starts may be left for the next sync.
+- The button appears only for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, reindex the folder above it.
+- A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
+- New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
+- Collections whose file paths are hidden (anonymised sources) do not offer this button.
+
+From a terminal, `agnes collections reindex-folder <collection> <folder> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too, and asks you first when the folder is that big.
+
 ## Files and the knowledge graph
 
 Files in a collection each have their own page: open the collection in the [Library](/library) and click the file. To get the original file back, exactly as it was uploaded, use the download icon beside it in the collection or the **Download** button on its page; from a terminal, `agnes collections download <collection> <file>` saves it to disk. On instances where documents are read into a knowledge graph, which is usually the case for files that come from a connected source such as SharePoint, the file page has a **Knowledge graph** section showing what the graph learned from that file:

@@ -625,6 +625,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # POST /api/semantic-models/apply + `agnes semantic-model apply`.
     "apply_semantic_model",
     "collections_reingest",
+    "collection_folder_reindex",
     # Node graph over Collections — query surface (build order step 6,
     # docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md
     # §12). Triple-surface with POST /api/graph/search, POST
@@ -3261,6 +3262,46 @@ def register_foundation_tools(
                 headers=headers_fn(),
                 timeout=30,
             )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False)
+    async def collection_folder_reindex(collection_id: str, path: str, confirm_large: bool = False) -> dict:
+        """Reindex one SharePoint folder of a Collection now, apart from the connection's background sync.
+
+        Use when a user says files they just added to (or deleted from) a
+        SharePoint folder are missing from a Collection. New and changed files
+        in the folder and all its subfolders are indexed, and files deleted
+        from it are removed. Pick the deepest folder that holds what the user
+        is missing: a smaller folder finishes sooner. Any reader of the
+        Collection may ask for it.
+
+        A folder of more than 5,000 files is not started on the first call:
+        the answer is ``{"error": "folder_is_large", "path", "files_in_folder",
+        "size_level"}`` and nothing is queued. Tell the user how many files it
+        holds and how long it may take (``size_level`` "notice": several
+        minutes; "warning": hours, suggest a subfolder), and call again with
+        ``confirm_large=true`` only after they agree. Otherwise the answer is
+        the queued job; the user sees the result in the Library. A 404
+        ``folder_not_reindexable`` means the path is not a folder this
+        Collection already shows.
+
+        Args:
+            collection_id: Collection id from ``collections_list`` (``col_...``).
+            path: Folder path inside the SharePoint library, as the Collection
+                shows it in file paths (e.g. ``Projects/Aurora``).
+            confirm_large: True only after the user agreed to reindex a folder
+                this tool reported as ``folder_is_large``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/collections/{_path_segment(collection_id)}/folder-reindex",
+                json={"path": path, "confirm_large": confirm_large},
+                headers=headers_fn(),
+                timeout=60,
+            )
+            if r.status_code == 409 and (r.json() or {}).get("error") == "folder_is_large":
+                return r.json()
             _raise_for_status_with_detail(r)
             return r.json()
 

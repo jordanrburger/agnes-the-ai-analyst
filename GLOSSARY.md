@@ -209,6 +209,10 @@ _Avoid_: Extraction run, run
 One slice of a Crawl that covers one drive or folder, run in parallel with its siblings; a single remainder Shard covers everything the others do not.
 _Avoid_: Split, child run, parallel crawl
 
+**Folder Reindex**:
+An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+_Avoid_: Resync, refresh, re-crawl, folder sync
+
 ## Store
 
 **Store**:
