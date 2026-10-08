@@ -19,7 +19,13 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.execute(sa.text("DELETE FROM memory_items WHERE provenance = 'legacy'"))
+    op.execute(
+        sa.text(
+            "DELETE FROM memory_items AS item WHERE item.provenance = 'legacy' AND NOT EXISTS ("
+            "SELECT 1 FROM memory_item_revisions AS revision "
+            "WHERE revision.item_id = item.id AND revision.proposal_id IS NOT NULL)"
+        )
+    )
 
 
 def downgrade() -> None:
