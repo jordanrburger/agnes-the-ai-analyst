@@ -33947,6 +33947,51 @@
         "title": "PhoneNumbers",
         "type": "object"
       },
+      "PhonePin": {
+        "description": "Whether the caller has a personal phone PIN and whether wrong attempts have locked it; never the PIN.",
+        "properties": {
+          "is_set": {
+            "title": "Is Set",
+            "type": "boolean"
+          },
+          "locked": {
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "is_set",
+          "locked"
+        ],
+        "title": "PhonePin",
+        "type": "object"
+      },
+      "PhonePinBody": {
+        "properties": {
+          "pin": {
+            "pattern": "^[0-9]{4,6}$",
+            "title": "Pin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pin"
+        ],
+        "title": "PhonePinBody",
+        "type": "object"
+      },
       "PinSessionBody": {
         "properties": {
           "pinned": {
@@ -48391,6 +48436,17 @@
             "title": "Language Hint",
             "type": "string"
           },
+          "require_pin": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Require Pin"
+          },
           "twilio_number": {
             "anyOf": [
               {
@@ -48423,15 +48479,37 @@
         "type": "object"
       },
       "VoiceSettingsResponse": {
-        "description": "Whether the agent takes calls, how it sounds, which phone number reaches it, and its usage.",
+        "description": "Whether the agent takes calls, how it sounds, which phone number and switchboard extension reach it, and its usage.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
             "type": "string"
           },
+          "dial_string": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dial String"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension"
           },
           "language_hint": {
             "title": "Language Hint",
@@ -48439,6 +48517,22 @@
           },
           "limits": {
             "$ref": "#/components/schemas/VoiceLimits"
+          },
+          "require_pin": {
+            "default": false,
+            "title": "Require Pin",
+            "type": "boolean"
+          },
+          "switchboard_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Switchboard Number"
           },
           "twilio_number": {
             "anyOf": [
@@ -104460,6 +104554,176 @@
         ]
       }
     },
+    "/api/me/phone-pin": {
+      "delete": {
+        "description": "Remove the caller's personal phone PIN. PIN-protected agents then refuse their phone calls.",
+        "operationId": "delete_phone_pin_api_me_phone_pin_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Phone Pin",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      },
+      "get": {
+        "description": "Whether the caller has a personal phone PIN, used when phoning a PIN-protected agent, and whether it is locked.",
+        "operationId": "get_phone_pin_api_me_phone_pin_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Phone Pin",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      },
+      "put": {
+        "description": "Set or change the caller's personal phone PIN (4 to 6 digits). Setting it also lifts a lock.",
+        "operationId": "set_phone_pin_api_me_phone_pin_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhonePinBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhonePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Phone Pin",
+        "tags": [
+          "me-phone-numbers"
+        ]
+      }
+    },
     "/api/me/setup-code": {
       "post": {
         "description": "Mint a one-time setup code for the universal setup prompt (/llms.txt).\n\nSession-only, like ``POST /auth/tokens`` (``require_session_token``\nrejects PATs, agent PATs, the scheduler secret, and the\n``X-StorageApi-Token`` service-credential path) \u2014 a long-lived\ncredential must never be usable to mint a fresh one. Same CSRF posture\nas that endpoint too: no double-submit token, riding the platform-wide\nSameSite=Lax cookie + JSON-body protection (a cross-site form POST can\nneither carry the Lax session cookie nor produce this JSON body).\n\nThe raw code is returned to the caller exactly once and is never\nlogged \u2014 only its sha256 hash is persisted (mirroring\n``cli_auth.py``'s own exchange codes), so the audit trail below records\nthat a code was minted and its TTL, nothing that could itself be\nreplayed.",
@@ -118208,7 +118472,7 @@
         ]
       },
       "put": {
-        "description": "Turn calls to the agent on or off, pick its voice and language, and set the phone number that reaches it.",
+        "description": "Turn calls to the agent on or off, pick its voice and language, set the phone number that reaches it, and require the caller's phone PIN.\n\nTurning calls on for the first time gives the agent its permanent switchboard extension.",
         "operationId": "put_voice_settings_api_v1_agents__agent_id__voice_settings_put",
         "parameters": [
           {
@@ -118263,6 +118527,9 @@
           },
           "403": {
             "description": "Insufficient permissions"
+          },
+          "409": {
+            "description": "twilio_number_taken or agent_extensions_exhausted"
           },
           "422": {
             "content": {
@@ -126510,9 +126777,40 @@
         ]
       }
     },
+    "/api/voice/twilio/extension": {
+      "post": {
+        "description": "Twilio Gather callback on the switchboard: routes the call by the agent extension the caller typed.",
+        "operationId": "twilio_extension_api_voice_twilio_extension_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Extension",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
     "/api/voice/twilio/incoming": {
       "post": {
-        "description": "Twilio voice webhook for an agent's phone number: identifies the caller by caller ID and answers with TwiML.",
+        "description": "Twilio voice webhook for an agent's phone number or the switchboard: identifies the caller by caller ID and answers with TwiML.",
         "operationId": "twilio_incoming_api_voice_twilio_incoming_post",
         "responses": {
           "200": {
@@ -126536,6 +126834,37 @@
           }
         },
         "summary": "Twilio Incoming",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/api/voice/twilio/pin": {
+      "post": {
+        "description": "Twilio Gather callback for a PIN-protected agent: checks the caller's personal phone PIN before connecting.",
+        "operationId": "twilio_pin_api_voice_twilio_pin_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "TwiML that answers the call"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "invalid_signature, account_mismatch or twilio_not_configured"
+          },
+          "501": {
+            "description": "requires_postgres_backend"
+          }
+        },
+        "summary": "Twilio Pin",
         "tags": [
           "voice"
         ]

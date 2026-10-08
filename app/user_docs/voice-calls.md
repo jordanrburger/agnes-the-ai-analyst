@@ -46,6 +46,47 @@ hears how to register and then ends.
 If you have the agents page open while you are on a phone call, it shows the
 call as it happens, and still does after a reload.
 
+## Calling through the switchboard
+
+Your admin may set up one switchboard number that reaches every agent taking
+calls. Every such agent has a four-digit **agent extension** that never
+changes. Dial the switchboard, wait until the line is answered, and type the
+extension on the keypad. If you type nothing, you are asked for the code once;
+if you still type nothing, the call ends.
+
+A code that does not lead to an agent you may call is answered "not found",
+whether the agent does not exist, does not take calls, or is not shared with
+you. After three wrong codes the call ends, and too many wrong codes in an
+hour from your number stop the switchboard answering you for a while.
+
+**Save it as a contact.** An agent's owner sees a dial string such as
+`+420 228 000 000,,1234` and an **Add to contacts** button in the agent's
+settings. The two commas make your phone wait a few seconds after the call is
+answered and then type the extension for you, so calling the agent is one tap.
+If your phone does not understand the commas, save the switchboard number and
+type the extension yourself after the call is answered.
+
+## Agents that ask for a PIN
+
+An agent's owner can require a personal **phone PIN** from everyone who phones
+that agent. Calling it, through the switchboard or its own number, you are
+asked to enter your PIN followed by **#** before the agent picks up. Browser
+calls never ask for it, because you are already signed in.
+
+Set your PIN on your [profile](/me/profile) under **Phone numbers**, in
+**Phone PIN**: four to six digits, then **Set PIN**. **Change PIN** replaces
+it and **Remove PIN** deletes it; {{ brand }} stores only a scrambled form of
+it, never the digits.
+
+- Without a PIN, a PIN-protected agent tells you to set one and hangs up.
+- Three wrong PINs in one call end the call.
+- Ten wrong PINs in a day lock your phone access to every PIN-protected agent.
+  Set a new PIN on your profile to unlock it.
+
+You can add the PIN to a saved contact after the extension, for example
+`+420 228 000 000,,1234,,4826#`. Anyone who can use your phone can then use
+it too, so only do this on a phone that is yours alone.
+
 ## Registering your phone number
 
 1. Open your [profile](/me/profile) and find **Phone numbers**.
@@ -127,12 +168,19 @@ it. The number has to be one your admin has set up with the telephone
 carrier, and one number reaches one agent. The same place shows how many
 calls the agent had this month and how many minutes they used.
 
+Once calls are turned on, the same place shows the agent's extension and,
+when your admin has set up a switchboard, the dial string with **Copy dial
+string** and **Add to contacts**. Share them with the people who should call
+the agent. **Ask phone callers for their personal PIN** makes every phone call
+to the agent ask for the caller's phone PIN.
+
 From the {{ brand }} CLI, the same settings are:
 
 ```bash
 agnes agent voice-settings <slug>                        # settings and this month's usage
 agnes agent voice-settings <slug> --enabled --language cs --twilio-number +15555550100
 agnes agent voice-settings <slug> --disabled
+agnes agent voice-settings <slug> --require-pin          # ask phone callers for their PIN
 agnes agent instruction-artifact <slug>                  # where the instructions come from
 agnes agent instruction-artifact <slug> --set <artifact-id>
 agnes agent instruction-artifact <slug> --clear          # back to the typed instructions

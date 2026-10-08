@@ -3911,6 +3911,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": "E.164 number that places the phone-number verification call. Empty turns phone-number enrolment off.",
         },
+        "switchboard_number": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "E.164 Twilio number that answers as the switchboard: callers type an agent's four-digit "
+                "extension. Its Twilio webhook is the same incoming URL as an agent's number. Empty turns it off."
+            ),
+        },
         "connect_timeout_s": {
             "kind": "int",
             "default": 5,

@@ -27,6 +27,7 @@ CALL_STATES = ("ringing", "connected", "ended", "failed", "rejected")
 ACTIVE_CALL_STATES = ("ringing", "connected")
 TRANSCRIPT_SPEAKERS = ("caller", "agent")
 LANGUAGE_HINTS = ("auto", "cs", "en")
+DTMF_FAILURE_KINDS = ("extension", "pin")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -142,10 +143,53 @@ class AgentVoiceSettings(Base):
     twilio_number: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = _ts()
     updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    require_pin: Mapped[bool] = mapped_column(Boolean, server_default=sql_text("false"), nullable=False)
 
     __table_args__ = (
         CheckConstraint(_in("language_hint", LANGUAGE_HINTS), name="ck_agent_voice_settings_language_hint"),
         UniqueConstraint("twilio_number", name="uq_agent_voice_settings_twilio_number"),
+    )
+
+
+class AgentVoiceExtension(Base):
+    __tablename__ = "agent_voice_extensions"
+
+    extension: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    assigned_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (
+        CheckConstraint("extension BETWEEN 1000 AND 9999", name="ck_agent_voice_extensions_range"),
+        UniqueConstraint("agent_id", name="uq_agent_voice_extensions_agent"),
+    )
+
+
+class UserPhonePin(Base):
+    __tablename__ = "user_phone_pins"
+
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
+    pin_hash: Mapped[str] = mapped_column(String, nullable=False)
+    updated_at: Mapped[datetime] = _ts()
+    locked_at: Mapped[datetime | None] = _opt_ts()
+
+
+class VoiceDtmfFailure(Base):
+    __tablename__ = "voice_dtmf_failures"
+
+    call_sid: Mapped[str] = mapped_column(String, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False, autoincrement=False)
+    caller_number: Mapped[str | None] = mapped_column(String, nullable=True)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (
+        PrimaryKeyConstraint("call_sid", "kind", "seq", name="pk_voice_dtmf_failures"),
+        CheckConstraint(_in("kind", DTMF_FAILURE_KINDS), name="ck_voice_dtmf_failures_kind"),
+        Index("ix_voice_dtmf_failures_kind_created", "kind", "created_at"),
+        Index("ix_voice_dtmf_failures_caller_created", "caller_number", "kind", "created_at"),
+        Index("ix_voice_dtmf_failures_user_created", "user_id", "kind", "created_at"),
     )
 
 
