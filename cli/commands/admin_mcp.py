@@ -19,6 +19,7 @@ output. See M7 of the universal-MCP POC spec for context.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Optional
 
 import typer
@@ -26,6 +27,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from src.identifier_validation import is_safe_identifier
 
 mcp_app = typer.Typer(help="Admin: Universal MCP source + tool management")
 source_app = typer.Typer(help="MCP source registration and inspection")
@@ -230,7 +232,10 @@ def _print_proposals(rows: list[dict]) -> None:
 
 @source_app.command("add")
 def source_add(
-    name: str = typer.Argument(..., help="Human-friendly source name (e.g. 'crm-internal')"),
+    name: str = typer.Argument(
+        ...,
+        help="Source name: letters, digits and underscores, not starting with a digit, max 64 chars (e.g. 'crm_internal')",
+    ),
     transport: str = typer.Option(
         ...,
         "--transport",
@@ -282,6 +287,14 @@ def source_add(
     verbatim to the server. The actual secret value never leaves the agnes
     box — the CLI only passes the env-var name to dereference.
     """
+    if not is_safe_identifier(name.strip()):
+        typer.echo(
+            "source name must be a safe SQL identifier — letters, digits and underscores, "
+            "not starting with a digit, max 64 chars (the sync engine refuses to attach "
+            f"anything else); got {name!r}",
+            err=True,
+        )
+        raise typer.Exit(2)
     if transport not in ("stdio", "sse", "http"):
         typer.echo(
             f"--transport must be one of stdio | sse | http (got {transport!r})",
@@ -1010,6 +1023,25 @@ def tool_list(
     _print_tool_table(rows, title=f"MCP tools{' for ' + source if source else ''}")
 
 
+def _parse_input_schema(value: str) -> dict:
+    text = value
+    if value.startswith("@"):
+        try:
+            text = Path(value[1:]).expanduser().read_text(encoding="utf-8")
+        except OSError as exc:
+            typer.echo(f"--input-schema: cannot read {value[1:]!r}: {exc.strerror or exc}", err=True)
+            raise typer.Exit(2) from exc
+    try:
+        parsed = json.loads(text)
+    except ValueError as exc:
+        typer.echo(f"--input-schema is not valid JSON: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not isinstance(parsed, dict):
+        typer.echo("--input-schema must be a JSON object", err=True)
+        raise typer.Exit(2)
+    return parsed
+
+
 @tool_app.command("register")
 def tool_register(
     source: str = typer.Option(
@@ -1067,6 +1099,14 @@ def tool_register(
         "--rate-limit-pm",
         help="Per-minute, per-user cap on invocations of this tool (omit for no limit)",
     ),
+    input_schema: str | None = typer.Option(
+        None,
+        "--input-schema",
+        help=(
+            "The tool's JSON Schema for its arguments, as a JSON object or @path to a JSON file. "
+            "Without it a passthrough tool is exposed with no arguments."
+        ),
+    ),
 ):
     """Register a single tool entry directly (no classifier).
 
@@ -1085,6 +1125,7 @@ def tool_register(
             err=True,
         )
         raise typer.Exit(2)
+    schema = _parse_input_schema(input_schema) if input_schema is not None else None
     src_id = _resolve_source_id(source)
     payload: dict = {
         "source_id": src_id,
@@ -1111,6 +1152,8 @@ def tool_register(
             typer.echo("--rate-limit-pm must be >= 0 (0 = no limit)", err=True)
             raise typer.Exit(2)
         payload["rate_limit_pm"] = rate_limit_pm
+    if schema is not None:
+        payload["input_schema"] = schema
 
     resp = api_post("/api/admin/mcp-tools", json=payload)
     if resp.status_code not in (200, 201):
