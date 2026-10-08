@@ -1951,6 +1951,36 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_a_turn_paused_for_spend_keeps_its_answer_and_ends_on_the_notice(manager: ChatManager):
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        await manager.send_user_message(s.id, "analyse everything")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "token", "text": "Launching the analysis agents."})
+        live.handle.emit({"type": "assistant_message", "content": "Launching the analysis agents."})
+        live.handle.emit({"type": "error", "kind": "turn_paused", "message": "Paused.", "resumable": True})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: not live.turn_in_flight and live.turn_error_kind == "turn_paused")
+
+        pump_task.cancel()
+        try:
+            await pump_task
+        except asyncio.CancelledError:
+            pass
+
+        assistant_rows = [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+        assert [m.content for m in assistant_rows] == ["Launching the analysis agents.", "Paused."]
+        markers = [tc for tc in assistant_rows[-1].tool_calls or [] if isinstance(tc, dict) and tc.get("interrupted")]
+        assert markers == [{"interrupted": True, "reason": "turn_paused"}]
+        assert not any(isinstance(tc, dict) and tc.get("interrupted") for tc in assistant_rows[0].tool_calls or [])
+
+    asyncio.run(_run())
+
+
 def test_kill_racing_human_timeout_notice_persists_only_once(manager: ChatManager):
     """A `kill()` racing between the `human_input_timeout` `error` frame
     (which persists the interrupted notice the instant it lands) and the

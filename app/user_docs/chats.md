@@ -118,6 +118,16 @@ Sending several messages within a few seconds trips a short burst limit.
 conversation as it was; the message you sent was not lost, send it again after
 the wait.
 
+### If an answer is paused to prevent runaway spend
+
+An answer that uses an unusually large amount of AI in one go — many tool
+calls, several background tasks running at once — is paused partway through
+as a safety measure. It is not a limit anyone set and has nothing to do with
+your budget. {{ brand }} says the answer was paused, and anything it had
+started in the background is stopped too. Press **Continue**, or send
+"continue" from Slack, to pick up where it left off; the background tasks do
+not restart on their own, so ask again for any you still need.
+
 ### If you hit your conversation limit
 
 Each instance limits how many conversations you can have running at the same
