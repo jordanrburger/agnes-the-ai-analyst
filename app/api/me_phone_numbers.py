@@ -123,7 +123,7 @@ def list_phone_numbers(user: dict = Depends(current_user)) -> PhoneNumbers:
     responses={409: {"description": "number_taken"}, 429: {"description": "enrolment_rate_limited"}},
 )
 def start_phone_number_enrolment(body: EnrolmentStartBody, user: dict = Depends(session_user)) -> Any:
-    """Start verifying a phone number: Agnes calls it and reads a six-digit code twice."""
+    """Start verifying a phone number: Agnes calls it and reads a six-digit code three times, slowly."""
     try:
         started = start_enrolment(user, body.number)
     except EnrolmentError as exc:

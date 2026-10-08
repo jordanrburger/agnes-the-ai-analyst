@@ -64,6 +64,36 @@ def twiml_gather(
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Gather {rendered}>{says}</Gather></Response>'
 
 
+ENROLMENT_VOICE = "Polly.Joanna-Neural"
+ENROLMENT_LANGUAGE = "en-US"
+ENROLMENT_RATE = "70%"
+_DIGIT_BREAK = '<break time="600ms"/>'
+_REPEAT_BREAK = '<break time="1500ms"/>'
+
+
+def twiml_enrolment_code(brand: str, code: str) -> str:
+    if not code.isdigit():
+        raise ValueError("enrolment_code_must_be_digits")
+    spoken = _DIGIT_BREAK.join(escape(digit) for digit in code)
+    intro = escape(
+        f"Hello, this is the {brand} AI system. You asked to link your phone number with {brand}. "
+        "Please type these six digits on the page:"
+    )
+    body = _REPEAT_BREAK.join(
+        [
+            f"{intro}{_DIGIT_BREAK}{spoken}.",
+            f"Again:{_DIGIT_BREAK}{spoken}.",
+            f"Once more:{_DIGIT_BREAK}{spoken}.",
+            "Goodbye.",
+        ]
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/>'
+        f"<Say voice={quoteattr(ENROLMENT_VOICE)} language={quoteattr(ENROLMENT_LANGUAGE)}>"
+        f"<prosody rate={quoteattr(ENROLMENT_RATE)}>{body}</prosody></Say><Hangup/></Response>"
+    )
+
+
 def twiml_connect_stream(stream_url: str, parameters: dict[str, str], fallback_text: str, language: str) -> str:
     params = "".join(
         f"<Parameter name={quoteattr(name)} value={quoteattr(value)}/>" for name, value in parameters.items()
