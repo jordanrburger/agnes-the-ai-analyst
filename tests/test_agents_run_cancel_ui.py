@@ -116,7 +116,7 @@ SCENARIOS = {
         "rows": [RUNNING],
         "click": "run_live",
         "status": 409,
-        "body": {"detail": {"code": "run_already_finished"}},
+        "body": {"detail": {"code": "run_already_finished", "run": {"id": "run_live", "status": "succeeded"}}},
     },
     "finished_meanwhile": {
         "rows": [RUNNING],
@@ -197,6 +197,7 @@ def test_a_run_that_finished_first_reads_finished_and_loses_the_button(ran):
     assert 'data-aa-cancel-result="finished"' in out["after"]
     assert "Already finished" in out["after"]
     assert out["rows"][0]["can_cancel"] is False
+    assert out["rows"][0]["status"] == "succeeded"
 
 
 def test_a_run_that_ended_while_the_stop_was_sent_says_its_completion_was_not_confirmed(ran):

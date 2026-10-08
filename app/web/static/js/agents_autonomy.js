@@ -90,6 +90,7 @@
     this.status = status;
     this.code = (typeof d === 'object' && (d.code || d.kind)) || (body && body.error) || '';
     this.message = (typeof d === 'object' && (d.message || d.hint)) || (typeof d === 'string' ? d : '') || '';
+    this.detail = typeof d === 'object' ? d : {};
   }
 
   function api(url, opts) {
@@ -1211,7 +1212,7 @@
         if (!live(g)) return;
         if (e instanceof ApiError && e.status === 409 && e.code === 'run_already_finished') {
           S.runs.cancel[id] = { result: { state: 'finished' } };
-          markCancelled(id, null, null);
+          markCancelled(id, null, e.detail.run && e.detail.run.status);
         } else {
           S.runs.cancel[id] = { err: errMsg(e, 'Could not request the stop — try again.') };
         }

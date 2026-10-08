@@ -1407,13 +1407,20 @@ class RunViewer:
     user_id: str
     is_admin: bool
     cancel_enabled: bool
+    agent_credential: bool = False
     principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
 
 
-def run_viewer(user: dict[str, Any], is_admin: bool) -> RunViewer:
+def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
     from app.switches import switch_value
 
-    return RunViewer(user_id=user["id"], is_admin=is_admin, cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)))
+    agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    return RunViewer(
+        user_id=user["id"],
+        is_admin=is_admin,
+        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        agent_credential=agent_credential,
+    )
 
 
 def run_cancel_status(row: dict[str, Any]) -> str | None:
@@ -1423,7 +1430,7 @@ def run_cancel_status(row: dict[str, Any]) -> str | None:
 
 
 def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
-    if viewer is None or not viewer.cancel_enabled:
+    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
         return False
     if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
         return False
@@ -1659,6 +1666,8 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    *,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1713,7 +1722,7 @@ async def list_agent_runs(
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     cache: dict[str, str | None] = {}
-    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn))
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     return {
         "data": [
             _serialize_run(r, links, viewer)
@@ -1732,6 +1741,7 @@ async def list_agent_runs(
 async def get_agent_run(
     slug: str,
     run_id: str,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1745,7 +1755,7 @@ async def get_agent_run(
     """
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
-    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn))
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
         row, principal.agent, principal.user["id"], {}
     ):

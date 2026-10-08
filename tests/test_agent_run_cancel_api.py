@@ -96,8 +96,10 @@ def test_a_run_that_never_reached_a_turn_bought_nothing(monkeypatch):
     assert payments["paid"]["count"] == 0 and payments["refused"] == 0
 
 
-def _viewer(user_id="o", admin=False, enabled=True):
-    return agent_runtime.RunViewer(user_id=user_id, is_admin=admin, cancel_enabled=enabled)
+def _viewer(user_id="o", admin=False, enabled=True, agent_credential=False):
+    return agent_runtime.RunViewer(
+        user_id=user_id, is_admin=admin, cancel_enabled=enabled, agent_credential=agent_credential
+    )
 
 
 _OPEN = {"owner_user_id": "o", "triggered_by_user_id": None, "trigger_kind": "api", "status": "running"}
@@ -120,10 +122,30 @@ _OPEN = {"owner_user_id": "o", "triggered_by_user_id": None, "trigger_kind": "ap
         ({**_OPEN, "triggered_by_user_id": "s"}, _viewer(), False),
         ({**_OPEN, "triggered_by_user_id": "s"}, _viewer(user_id="x", admin=True), True),
         (_OPEN, _viewer(user_id="x"), False),
+        (_OPEN, _viewer(agent_credential=True), False),
+        (_OPEN, _viewer(user_id="x", admin=True, agent_credential=True), False),
     ],
 )
 def test_the_list_offers_cancel_exactly_where_the_endpoint_would_accept_it(row, viewer, expected):
     assert agent_runtime.run_can_cancel(row, viewer) is expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "agent_credential"),
+    [
+        ({"typ": "agent_pat", "agent_id": "a1"}, True),
+        ({"typ": "pat"}, False),
+        (None, False),
+    ],
+)
+def test_an_agent_token_is_never_offered_a_cancel_it_would_be_refused(monkeypatch, payload, agent_credential):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+    request = SimpleNamespace(state=SimpleNamespace(token_payload=payload))
+    viewer = agent_runtime.run_viewer({"id": "o"}, False, request)
+    assert viewer.agent_credential is agent_credential
+    assert agent_runtime.run_can_cancel(_OPEN, viewer) is not agent_credential
 
 
 @pytest.mark.parametrize(
