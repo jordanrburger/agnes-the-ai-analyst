@@ -274,6 +274,8 @@ def _publish_for(call: dict | None) -> None:
         return
     if user is None:
         return
+    if call.get("post_end_done_at") is None and call.get("chat_session_id"):
+        call = {**call, "chat_session_id": None}
     publish_presence(user, call, agent or {"id": call["agent_id"]})
 
 
@@ -476,6 +478,9 @@ def sweep(now: datetime | None = None) -> SweepResult:
             post_end += 1
         except Exception:
             logger.exception("voice sweep: post-end steps of call %s failed", call.get("id"))
+            continue
+        if call.get("chat_session_id"):
+            _publish_for(_reloaded(str(call["id"]), call))
     return SweepResult(expired=expired, hung_up=hung_up, post_end=post_end)
 
 

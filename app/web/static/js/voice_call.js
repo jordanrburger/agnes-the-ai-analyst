@@ -54,6 +54,8 @@
   var tick = null;
   var hideTimer = null;
   var pollTimer = null;
+  var restoring = false;
+  var pendingEnd = null;
 
   function readConfig() {
     if (config) return config;
@@ -596,6 +598,11 @@
   function onPresence(ev) {
     var frame = (ev && ev.detail) || {};
     if (!frame.call_id) return;
+    var view = current();
+    if (restoring && TERMINAL[frame.state] && frame.channel !== 'browser' && (!view || view.callId !== frame.call_id)) {
+      pendingEnd = frame;
+      return;
+    }
     attachTranscript(frame);
     if (frame.channel === 'browser') {
       if (C && C.callId === frame.call_id && TERMINAL[frame.state]) finish(C, endText(frame.state, frame.end_reason));
@@ -617,9 +624,31 @@
     });
   }
 
+  function applyPendingEnd() {
+    var frame = pendingEnd;
+    pendingEnd = null;
+    if (!frame) return;
+    var view = current();
+    if (view && view.callId === frame.call_id) { onPresence({ detail: frame }); return; }
+    if (view || !frame.chat_session_id) return;
+    presence = {
+      callId: frame.call_id,
+      channel: 'phone',
+      name: frame.agent_slug || 'Agent',
+      phase: 'ended',
+      endText: endText(frame.state, frame.end_reason),
+      transcriptId: frame.chat_session_id
+    };
+    update();
+  }
+
   function restore() {
+    restoring = true;
+    pendingEnd = null;
     return fetchCurrent().then(function (call) {
+      restoring = false;
       if (call) showPresence(call);
+      applyPendingEnd();
     });
   }
 
