@@ -33,8 +33,20 @@ export function FramedPage({ src, title, onLocation, onEscape, onUnavailable }: 
         if (url.origin === window.location.origin) onLocation(url.pathname + url.search + url.hash)
       }
     }
+    const onBlur = () => {
+      const current = frame.current
+      if (!current || document.activeElement !== current) return
+      const init = { bubbles: true, cancelable: true, button: 0 }
+      current.dispatchEvent(new PointerEvent('pointerdown', { ...init, pointerType: 'mouse' }))
+      current.dispatchEvent(new MouseEvent('mousedown', init))
+      current.dispatchEvent(new MouseEvent('click', init))
+    }
     window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('message', onMessage)
+      window.removeEventListener('blur', onBlur)
+    }
   }, [onEscape, onLocation])
   return (
     <iframe
