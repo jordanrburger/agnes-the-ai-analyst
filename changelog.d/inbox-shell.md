@@ -84,3 +84,6 @@
   ordinary request inside a working page returns one. The list refresh after a
   change is now one trailing refresh instead of one per change, and new work is
   marked seen only while Needs you is the open tab.
+- A page opened in the Inbox panel is checked with the server first, so a page
+  you have no access to (a wallet notice without wallet access, say) says so
+  plainly instead of loading forever.
