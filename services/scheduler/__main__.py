@@ -979,6 +979,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-import",
         "idempotency_key": "corporate-memory-import",
     },
+    "corporate-memory-improve": {
+        "kind": "corporate-memory-improve",
+        "idempotency_key": "corporate-memory-improve",
+    },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
     # session_analysis.clustering is off, the embeddings extra is absent, or
@@ -1522,16 +1526,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
 
     import_sched = _corporate_memory_import_schedule()
     if import_sched is not None:
-        jobs.append(
-            (
-                "corporate-memory-import",
-                import_sched,
-                "/api/jobs",
-                "POST",
-                _ENQUEUE_TIMEOUT_SEC,
-                _ENQUEUE_BODIES["corporate-memory-import"],
-            )
-        )
+        for row in ("corporate-memory-import", "corporate-memory-improve"):
+            jobs.append((row, import_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[row]))
 
     # design 2026-09-16: conversation-topic clustering. Only ONE row — the
     # fit is job-chained off the assign tick, not cron'd (see

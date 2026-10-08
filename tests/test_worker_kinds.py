@@ -122,6 +122,7 @@ class TestRegisterAllKinds:
         "client-session-projection",
         "next-action-mining",
         "corporate-memory-import",
+        "corporate-memory-improve",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",
