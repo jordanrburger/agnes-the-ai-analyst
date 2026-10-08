@@ -585,6 +585,7 @@ def _ungranted_passthrough_view_names(registry_rows, allowed_ids: set) -> set[st
 
 def _ungranted_bigquery_names_read_unqualified(sql_lower: str, registry_rows, allowed_ids: set) -> list[str]:
     from src.source_access.modes import is_bigquery_row
+    from src.sql_gate import Refusal
     from src.sql_gate.parse import parse_sql
     from src.sql_length import max_inspected_sql_bytes
 
@@ -599,8 +600,24 @@ def _ungranted_bigquery_names_read_unqualified(sql_lower: str, registry_rows, al
     if not ungranted:
         return []
     parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
-    relations = getattr(parsed, "relations", ())
-    return sorted({ungranted[r.name] for r in relations if not r.catalog and not r.schema and r.name in ungranted})
+    if isinstance(parsed, Refusal):
+        unqualified = _bigquery_dialect_unqualified_names(sql_lower, parsed)
+    else:
+        unqualified = {r.name for r in parsed.relations if not r.catalog and not r.schema}
+    return sorted({ungranted[name] for name in unqualified if name in ungranted})
+
+
+def _bigquery_dialect_unqualified_names(sql_lower: str, duckdb_refusal) -> set[str]:
+    from src.source_access.catalog_names import table_position_names
+    from src.sql_gate import refusal_to_http
+
+    try:
+        names = table_position_names(sql_lower)
+    except Exception as exc:
+        raise refusal_to_http(duckdb_refusal) from exc
+    if not names:
+        raise refusal_to_http(duckdb_refusal)
+    return {parts[0].lower() for parts in names if len(parts) == 1}
 
 
 def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:

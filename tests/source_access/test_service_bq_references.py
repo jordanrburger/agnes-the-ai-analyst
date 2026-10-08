@@ -617,7 +617,7 @@ def test_hybrid_dry_run_failure_is_a_typed_refusal(mixed, monkeypatch, kind, sta
     detail = r.json()["detail"]
     assert detail["reason"] == "passthrough_path_unsupported"
     assert detail["connection"] == "bigquery"
-    assert ("bigquery_error" in detail) == (kind in ("bq_bad_request", "bq_forbidden"))
+    assert ("bigquery_error" in detail) == (kind == "bq_bad_request")
 
 
 def test_materialize_refuses_admin_sql_over_a_passthrough_table(mixed, monkeypatch, tmp_path):
@@ -1195,15 +1195,101 @@ def test_query_refuses_a_service_table_outside_the_stack_before_any_dry_run(mixe
     _no_service_bigquery(mixed)
 
 
-def test_a_forbidden_dry_run_names_the_service_account_and_carries_the_bigquery_error():
-    from connectors.bigquery.access import BqAccessError
-    from src.source_access.bq_references import DRY_RUN_FAILED_HINT, SERVICE_ACCOUNT_FORBIDDEN_HINT, _dry_run_refusal
+@pytest.fixture
+def vendor_master(mixed):
+    _register(
+        "bq.ops.vendor", name="vendor_master", bucket="ops", source_table="vendor_src", connection_id="bq-service"
+    )
+    return mixed
 
-    refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", "Access Denied: Table p:ops.vendor_src"))
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * EXCEPT (id) FROM vendor_master",
+        "SELECT STRUCT(1 AS a) FROM vendor_master",
+        "SELECT * EXCEPT (id) FROM svc JOIN vendor_master USING (id)",
+    ],
+)
+def test_query_refuses_a_bigquery_dialect_statement_over_a_table_outside_the_stack(
+    vendor_master, analyst_with_svc, monkeypatch, sql
+):
+    from src.rbac import table_not_in_stack_message
+
+    seen = fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "ops", "vendor_src")])
+
+    r = vendor_master.client.post("/api/query", json={"sql": sql}, headers=_auth(analyst_with_svc))
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == table_not_in_stack_message("vendor_master")
+    assert seen == []
+    _no_service_bigquery(vendor_master)
+
+
+def test_query_runs_a_bigquery_dialect_statement_over_a_granted_table(vendor_master, analyst_with_svc, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = vendor_master.client.post(
+        "/api/query", json={"sql": "SELECT * EXCEPT (id) FROM svc"}, headers=_auth(analyst_with_svc)
+    )
+
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize(
+    "sql", ["SELECT * EXCEPT (id) FROM svc WHERE x = 'unterminated", "SELECT * EXCEPT (id) FROM svc WHERE (x = 1"]
+)
+def test_query_refuses_an_unreadable_statement_for_an_analyst(vendor_master, analyst_with_svc, monkeypatch, sql):
+    seen = fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
+
+    r = vendor_master.client.post("/api/query", json={"sql": sql}, headers=_auth(analyst_with_svc))
+
+    assert r.status_code in (400, 403), r.text
+    assert seen == []
+    _no_service_bigquery(vendor_master)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "403 Access Denied: Table p:ops.vendor_src: User does not have permission to query table p:ops.vendor_src.",
+        "403 Access Denied: Dataset p:ops: Permission bigquery.datasets.get denied on dataset p:ops",
+        "Permission bigquery.tables.getData denied on table p:ops.vendor_src",
+    ],
+)
+def test_a_dry_run_forbidden_to_read_a_table_names_the_service_account(message, caplog):
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import SERVICE_ACCOUNT_FORBIDDEN_HINT, _dry_run_refusal
+
+    with caplog.at_level("WARNING", logger="src.source_access.bq_references"):
+        refusal = _dry_run_refusal(None, BqAccessError("bq_forbidden", message))
 
     assert refusal.reason == "passthrough_path_unsupported"
     assert refusal.status_code == 403
     detail = refusal.to_detail()
     assert detail["hint"] == SERVICE_ACCOUNT_FORBIDDEN_HINT
-    assert detail["hint"] != DRY_RUN_FAILED_HINT
-    assert detail["bigquery_error"] == "Access Denied: Table p:ops.vendor_src"
+    assert "bigquery_error" not in detail
+    assert "vendor_src" not in str(detail) and "p:ops" not in str(detail)
+    assert any(message in rec.getMessage() for rec in caplog.records)
+
+
+def test_a_dry_run_forbidden_to_create_a_job_names_the_billing_project_permission():
+    from connectors.bigquery.access import BqAccessError
+    from src.source_access.bq_references import (
+        SERVICE_ACCOUNT_FORBIDDEN_HINT,
+        SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT,
+        _dry_run_refusal,
+    )
+
+    refusal = _dry_run_refusal(
+        None,
+        BqAccessError(
+            "bq_forbidden", "403 Access Denied: Project bill: User does not have bigquery.jobs.create permission"
+        ),
+    )
+
+    detail = refusal.to_detail()
+    assert refusal.status_code == 403
+    assert detail["hint"] == SERVICE_ACCOUNT_JOB_FORBIDDEN_HINT
+    assert detail["hint"] != SERVICE_ACCOUNT_FORBIDDEN_HINT
+    assert "bigquery_error" not in detail
