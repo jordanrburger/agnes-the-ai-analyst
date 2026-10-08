@@ -4202,6 +4202,46 @@ function formatToolCall(tc) {
   return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(_maskSecretHeaders(tc.args ?? {}), null, 2) };
 }
 
+const _TRANSCRIPT_TOOL_TEXT_MAX_CHARS = 8000;
+
+function _transcriptCodeFence(body) {
+  const runs = body.match(/`+/g) || [];
+  const longest = runs.reduce((n, run) => Math.max(n, run.length), 0);
+  return "`".repeat(Math.max(3, longest + 1));
+}
+
+function _transcriptBoundedText(value) {
+  const masked = _maskSecretHeaders(value);
+  const text = typeof masked === "string" ? masked : JSON.stringify(masked ?? null, null, 2);
+  if (text.length <= _TRANSCRIPT_TOOL_TEXT_MAX_CHARS) return { text, note: null };
+  return { text: text.slice(0, _TRANSCRIPT_TOOL_TEXT_MAX_CHARS), note: `… truncated (${text.length} chars)` };
+}
+
+function _transcriptToolPart(part) {
+  if (!part || typeof part.tool !== "string") return [];
+  const args = _transcriptBoundedText(part.args ?? {});
+  const out = [`<details><summary>tool: ${_toolLabel(part.tool, part.args)} (${part.tool})</summary>`, "", "```json", args.text, "```", ""];
+  if (args.note) out.push(args.note, "");
+  if (Object.prototype.hasOwnProperty.call(part, "result")) {
+    const result = _transcriptBoundedText(part.result);
+    const fence = _transcriptCodeFence(result.text);
+    out.push(part.is_error ? "Error:" : "Result:", "", fence, result.text, fence, "");
+    if (result.note) out.push(result.note, "");
+  }
+  out.push("</details>", "");
+  return out;
+}
+
+function _transcriptPartsLines(parts) {
+  const out = [];
+  for (const part of parts) {
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "tool") out.push(..._transcriptToolPart(part));
+    else out.push(stripNextActionsFence((part.text || "").trim()), "");
+  }
+  return out;
+}
+
 /** Markdown transcript of one conversation. ``title`` must be captured by the
  *  caller BEFORE the first await — reading it here (off the live DOM, after
  *  the fetch below) let a conversation switch mid-export repaint
@@ -4216,6 +4256,10 @@ async function fetchTranscriptMarkdown(chatId, title) {
   const out = [`# ${title}`, "", `Session: \`${chatId}\``, `Exported: ${new Date().toISOString()}`, ""];
   for (const m of msgs) {
     const who = m.role === "user" ? "You" : m.role === "assistant" ? _brandName() : m.role;
+    if (Array.isArray(m.parts) && m.parts.length) {
+      out.push(`## ${who} · ${m.created_at}`, "", ..._transcriptPartsLines(m.parts));
+      continue;
+    }
     out.push(`## ${who} · ${m.created_at}`, "", stripNextActionsFence((m.content || "").trim()), "");
     for (const tc of m.tool_calls || []) {
       const call = formatToolCall(tc);
@@ -9941,7 +9985,7 @@ const _TOOL_RESULT_TEXT_PREVIEW_CHARS = 280;
 const _TOOL_JSON_PREVIEW_CHARS = 4000;
 
 const _HEADER_CONTAINER_RE = /headers$/i;
-const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature)($|[-_])/i;
+const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
 
 function _maskHeaderMap(headers) {
