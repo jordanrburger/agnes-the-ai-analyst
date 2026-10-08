@@ -3236,7 +3236,7 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy + sharedSpendingHtml +
-      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : (spendingRendered ? 7 : 6));
+      boundariesSection((autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6) + (sharedSpendingHtml ? 1 : 0));
   }
 
   /* ── Header actions ──
