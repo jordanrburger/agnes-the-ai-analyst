@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0237_voice_phone_user_fk"
-down_revision: str | Sequence[str] | None = "0230_ingest_runs_corpus_gin"
+down_revision: str | Sequence[str] | None = "0231_drop_legacy_memory_items"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
