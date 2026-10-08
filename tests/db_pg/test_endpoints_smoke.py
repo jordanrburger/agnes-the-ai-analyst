@@ -6276,6 +6276,7 @@ class TestAgentRunsSmoke:
         "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
         "POST /api/v1/agent-runs/attention/acknowledge",
+        "POST /api/v1/agent-runs/{run_id}/cancel",
     }
 
     @staticmethod
@@ -6339,6 +6340,86 @@ class TestAgentRunsSmoke:
             assert r.json()["error"] == "requires_postgres_backend"
             return
         assert r.status_code == 404, r.text
+
+    def test_cancelling_a_run_is_switch_gated_scoped_to_its_people_and_fails_clean_on_duckdb(
+        self, seeded_app_both, monkeypatch
+    ):
+        env = seeded_app_both
+        agent_id = self._seed_agent(env)
+        headers = self._headers(env)
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agent-runs/run_x/cancel", headers=headers)
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        from app import switches
+        from src.repositories import agent_runs_repo
+
+        agent_runs_repo().open_run(
+            id="run_cancel_own", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule", prompt="p"
+        )
+        agent_runs_repo().open_run(
+            id="run_cancel_theirs",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            trigger_kind="manual",
+            prompt="p",
+            triggered_by_user_id="admin1",
+        )
+        off = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
+        assert off.status_code == 409, off.text
+        assert off.json()["detail"]["code"] == "feature_disabled"
+
+        real = switches.switch_value
+        monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_run_cancel" else real(name))
+        for run_id in ("run_cancel_theirs", "run_cancel_missing"):
+            hidden = env["client"].post(f"/api/v1/agent-runs/{run_id}/cancel", headers=headers)
+            assert hidden.status_code == 404, hidden.text
+            assert hidden.json()["detail"]["code"] == "run_not_found"
+
+        stopped = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
+        assert stopped.status_code == 200, stopped.text
+        body = stopped.json()
+        assert body["state"] == "stopped"
+        run = body["run"]
+        assert (run["status"], run["dispatched"], run["confirmed"]) == ("cancelled", False, True)
+        assert body["payments"]["paid"]["count"] == 0
+        again = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
+        assert again.status_code == 200, again.text
+        assert again.json()["state"] == "already_cancelled"
+
+        from app.chat.types import Surface
+        from src.repositories import chat_session_repo
+
+        chat_session_repo().create_session(
+            user_email="analyst@test.com", surface=Surface.API, session_id="chat_cancel_running"
+        )
+        agent_runs_repo().open_run(
+            id="run_cancel_running",
+            agent_id=agent_id,
+            owner_user_id="analyst1",
+            trigger_kind="api",
+            prompt="p",
+            triggered_by_user_id="analyst1",
+            status="running",
+        )
+        assert agent_runs_repo().bind_dispatch("run_cancel_running", "chat_cancel_running", "turn_running") == "bound"
+        requested = env["client"].post("/api/v1/agent-runs/run_cancel_running/cancel", headers=headers)
+        assert requested.status_code == 202, requested.text
+        running = requested.json()
+        assert running["state"] == "requested"
+        assert (running["run"]["dispatched"], running["run"]["confirmed"]) == (True, False)
+        assert running["run"]["session_id"] == "chat_cancel_running"
+        assert running["payments"]["remaining_exposure"]["count"] == 0
+        assert agent_runs_repo().get("run_cancel_running")["cancel_requested_at"] is not None
+        repeat = env["client"].post("/api/v1/agent-runs/run_cancel_running/cancel", headers=headers)
+        assert repeat.status_code == 202, repeat.text
+
+        by_admin = env["client"].post(
+            "/api/v1/agent-runs/run_cancel_theirs/cancel", headers={"Authorization": f"Bearer {env['admin_token']}"}
+        )
+        assert by_admin.status_code == 200, by_admin.text
+        assert by_admin.json()["state"] == "stopped"
 
     def test_a_recorded_run_is_readable_acknowledgeable_and_stops_asking(self, seeded_app_both):
         env = seeded_app_both
