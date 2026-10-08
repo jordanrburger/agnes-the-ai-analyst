@@ -423,3 +423,47 @@ describe('AdminIssuesPage', () => {
     expect(toasts.at(-1)?.kind).toBe('error')
   })
 })
+
+describe('AdminIssuesPage thread', () => {
+  const THREAD = [
+    { ...COMMENT, id: 't1', author_kind: 'reporter', author_display_name: 'Ada', body: 'Mine' },
+    { ...COMMENT, id: 't2', author_kind: 'admin', author_display_name: 'Grace', body: 'Ours' },
+    { ...COMMENT, id: 't3', author_kind: 'support', author_display_name: 'Desk', body: 'Theirs' },
+  ]
+
+  it('sides the thread by the same rule as the reporter page', async () => {
+    mount({ 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) }, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Mine')
+    const card = (body: string) => within(panel).getByText(body).closest('li') as HTMLElement
+    expect(card('Mine')).toHaveClass('iss-comment--left', 'tw:self-start')
+    expect(card('Ours')).toHaveClass('iss-comment--right', 'tw:self-end')
+    expect(card('Ours')).not.toHaveClass('iss-comment--support')
+    expect(card('Theirs')).toHaveClass('iss-comment--right', 'iss-comment--support')
+    expect(card('Theirs').style.boxShadow).toContain('var(--ds-support-line)')
+  })
+
+  it('keeps the last good report on screen when a refresh fails', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      mount(
+        {
+          'GET /api/issues/i1': () => {
+            served += 1
+            return served > 1 ? json({ detail: 'boom' }, 500) : json(DETAIL)
+          },
+        },
+        PILOT + '?report=i1',
+      )
+      const panel = await screen.findByRole('dialog')
+      await within(panel).findByText('Clicking Export shows a spinner forever.')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.waitFor(() => expect(served).toBeGreaterThan(1))
+      expect(within(panel).getByText('Clicking Export shows a spinner forever.')).toBeInTheDocument()
+      expect(within(panel).queryByText(/Failed to load/)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

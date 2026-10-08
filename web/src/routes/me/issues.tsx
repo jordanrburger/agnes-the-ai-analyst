@@ -36,6 +36,8 @@ const QUERY_BASE = ['my-issues'] as const
 
 const LIST_REFRESH_MS = 30_000
 
+const DETAIL_REFRESH_MS = 10_000
+
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
 type MyIssuesSearch = { report?: string }
@@ -82,6 +84,7 @@ function MyIssuesRoute() {
     queryKey: [...QUERY_BASE, 'detail', openId],
     queryFn: () => client.detail(openId!),
     enabled: openId !== undefined,
+    refetchInterval: DETAIL_REFRESH_MS,
   })
 
   const composer = useCommentComposer({
@@ -155,7 +158,7 @@ function MyIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError ? detail.error.message : null}
+          error={detail.isError && !detail.data ? detail.error.message : null}
           composer={composer}
           onReportNew={
             window.AgnesIssueReport
