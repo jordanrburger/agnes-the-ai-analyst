@@ -55,7 +55,33 @@ class UserPhoneNumbersPgRepository:
             ).scalar()
         return None if user_id is None else str(user_id)
 
-    def create_challenge(self, *, user_id: str, e164: str, code_hash: str, expires_at: datetime) -> dict[str, Any]:
+    def number_owner(self, e164: str) -> str | None:
+        with self._engine.connect() as conn:
+            user_id = conn.execute(
+                sa.text("SELECT user_id FROM user_phone_numbers WHERE e164 = :e"), {"e": e164}
+            ).scalar()
+        return None if user_id is None else str(user_id)
+
+    def get_challenge(self, challenge_id: str, user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT id, user_id, e164, expires_at, attempts, consumed_at, created_at "
+                    "FROM phone_enrolment_challenges WHERE id = :id AND user_id = :u"
+                ),
+                {"id": challenge_id, "u": user_id},
+            ).first()
+        return None if row is None else dict(row._mapping)
+
+    def create_challenge(
+        self,
+        *,
+        user_id: str,
+        e164: str,
+        code_hash: str,
+        expires_at: datetime,
+        challenge_id: str | None = None,
+    ) -> dict[str, Any]:
         with self._engine.begin() as conn:
             row = conn.execute(
                 sa.text(
@@ -64,7 +90,7 @@ class UserPhoneNumbersPgRepository:
                        RETURNING id, user_id, e164, expires_at, attempts, consumed_at, created_at"""
                 ),
                 {
-                    "id": str(uuid.uuid4()),
+                    "id": challenge_id or str(uuid.uuid4()),
                     "u": user_id,
                     "e": e164,
                     "h": code_hash,

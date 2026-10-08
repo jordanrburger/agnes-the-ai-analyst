@@ -11003,10 +11003,18 @@ async def profile_page(
     except Exception:
         external_identity = None
 
+    try:
+        from src.voice.config import voice_config
+
+        voice_enabled = voice_config().enabled
+    except Exception:
+        voice_enabled = False
+
     ctx = _build_context(
         request,
         user=user,
         memberships=memberships,
+        voice_enabled=voice_enabled,
         is_admin=is_user_admin(user["id"], conn),
         # Subject-scoped, not the bare no-argument form (task-13 brief parked
         # item, aligning with `app.auth_context.build_auth_context`'s own

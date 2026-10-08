@@ -679,6 +679,25 @@ CATALOG: dict[str, AuditEvent] = {
         "A voice-call secret (Gemini API key or Twilio credential) was cleared from the vault.",
     ),
     "voice.secret.read": AuditEvent("voice.secret.read", "read", "The voice-call secrets' presence status was read."),
+    "phone.enrolment.start": AuditEvent(
+        "phone.enrolment.start",
+        "mutation",
+        "A user asked to register a phone number; a verification call was placed to it.",
+    ),
+    "phone.enrolment.verify": AuditEvent(
+        "phone.enrolment.verify",
+        "mutation",
+        "A user entered the code from a verification call to register a phone number.",
+    ),
+    "phone.number.delete": AuditEvent(
+        "phone.number.delete", "mutation", "A user removed one of their registered phone numbers."
+    ),
+    "phone.number.read": AuditEvent("phone.number.read", "read", "A user listed their registered phone numbers."),
+    "phone.call.report": AuditEvent(
+        "phone.call.report",
+        "mutation",
+        "A user reported a phone call to an agent they did not make; its chat session was deleted.",
+    ),
     "server_config.read": AuditEvent(
         "server_config.read", "read", "The admin server-config editor's current instance.yaml view was read."
     ),
