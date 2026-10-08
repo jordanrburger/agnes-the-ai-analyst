@@ -19,10 +19,9 @@ import keyword
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
@@ -83,13 +82,13 @@ def _active_caller(caller: Any) -> Any:
 
 @dataclass(frozen=True)
 class _AuthorizedCall:
-    source: dict[str, Any]
+    source: Dict[str, Any]
     original_name: str
-    arguments: dict[str, Any]
-    caller_agent_id: str | None
-    forward_user_id: str | None
+    arguments: Dict[str, Any]
+    caller_agent_id: Optional[str]
+    forward_user_id: Optional[str]
     caller_is_admin: bool
-    pii_fields: list[str] | None
+    pii_fields: Optional[List[str]]
 
 
 _IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
@@ -103,7 +102,7 @@ def _mcp_param_mismatch(schema: Any, arguments: Mapping[str, Any], headers: Any)
         raise MCPError(code=rejection.code, message=rejection.message, data=rejection.data)
 
 
-def passthrough_arguments(schema: Any, arguments: Mapping[str, Any] | None) -> dict[str, Any]:
+def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
     given = dict(arguments or {})
     properties = schema.get("properties") if isinstance(schema, dict) else None
     properties = properties if isinstance(properties, dict) else {}
@@ -118,13 +117,13 @@ def passthrough_arguments(schema: Any, arguments: Mapping[str, Any] | None) -> d
 
 def _authorize_call(
     *,
-    source: dict[str, Any] | None,
-    original_name: str | None,
-    arguments: dict[str, Any],
+    source: Optional[Dict[str, Any]],
+    original_name: Optional[str],
+    arguments: Dict[str, Any],
     caller: Any,
-    tool_id: str | None,
-    caller_agent_id: str | None,
-    row: dict[str, Any] | None,
+    tool_id: Optional[str],
+    caller_agent_id: Optional[str],
+    row: Optional[Dict[str, Any]],
     headers: Any,
 ) -> _AuthorizedCall:
     if tool_id is None:
@@ -206,7 +205,7 @@ def _authorize_call(
     )
 
 
-def _redacted_error_body(result: Any, pii_fields: list[str]) -> str:
+def _redacted_error_body(result: Any, pii_fields: List[str]) -> str:
     if result.data is None:
         return ""
     from app.api.mcp_policy import redact_response
@@ -217,13 +216,13 @@ def _redacted_error_body(result: Any, pii_fields: list[str]) -> str:
 
 async def _forward_with_gates(
     *,
-    arguments: dict[str, Any],
+    arguments: Dict[str, Any],
     caller: Any,
-    tool_id: str | None,
-    source: dict[str, Any] | None = None,
-    original_name: str | None = None,
-    caller_agent_id: str | None = None,
-    row: dict[str, Any] | None = None,
+    tool_id: Optional[str],
+    source: Optional[Dict[str, Any]] = None,
+    original_name: Optional[str] = None,
+    caller_agent_id: Optional[str] = None,
+    row: Optional[Dict[str, Any]] = None,
     headers: Any = None,
 ) -> str:
     call = await asyncio.to_thread(
@@ -297,17 +296,17 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
 
 @dataclass(frozen=True)
 class PassthroughCatalog:
-    serveable: dict[str, dict[str, Any]] = field(default_factory=dict)
-    by_tool_id: dict[str, dict[str, Any]] = field(default_factory=dict)
-    skipped: dict[str, str] = field(default_factory=dict)
-    sources: dict[str, dict[str, Any]] = field(default_factory=dict)
+    serveable: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    by_tool_id: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    skipped: Dict[str, str] = field(default_factory=dict)
+    sources: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
-def _registration_order(row: dict[str, Any]) -> tuple[str, str]:
+def _registration_order(row: Dict[str, Any]) -> tuple[str, str]:
     return (str(row.get("created_at") or ""), row["tool_id"])
 
 
-def passthrough_catalog(is_taken: Callable[[str], bool] | None = None) -> PassthroughCatalog:
+def passthrough_catalog(is_taken: Optional[Callable[[str], bool]] = None) -> PassthroughCatalog:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
     from src.wallet.access_classify import SourceClassificationUnavailable, purchased_source_ids
 
@@ -320,8 +319,8 @@ def passthrough_catalog(is_taken: Callable[[str], bool] | None = None) -> Passth
     except SourceClassificationUnavailable:
         logger.warning("passthrough catalog: source classification unavailable; each call re-checks it")
         purchased = frozenset()
-    skipped: dict[str, str] = {}
-    contenders: dict[str, list[dict[str, Any]]] = {}
+    skipped: Dict[str, str] = {}
+    contenders: Dict[str, List[Dict[str, Any]]] = {}
     for row in rows:
         source = sources.get(row["source_id"])
         exposed = row["exposed_name"]
@@ -337,7 +336,7 @@ def passthrough_catalog(is_taken: Callable[[str], bool] | None = None) -> Passth
             skipped[row["tool_id"]] = "name_reserved"
         else:
             contenders.setdefault(exposed, []).append(row)
-    serveable: dict[str, dict[str, Any]] = {}
+    serveable: Dict[str, Dict[str, Any]] = {}
     for exposed, group in contenders.items():
         winner, *losers = sorted(group, key=_registration_order)
         serveable[exposed] = winner
@@ -353,7 +352,7 @@ def passthrough_catalog(is_taken: Callable[[str], bool] | None = None) -> Passth
     )
 
 
-def passthrough_mcp_tool(row: dict[str, Any], source_name: str | None = None) -> MCPTool:
+def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None) -> MCPTool:
     schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else None
     description = row.get("description") or f"Passthrough to {source_name or row['source_id']}.{row['original_name']}"
     return MCPTool(
@@ -365,8 +364,8 @@ def passthrough_mcp_tool(row: dict[str, Any], source_name: str | None = None) ->
 
 
 def _visible_catalog_rows(
-    catalog: PassthroughCatalog, caller: Any, caller_agent_id: str | None = None
-) -> list[dict[str, Any]]:
+    catalog: PassthroughCatalog, caller: Any, caller_agent_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
     from app.api.mcp_passthrough import _visible_passthrough_tools
     from app.api.mcp_policy import agent_call_authority, credential_agent_id
 
@@ -383,11 +382,11 @@ def _visible_catalog_rows(
     return [catalog.by_tool_id[tool["tool_id"]] for tool in visible if tool.get("tool_id") in catalog.by_tool_id]
 
 
-def _allowed_passthrough_names(caller: Any, caller_agent_id: str | None = None) -> set[str]:
+def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = None) -> set[str]:
     return {row["exposed_name"] for row in _visible_catalog_rows(passthrough_catalog(), caller, caller_agent_id)}
 
 
-def _admin_hidden_tool_names(caller_user_id: str | None) -> set[str]:
+def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     """The predicate mirrors ``require_admin`` exactly — live Admin-group
     membership AND the elevation consent gate — rather than re-deriving one,
     so a paused admin's listing matches what their calls would actually do.
@@ -448,7 +447,7 @@ def current_admin_hidden_tool_names() -> set[str]:
         return _admin_hidden_tool_names(None)
 
 
-def _admin_gate_is_closed(admin_closed_fn: Callable[[], bool] | None) -> bool:
+def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool:
     if admin_closed_fn is None:
         return False
     try:
@@ -458,7 +457,7 @@ def _admin_gate_is_closed(admin_closed_fn: Callable[[], bool] | None) -> bool:
         return True
 
 
-def _chat_session_hidden_tool_names(caller_may_remember_fn: Callable[[], bool] | None) -> set[str]:
+def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
     from app.api.mcp.foundation_tools import CHAT_SESSION_TOOL_NAMES
 
     try:
@@ -484,9 +483,9 @@ def _request_headers(context: Any) -> Any:
 
 def _foundation_visible(
     all_tools: list[Any],
-    caller_id_fn: Callable[[], str | None] | None,
-    caller_may_remember_fn: Callable[[], bool] | None,
-    admin_closed_fn: Callable[[], bool] | None,
+    caller_id_fn: Optional[Callable[[], Optional[str]]],
+    caller_may_remember_fn: Optional[Callable[[], bool]],
+    admin_closed_fn: Optional[Callable[[], bool]],
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -511,11 +510,11 @@ def _foundation_visible(
 
 def install_passthrough(
     mcp_instance: MCPServer,
-    caller_id_fn: Callable[[], Any] | None = None,
-    caller_agent_fn: Callable[[], str | None] | None = None,
-    caller_may_remember_fn: Callable[[], bool] | None = None,
-    admin_closed_fn: Callable[[], bool] | None = None,
-    passthrough_caller_fn: Callable[[], Any] | None = None,
+    caller_id_fn: Optional[Callable[[], Any]] = None,
+    caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
+    caller_may_remember_fn: Optional[Callable[[], bool]] = None,
+    admin_closed_fn: Optional[Callable[[], bool]] = None,
+    passthrough_caller_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -556,7 +555,7 @@ def install_passthrough(
         return sdk_tools + await asyncio.to_thread(_passthrough_tools)
 
     async def _call_passthrough(
-        name: str, row: dict[str, Any], arguments: dict[str, Any], context: Any
+        name: str, row: Dict[str, Any], arguments: Dict[str, Any], context: Any
     ) -> CallToolResult:
         try:
             text = await _forward_with_gates(
@@ -575,7 +574,7 @@ def install_passthrough(
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
         return CallToolResult(content=[TextContent(type="text", text=text)])
 
-    async def _call_tool(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+    async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         if _is_foundation(name):
             return await sdk_call_tool(name, arguments, context)
         try:
@@ -617,7 +616,7 @@ def install_passthrough(
 
 def install_tool_call_audit(
     mcp_instance: MCPServer,
-    caller_id_fn: Callable[[], Any] | None = None,
+    caller_id_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
@@ -650,7 +649,7 @@ def install_tool_call_audit(
     """
     base_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
 
-    async def _audited_call_tool(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+    async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
         from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
