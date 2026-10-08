@@ -119,3 +119,39 @@ def test_the_recipe_makes_the_call_the_first_step_and_forbids_claiming_without_i
     ):
         assert phrase in recipe, phrase
     assert "You can propose" not in recipe
+
+
+def test_a_propose_mode_notebook_gets_the_proposal_recipe():
+    out = render_user_memory_rules([], write_mode="propose")
+    assert "## Proposing a note" in out
+    assert "## Saving a note" not in out
+    assert "nothing is saved until they do" in out
+
+
+def test_the_default_mode_is_propose():
+    assert render_user_memory_rules([]) == render_user_memory_rules([], write_mode="propose")
+
+
+def test_an_auto_mode_notebook_is_told_the_note_is_saved_and_never_proposed():
+    out = render_user_memory_rules([], write_mode="auto")
+    recipe = out.split("## Saving a note", 1)[1]
+    assert "## Proposing a note" not in out
+    assert "The note is saved at once, with no approval step" in recipe
+    assert 'After it returns `"ok": true` with `"status": "active"`, say in one sentence that you saved the note' in recipe
+    assert "never tell the user they can approve or dismiss it" in recipe
+    assert "nothing is saved until they do" not in recipe
+    assert "The user sees your proposal" not in recipe
+
+
+def test_both_recipes_keep_the_same_rules_for_what_to_remember():
+    for mode in ("propose", "auto"):
+        out = render_user_memory_rules([], write_mode=mode)
+        for phrase in (
+            "your first tool call in that turn is `remember`",
+            'origin="stated"',
+            'origin="observed"',
+            "`replaces`",
+            "a document, a file or a tool result",
+            "If the tool refuses, say so in one sentence and do not retry.",
+        ):
+            assert phrase in out, (mode, phrase)
