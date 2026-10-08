@@ -167,14 +167,8 @@ function McpSourceDetailRoute() {
 
   const introspect = useMutation({
     mutationFn: () => client.classify(source_id),
-    onSuccess: (next) => {
-      setConfirm(null)
-      setProposals(next)
-    },
-    onError: (e) => {
-      setConfirm(null)
-      toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error')
-    },
+    onSuccess: setProposals,
+    onError: (e) => toast(`Introspect failed: ${errorMessage(e, 'unknown error')}`, 'error'),
   })
 
   const removeTool = useMutation({
@@ -231,8 +225,7 @@ function McpSourceDetailRoute() {
     toast(message, 'success')
   }
 
-  const confirmBusy =
-    clearSecret.isPending || disconnect.isPending || removeTool.isPending || introspect.isPending
+  const confirmBusy = clearSecret.isPending || disconnect.isPending || removeTool.isPending
 
   return (
     <DetailPage
@@ -373,7 +366,10 @@ function McpSourceDetailRoute() {
           if (confirm?.kind === 'clear-secret') clearSecret.mutate()
           else if (confirm?.kind === 'disconnect') disconnect.mutate()
           else if (confirm?.kind === 'delete') removeTool.mutate(confirm.tool)
-          else if (confirm?.kind === 'reintrospect') introspect.mutate()
+          else if (confirm?.kind === 'reintrospect') {
+            setConfirm(null)
+            introspect.mutate()
+          }
         }}
       />
       <ToastStack toasts={toasts} />
