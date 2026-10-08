@@ -59,7 +59,9 @@ def _tool_input(row: Mapping[str, Any]) -> dict:
         if isinstance(value, dict):
             return value
     command = (row.get("attrs") or {}).get("command")
-    return {"command": command} if command is not None else {}
+    if command is not None:
+        return {"command": command}
+    return {"arguments": content} if content else {}
 
 
 def _usage(row: Mapping[str, Any]) -> dict[str, int]:

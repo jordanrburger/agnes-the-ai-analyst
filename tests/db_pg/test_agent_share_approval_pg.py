@@ -336,19 +336,8 @@ def test_admin_decide_rejects_unknown_decision_value(tmp_path, monkeypatch, pg_e
     assert still_pending["total"] == 1
 
 
-# ---------------------------------------------------------------------------
-# Admin moderation hub — the "Pending agent shares" zone (web UI)
-# ---------------------------------------------------------------------------
 
-
-def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monkeypatch, pg_engine):
-    # The hub is hidden by default (`features.store_moderation_enabled`) and
-    # redirects home — tests/test_retired_admin_surfaces.py owns that. This
-    # test is about the zone the hub RENDERS, which only exists with the page
-    # on. Note the hub is currently the only UI for this queue; with it hidden,
-    # the API half below (`/api/admin/share-requests`) is the whole story, and
-    # that half is deliberately ungated.
-    monkeypatch.setenv("AGNES_STORE_MODERATION_ENABLED", "1")
+def test_pending_agent_share_is_listed_and_approve_clears_it(tmp_path, monkeypatch, pg_engine):
     client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
     env = _make_owner_and_group()
     agent_id = _create_agent(client, env["owner_token"], name="Hub Agent")
@@ -358,16 +347,11 @@ def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monk
         headers=_auth(env["owner_token"]),
     )
 
-    page = client.get("/admin/store", headers=_auth(admin_token))
-    assert page.status_code == 200
-    assert "Pending agent shares" in page.text
-    assert "Hub Agent" in page.text
-    assert "owner@test.com" in page.text
-    assert "c6-group" in page.text
+    pending = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert pending["total"] == 1
+    assert pending["data"][0]["resource_name"] == "Hub Agent"
 
-    request_id = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()["data"][0][
-        "id"
-    ]
+    request_id = pending["data"][0]["id"]
     approved = client.patch(
         f"/api/admin/share-requests/{request_id}",
         json={"decision": "approve"},
@@ -375,9 +359,8 @@ def test_moderation_hub_lists_pending_share_and_approve_clears_it(tmp_path, monk
     )
     assert approved.status_code == 200
 
-    page_after = client.get("/admin/store", headers=_auth(admin_token))
-    assert "No agent shares waiting on approval." in page_after.text
-    assert "Hub Agent" not in page_after.text
+    after = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert after["total"] == 0
 
 
 # ---------------------------------------------------------------------------

@@ -1,15 +1,29 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import argparse
 import ast
+import json
+import math
 import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import NamedTuple
+
+from scripts.ci.shard_files import restrict, weights_for
+from scripts.dev.impacted_tests import (
+    MAX_SELECTED_TIME_SHARE,
+    TOO_BROAD,
+    is_test_path,
+    recorded_time_share,
+    select_for_paths,
+)
 
 FULL = "full"
 DOCS = "docs"
+IMPACTED = "impacted"
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -29,6 +43,19 @@ ALWAYS_RUN = (
     "tests/test_document_links.py",
     "tests/test_verify_syncmap.py",
 )
+REPO_WIDE_GATES = (
+    "tests/test_openapi_snapshot.py",
+    "tests/test_api_design_rules.py",
+    "tests/test_api_response_typing_ratchet.py",
+    "tests/test_exhaustiveness_gate.py",
+)
+IMPACTABLE_ROOTS = ("src/", "app/", "cli/", "connectors/", "services/", "scripts/", "tests/", "web/")
+WEB_ROOT = "web/"
+WEB_INPUTS = (WEB_ROOT, "tests/snapshots/openapi.json")
+MAIN_SUITE = (["tests", "connectors"], ["tests/db_pg"])
+PG_SUITE = (["tests/db_pg"], [])
+DURATIONS = ".test_durations"
+PACKAGE_FILES = ("conftest.py", "__init__.py")
 
 Matcher = Callable[[str], bool]
 
@@ -158,7 +185,99 @@ def changed_paths(repo_dir: Path, base_sha: str, head_sha: str) -> list[str]:
     return [line for line in diff.stdout.splitlines() if line.strip()]
 
 
-def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str], str]:
+def in_test_tree(path: str) -> bool:
+    return path.startswith("tests/") or (path.startswith("connectors/") and "/tests/" in path)
+
+
+def _parent(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _module_tokens(path: str) -> list[str]:
+    if not path.endswith(".py"):
+        return [path]
+    module = path[: -len(".py")].replace("/", ".")
+    package, _, leaf = module.rpartition(".")
+    if leaf == "__init__":
+        return [path, package]
+    return [path, module, f"{package} import {leaf}"]
+
+
+def _grep_files(repo_dir: Path, tokens: list[str], *pathspecs: str) -> set[str]:
+    patterns = [arg for token in tokens for arg in ("-e", token)]
+    result = _run_git(repo_dir, "grep", "--files-with-matches", "--fixed-strings", *patterns, "--", *pathspecs)
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"git grep failed: {result.stderr.strip()}")
+    return set(result.stdout.splitlines())
+
+
+def _subtree(test_files: list[str], directory: str) -> set[str]:
+    return {path for path in test_files if not directory or path.startswith(f"{directory}/")}
+
+
+def support_consumers(repo_dir: Path, path: str, test_files: list[str]) -> set[str]:
+    directories = {_parent(path)} if path.rsplit("/", 1)[-1] in PACKAGE_FILES else set()
+    named = set(select_for_paths(repo_dir, [path])[0])
+    pending, seen = [path], set()
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        hits = _grep_files(repo_dir, _module_tokens(current), ":(glob)**/conftest.py", "tests", "connectors")
+        for hit in hits - {current}:
+            if is_test_path(hit):
+                named.add(hit)
+            elif hit.rsplit("/", 1)[-1] == "conftest.py":
+                directories.add(_parent(hit))
+                pending.append(hit)
+            elif hit.endswith(".py") and in_test_tree(hit):
+                pending.append(hit)
+    if not named and not directories:
+        nearest = _parent(path)
+        while nearest and not _subtree(test_files, nearest):
+            nearest = _parent(nearest)
+        directories.add(nearest)
+    return named.union(*(_subtree(test_files, directory) for directory in directories))
+
+
+def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple[str, list[str], str]:
+    outside = next((path for path in code if not path.startswith(IMPACTABLE_ROOTS)), None)
+    if outside:
+        return FULL, [], f"{outside} is outside the trees the impacted selector maps to tests"
+    support = [path for path in code if in_test_tree(path) and not is_test_path(path)]
+    try:
+        selected, reason = select_for_paths(repo_dir, changed)
+        if selected is TOO_BROAD:
+            return FULL, [], f"impacted selector found no honest subset: {reason}"
+        test_files = [path for path in tracked_test_files(repo_dir) if in_test_tree(path)]
+        consumers = set().union(*(support_consumers(repo_dir, path, test_files) for path in support))
+        if not selected and not consumers and not all(path.startswith(WEB_ROOT) for path in code):
+            return FULL, [], f"impacted selector found no honest subset: {reason}"
+        sources = [path for path in code if path.endswith(".py") and not is_test_path(path) and path not in support]
+        untested = next((path for path in sources if not select_for_paths(repo_dir, [path])[0]), None)
+    except RuntimeError as error:
+        return FULL, [], f"impacted selection failed: {error}"
+    if untested:
+        return FULL, [], f"no test file names {untested}, so its tests cannot be targeted"
+    union = {*selected, *consumers}
+    share = recorded_time_share(repo_dir, union)
+    if share > MAX_SELECTED_TIME_SHARE:
+        return (
+            FULL,
+            [],
+            (
+                f"{len(union)} test files including the consumers of {', '.join(support)} are ~{share:.0%} "
+                f"of the recorded runtime, over the {MAX_SELECTED_TIME_SHARE:.0%} cap"
+            ),
+        )
+    gates = [path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES) if (repo_dir / path).is_file()]
+    if consumers:
+        reason = f"{reason}; plus {len(consumers)} test files that load {', '.join(support)}"
+    return IMPACTED, sorted({*union, *gates}), f"impacted selector: {reason}"
+
+
+def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = False) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
             return FULL, [], f"{sha!r} does not look like a git SHA"
@@ -169,6 +288,8 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str]
     if not changed:
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
+    if code and impacted:
+        return impacted_scope(repo_dir, changed, code)
     if code:
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
@@ -181,15 +302,82 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str) -> tuple[str, list[str]
     return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files reference it"
 
 
+class Plan(NamedTuple):
+    scope: str
+    tests: list[str]
+    main_groups: list[int]
+    pg_groups: list[int]
+    web: bool
+    reason: str
+
+
+def suite_groups(
+    repo_dir: Path, suite: tuple[list[str], list[str]], tests: list[str], durations: dict[str, float], shards: int
+) -> list[int]:
+    roots, ignore = suite
+    weights = weights_for(roots, ignore, durations, repo_dir)
+    selected = restrict(weights, tests)
+    if not selected:
+        return []
+    per_shard = sum(weights.values()) / shards
+    needed = math.ceil(sum(selected.values()) / per_shard) if per_shard else 1
+    return list(range(1, min(shards, len(selected), max(1, needed)) + 1))
+
+
+def full_plan(main_shards: int, pg_shards: int, reason: str) -> Plan:
+    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), True, reason)
+
+
+def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
+    scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
+    if scope == FULL:
+        return full_plan(main_shards, pg_shards, reason)
+    if scope == DOCS:
+        return Plan(DOCS, tests, [], [], False, reason)
+    try:
+        durations = json.loads((repo_dir / DURATIONS).read_text())
+        main_groups = suite_groups(repo_dir, MAIN_SUITE, tests, durations, main_shards)
+        pg_groups = suite_groups(repo_dir, PG_SUITE, tests, durations, pg_shards)
+        changed = changed_paths(repo_dir, base_sha, head_sha)
+    except (OSError, ValueError, RuntimeError) as error:
+        return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")
+    web = any(path.startswith(WEB_INPUTS) for path in changed)
+    return Plan(IMPACTED, tests, main_groups, pg_groups, web, reason)
+
+
+def _positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value} is not a positive shard count")
+    return number
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 2:
-        print("usage: ci_scope.py <base_sha> <head_sha>", file=sys.stderr)
+    parser = argparse.ArgumentParser(description="Classify a diff into the CI scope it needs.")
+    parser.add_argument("--main-shards", type=_positive, required=True)
+    parser.add_argument("--pg-shards", type=_positive, required=True)
+    parser.add_argument("--impacted", action="store_true", help="allow the impacted lane (pull requests only)")
+    parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    if len(args.shas) not in (0, 2):
+        print("usage: ci_scope.py --main-shards N --pg-shards N [--impacted] [<base_sha> <head_sha>]", file=sys.stderr)
         return 2
-    scope, tests, reason = decide(Path.cwd(), *argv)
-    print(f"scope={scope}")
-    print(f"tests={' '.join(tests)}")
-    print(f"# reason: {reason}")
+    if args.shas:
+        result = plan(
+            Path.cwd(),
+            *args.shas,
+            impacted=args.impacted,
+            main_shards=args.main_shards,
+            pg_shards=args.pg_shards,
+        )
+    else:
+        result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
+    print(f"scope={result.scope}")
+    print(f"tests={' '.join(result.tests)}")
+    print(f"main_groups={json.dumps(result.main_groups, separators=(',', ':'))}")
+    print(f"pg_groups={json.dumps(result.pg_groups, separators=(',', ':'))}")
+    print(f"web={'true' if result.web else 'false'}")
+    print(f"# reason: {result.reason}")
     return 0
 
 

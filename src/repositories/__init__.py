@@ -110,6 +110,7 @@ __all__ = [
     "notifications_pending_code_repo",
     "notifications_script_repo",
     "notifications_inbox_repo",
+    "admin_queue_notification_state_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -961,6 +962,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "notifications_inbox": {
         PG: ("src.repositories.notifications_inbox_pg", "NotificationsInboxPgRepository"),
     },
+    "admin_queue_notification_state": {
+        PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
@@ -1716,6 +1720,11 @@ def artifact_access_requests_repo() -> Any:
 def notifications_inbox_repo() -> Any:
     """Per-user notification inbox (PG-only)."""
     return _build("notifications_inbox")
+
+
+def admin_queue_notification_state_repo() -> Any:
+    """Last announced count per admin queue (PG-only)."""
+    return _build("admin_queue_notification_state")
 
 
 def artifact_comments_repo() -> Any:

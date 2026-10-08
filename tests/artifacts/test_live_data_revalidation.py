@@ -135,6 +135,9 @@ class _FakeAnalytics:
     def execute(self, _sql: str):
         return self
 
+    def close(self) -> None:
+        return None
+
     def fetchall(self) -> list[tuple[str]]:
         return [(v,) for v in self._views]
 

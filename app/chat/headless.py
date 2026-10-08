@@ -29,7 +29,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Optional
@@ -247,6 +248,8 @@ async def run_one_shot(
     origin: Optional[str] = None,
     mandate: MandateSpec | None = None,
     mandate_id: str | None = None,
+    start_guard: Callable[[str | None], None] | None = None,
+    bind_run: Callable[[str, str], str] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -279,6 +282,8 @@ async def run_one_shot(
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
     """
+    if start_guard is not None:
+        start_guard(None)
     session = await manager.create_session(
         user_email=user_email,
         surface=Surface.API,
@@ -287,11 +292,18 @@ async def run_one_shot(
         origin=origin,
     )
     chat_id = session.id
+    if start_guard is not None:
+        start_guard(chat_id)
     if mandate is not None:
         await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
+    turn_id: str | None = None
+    if bind_run is not None:
+        turn_id = str(uuid.uuid4())
+        await _bind_run_or_kill(manager, chat_id, turn_id, bind_run)
     sink = HeadlessSink()
     await manager.attach(chat_id, sink, is_primary=True)
-    await manager.send_user_message(chat_id, prompt, sender_email=user_email)
+    turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
+    await manager.send_user_message(chat_id, prompt, sender_email=user_email, **turn_kwargs)
     timed_out = await _wait_for_sink(
         manager,
         chat_id,
@@ -305,9 +317,27 @@ async def run_one_shot(
         "chat_id": chat_id,
         "answer": sink.answer,
         "timed_out": timed_out,
+        "turn_ended": any(frame.get("type") == "done" for frame in sink.frames),
         "error": sink.error,
         **_unattended_fields(live),
     }
+
+
+async def _bind_run_or_kill(manager, chat_id: str, turn_id: str, bind_run: Callable[[str, str], str]) -> None:
+    from src.repositories.agent_runs_pg import BIND_DISPATCHABLE, RunDispatchRefused
+
+    try:
+        outcome = await asyncio.to_thread(bind_run, chat_id, turn_id)
+    except Exception:
+        logger.warning("headless: binding the run to %s failed; nothing is sent", chat_id, exc_info=True)
+        outcome = "bind_failed"
+    if outcome in BIND_DISPATCHABLE:
+        return
+    try:
+        await manager.kill(chat_id, reason="agent_run_not_dispatched")
+    except Exception:
+        logger.exception("headless: kill after a refused run bind failed for %s", chat_id)
+    raise RunDispatchRefused(outcome)
 
 
 def _last_assistant_message(manager, chat_id: str) -> Optional[str]:

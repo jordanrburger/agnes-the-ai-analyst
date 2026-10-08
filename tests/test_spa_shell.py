@@ -295,6 +295,40 @@ def test_param_route_without_twin_stays_ahead_of_the_catch_all() -> None:
     assert _first_full_match(app, "/unknown").name == "_catch_all_404"
 
 
+def test_literal_route_stays_behind_a_content_negotiated_twin() -> None:
+    from fastapi.responses import PlainTextResponse
+    from pydantic import BaseModel
+
+    class Listing(BaseModel):
+        items: list[str]
+
+    api = APIRouter()
+
+    @api.get(
+        "/x/list",
+        response_model=Listing,
+        responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+    )
+    def listing():
+        return Listing(items=[])
+
+    @api.get("/x/json", response_model=Listing)
+    def json_only():
+        return Listing(items=[])
+
+    @api.get("/x/page", response_class=PlainTextResponse)
+    def page():
+        return "jinja"
+
+    app = FastAPI()
+    app.include_router(api)
+    app.include_router(build_spa_router([SpaRoute(path=p, spa=True) for p in ("/x/list", "/x/json", "/x/page")]))
+    anchor_literal_routes(app)
+    assert _first_full_match(app, "/x/list").name == "listing"
+    assert _first_full_match(app, "/x/json").name.startswith("spa:")
+    assert _first_full_match(app, "/x/page").name.startswith("spa:")
+
+
 def test_splat_route_needs_a_splat_lookup(tmp_path: Path) -> None:
     p = tmp_path / "routes.json"
     p.write_text(json.dumps({"routes": [{"path": "/a/{x}/$", "spa": True, "entity": "data_package"}]}))
@@ -407,7 +441,7 @@ def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPat
 
 
 def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    import src.repositories as repositories
+    from src import repositories
     from src.repositories import RequiresPostgresBackend
 
     lookup = ENTITIES["wallet_purchase"]
@@ -430,7 +464,7 @@ def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_wallet_detail_entities_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    import src.repositories as repositories
+    from src import repositories
     from src.repositories import RequiresPostgresBackend
 
     user = {"id": "u1", "email": "u1@example.com"}
@@ -782,7 +816,6 @@ def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
     assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
     assert [t["active"] for t in tabs] == [False, False, True, False]
     assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
-    # The detail page leaves the strip out on purpose (admin_package_detail.html).
     assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
 
 
@@ -956,6 +989,25 @@ def _real_package(name: str = "Shell Probe") -> str:
         color=None,
         created_by="test",
     )
+
+
+class TestFlippedAdminChatOnTheRealApp:
+    def _get(self, seeded_app, accept: str):
+        return seeded_app["client"].get(
+            "/admin/chat",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}", "Accept": accept},
+            follow_redirects=False,
+        )
+
+    def test_a_browser_gets_the_shell(self, seeded_app) -> None:
+        r = self._get(seeded_app, "text/html")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_a_json_client_still_gets_the_session_list(self, seeded_app) -> None:
+        r = self._get(seeded_app, "application/json")
+        assert r.status_code == 200
+        assert "sessions" in r.json()
 
 
 class TestFlippedPackageDetailOnTheRealApp:
@@ -1250,5 +1302,33 @@ class TestRecipeShellHidesWhatTheApiHides:
         rid = _create_recipe("shell-granted", "Granted")
         _grant(_group_with("analyst1", "Analysts-shell-granted"), rid)
         r = recipe_shell.get("/catalog/r/shell-granted")
+        assert r.status_code == 200
+        assert r.text.startswith("APP|")
+
+
+class TestDocumentationPageShell:
+    @pytest.fixture
+    def doc_shell(self, seeded_app, shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+        from app import documentation
+
+        monkeypatch.setattr(documentation, "get_page", lambda slug: object() if slug == "quickstart" else None)
+        route = SpaRoute(path="/documentation/{slug}", spa=True, chrome="app", admin=False, entity="doc_page")
+        app = FastAPI()
+        app.include_router(spa.build_spa_router([route]))
+        app.dependency_overrides[spa.get_current_user] = lambda: {
+            "id": "analyst1",
+            "email": "analyst@test.com",
+            "name": "Analyst",
+            "is_admin": False,
+        }
+        return TestClient(app)
+
+    def test_an_unknown_slug_answers_the_jinja_404(self, doc_shell: TestClient) -> None:
+        r = doc_shell.get("/documentation/nope")
+        assert r.status_code == 404
+        assert r.json()["detail"] == "Documentation page not found"
+
+    def test_a_visible_page_serves_the_shell(self, doc_shell: TestClient) -> None:
+        r = doc_shell.get("/documentation/quickstart")
         assert r.status_code == 200
         assert r.text.startswith("APP|")

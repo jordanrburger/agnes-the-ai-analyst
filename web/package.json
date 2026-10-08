@@ -21,6 +21,7 @@
     "gates:parity": "playwright test parity",
     "gates:structure": "playwright test structure",
     "gates:a11y": "playwright test a11y",
+    "gates:layout": "playwright test layout",
     "gates:record-a11y": "AGNES_A11Y_RECORD=1 playwright test a11y",
     "storybook": "storybook dev -p 6006 --no-open",
     "build-storybook": "storybook build -o storybook-static --quiet"
@@ -33,6 +34,7 @@
     "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "remark-breaks": "4.0.0",
     "zod": "4.6.5"
   },
   "devDependencies": {

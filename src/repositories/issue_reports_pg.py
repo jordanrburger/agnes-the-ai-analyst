@@ -21,7 +21,12 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.models.issue_reports import ATTACHMENT_ID_RE, ISSUE_STATUS_ACTIVE, OUTBOUND_AUTHOR_KINDS_SQL
+from src.models.issue_reports import (
+    ATTACHMENT_ID_RE,
+    ISSUE_STATUS_ACTIVE,
+    OUTBOUND_AUTHOR_KINDS_SQL,
+    WIRE_UPLOAD_MAX_BYTES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +38,9 @@ logger = logging.getLogger(__name__)
 #: is the durable half: stamped before the request leaves, it survives an
 #: answer that was lost and a process that died, which record neither of the
 #: other two.
-_UPLOAD_MAY_HAVE_CROSSED_SQL = "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_attempted_at IS NOT NULL)"
+_UPLOAD_MAY_HAVE_CROSSED_SQL = (
+    "(external_attachment_id IS NOT NULL OR attempts > 0 OR send_attempted_at IS NOT NULL OR link_sent_at IS NOT NULL)"
+)
 
 _NUMBER_RE = re.compile(r"^#?(\d{1,9})$")
 
@@ -83,6 +90,10 @@ def unlink_removed_files(issue_id: str, files: Sequence[tuple[str, str]], *, str
 class IssueAlreadyResolved(Exception):
     """``resolve()`` on a row that is already ``resolved`` — the first
     resolver's signature must not be overwritten."""
+
+
+class IssueRepliesClosed(Exception):
+    pass
 
 
 class IssueExternallyManaged(Exception):
@@ -496,11 +507,19 @@ class IssueReportsPgRepository:
         """
         comment_id = f"isc_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
-            owner = conn.execute(
-                sa.text("SELECT created_by FROM issue_reports WHERE id = :id"), {"id": issue_id}
-            ).scalar()
-            if owner is None:
+            report = (
+                conn.execute(
+                    sa.text("SELECT created_by, external_replies_closed FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            if report is None:
                 raise KeyError(issue_id)
+            if report["external_replies_closed"]:
+                raise IssueRepliesClosed(issue_id)
+            owner = report["created_by"]
             conn.execute(
                 sa.text(
                     """
@@ -605,12 +624,11 @@ class IssueReportsPgRepository:
         # Tracker ids support removed from this ticket. Defaulted for the same
         # reason: absent means none.
         removed_attachments: Sequence[str] = (),
+        external_replies_closed: bool = False,
     ) -> dict[str, Any]:
         """Apply one inbound snapshot from the external tracker, atomically.
 
-        Returns ``{"applied": bool, "reason": str, "comments_added": int,
-        "attachments_added": int, "attachments_removed": int}``. ``reason`` is
-        ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
+        ``reason`` is ``"applied"``, ``"stale"`` or ``"unknown_issue"``.
 
         **Removals apply whatever the fence decides**, and last, after this
         snapshot's own comments are in. A removal is monotonic — the tracker
@@ -656,6 +674,7 @@ class IssueReportsPgRepository:
                        SET status = :status,
                            external_category = :category,
                            external_updated_at = :updated_at,
+                           external_replies_closed = :replies_closed,
                            -- COALESCE, not a plain assignment: the key is
                            -- assigned once and never changes, so a snapshot
                            -- that omits it must not erase what filing set.
@@ -710,6 +729,7 @@ class IssueReportsPgRepository:
                     "external_key": external_key,
                     "category": external_category,
                     "updated_at": external_updated_at,
+                    "replies_closed": external_replies_closed,
                 },
             ).rowcount
             if not applied:
@@ -719,6 +739,7 @@ class IssueReportsPgRepository:
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
                     "attachments_added": 0,
+                    "last_new_support_comment_id": None,
                 }
             else:
                 outcome = self._apply_snapshot_comments(conn, issue_id, comments)
@@ -759,6 +780,7 @@ class IssueReportsPgRepository:
 
         added = 0
         attachments_added = 0
+        last_new_support_comment_id: str | None = None
         for comment in comments:
             external_id = str(comment["id"])
             if external_id in seen:
@@ -797,6 +819,8 @@ class IssueReportsPgRepository:
                     "display_name": comment.get("author_display_name"),
                 },
             )
+            if comment["author_kind"] == "support":
+                last_new_support_comment_id = external_id
             # The files that came with it, as REFS. Inside the same
             # transaction as the comment on purpose: a comment whose
             # attachments were written separately could be visible in the
@@ -849,6 +873,7 @@ class IssueReportsPgRepository:
             "reason": "applied",
             "comments_added": added,
             "attachments_added": attachments_added,
+            "last_new_support_comment_id": last_new_support_comment_id,
         }
 
     @staticmethod
@@ -1109,6 +1134,10 @@ class IssueReportsPgRepository:
         is a broken image on the reporter's thread with no way to repair it.
         """
         with self._engine.begin() as conn:
+            if conn.execute(
+                sa.text("SELECT external_replies_closed FROM issue_reports WHERE id = :id FOR SHARE"), {"id": issue_id}
+            ).scalar():
+                raise IssueRepliesClosed(issue_id)
             locked = conn.execute(
                 sa.text("SELECT id FROM issue_comments WHERE id = :id FOR UPDATE"), {"id": comment_id}
             ).scalar()
@@ -1166,7 +1195,7 @@ class IssueReportsPgRepository:
                     sa.text(
                         """
                         SELECT id, comment_id, issue_id, filename, media_type, size_bytes, stored_path,
-                               external_attachment_id, external_error, attempts, removed_at,
+                               external_attachment_id, external_error, attempts, removed_at, link_sent_at,
                                COALESCE(send_claimed_until > current_timestamp, false) AS sending
                           FROM issue_comment_uploads
                          WHERE issue_id = :issue_id AND id = :upload_id
@@ -1195,6 +1224,12 @@ class IssueReportsPgRepository:
                 ).scalar()
                 or 0
             )
+
+    def latest_upload_at(self, comment_id: str) -> datetime | None:
+        with self._engine.connect() as conn:
+            return conn.execute(
+                sa.text("SELECT MAX(created_at) FROM issue_comment_uploads WHERE comment_id = :id"), {"id": comment_id}
+            ).scalar()
 
     def get_comment(self, comment_id: str) -> dict[str, Any] | None:
         """One comment by id. The upload route needs the comment it is
@@ -1254,6 +1289,7 @@ class IssueReportsPgRepository:
                      WHERE u.external_attachment_id IS NULL
                        AND u.external_error IS NULL
                        AND u.removed_at IS NULL
+                       AND u.size_bytes <= {WIRE_UPLOAD_MAX_BYTES}
                        AND u.next_attempt_at <= current_timestamp
                        AND c.{OUTBOUND_AUTHOR_KINDS_SQL}
                        AND c.external_comment_id IS NULL
@@ -1285,7 +1321,7 @@ class IssueReportsPgRepository:
             rows = conn.execute(
                 sa.text(
                     """
-                    SELECT id, comment_id, issue_id, filename, media_type, external_attachment_id,
+                    SELECT id, comment_id, issue_id, filename, media_type, size_bytes, external_attachment_id,
                            external_error, attempts, (next_attempt_at <= current_timestamp) AS due
                       FROM issue_comment_uploads
                      WHERE comment_id = :id AND removed_at IS NULL
@@ -1557,7 +1593,10 @@ class IssueReportsPgRepository:
         that landed after the comment had already gone), and then only files
         with no id at all are certain to be outside it.
         """
-        where = "comment_id = :id AND external_error IS NULL AND removed_at IS NULL AND (external_attachment_id IS NULL"
+        where = (
+            "comment_id = :id AND external_error IS NULL AND removed_at IS NULL AND link_sent_at IS NULL"
+            " AND (external_attachment_id IS NULL"
+        )
         params: dict[str, Any] = {"id": comment_id, "err": error}
         if named is not None:
             where += " OR NOT (external_attachment_id = ANY(:named))"
@@ -1568,6 +1607,18 @@ class IssueReportsPgRepository:
                     sa.text(f"UPDATE issue_comment_uploads SET external_error = :err WHERE {where})"), params
                 ).rowcount
                 or 0
+            )
+
+    def mark_uploads_linked(self, comment_id: str, upload_ids: Sequence[str]) -> None:
+        if not upload_ids:
+            return
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE issue_comment_uploads SET link_sent_at = COALESCE(link_sent_at, current_timestamp) "
+                    "WHERE comment_id = :comment_id AND id = ANY(:ids)"
+                ),
+                {"comment_id": comment_id, "ids": list(upload_ids)},
             )
 
     def record_dropped_uploads(self, comment_id: str, external_attachment_ids: list[str], *, error: str) -> None:
@@ -2019,6 +2070,7 @@ class IssueReportsPgRepository:
         "external_updated_at",
         "external_error",
         "external_category",
+        "external_replies_closed",
     )
 
     def clear_external_link(self, issue_id: str) -> dict[str, Any] | None:
@@ -2060,14 +2112,17 @@ class IssueReportsPgRepository:
         interleaving with it.
         """
         # Built from a class constant, never from caller input.
-        assignments = ", ".join(f"{column} = NULL" for column in self._EXTERNAL_COLUMNS)
+        assignments = ", ".join(f"{column} = DEFAULT" for column in self._EXTERNAL_COLUMNS)
         with self._engine.begin() as conn:
             # `status` rides along on the SAME locked read, so the refusal
             # below can carry it. A caller that looked it up afterwards
             # would be racing a concurrent `resolve()` in either direction.
             current = (
                 conn.execute(
-                    sa.text("SELECT external_key, external_error, status FROM issue_reports WHERE id = :id FOR UPDATE"),
+                    sa.text(
+                        "SELECT external_key, external_error, external_replies_closed, status "
+                        "FROM issue_reports WHERE id = :id FOR UPDATE"
+                    ),
                     {"id": issue_id},
                 )
                 .mappings()
@@ -2090,7 +2145,7 @@ class IssueReportsPgRepository:
             # a key, so keying this on `external_key` alone would refuse
             # exactly the rows that most need releasing. Both states are
             # "the external mirror is holding this report".
-            if cleared is None and current["external_error"] is None:
+            if cleared is None and current["external_error"] is None and not current["external_replies_closed"]:
                 raise IssueNotExternallyManaged(issue_id, status=current["status"])
             conn.execute(
                 sa.text(

@@ -528,6 +528,22 @@ let _pendingAgentPicked = false;
  *  to it (review on #2389). Both halves go: the slug is what gets sent,
  *  the id is what the hero renders, and leaving either shows one agent while
  *  starting another. */
+const AGENT_REFUSAL_TEXT = "Agent unavailable or you lack access.";
+
+function _isAgentRefusal(err) {
+  return !!err && err.status === 404 && err.code === "agent_not_found";
+}
+
+function _setAgentRefusal(on) {
+  const host = $("chat-agent-refusal");
+  if (!host) return;
+  host.textContent = "";
+  host.hidden = !on;
+  if (!on) return;
+  if (window.agnesNotice) host.appendChild(window.agnesNotice(AGENT_REFUSAL_TEXT, "info", { placement: "inline" }));
+  else host.textContent = AGENT_REFUSAL_TEXT;
+}
+
 function _clearPendingAgent() {
   _pendingAgentSlug = null;
   _pendingAgentId = null;
@@ -1447,6 +1463,44 @@ const Tip = (() => {
 
 Tip.bind();
 
+function _ensureThreadMoreMenu(header) {
+  if (!header || header.querySelector(".cloud-chat-thread-more") || !window.chatRowMenu) return;
+  const filesBtn = $("chat-session-files");
+  const copyBtn = $("chat-copy-transcript");
+  const btn = window.chatRowMenu.trigger({
+    label: "this conversation",
+    heading: () => {
+      const chip = $("chat-thread-agent");
+      const name = chip && !chip.hidden
+        ? (chip.querySelector(".cloud-chat-thread-agent-name") || chip).textContent.trim()
+        : "";
+      return { title: ($("chat-thread-title")?.textContent || "").trim(), subtitle: name ? `with ${name}` : "" };
+    },
+    actions: () => {
+      const badge = $("chat-files-count");
+      const count = badge && !badge.hidden ? badge.textContent.trim() : "";
+      return [
+        filesBtn && {
+          id: "files",
+          label: "Session files",
+          meta: count,
+          run: () => {
+            filesBtn.click();
+            const heading = $("chat-files-title");
+            if (heading && filesBtn.getAttribute("aria-expanded") === "true") {
+              heading.tabIndex = -1;
+              heading.focus();
+            }
+          },
+        },
+        copyBtn && { id: "copy", label: "Copy transcript", run: () => copyBtn.click() },
+      ];
+    },
+  });
+  btn.classList.add("cloud-chat-thread-more");
+  header.appendChild(btn);
+}
+
 /** Set the title strip above the messages area. Pass ``null`` to
  *  hide it (empty-state / new-chat shell), pass a string to show it.
  *  Long titles ellipsis via CSS. */
@@ -1457,6 +1511,7 @@ function setThreadTitle(title) {
   if (title) {
     node.textContent = title;
     header.hidden = false;
+    _ensureThreadMoreMenu(header);
   } else {
     header.hidden = true;
   }
@@ -4144,7 +4199,7 @@ function formatToolCall(tc) {
   // Both the verb and the raw id: the DOM keeps the id in a tooltip, but the
   // markdown export has no tooltip — the copied record must still name which
   // tool actually ran, or the one artifact handed to a debugger goes vague.
-  return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(tc.args ?? {}, null, 2) };
+  return { label: _toolLabel(tc.tool, tc.args), tool: tc.tool, argsJson: JSON.stringify(_maskSecretHeaders(tc.args ?? {}), null, 2) };
 }
 
 /** Markdown transcript of one conversation. ``title`` must be captured by the
@@ -4984,6 +5039,7 @@ let _agentsLoaded = Promise.resolve();
  * in app/api/chat.py resolves a slug against the caller's own rows only, so
  * offering a shared agent here would produce a 404 on click. */
 let _agentsCache = [];
+let _runnableAgents = [];
 /** `agents.id` this conversation runs as — null before any session opens. */
 let _currentAgentId = null;
 /** Whether the open conversation has any turns yet. Drives the disabled
@@ -5106,7 +5162,8 @@ function _agentLabel(a) {
 }
 
 function _agentById(id) {
-  return id ? _agentsCache.find(a => a.id === id) || null : null;
+  if (!id) return null;
+  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || null;
 }
 
 function _defaultAgent() {
@@ -5180,7 +5237,10 @@ function _syncAgentIdentity() {
     if (window.agentMark.register(meta)) badge.appendChild(window.agentMark.el(meta));
     const who = window.agentMark.label(meta, window.agentMark.brand());
     // textContent, not a template into innerHTML: the name is user-authored.
-    badge.appendChild(document.createTextNode(who));
+    const name = document.createElement("span");
+    name.className = "cloud-chat-thread-agent-name";
+    name.textContent = who;
+    badge.appendChild(name);
     badge.title = meta.agent_deleted
       ? `${meta.agent_name} has been removed — this is what it answered before it was`
       : `This conversation runs as ${who} — start a new chat to talk to someone else`;
@@ -5350,6 +5410,7 @@ function _renderAgentSelectMenu(filter) {
       _pendingAgentSlug = a.slug || null;
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
+      _setAgentRefusal(false);
       _syncAgentSelect();
       _syncMemoryControl();
       _renderAgentHero({ animate: true });
@@ -5831,17 +5892,18 @@ function _renderAgentHero({ animate = false } = {}) {
   if (!hero) return;
 
   const agent = _selectedAgent();
+  const sharedAgent = !!agent && agent.mine === false;
   // The plain chat has an entry too, under a reserved key — its reach is the
   // caller's own reach, so it takes the same shape as a named agent's and
   // needs no second code path.
-  const reachData = _reachFor(agent ? agent.slug : "__default__");
+  const reachData = sharedAgent ? null : _reachFor(agent ? agent.slug : "__default__");
   // An agent that declares no scope reaches whatever its owner reaches, so
   // the honest set under its name is the owner's own — not an empty list.
   // Falling through to the dashboard's instance-wide fallback instead put the
   // admin governance card "Who can see what?" under the name of an agent that
   // has nothing to do with access control, and left a member with a silently
   // empty slot under a reach line saying "Everything you can reach".
-  const unscoped = !!agent && !(reachData && reachData.scoped);
+  const unscoped = !!agent && !sharedAgent && !(reachData && reachData.scoped);
   const source = unscoped ? _reachFor("__default__") : reachData;
   const starters = (source && source.starters) || [];
   // WHICH empty, when there is nothing to offer — from whichever block the
@@ -5865,7 +5927,12 @@ function _renderAgentHero({ animate = false } = {}) {
       // degraded notice for exactly that case — the plain chat said "X
       // unavailable" and an unscoped agent, showing the same questions from
       // the same packages, said nothing.
-      _paintReach(reach, source);
+      if (sharedAgent) {
+        reach.textContent = "";
+        reach.classList.remove("is-note");
+      } else {
+        _paintReach(reach, source);
+      }
     }
     // What else this agent can access. Named agents only: the plain chat has
     // its owner's whole skill set by definition, so there is no restriction
@@ -6014,7 +6081,7 @@ async function _refreshAgents() {
   try {
     // Re-pointed from this page's own now-deleted /api/agents (Task C1.2) —
     // /api/v1/agents absorbed its wire shape, `mine` included, in Task C1.1.
-    const res = await api("/api/v1/agents");
+    const res = await api("/api/v1/agents?runnable=true");
     // Ready agents only — a draft is unfinished by its author's own say-so,
     // and offering one here invites a conversation with something half-built.
     //
@@ -6023,9 +6090,11 @@ async function _refreshAgents() {
     // touch (`AgentsRepository.get_or_create_default`); this keeps it in the
     // cache in the window before that heal lands, so `_namedAgentForSession`
     // can still recognise a default session as the unmarked case.
-    _agentsCache = (res.data || []).filter(
-      a => a.mine && a.slug && (a.status === "ready" || a.is_default)
+    const usable = (res.data || []).filter(
+      a => a.slug && (a.status === "ready" || a.is_default)
     );
+    _runnableAgents = usable;
+    _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
   }
@@ -6855,6 +6924,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
   ChatAttachments.setChatId(currentChatId);
+  _setAgentRefusal(false);
   if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
@@ -8176,7 +8246,7 @@ function renderMessage(m) {
 // visual indicator (↑/↓) mirror the state so screen readers and
 // sighted users agree on what's sorted.
 
-function enhanceTables(root) {
+function enhanceTables(root, { scrollCue = true } = {}) {
   if (!root) return;
   for (const table of root.querySelectorAll("table")) {
     if (table.dataset.tblEnhanced === "1") continue;
@@ -8193,6 +8263,12 @@ function enhanceTables(root) {
       wrap.className = "cloud-chat-table-wrap";
       table.parentNode.insertBefore(wrap, table);
       wrap.appendChild(table);
+    }
+    if (scrollCue) {
+      table.parentElement.classList.add("data-table-wrap");
+      if (window.AgnesTableScrollCue && window.AgnesTableScrollCue.watch) {
+        window.AgnesTableScrollCue.watch(table.parentElement);
+      }
     }
 
     const thead = table.querySelector("thead");
@@ -9864,6 +9940,55 @@ const _TOOL_RESULT_PREVIEW_ROWS = 5;
 const _TOOL_RESULT_TEXT_PREVIEW_CHARS = 280;
 const _TOOL_JSON_PREVIEW_CHARS = 4000;
 
+const _HEADER_CONTAINER_RE = /headers$/i;
+const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature)($|[-_])/i;
+const _MASKED_HEADER_VALUE = "••••••••";
+
+function _maskHeaderMap(headers) {
+  let out = headers;
+  for (const [name, value] of Object.entries(headers)) {
+    if (!_SENSITIVE_HEADER_RE.test(name) || value == null || value === "") continue;
+    if (out === headers) out = { ...headers };
+    out[name] = _MASKED_HEADER_VALUE;
+  }
+  return out;
+}
+
+function _maskSecretHeaders(value) {
+  if (typeof value === "string") {
+    const head = value.trimStart()[0];
+    if (head !== "{" && head !== "[") return value;
+    let parsed;
+    try {
+      parsed = JSON.parse(value);
+    } catch (_e) {
+      return value;
+    }
+    const masked = _maskSecretHeaders(parsed);
+    return masked === parsed ? value : JSON.stringify(masked, null, 2);
+  }
+  if (Array.isArray(value)) {
+    let out = value;
+    value.forEach((item, i) => {
+      const next = _maskSecretHeaders(item);
+      if (next === item) return;
+      if (out === value) out = value.slice();
+      out[i] = next;
+    });
+    return out;
+  }
+  if (!value || typeof value !== "object") return value;
+  let out = value;
+  for (const [key, item] of Object.entries(value)) {
+    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    if (next === item) continue;
+    if (out === value) out = { ...value };
+    out[key] = next;
+  }
+  return out;
+}
+
 /** A labeled, syntax-highlighted JSON block for a card body. `language-json`
  *  pins hljs's detection — auto-detect misreads short payloads — and the
  *  shared enhanceCodeBlocks pass adds the dark chrome + copy button.
@@ -9949,6 +10074,7 @@ const _ARG_LANGUAGES = { command: ["Command", "bash"], sql: ["SQL", "sql"] };
  *  was passed is dropped from the record; a call with no language arg is
  *  entirely unchanged. Still one click total either way — no nested toggle. */
 function _argsPanels(args) {
+  args = _maskSecretHeaders(args);
   const panels = [];
   const rest = { ...args };
   for (const [key, [label, language]] of Object.entries(_ARG_LANGUAGES)) {
@@ -10165,7 +10291,7 @@ function renderApprovalRequest(frame) {
       // pretty-printed. Anything unparsable — a shell command from the
       // native runner, a truncated payload — renders verbatim.
       const parsed = JSON.parse(cmdText);
-      if (parsed && typeof parsed === "object") cmdText = JSON.stringify(parsed, null, 2);
+      if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
       /* not JSON — keep as-is */
     }
@@ -11383,6 +11509,7 @@ const _CONSOLE_TABLE_RE = /[\u2500-\u257F]/;
  */
 function _renderToolResultPreview(result, toolName, isError) {
   if (result == null || result === "") return null;
+  result = _maskSecretHeaders(result);
 
   if (_isClaimsTool(toolName)) {
     const preview = _renderFactClaimsPreview(_asToolResultObject(result));
@@ -11391,7 +11518,7 @@ function _renderToolResultPreview(result, toolName, isError) {
     // generic renderer below rather than showing nothing.
   }
 
-  result = _unwrapMcpEnvelope(result);
+  result = _maskSecretHeaders(_unwrapMcpEnvelope(result));
   if (result == null || result === "") return null;
 
   // A failure's output is a diagnostic message, not a document: plain text,
@@ -11457,7 +11584,7 @@ function _renderToolResultPreview(result, toolName, isError) {
     try {
       previewBody.innerHTML = renderMarkdownSafe(preview);
       enhanceCodeBlocks(previewBody);
-      enhanceTables(previewBody);
+      enhanceTables(previewBody, { scrollCue: false });
     } catch (_) {
       previewBody.textContent = preview;
     }
@@ -11474,7 +11601,7 @@ function _renderToolResultPreview(result, toolName, isError) {
       try {
         full.innerHTML = renderMarkdownSafe(result);
         enhanceCodeBlocks(full);
-        enhanceTables(full);
+        enhanceTables(full, { scrollCue: false });
       } catch (_) {
         const pre = document.createElement("pre");
         pre.textContent = result;
@@ -11672,7 +11799,7 @@ function _coerceToTablePreview(result) {
         tableWrap.replaceChildren(
           _buildResultTable(columns, expanded ? rows.slice(0, _TOOL_RESULT_FULL_ROWS_MAX) : preview)
         );
-        enhanceTables(tableWrap);
+        enhanceTables(tableWrap, { scrollCue: false });
       },
       // Expanded there is nothing left to report unless the cap actually
       // dropped rows — in which case saying so is the point.
@@ -11714,7 +11841,7 @@ function _coerceToTablePreview(result) {
     }
   }
 
-  enhanceTables(wrap);
+  enhanceTables(wrap, { scrollCue: false });
   return wrap;
 }
 
@@ -16121,6 +16248,12 @@ if (_recoveredDraftAttachments.length) {
     if (!badge) return;
     badge.textContent = String(count);
     badge.hidden = count === 0;
+    const btn = $("chat-session-files");
+    if (btn) {
+      if (count > 0) btn.dataset.filesLabel = count === 1 ? "1 file" : `${count} files`;
+      else delete btn.dataset.filesLabel;
+      btn.setAttribute("aria-label", count > 0 ? `Session files, ${count}` : "Session files");
+    }
   }
 
   async function loadSessionFiles() {
@@ -16920,12 +17053,14 @@ if (_recoveredDraftAttachments.length) {
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
         .catch((err) => {
           console.error("chat: could not start a session for this deep link", err);
-          if (!handleExpiredSession(err) && window.appToast) {
+          const refused = !_artifactId && _isAgentRefusal(err);
+          if (!refused && !handleExpiredSession(err) && window.appToast) {
             const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
             window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
           }
           showCapabilities();
           _syncAgentIdentity();
+          if (refused && !currentChatId) _setAgentRefusal(true);
         });
     }
   }

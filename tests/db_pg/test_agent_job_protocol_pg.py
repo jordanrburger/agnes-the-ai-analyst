@@ -183,7 +183,7 @@ def test_begin_dispatch_refuses_a_queued_job(env):
 
 def test_begin_dispatch_refuses_a_turn_already_bound(env):
     _dispatching(env)
-    second = env.repo.create(KIND, {})
+    second = env.repo.create(KIND, {}, run=_run_spec("run_second"))
     claimed = env.jobs.claim_next(kinds=[KIND], worker_id="w2")
     assert claimed["id"] == second["id"]
     assert env.repo.begin_dispatch(claimed["id"], claimed["lease_token"], "chat_1", "turn_1", "gw1") is None
@@ -221,7 +221,7 @@ def test_renew_is_fenced_on_generation_and_owner(env):
 
 def test_rebind_chat_moves_every_open_binding_and_interrupts_their_turns(env):
     job_a, gen_a, _ = _running(env, turn_id="turn_a", run_id="run_a")
-    second = env.repo.create(KIND, {})
+    second = env.repo.create(KIND, {}, run=_run_spec("run_second"))
     claimed = env.jobs.claim_next(kinds=[KIND], worker_id="w2")
     gen_b = env.repo.begin_dispatch(second["id"], claimed["lease_token"], "chat_1", "turn_b", "gw1")
     assert env.repo.hand_off(second["id"], claimed["lease_token"], gen_b, "gw1", 120)
@@ -240,7 +240,7 @@ def test_rebind_chat_moves_every_open_binding_and_interrupts_their_turns(env):
 
 def test_rebind_chat_refuses_while_a_dispatch_is_in_flight(env):
     _running(env, turn_id="turn_a")
-    second = env.repo.create(KIND, {})
+    second = env.repo.create(KIND, {}, run=_run_spec("run_second"))
     claimed = env.jobs.claim_next(kinds=[KIND], worker_id="w2")
     env.repo.begin_dispatch(second["id"], claimed["lease_token"], "chat_1", "turn_b", "gw1")
     assert env.repo.rebind_chat("chat_1", "gw2", 120) is None
@@ -550,7 +550,7 @@ def test_sweeper_listings(env):
 
 
 def test_list_expired_includes_an_exhausted_claim_that_never_dispatched(env):
-    created = env.repo.create(KIND, {}, max_attempts=1)
+    created = env.repo.create(KIND, {}, run=_run_spec(), max_attempts=1)
     env.jobs.claim_next(kinds=[KIND], worker_id="w1", lease_seconds=-5)
     assert [r["job_id"] for r in env.repo.list_expired(10)] == [created["id"]]
     decision = env.repo.resolve(created["id"], require_expired=True)
@@ -644,3 +644,20 @@ def test_concurrent_finalize_and_resolve_have_exactly_one_winner(env):
         t.join()
     assert sorted(results) == [False, False, False, True]
     assert _binding(env, job_id)["state"] == "terminal"
+
+
+def test_get_binding_for_turn_finds_the_binding_in_any_state(env):
+    job_id, generation, _ = _running(env)
+    found = env.repo.get_binding_for_turn("chat_1", "turn_1")
+    assert (found["job_id"], found["generation"], found["owner_gateway"]) == (job_id, generation, "gw1")
+    assert env.repo.get_binding_for_turn("chat_1", "turn_other") is None
+    assert env.repo.finalize(job_id, generation, "done", result={"answer": "x"})
+    assert env.repo.get_binding_for_turn("chat_1", "turn_1")["state"] == "terminal"
+
+
+def test_get_open_binding_for_chat_ignores_terminal_bindings(env):
+    job_id, generation, _ = _running(env)
+    assert env.repo.get_open_binding_for_chat("chat_1")["job_id"] == job_id
+    assert env.repo.get_open_binding_for_chat("chat_other") is None
+    assert env.repo.finalize(job_id, generation, "done", result={"answer": "x"})
+    assert env.repo.get_open_binding_for_chat("chat_1") is None

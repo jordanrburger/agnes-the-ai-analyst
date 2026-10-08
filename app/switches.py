@@ -1238,6 +1238,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_job_durable_runs",
+        config_keys=("features", "agent_job_durable_runs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Agent runs (the agent API, schedules, webhook triggers, artifact watches) are created as "
+            "durable `agent_run` jobs that the gateway hosting the session completes when the turn ends, "
+            "instead of a worker slot waiting for the answer. Off: every producer uses the existing "
+            "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
+            "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
+            "that consumes `agent_run` jobs."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Res
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from starlette.concurrency import run_in_threadpool
 
 from app.api.me_debug import (
     _decoded_claims,
@@ -84,20 +85,13 @@ from app.services.activity_summary import (
     resolve_activity_view,
     resolve_period_days,
 )
-from app.services.data_packages_overview import domain_description, package_description
+from app.services.data_packages_overview import domain_description
 from app.services.package_overview import (
-    _mode_words,  # noqa: F401 — re-exported; tests import it from this module
-    build_package_overview,
-    resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
 )
-from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
-from app.services.stack_resolver import UNDELIVERABLE_STATUSES
 from app.web import vocabulary
-from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
-from app.web.studio import STUDIO_DOMAINS
 from app.web.studio import get_domain as get_studio_domain
 from src.repositories import (
     audit_repo,
@@ -110,7 +104,6 @@ from src.repositories import (
     metric_repo,
     news_template_repo,
     notifications_telegram_repo,
-    recipes_repo,
     resource_grants_repo,
     semantic_model_repo,
     semantic_source_repo,
@@ -128,7 +121,7 @@ from src.repositories import (
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.store_guardrails import review_marker
-from src.sync_state_key import fetch_sync_state_row_for_registry_row, sync_state_row_for_registry_row
+from src.sync_state_key import sync_state_row_for_registry_row
 
 
 def _resolved_home_route() -> str:
@@ -480,16 +473,11 @@ def _notifications_nav_enabled(user: dict | None) -> bool:
     return use_pg()
 
 
-def _notifications_unread_count(user: dict | None) -> int:
-    if not _notifications_nav_enabled(user):
-        return 0
-    try:
-        from src.repositories import notifications_inbox_repo
+def _notifications_bell(user: dict | None) -> dict:
+    from app.notifications import bell_counts, bell_label
 
-        return int(notifications_inbox_repo().unread_count(user["id"]))
-    except Exception:
-        logger.warning("rail: notification unread count failed", exc_info=True)
-        return 0
+    counts = bell_counts(user["id"]) if user and _notifications_nav_enabled(user) else {}
+    return {**counts, "label": bell_label(counts)}
 
 
 def _data_apps_nav_enabled() -> bool:
@@ -1841,7 +1829,7 @@ async def home_page(
 
 
 @router.get("/how-it-works", response_class=HTMLResponse)
-async def how_it_works_page(
+def how_it_works_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -1922,29 +1910,6 @@ async def how_it_works_page(
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/connections/{{source_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/connections/{source_id}", response_class=HTMLResponse)
-async def connection_detail_page(
-    source_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """One MCP source the caller's agents can reach: its tools and, for a
-    personal connection, whether the caller is signed in. 404 for a source
-    the caller has no visible tool on."""
-    from app.api.mcp_passthrough import source_detail_payload
-
-    source = source_detail_payload(source_id, user)
-    if source is None:
-        raise HTTPException(status_code=404, detail="connection_not_found")
-    ctx = _build_context(request, user=user, source=source)
-    return templates.TemplateResponse(request, "connection_detail.html", ctx)
-
-
 @router.get("/me/ai-connector", response_class=HTMLResponse)
 async def me_ai_connector_page(
     user: dict = Depends(get_current_user),
@@ -2015,56 +1980,6 @@ async def mcp_connect_page(
         token_snippet_agents=token_snippet_agents(),
     )
     return templates.TemplateResponse(request, "mcp_connect.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/me/connections",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/me/connections", response_class=HTMLResponse)
-async def me_connections_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Self-service page: connect / replace / test / remove your own credential
-    for the per_user MCP sources you are granted. Any authenticated user.
-
-    ``auth_method='oauth'`` sources (2026-07-30 outbound MCP OAuth sources
-    spec §3) report against ``mcp_user_oauth_tokens`` instead of the
-    vault-backed per-user secrets table — same card, a Connect/Disconnect
-    button in place of the paste-field (template branches on
-    ``s.auth_kind``)."""
-    from app.services.per_user_connections import connect_banner, connection_statuses
-
-    caller_is_admin = is_user_admin(user["id"], conn)
-    sources = connection_statuses(user, is_admin=caller_is_admin)
-    from app.api.source_credentials import apply_source_banner, connection_cards
-
-    source_cards = connection_cards(user)
-    connected_param = request.query_params.get("connected") or ""
-    error_code = request.query_params.get("connect_error") or ""
-    banner = connect_banner(
-        user,
-        sources,
-        is_admin=caller_is_admin,
-        connected=connected_param,
-        connect_error=error_code,
-        retry=request.query_params.get("retry") or "",
-    )
-    apply_source_banner(banner, source_cards, connected=connected_param, connect_error=error_code)
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=caller_is_admin,
-        connect_sources=sources,
-        highlight_source=request.query_params.get("source") or "",
-        source_cards=source_cards,
-        **banner,
-    )
-    return templates.TemplateResponse(request, "me_connections.html", ctx)
 
 
 @router.get("/me/activity", response_class=HTMLResponse)
@@ -2294,99 +2209,6 @@ def _resolve_in_stack_is_local(explicit: bool | None) -> bool:
     from app.instance_config import get_stack_auto_membership
 
     return get_stack_auto_membership()
-
-
-def _data_package_entry_dict(
-    entry,
-    drilldown_url: str,
-    table_count: int = 0,
-    source_types: list | None = None,
-    is_admin_view: bool = False,
-    in_stack_is_local: bool | None = None,
-) -> dict:
-    """Adapt a ResourceEntry → template entry dict for the _stack_card macro.
-
-    Always renders a meta line (`N tables` — even `0 tables`) and a
-    description fallback so packages without an admin-authored
-    description don't render as half-empty cards.
-
-    Empty-package CTA: when ``table_count == 0`` AND the viewer is admin,
-    the meta line becomes an inline link to ``/admin/tables?assign_to=<id>``
-    so admins can jump straight into the bulk-assign flow without first
-    having to discover the chip-input hidden in each table's edit modal.
-
-    Auto-membership: every entry reaching this adapter is already granted
-    (in the caller's stack), so the dict's ``in_stack`` key is sourced from
-    ``entry.materialized`` rather than ``entry.in_stack`` (always True post
-    auto-membership) — this keeps the legacy ``_stack_card`` macro's
-    Add/Remove toggle meaningful: it now drives the LOCAL DOWNLOAD state
-    (subscribe = keep a local copy), not stack membership.
-    """
-    description = package_description(entry.description, table_count)
-    out = {
-        "id": entry.id,
-        "name": entry.name,
-        "description": description,
-        "icon": entry.icon or "📦",
-        "color": entry.color or "#e0f2fe",
-        # v50: cover image (admin-uploaded JPG/PNG/WebP). _stack_card.html
-        # renders it as <img> when set, falling back to the flat-color +
-        # initials banner when None. Closes the visual gap with
-        # /marketplace cards that have always shown real cover photos.
-        "cover_image_url": getattr(entry, "cover_image_url", None),
-        # v51: lifecycle status + classification category. Drive the
-        # cover-corner status pill and the eyebrow line above the title.
-        "status": getattr(entry, "status", None) or "prod",
-        "category": getattr(entry, "category", None),
-        "requirement": entry.requirement,
-        "in_stack": getattr(entry, "materialized", False),
-        # #1206: says OUT LOUD what the line above did quietly. Under
-        # auto-membership `in_stack` no longer means "in the caller's
-        # stack" — every granted resource already is — it means "a local
-        # copy exists". The card macro cannot infer that from the key
-        # name, so it read the old meaning and invited you to "Add to
-        # stack" a package listed under My Stack.
-        #
-        # Gated on the membership mode rather than hardcoded True. Under the
-        # classic subscribe model `in_stack` means membership again, and the
-        # flag would have the card offer "Remove local copy" for a control
-        # that actually unsubscribes — the user loses ACCESS believing they
-        # are freeing disk. Consumers that do not re-point the key omit the
-        # flag and keep the old wording; classic is one of them.
-        "in_stack_is_local": _resolve_in_stack_is_local(in_stack_is_local),
-        "meta": f"{table_count} table{'s' if table_count != 1 else ''}",
-        # The same fact as a NUMBER, for callers that compose their own meta
-        # line (the admin index card reads "3 tables · Finance · Data Team")
-        # or that flag the empty package as the state it is.
-        "table_count": table_count,
-        # v56: source-type pills (auto-derived) come first per the spec
-        # convention; admin-authored category tags follow. Concatenated
-        # into the single ``tags`` field the macro renders. Duplicates
-        # collapsed via dict-order-preserving filter.
-        "tags": list(dict.fromkeys(list(source_types or []) + list(getattr(entry, "tags", None) or []))),
-        # v56: extended attribution + derived badges. Macro reads these
-        # via class hooks (data-card-owner, data-badge="...").
-        "owner_name": getattr(entry, "owner_name", None),
-        "owner_team": getattr(entry, "owner_team", None),
-        "badges": getattr(entry, "badges", None) or [],
-        # v113: the stored trust claim, so the card renders the SAME shared
-        # marker as the Library row and the detail hero. It replaced a derived
-        # `curated` badge that read the creator's current Admin-group
-        # membership, which is how a card and its own detail page could
-        # disagree. None for resource types with no publisher axis.
-        "publisher_kind": getattr(entry, "publisher_kind", None),
-        "drilldown_url": drilldown_url,
-        "footer_left": (f"View {table_count} table{'s' if table_count != 1 else ''} →" if table_count else "Open →"),
-    }
-    if table_count == 0 and is_admin_view:
-        # `entry.id` is a server-generated uuid (data_packages.id), safe to
-        # inline. `assign_to` is read by admin_tables.html on load to auto-
-        # open the Bulk Assign modal with this package pre-selected.
-        out["meta_html"] = (
-            f'0 tables — <a href="/admin/tables?assign_to={entry.id}" '
-            f'style="color:var(--ds-primary);">assign some →</a>'
-        )
-    return out
 
 
 def _facts_repo_if_available() -> Any | None:
@@ -2919,10 +2741,10 @@ async def library_page(
     substitutes the narrowed on-state Library destination, or 302s away,
     when that switch is on (see its own docstring)."""
 
-    return await _render_library(request, user, conn, destination=None)
+    return await run_in_threadpool(_render_library, request, user, conn, destination=None)
 
 
-async def _render_library(
+def _render_library(
     request: Request,
     user: dict,
     conn: duckdb.DuckDBPyConnection,
@@ -3689,82 +3511,6 @@ def _connection_statuses_or_none(user: dict) -> list[dict] | None:
     except Exception:
         logger.exception("/agents/schedules: reading per-user connections failed")
         return None
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/agents/schedules",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/agents/schedules", response_class=HTMLResponse)
-async def agents_activity_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Schedules — what the caller has scheduled, and how it has been going.
-
-    The second tab on /agents. The builder answers "what should this agent
-    be"; this answers "what has been happening", which is a different question
-    asked at a different time, and — unlike the builder — one that spans every
-    agent at once. Someone arriving in the morning asks "did anything break
-    overnight", not "how is agent number four".
-
-    SERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the
-    same assembly `GET /api/v1/agent-schedules` serves, so the first paint is
-    already the answer rather than a spinner over a fetch. Run history for one
-    schedule loads on demand when a row is opened (`agent_schedules.js`), which
-    is the only part that is worth a round trip.
-
-    A React build exists for this page (`web/src/routes/agents/schedules.tsx`)
-    but its `web/spa-routes.json` entry stays `spa: false`, so this Jinja
-    handler is still what answers `/agents/schedules` in production; the
-    `/_legacy` mirror above is the pre-flip parity target every other route in
-    the manifest already carries (`test_spa_role_parity.py` forces every
-    manifest entry to `spa: True` and diffs it against this same handler).
-    Redirect is an explicit 302, matching the SPA shell's own guard
-    (`GUARDS["agent_profiles"]`, `app/web/spa.py`) rather than
-    `RedirectResponse`'s 307 default, so the two twins' status codes agree.
-    """
-    if not get_agent_profiles_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    from app.services.agent_activity import owner_agents, owner_schedules
-
-    owner_agent_rows: list[dict] = []
-    try:
-        activity = owner_schedules(user["id"], connections=_connection_statuses_or_none(user))
-        rows, runs_available, failed = activity.rows, activity.runs_available, False
-        lapsed_connections = activity.lapsed_connections
-        attention_total = activity.attention_total
-        # Which agent a schedule can go on: the empty state's door, and the
-        # toolbar's "New schedule" once there are rows. One small read.
-        owner_agent_rows = owner_agents(user["id"])
-    except Exception:
-        # The page still renders — as the `failed` state, never as an empty
-        # one. Collapsing a failed read into "you have nothing scheduled" is
-        # the exact confusion `macros/_state.html` exists to prevent.
-        logger.exception("/agents/schedules: assembling the schedule list failed")
-        rows, runs_available, failed = [], False, True
-        attention_total = 0
-        lapsed_connections = []
-
-    ctx = _build_context(
-        request,
-        user=user,
-        schedules=rows,
-        runs_available=runs_available,
-        # The page's own count of what it lists — the same predicate the rail
-        # badge reads, taken from the same assembly as the rows, so the
-        # sentence and the table cannot disagree.
-        attention_total=attention_total,
-        # Connections that used to work and no longer do — a warning BEFORE
-        # the next run fails on them, with Reconnect one click away.
-        lapsed_connections=lapsed_connections,
-        owner_agents=owner_agent_rows,
-        load_failed=failed,
-        active_tab="schedules",
-    )
-    return templates.TemplateResponse(request, "agents_schedules.html", ctx)
 
 
 @router.get("/skills", response_class=HTMLResponse)
@@ -4892,210 +4638,6 @@ async def semantic_layer_detail(
     return response
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/semantic-layer/{{slug}}/{{object_id:path}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/semantic-layer/{slug}/{object_id:path}", response_class=HTMLResponse)
-async def semantic_layer_object(
-    slug: str,
-    object_id: str,
-    request: Request,
-    model_id: str = Query(""),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Level 3 — one object, rendering everything the flat projection drops:
-    a dataset's ``fields[]`` as a Name/Type/Role/Description table, the
-    ``ai_context`` block in five groups (keywords, synonyms, anti_keywords,
-    hints, warnings), a metric's SQL fragment(s) with their dialect, a
-    relationship with both sides linked.
-
-    ``object_id`` is ``"<type>:<name>"`` — a ``:path`` parameter, not a single
-    segment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like
-    "ARR/MRR") is captured whole instead of 404ing; ``partition(":")`` splits
-    on the FIRST colon, so a colon in the name survives too. ``type`` one of
-    dataset/metric/relationship/constraint/ glossary, ``name`` the object's
-    ``name`` (``term`` for glossary),
-    case-insensitively matched.
-
-    ``model_id`` (Devin review, #2534): the same pin the level-2 detail page
-    accepts, via the same ``_readable_model_for_link`` resolver. That page's
-    own object links now carry it forward whenever the row they resolved
-    was not simply "the newest for this slug" — without it, a model reached
-    by pinning an OLDER same-slug row (two sources sharing a slug, one
-    narrowed via `source_ref`) would have every one of its object links
-    silently resolve back to the NEWEST row instead, opening a different
-    source's document or 404ing.
-    """
-    try:
-        detail = build_semantic_object_detail(slug, object_id, model_id=model_id, user=user, conn=conn)
-    except SemanticObjectNotFound as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
-
-    obj = {
-        "description": detail.description,
-        "source": detail.dataset.source if detail.dataset else None,
-        "from": detail.relationship.from_name if detail.relationship else None,
-        "to": detail.relationship.to_name if detail.relationship else None,
-        "from_columns": detail.relationship.from_columns if detail.relationship else [],
-        "to_columns": detail.relationship.to_columns if detail.relationship else [],
-        "severity": detail.constraint.severity if detail.constraint else None,
-        "constraint_type": detail.constraint.constraint_type if detail.constraint else None,
-        "rule": detail.constraint.rule if detail.constraint else None,
-        "metrics": detail.constraint.metrics if detail.constraint else [],
-        "definition": detail.glossary.definition if detail.glossary else None,
-        "see_also": detail.glossary.see_also if detail.glossary else [],
-    }
-
-    ctx = _build_context(
-        request,
-        user=user,
-        slug=detail.slug,
-        model_name=detail.model_name,
-        is_imported=detail.is_imported,
-        source_label=detail.source_label,
-        source_ref=detail.source_ref,
-        sync_mode=detail.sync_mode,
-        object_type=detail.object_type,
-        object_type_label=detail.object_type_label,
-        back_tab=detail.back_tab,
-        model_id=model_id,
-        obj=obj,
-        object_name=detail.object_name,
-        fields=[f.model_dump() for f in detail.dataset.fields] if detail.dataset else None,
-        ai=detail.ai.model_dump() if detail.ai else None,
-        ai_instructions=detail.ai.instructions if detail.ai else None,
-        ai_examples=detail.ai.examples if detail.ai else [],
-        expressions=[e.model_dump() for e in detail.metric.expressions] if detail.metric else None,
-        registry_href=detail.registry_href,
-        from_dataset=detail.relationship.from_linked if detail.relationship else None,
-        to_dataset=detail.relationship.to_linked if detail.relationship else None,
-    )
-    return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/catalog/p/{{slug}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/catalog/p/{slug}", response_class=HTMLResponse)
-async def catalog_package_detail(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-package drill-down — header + table list (Task 8.3 of v49 plan).
-
-    RBAC: admin god-mode or grant on this package. The page mirrors the
-    surface of ``GET /api/data-packages/{slug}`` (which carries the
-    telemetry emit + audit-log path) — the JS side also issues GET on
-    that endpoint so behavior is identical regardless of entry point.
-    """
-    from app.api.stack_views import package_stack_state, require_readable_package
-
-    pkg_repo = data_packages_repo()
-    pkg = pkg_repo.get_by_slug(slug)
-    if not pkg:
-        raise HTTPException(status_code=404, detail="data_package_not_found")
-
-    # A draft is hidden from every member-facing list (StackResolver's
-    # HIDDEN_STATUSES, applied in _fetch_entries), so its detail page has to be
-    # hidden too — otherwise the page an admin has not published yet is one
-    # guessed slug away from any member with a grant, and it reads as shipped.
-    # 404, not 403: browse behaves as though it does not exist, and a 403 would
-    # confirm the name of an unpublished package. Admins author drafts, so
-    # theirs still opens.
-    require_readable_package(user, pkg, conn)
-
-    # Telemetry: emit data_package.view (Section 9.2). source=browse|my-stack
-    # passed as ?source=…; default 'direct' for typed/bookmarked navigation.
-    source_hint = request.query_params.get("source", "direct")
-    try:
-        usage_repo().emit_server_event(
-            event_type="data_package.view",
-            user_id=user["id"],
-            username=user.get("email") or user["id"],
-            props={"slug": slug, "source": source_hint},
-        )
-    except Exception:
-        logger.warning("usage_events emit failed for data_package.view")
-
-    effective_required, _, materialized = package_stack_state(user, pkg["id"], conn)
-
-    # Hydrate tables with query_mode + last_sync + v56 extended docs.
-    # The extended fields (grain, platforms, partition_col, history,
-    # gotchas) feed the collapsible per-table extended-detail section
-    # on the package page; description carries the ≤200 char card-line.
-    table_rows = pkg_repo.list_tables(pkg["id"])
-    table_repo = table_registry_repo()
-    sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
-    tables = []
-    for tr in table_rows:
-        full = table_repo.get(tr["id"]) or {}
-        # #2606: through the shared resolver, so an orphan keyed by the NAME
-        # of an unregistered table is not reported as this table's state.
-        st = sync_state_row_for_registry_row(full or tr, sync_states) or {}
-        size = st.get("file_size_bytes") or 0
-        tables.append(
-            {
-                "id": tr["id"],
-                "name": tr["name"],
-                "description": full.get("description"),
-                "query_mode": full.get("query_mode") or "local",
-                "source_type": full.get("source_type"),
-                "last_sync_display": (str(st.get("last_sync"))[:19] if st.get("last_sync") else None),
-                "size_display": _human_size(size) if size else None,
-                "size_bytes": size,
-                # v56 extended per-table docs for the package-detail expand.
-                "grain": full.get("grain"),
-                "platforms": full.get("platforms") or [],
-                "partition_col": full.get("partition_col"),
-                "history": full.get("history"),
-                "gotchas": full.get("gotchas") or [],
-                "sample_questions": full.get("sample_questions") or [],
-            }
-        )
-
-    # v56 virtual badges, v113: ONE badge left. The router still owns the policy
-    # (a 30-day window) and the template stays presentational.
-    #
-    # `curated` used to be derived right here from "is the creator currently in
-    # the Admin group" — a second copy of the same derivation in
-    # data_packages._badges_for, which is precisely how the two could disagree.
-    # Both are gone: the trust claim is now the STORED publisher_kind, read off
-    # the row like any other column, and rendered by the shared trust marker
-    # every other surface uses (the amber `pkg-badge--curated` chip lived only
-    # on the frozen pre-redesign page, retired with it).
-    from datetime import datetime, timedelta
-
-    badges: list[str] = []
-
-    created_at = pkg.get("created_at")
-    if isinstance(created_at, datetime):
-        ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
-        if (datetime.now(UTC) - ts) < timedelta(days=30):
-            badges.append("new")
-
-    total_size = sum(t["size_bytes"] for t in tables)
-    ctx = _build_context(
-        request,
-        user=user,
-        pkg=pkg,
-        tables=tables,
-        effective_requirement="required" if effective_required else "available",
-        in_stack=materialized,
-        deliverable=(pkg.get("status") or "prod") not in UNDELIVERABLE_STATUSES,
-        total_size_bytes=total_size,
-        total_size_display=_human_size(total_size) if total_size else None,
-        badges=badges,
-    )
-    return templates.TemplateResponse(request, "catalog_package_detail.html", ctx)
-
-
 def _refuse_restricted_principal(user: Any, detail: str) -> None:
     """404 for a restricted principal (a live agent or co-session token).
     It is not a user dict, and the Library's collection and file pages are a
@@ -5928,133 +5470,6 @@ def library_graph_section(
 
 
 @router.get(
-    f"{LEGACY_MIRROR_PREFIX}/catalog/t/{{table_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/catalog/t/{table_id}", response_class=HTMLResponse)
-async def catalog_table_detail(
-    table_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-table drill-down — sample questions, columns, things to know,
-    pairs-well-with. Closes the "/catalog detail bounces into /admin"
-    UX gap: this is the user-facing surface for table docs, and admins
-    edit those docs inline on the same page instead of round-tripping
-    through /admin/tables.
-
-    RBAC: admin god-mode or grant on ANY data package containing this
-    table. Falls back to 403 otherwise — analysts only see tables that
-    belong to packages they're granted on.
-    """
-    from app.resource_types import ResourceType
-    from src.rbac import can_access_table, get_accessible_ids
-
-    table_repo = table_registry_repo()
-    table = table_repo.get(table_id)
-    if not table:
-        raise HTTPException(status_code=404, detail="table_not_found")
-
-    # Display healing: rows written by the pre-fix Data-sources wizard carry
-    # the full `bucket.table` id in source_table; the template renders
-    # `bucket`.`source_table`, which would double the bucket prefix. The sync
-    # path strips the prefix at use (normalize_source_table) — mirror it here
-    # so the page shows the id the export actually targets.
-    if table.get("bucket") and table.get("source_table"):
-        from connectors.keboola.storage_api import normalize_source_table
-
-        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
-
-    # Find every package that includes this table; gate access on
-    # admin god-mode OR a grant on ANY of those packages. Resolve the
-    # caller's accessible DATA_PACKAGE set ONCE (was a per-package
-    # `can_access` call) and the {package_id -> [table_id, ...]} member
-    # map in one bulk query (was a `list_tables(pkg_id)` call per
-    # package — the worst N+1 in this file).
-    pkg_repo = data_packages_repo()
-    accessible_pkg_ids = get_accessible_ids(user, ResourceType.DATA_PACKAGE.value, conn)  # None => admin/all
-    is_admin = accessible_pkg_ids is None
-    parent_packages = []
-    has_grant = False
-    try:
-        # Bulk {package_id -> [table_id, ...]} membership map in one query
-        # (was a `list_tables(pkg_id)` call per package). Kept INSIDE the
-        # try/except so a bulk-query failure degrades gracefully (logged +
-        # fail-closed below) instead of 500ing the route — same contract as
-        # the per-package lookup it replaced.
-        member_map = pkg_repo.list_member_ids_bulk()
-        # Walk packages (instances are small enough that this is fine) —
-        # only to preserve name-ordering of `parent_packages` and find the
-        # ones that contain this table; membership itself is now a dict
-        # lookup, not a query.
-        for p in pkg_repo.list(limit=10000):
-            mem_ids = member_map.get(p["id"], [])
-            if table_id not in mem_ids:
-                continue
-            parent_packages.append({"slug": p["slug"], "name": p["name"]})
-            if not has_grant and not is_admin:
-                if p["id"] in accessible_pkg_ids:
-                    has_grant = True
-    except Exception:
-        logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
-        # Same door the package 403 opens, same reason: the route 404s a table
-        # that does not exist, so a 403 already confirms existence and naming
-        # it leaks nothing while making the request-access copy worth sending.
-        # can_access_table also covers an app-owned (source_type='data_app')
-        # table's owner (or admin, already short-circuited above), same as
-        # any other read path — see src/rbac.py.
-        raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
-
-    # Resolve any pairs_well_with ids to (id, name) pairs the template
-    # can render as links. Unknown ids (deleted tables) silently dropped.
-    pairs = []
-    for related_id in table.get("pairs_well_with") or []:
-        related = table_repo.get(related_id)
-        if related:
-            pairs.append({"id": related["id"], "name": related["name"]})
-
-    # Columns, exactly as this caller may see them — profile row, then
-    # schema introspection, then the access policy's own filter. Shared
-    # with the chat citation panel so the two can never list different
-    # columns for one table (app/web/catalog_view.py).
-    columns = table_columns(conn, user, table_id, table)
-
-    # #2606: same rule as the citation panel — the row this page shows must
-    # be one whose own provenance admits it belongs to this table.
-    last_sync_state = fetch_sync_state_row_for_registry_row(table, sync_state_repo().get_table_state) or {}
-
-    def _fmt_bytes(n):
-        if n is None or n <= 0:
-            return None
-        for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-            if n < 1024:
-                return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} {unit}"
-            n /= 1024
-        return f"{n:.1f} PiB"
-
-    rows_count = last_sync_state.get("rows")
-    size_bytes = last_sync_state.get("file_size_bytes") or last_sync_state.get("uncompressed_size_bytes")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        table=table,
-        parent_packages=parent_packages,
-        pairs_well_with=pairs,
-        columns=columns,
-        last_sync_display=(str(last_sync_state.get("last_sync"))[:19] if last_sync_state.get("last_sync") else None),
-        rows_display=(f"{rows_count:,}" if rows_count else None),
-        size_display=_fmt_bytes(size_bytes),
-        sample_questions=(table.get("sample_questions") or []),
-        things_to_know=table.get("things_to_know") or "",
-    )
-    return templates.TemplateResponse(request, "catalog_table_detail.html", ctx)
-
-
-@router.get(
     f"{LEGACY_MIRROR_PREFIX}/catalog/r/{{slug}}",
     response_class=HTMLResponse,
     include_in_schema=False,
@@ -6106,10 +5521,6 @@ def _memory_domain_entry_dict(
     Always renders a meta line (`N items · K required` — even `0 items`)
     and a description fallback so seeded canonical domains without an
     admin-authored description don't render as half-empty cards.
-
-    Auto-membership: see ``_data_package_entry_dict``'s docstring — this
-    dict's ``in_stack`` key mirrors ``entry.materialized`` (local-download
-    state), not raw stack membership (always True post auto-membership).
     """
     meta = f"{items_count} item{'s' if items_count != 1 else ''}"
     if required_count:
@@ -6121,7 +5532,6 @@ def _memory_domain_entry_dict(
         "description": description,
         "icon": entry.icon or "🎯",
         "color": entry.color or "#e0f2fe",
-        # v50: see _data_package_entry_dict for the cover_image_url contract.
         "cover_image_url": getattr(entry, "cover_image_url", None),
         # v51: status surfaces as the cover-corner pill. Memory Domains
         # have no per-card category (the domain IS the category).
@@ -6655,7 +6065,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": _agent_attention_count(user),
         "can_notifications": _notifications_nav_enabled(user),
-        "notifications_unread_count": _notifications_unread_count(user),
+        "notifications_bell": _notifications_bell(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -6881,21 +6291,6 @@ async def data_app_detail_page(
     )
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/me/memory-mining",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/me/memory-mining", response_class=HTMLResponse)
-async def me_memory_mining(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """User-facing privacy control: opt in/out of having one's own session
-    transcripts mined into shared corporate memory (design spec §4.4)."""
-    return templates.TemplateResponse(request, "me_memory_mining.html", _chrome_ctx(request, user))
-
-
 @router.get("/me/artifact-watches", response_class=HTMLResponse)
 async def me_artifact_watches_page(
     request: Request,
@@ -6908,193 +6303,6 @@ async def me_artifact_watches_page(
     if not _artifacts_nav_enabled():
         return RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/me/issues",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/me/issues", response_class=HTMLResponse)
-async def me_issues_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """A reporter's own "Report a problem" filings — step 3 of the issue-
-    reporting design, pulled forward on its own (see
-    docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
-
-    The page itself is a static shell: list, filter and detail are all
-    fetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,
-    ``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by
-    ``issue_pages.js`` — no new REST surface. Gated the same way the rail's
-    "Report a problem" button and dialog are: issue reports are a
-    Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed
-    instance redirects home rather than rendering a page that fetches a
-    501 on load. Also answers at ``/_legacy/me/issues`` — same mirror
-    pattern as ``admin_issues_page`` below.
-    """
-    if not _issue_reporting_available():
-        return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(
-        request,
-        "me_issues.html",
-        {**_chrome_ctx(request, user), "support_tracker_categorizes": _support_tracker_categorizes()},
-    )
-
-
-#
-# /admin/store/lint itself is flipped to the React shell (web/spa-routes.json,
-# "spa": true); ``spa_router`` is registered before ``web_router`` (app/main.py)
-# so it wins that path and this Jinja handler now only actually answers at
-# /_legacy/admin/store/lint, the parity gates' reference rendering — same
-# pattern as admin_mcp_sources_page above.
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/store/lint",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/store/lint", response_class=HTMLResponse)
-async def store_lint_admin_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Curator view of advisory skill-lint findings (#687).
-
-    Findings are rendered server-side (grouped per entity); the page's JS only
-    drives the "Audit now" and per-row Dismiss mutations against the admin lint
-    API. Dismissed findings are hidden unless ``?include_dismissed=true``.
-    """
-    include_dismissed = request.query_params.get("include_dismissed") == "true"
-    repo = store_lint_repo()
-    findings = repo.all_latest_findings(include_dismissed=include_dismissed)
-    entities = store_entities_repo()
-    groups: list[dict] = []
-    by_entity: dict[str, dict] = {}
-    for f in findings:
-        eid = f["entity_id"]
-        group = by_entity.get(eid)
-        if group is None:
-            ent = entities.get(eid)
-            group = {
-                "entity_id": eid,
-                "name": (ent or {}).get("name") or eid,
-                "type": (ent or {}).get("type") or "skill",
-                "findings": [],
-            }
-            by_entity[eid] = group
-            groups.append(group)
-        group["findings"].append(f)
-    return templates.TemplateResponse(
-        request,
-        "admin_store_lint.html",
-        {
-            **_chrome_ctx(request, user),
-            "groups": groups,
-            "last_run": repo.last_run(),
-            "include_dismissed": include_dismissed,
-        },
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/issues",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/issues", response_class=HTMLResponse)
-async def admin_issues_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """The issue-report queue across every reporter — step 3 of the issue-
-    reporting design, pulled forward on its own (see ``/me/issues`` above and
-    docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
-
-    Same static-shell shape as ``/me/issues``: list, filter, detail, reply,
-    resolve and clearing a report's external-tracker link all run against the
-    EXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,
-    ``POST /api/issues/{id}/comments``, ``POST
-    /api/admin/issues/{id}/resolve``, ``POST
-    /api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its
-    admin mode — no new REST surface. Same Postgres-only gate as
-    ``/me/issues``: a DuckDB-backed instance redirects home rather than
-    rendering a queue that would 501 on load.
-    """
-    if not _issue_reporting_available():
-        return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(
-        request,
-        "admin_issues.html",
-        {
-            **_chrome_ctx(request, user),
-            "support_tracker_categorizes": _support_tracker_categorizes(),
-            "support_mirror_gap": _support_mirror_gap(),
-        },
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/studio",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/studio", response_class=HTMLResponse)
-async def studio_index(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Studio landing page — a card grid linking to every authoring domain.
-
-    When Studio is enabled, available to all signed-in users (same gate as
-    ``/admin/studio/{domain}``, not admin-only — most domains route non-admins
-    through the suggestions queue instead of blocking them outright); when the
-    instance-level toggle is off, every viewer is redirected home.
-    Registered as a static path
-    alongside (and before) ``/admin/studio/{domain}`` so it does not fall
-    through to the dynamic domain matcher.
-    """
-    if not get_studio_enabled():
-        return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(
-        request,
-        "admin_studio_index.html",
-        {
-            **_chrome_ctx(request, user),
-            "domains": list(STUDIO_DOMAINS.values()),
-            "is_admin": is_user_admin(user["id"], conn),
-        },
-    )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/studio/suggestions",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/studio/suggestions", response_class=HTMLResponse)
-async def studio_suggestions_admin(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Admin moderation queue for authoring-studio suggestions.
-
-    Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-    path wins over the dynamic domain matcher. A React build exists for this
-    page (``web/src/routes/admin/studio/suggestions.tsx``) but its
-    ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
-    is still what answers `/admin/studio/suggestions` in production; the
-    ``/_legacy`` mirror above is the pre-flip parity target every other route
-    in the manifest already carries (`test_spa_role_parity.py` forces every
-    manifest entry to ``spa: True`` and diffs it against this same handler).
-    Redirect is an explicit 302, matching the SPA shell's own guard
-    (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
-    307 default, so the two twins' status codes agree.
-    """
-    if not get_studio_enabled():
-        return RedirectResponse("/", status_code=302)
-    return templates.TemplateResponse(request, "admin_studio_suggestions.html", _chrome_ctx(request, user))
 
 
 @router.get("/admin/studio/{domain}", response_class=HTMLResponse)
@@ -7141,44 +6349,10 @@ def _simulate_preview_ctx(request: Request) -> dict | None:
     and a page that understands it can show "← Back to preview: Jane" and a
     "Re-check Jane →" return link — a closed loop, instead of dropping the
     person the moment you leave the audit.
-
-    This lived inline in the data-package route, so the package page was the
-    only destination that closed the loop; the memory link was a one-way exit
-    with no way back at all. Resolved server-side to a name plus their groups
-    so the banner can say "Jane — Everyone, product-team" rather than echoing
-    a uuid. An unknown or garbage id resolves to None and the page renders
-    normally — the banner is chrome, never a 500.
-
-    Also backs `/admin/corporate-memory`'s own arrival banner, which is why
-    this Request-coupled wrapper stays here rather than moving whole into
-    `app.services.package_overview` — the pure lookup
-    (`resolve_simulate_preview_ctx`) lives there and both callers share it.
     """
     if request.query_params.get("from") != "simulate":
         return None
     return resolve_simulate_preview_ctx(request.query_params.get("user") or "")
-
-
-def _access_group_ctx(request: Request) -> dict | None:
-    """Which group the admin was reading, when they arrived from Access.
-
-    The sibling of :func:`_simulate_preview_ctx` for the *group* lens. That
-    one closes the loop for a person — "← Back to preview: Jane" plus a
-    "Re-check Jane →" return link — and the group lens had no equivalent, so
-    a package opened while filtered to one group fell through to the
-    hard-coded "← Packages" back link and rendered its Sharing block for
-    every group the package reaches. The admin had narrowed to one group and
-    the page showed them three.
-
-    Same contract as its sibling: resolved server-side to a name so the
-    banner can say "Finance" rather than echoing a uuid, and an unknown or
-    garbage id resolves to None so the page renders normally — the banner is
-    chrome, never a 500. The pure lookup is
-    `app.services.package_overview.resolve_access_group_ctx`.
-    """
-    if request.query_params.get("from") != "access":
-        return None
-    return resolve_access_group_ctx(request.query_params.get("group") or "")
 
 
 @router.get("/admin/corporate-memory", response_class=HTMLResponse)
@@ -8037,7 +7211,7 @@ async def marketplace_listing(
     if get_named_browse_destinations_enabled():
         if tab == "my":
             return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
-        return await _render_library(request, user, conn, destination=MARKETPLACE)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=MARKETPLACE)
     target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
     return RedirectResponse(url=target, status_code=302)
 
@@ -8058,7 +7232,7 @@ async def data_packages_listing(
     to preserve.
     """
     if get_named_browse_destinations_enabled():
-        return await _render_library(request, user, conn, destination=DATA_PACKAGES)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=DATA_PACKAGES)
     return RedirectResponse(url="/library?section=data_package", status_code=302)
 
 
@@ -8077,7 +7251,7 @@ async def memory_listing(
     `/data-packages` route above.
     """
     if get_named_browse_destinations_enabled():
-        return await _render_library(request, user, conn, destination=MEMORY)
+        return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
     return RedirectResponse(url="/library?section=memory_domain", status_code=302)
 
 
@@ -8425,34 +7599,6 @@ async def marketplace_flea_agent_detail(
     )
 
 
-@router.get("/marketplace/guide/curated", response_class=HTMLResponse)
-async def marketplace_guide_curated(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    ctx = _build_context(
-        request,
-        user=user,
-        guide_title="Submit a skill or plugin to Curated Marketplace",
-        guide_kind="curated",
-    )
-    return templates.TemplateResponse(request, "marketplace_guide.html", ctx)
-
-
-@router.get("/marketplace/guide/flea", response_class=HTMLResponse)
-async def marketplace_guide_flea(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    ctx = _build_context(
-        request,
-        user=user,
-        guide_title="Upload to Flea Market",
-        guide_kind="flea",
-    )
-    return templates.TemplateResponse(request, "marketplace_guide.html", ctx)
-
-
 @router.get("/marketplace/format-guide", response_class=HTMLResponse)
 async def marketplace_format_guide(
     request: Request,
@@ -8535,49 +7681,6 @@ async def documentation_api(
         "documentation_api.html",
         ctx,
     )
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/documentation",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/documentation", response_class=HTMLResponse)
-async def documentation_index(
-    request: Request,
-    q: str | None = None,
-    user: dict = Depends(get_current_user),
-):
-    """The user guide shipped with this instance (``app/user_docs/``).
-
-    Any authenticated user. Lists the pages whose feature is on here,
-    grouped by section; ``?q=`` searches them with the same ranking as
-    ``GET /api/documentation`` and ``agnes docs list TERM``. See
-    ``app/documentation.py`` for the page format and the per-instance rules.
-    Registered after ``/documentation/api`` so that page keeps its path.
-    """
-    from app import documentation
-
-    brand = get_instance_brand_short()
-    server_url = str(request.base_url).rstrip("/")
-
-    def _card(page, snippet: str = "") -> dict:
-        return {
-            "slug": page.slug,
-            "title": documentation.substitute(page.title, brand=brand, server_url=server_url),
-            "summary": documentation.substitute(page.summary, brand=brand, server_url=server_url),
-            "snippet": documentation.substitute(snippet, brand=brand, server_url=server_url),
-        }
-
-    query = (q or "").strip()[:200]
-    results = (
-        [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
-    )
-    sections = [
-        (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
-    ]
-    ctx = _build_context(request, user=user, query=query, results=results, sections=sections)
-    return templates.TemplateResponse(request, "documentation.html", ctx)
 
 
 @router.get("/documentation/{slug}", response_class=HTMLResponse)
@@ -8787,150 +7890,8 @@ async def admin_package_builder_edit(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/data-packages", response_class=HTMLResponse)
-async def admin_data_packages(
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Admin audit view — every Data Package + Memory Domain, regardless of
-    grant.
-
-    The Catalog reshape (follow-up to auto-membership) removed
-    ``browse_admin`` god-mode from the user-facing /catalog and
-    /corporate-memory pages — both now show the same grant-scoped,
-    addable-only view for every visitor. This page is where the old
-    "see everything" audit affordance moved to: admins still need a full
-    inventory (which packages/domains exist, how many tables they bundle,
-    whether an empty package needs table assignment) independent of their
-    own group grants.
-    """
-    # One computation for this page and GET /api/admin/data-packages/overview
-    # (the React twin); only the card shaping below is Jinja's own.
-    from app.services.data_packages_overview import collect_inventory
-
-    inv = collect_inventory(conn, user)
-
-    def _adapt_pkg(e):
-        meta = inv.pkg_meta.get(e.id, {})
-        return _data_package_entry_dict(
-            e,
-            drilldown_url=inv.package_drilldown(e.id),
-            table_count=meta.get("table_count", 0),
-            source_types=meta.get("source_types", []),
-            is_admin_view=True,
-        )
-
-    def _adapt_domain(e):
-        meta = inv.dom_meta.get(e.id, {})
-        return _memory_domain_entry_dict(
-            e,
-            drilldown_url=inv.domain_drilldown(e.id),
-            items_count=meta.get("items_count", 0),
-            required_count=meta.get("required_count", 0),
-        )
-
-    package_cards = [_adapt_pkg(e) for e in inv.pkg_entries]
-    domain_cards = [_adapt_domain(e) for e in inv.domain_entries]
-    pkg_sharing, dom_sharing = inv.pkg_sharing, inv.dom_sharing
-    unpackaged_tables = inv.unpackaged_tables
-
-    ctx = _build_context(
-        request,
-        user=user,
-        package_cards=package_cards,
-        domain_cards=domain_cards,
-        pkg_sharing=pkg_sharing,
-        dom_sharing=dom_sharing,
-        unpackaged_tables=unpackaged_tables,
-    )
-    return templates.TemplateResponse(request, "admin_data_packages.html", ctx)
-
-
 # ── Plain language for `query_mode`, shared by every Data surface ──────────
 #
-# The label LEADS with what the mode does; the system word rides along as a
-# mono chip so the CLI/API vocabulary (`agnes catalog`, `query_mode=remote`)
-# stays learnable rather than being hidden behind a friendly synonym. One
-# mapping, so the package detail page and the Tables lens can never word the
-# same row differently. A blank `query_mode` reads as local — that is what the
-# schema default and every consumer already assume (see the unpackaged-tray
-# fold at `admin_data_packages` above).
-# `_QUERY_MODE_WORDS` / `_mode_words` moved to `app.services.package_overview`
-# (imported above) — this is the one call site left; the test suite imports
-# `_mode_words` from this module by name, which the import above satisfies.
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/data-packages/{package_id}", response_class=HTMLResponse)
-def admin_package_detail(
-    request: Request,
-    package_id: str,
-    user: dict = Depends(require_admin),
-):
-    """ONE package, end to end — what is in it, who can use it, who has it.
-
-    The package is the unit an analyst actually receives, and until this page
-    existed it was the one object in the Data section with no home: its
-    composition was edited inside the package-grouped layout on /admin/tables,
-    its sharing on /admin/data-packages, and the card's own drilldown left the
-    admin area entirely for the analyst-facing /catalog/p/<slug>. Three places,
-    none of them about the package.
-
-    Everything here rides EXISTING repositories and endpoints — the page adds
-    no repo method, so there is no DuckDB↔Postgres parity sibling to write
-    (CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}
-    /tables``; sharing writes the same ``/api/admin/grants`` rows a group's
-    Access tab does, so the two ends of one relationship can never disagree.
-
-    The delivery read-out is the part the product could not draw anywhere:
-    a grant is a PERMISSION, and the data only lands once `agnes pull` runs.
-    ``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is
-    what turns "shared with 14 people" into "11 of them actually have it".
-
-    The computation itself lives in
-    `app.services.package_overview.build_package_overview` — the same
-    function `GET /api/admin/data-packages/{pkg_id}/overview` calls — so the
-    two surfaces can never drift. This handler only resolves the query
-    string, 404s on a missing package, and maps the typed result back onto
-    the template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,
-    …) so the Jinja template itself needed no change.
-    """
-    came_from = request.query_params.get("from")
-    overview = build_package_overview(
-        package_id,
-        came_from=came_from,
-        preview_user=request.query_params.get("user") if came_from == "simulate" else None,
-        group_id=request.query_params.get("group") if came_from == "access" else None,
-    )
-    if overview is None:
-        raise HTTPException(status_code=404, detail="data_package_not_found")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        pkg=overview.package.model_dump(),
-        tables=[t.model_dump() for t in overview.tables],
-        source_types=overview.source_types,
-        sharing=[s.model_dump() for s in overview.sharing],
-        delivery=overview.delivery.model_dump(),
-        # `preview_ctx` / `group_ctx`: at most one is set, and the template
-        # prefers the person banner when somehow both are.
-        preview_ctx=overview.preview.model_dump() if overview.preview else None,
-        group_ctx=overview.group.model_dump() if overview.group else None,
-        newest_sync=overview.newest_sync,
-        newest_sync_age_minutes=overview.newest_sync_age_minutes,
-    )
-    return templates.TemplateResponse(request, "admin_package_detail.html", ctx)
 
 
 def _table_delivery() -> dict[str, dict]:
@@ -9332,21 +8293,6 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/sync",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/sync", response_class=HTMLResponse)
-async def admin_sync_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Sync status dashboard — per-table extraction state + manual trigger."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_sync.html", ctx)
-
-
 @router.get("/admin/server-config", response_class=HTMLResponse)
 async def admin_server_config_page(
     request: Request,
@@ -9376,35 +8322,6 @@ async def admin_server_config_page(
     ctx["slack_manifest_http"] = render_manifest(host, transport="http")
     ctx["slack_manifest_socket"] = render_manifest(host, transport="socket")
     return templates.TemplateResponse(request, "admin_server_config.html", ctx)
-
-
-@router.get("/admin/datasource-credentials", response_class=HTMLResponse)
-async def admin_datasource_credentials_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Instance-level secrets (Google Workspace, BigQuery) via the server
-    vault. Keboola project connect/browse/rotate lives on
-    /admin/data-sources — this page carries a callout linking there.
-
-    Passes ``vault_key_configured`` so the template can render a blocking
-    banner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read
-    here — the JS loads presence/source status from
-    ``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.
-    """
-    # `can_store_secrets()`, NOT `vault_key_configured()`: the write path
-    # guards on the former (app/api/admin_source_connections.py), and the
-    # latter is the narrower "is a real key set" question that answers False
-    # in LOCAL_DEV_MODE where the write in fact succeeds. Using the narrow one
-    # here rendered a blocking "Vault key not configured" banner and a
-    # disabled "+ Add source" on an instance whose API would have accepted the
-    # credential — the UI refusing what the server allows. `secrets_vault`'s
-    # own docstring flags the distinction.
-    from app.secrets_vault import can_store_secrets as vault_key_configured
-
-    ctx = _build_context(request, user=user)
-    ctx["vault_key_configured"] = vault_key_configured()
-    return templates.TemplateResponse(request, "admin_datasource_credentials.html", ctx)
 
 
 @router.get("/admin/data-sources", response_class=HTMLResponse)
@@ -9542,10 +8459,6 @@ _DERIVED_SOURCES: dict[str, dict] = {
 #: `remote` rows answer server-side WITHOUT a package.
 _PACKAGEABLE_QUERY_MODES = ("", "local", "materialized")
 
-#: The verify step. The Access page's person lens previews a Library from the
-#: same `StackResolver.browse` projection `/library` runs, so it cannot drift
-#: from what they will really see. NOT the analyst page, which arrives as
-#: YOURSELF — a different question (admin_package_detail.html says so too).
 _SIMULATE_LENS_HREF = "/admin/access?lens=simulate"
 
 
@@ -9650,49 +8563,6 @@ def _source_next_step(source_type: str, tables: dict, feeds: dict) -> dict | Non
 
 def _plural_word(n: int, one: str, many: str) -> str:
     return one if n == 1 else many
-
-
-def _marketplace_plugin_delivery() -> dict:
-    """Marketplace plugins that no group can reach — the same funnel gap as
-    `_source_next_step`, one page over.
-
-    `/admin/marketplaces` lists every plugin a synced repo produced, while the
-    served feed (`/marketplace.zip`, `/marketplace.git/*`) is filtered per
-    caller by joining `resource_grants ↔ marketplace_plugins` against their
-    groups. So a freshly-registered marketplace is fully present for the admin
-    who registered it and in nobody's Library, and the page never said so.
-
-    Admin-disabled plugins are excluded — hidden from every served surface
-    deliberately, so "nobody can see it" is the intended state, not a gap
-    (the same exclusion `resource_types._marketplace_plugin_blocks` makes).
-
-    Returns ``{"ungranted": int, "marketplaces": [slug, …], "total": int}``.
-    Never raises: this is chrome on a page an admin opens when something is
-    already wrong, so an unreadable repo means the strip says nothing.
-    """
-    empty: dict = {"ungranted": 0, "marketplaces": [], "total": 0}
-    try:
-        from src.repositories import marketplace_plugins_repo, resource_grants_repo
-
-        plugins = [p for p in marketplace_plugins_repo().list_all() if not p.get("admin_disabled")]
-        granted = {g["resource_id"] for g in resource_grants_repo().list_all(resource_type="marketplace_plugin")}
-    except Exception as e:  # noqa: BLE001 — a missing strip beats a 500
-        logger.warning("marketplace delivery: could not enumerate plugins or grants: %s", e)
-        return empty
-
-    ungranted_slugs: list[str] = []
-    ungranted = 0
-    for p in plugins:
-        mid = p.get("marketplace_id")
-        name = p.get("name")
-        if not mid or not name:
-            continue
-        if f"{mid}/{name}" in granted:
-            continue
-        ungranted += 1
-        if mid not in ungranted_slugs:
-            ungranted_slugs.append(mid)
-    return {"ungranted": ungranted, "marketplaces": ungranted_slugs, "total": len(plugins)}
 
 
 def _source_pipelines(user: dict | None = None) -> dict:
@@ -10935,29 +9805,6 @@ async def admin_semantic_layer_page(
     return templates.TemplateResponse(request, "admin_semantic_layer.html", ctx)
 
 
-# Shell-only route — every dynamic bit (list/add/sync/delete) is client-fetched
-# against the existing /api/admin/semantic-sources* REST API
-# (app/api/semantic_models.py), same pattern as /admin/mcp-sources above. This
-# is upstream of /admin/semantic-layer: that page reports whether what was
-# IMPORTED is complete and healthy (cross-domain coverage/health/mute/
-# feedback); this one manages WHERE it comes from — `semantic_source` rows of
-# any kind (git/upload/connection) and any registered adapter (native/
-# keboola_metastore/snowflake_semantic/databricks_metric_views).
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/semantic-sources",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/semantic-sources", response_class=HTMLResponse)
-async def admin_semantic_sources_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """List page for registered semantic sources."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_semantic_sources.html", ctx)
-
-
 @router.get("/admin/ontology", response_class=HTMLResponse)
 async def admin_ontology_page(
     request: Request,
@@ -10990,25 +9837,6 @@ async def admin_ontology_page(
     #: filter for them to drive.
     ctx["library_type_map"] = _library_type_map(user)
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/database",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/database", response_class=HTMLResponse)
-async def admin_database_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """DB backend state machine — current backend, allowed transitions,
-    active migration progress. Standalone page (not buried in
-    /admin/server-config) so the operator workflow is one click from
-    the admin menu.
-    """
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_database.html", ctx)
 
 
 @router.get("/admin/users", response_class=HTMLResponse)
@@ -11421,29 +10249,6 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/marketplaces",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/marketplaces", response_class=HTMLResponse)
-async def admin_marketplaces_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Admin page for marketplace git repositories (register / sync / delete)."""
-    # NOTE: keep the docstring above to ONE line — FastAPI publishes it as this
-    # route's OpenAPI `description`, so prose here drifts tests/snapshots/openapi.json.
-    #
-    # `plugin_delivery` carries the one thing this page could not see about its
-    # own content: a synced plugin is listed here for the admin and served to
-    # nobody until a group is granted it. See `_marketplace_plugin_delivery`.
-    ctx = _build_context(request, user=user)
-    ctx["plugin_delivery"] = _marketplace_plugin_delivery()
-    ctx["simulate_lens_href"] = _SIMULATE_LENS_HREF
-    return templates.TemplateResponse(request, "admin_marketplaces.html", ctx)
-
-
 @router.get("/admin/linked-apps", response_class=HTMLResponse)
 async def admin_linked_apps_page(
     request: Request,
@@ -11669,39 +10474,6 @@ async def admin_initial_workspace_page(
 # REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
 # parallel; contract pinned in the RFC §5). Keeping the server side this
 # thin means a contract drift only requires touching the templates' JS.
-#
-# /admin/mcp-sources itself is flipped to the React shell (web/spa-routes.json,
-# "spa": true); ``spa_router`` is registered before ``web_router`` (app/main.py)
-# so it wins that path and this Jinja handler now only actually answers at
-# /_legacy/admin/mcp-sources, the parity gates' reference rendering — same
-# pattern as admin_data_packages above.
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/mcp-sources", response_class=HTMLResponse)
-async def admin_mcp_sources_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """List page for registered MCP sources."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_mcp_sources.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/chat",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-async def admin_chat_legacy_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    return templates.TemplateResponse(request, "admin_chat.html", _build_context(request, user=user))
-
-
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
 async def admin_mcp_source_detail_page(
     source_id: str,
@@ -11733,50 +10505,6 @@ async def admin_mcp_source_detail_page(
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-tools/{{tool_id}}/grants",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/mcp-tools/{tool_id}/grants", response_class=HTMLResponse)
-async def admin_mcp_tool_grants_page(
-    tool_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Grant-management page for a passthrough MCP tool."""
-    ctx = _build_context(request, user=user, tool_id=tool_id)
-    return templates.TemplateResponse(request, "admin_mcp_tool_grants.html", ctx)
-
-
-# ── Maintained digests admin (K4, #799) ──
-#
-# Shell-only route — data + CRUD are fetched client-side against
-# /api/admin/knowledge-digests (app/api/knowledge_digests.py), the same
-# posture as admin_mcp_sources_page above. Read/distribution grants are
-# managed separately on /admin/access (ResourceType.KNOWLEDGE_DIGEST).
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/knowledge-digests",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/knowledge-digests", response_class=HTMLResponse)
-async def admin_knowledge_digests_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """List page for admin-defined maintained digests."""
-    # PAGE gate only (features.knowledge_digests_enabled, off by default since
-    # the admin cleanup). The API, `agnes admin digest`, the scheduler job and
-    # `agnes pull`'s digest delivery are deliberately untouched — an instance
-    # already running digests keeps running them while the page is hidden.
-    if not get_knowledge_digests_ui_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_knowledge_digests.html", ctx)
-
-
 # Scheduler-driven admin actions audited by app/api/admin.py and
 # app/api/marketplaces.py. Keep in sync with the JOBS list in
 # services/scheduler/__main__.py.
@@ -11797,126 +10525,6 @@ SCHEDULER_AUDIT_ACTIONS = [
     "initial_workspace.sync",
     "initial_workspace.sync_failed",
 ]
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/store",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/store", response_class=HTMLResponse)
-async def admin_moderation_hub_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Moderation & Trust — one admin surface for entity verification,
-    submission review, and marketplace curation.
-
-    Lists Store entities awaiting verification (``verification_state='requested'``)
-    with a direct link to each entity's detail page, where the Verify /
-    Request changes / Archive / Override actions live. The pre-publish
-    submission queue and marketplace curation are surfaced as links (count +
-    jump-off), not rebuilt here. ``/admin/store`` is the natural parent of the
-    ``/admin/store/submissions`` review queue.
-
-    Hidden by default (``features.store_moderation_enabled``): the two links
-    it surfaces are their own nav rows, and verification has its own switch,
-    so the page was a landing spot for doors already in the column. Redirect
-    rather than 404 — its entry points were a sidebar row and a palette shortcut,
-    and a bookmark from before the flip should land somewhere useful.
-
-    NOTE: this page is the only UI that renders the queued agent-share
-    approvals (Track C6). While it is hidden they are decided through
-    ``GET/PATCH /api/admin/share-requests`` only, which is deliberate — owner-
-    initiated agent sharing is itself V2-deferred in the agent-profiles spec,
-    so on a default instance the queue this page would show is empty.
-    """
-    if not get_store_moderation_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    from app.instance_config import get_store_verification_enabled
-
-    verification_enabled = get_store_verification_enabled()
-    verification_requests: list = []
-    verification_total = 0
-    verification_limit = 200
-    if verification_enabled:
-        # Admin view: no visibility_status filter, so a requested entity
-        # surfaces regardless of its lifecycle state. Keep the repo's real
-        # total (not len(rows)) so the page can flag when more are waiting
-        # than the page shows.
-        verification_requests, verification_total = store_entities_repo().list(
-            verification_state=["requested"],
-            limit=verification_limit,
-        )
-
-    # "Needs review" count — the exact verdict set the submission queue's
-    # "Needs review" chip uses (admin_store_submissions.html), so this number
-    # matches what the admin sees after clicking through. `blocked_inline`
-    # (the Rescan-flow state) MUST be included — dropping it undercounts.
-    _, pending_submissions_total = store_submissions_repo().list_for_admin(
-        status=["blocked_inline", "blocked_llm", "review_error"],
-        limit=1,
-    )
-
-    # Track C6 — agent-sharing approval queue. PG-only (A3 ratchet): on a
-    # DuckDB-backed instance the feature doesn't exist here at all, so the
-    # zone is simply omitted rather than 501ing the whole moderation hub —
-    # same posture as `app.web.admin_signals._resolve_agent_share_requests`.
-    from src.repositories import use_pg
-
-    agent_share_requests_enabled = use_pg()
-    pending_share_requests: list = []
-    if agent_share_requests_enabled:
-        pending_share_requests = _pending_agent_share_requests_for_admin()
-
-    ctx = _build_context(
-        request,
-        user=user,
-        verification_requests=verification_requests,
-        verification_total=verification_total,
-        verification_limit=verification_limit,
-        pending_submissions_total=pending_submissions_total,
-        store_verification_enabled=verification_enabled,
-        agent_share_requests_enabled=agent_share_requests_enabled,
-        pending_share_requests=pending_share_requests,
-    )
-    return templates.TemplateResponse(request, "admin_moderation_hub.html", ctx)
-
-
-def _pending_agent_share_requests_for_admin() -> list:
-    """Pending rows for the moderation hub's "Pending agent shares" zone,
-    with the ids the template needs resolved to names — mirrors
-    ``app.api.share_requests_admin._serialize``'s projection, kept local
-    to this module rather than importing a private helper across the
-    app.api / app.web boundary."""
-    from src.repositories import (
-        agents_repo,
-        share_requests_repo,
-        user_groups_repo,
-        users_repo,
-    )
-
-    rows, _ = share_requests_repo().list_for_admin(status=["pending"], limit=200)
-    agents = agents_repo()
-    groups = user_groups_repo()
-    users = users_repo()
-    out = []
-    for r in rows:
-        agent = agents.get_by_id(r["resource_id"]) if r["resource_type"] == "agent" else None
-        requester = users.get_by_id(r["requested_by"])
-        group = groups.get(r["requested_group_id"])
-        out.append(
-            {
-                "id": r["id"],
-                "resource_name": (agent or {}).get("name") or r["resource_id"],
-                "requested_group_name": (group or {}).get("name") or r["requested_group_id"],
-                "requested_by_email": (requester or {}).get("email") or r["requested_by"],
-                "created_at": r.get("created_at"),
-            }
-        )
-    return out
 
 
 @router.get(
@@ -12420,26 +11028,6 @@ async def admin_agent_prompt_page(request: Request):
 async def admin_workspace_prompt_page(request: Request):
     """Superseded by /admin/prompts (#622). 308 keeps bookmarks alive."""
     return RedirectResponse(url="/admin/prompts", status_code=308)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/tokens",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/tokens", response_class=HTMLResponse)
-async def admin_tokens_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Admin — list of ALL tokens for incident response + offboarding.
-
-    Admin-only. No create form here (admins mint their own PATs via /me/profile).
-    URL param ?user=<email> pre-fills the owner filter (deep-link from
-    /admin/users "Tokens" action).
-    """
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_tokens.html", ctx)
 
 
 @router.get("/me/profile", response_class=HTMLResponse)
@@ -15132,13 +13720,6 @@ def artifacts_handoff(
     artifact = artifacts_repo().get_by_share_id(share)
     if artifact is None or artifact.get("status") == "trashed":
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-    if reader_level(user, artifact) is None:
-        from src.artifacts import access_requests as _access_requests
-
-        if _access_requests.request_eligible(artifact, user):
-            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
-        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
-
     # The view-as ticket cookie is `SameSite=Strict`, so it never rides the
     # cross-site redirect from the reader host: an admin who is viewing as
     # someone would silently be handed a session as THEMSELVES. Only an
@@ -15162,6 +13743,13 @@ def artifacts_handoff(
         )
         bounce.headers["cache-control"] = "no-store"
         return bounce
+
+    if reader_level(user, artifact) is None:
+        from src.artifacts import access_requests as _access_requests
+
+        if _access_requests.request_eligible(artifact, user):
+            return RedirectResponse(url=f"/artifacts-access?share={quote(share, safe='')}", status_code=302)
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
 
     ticket_payload = {
         "user_id": str(user["id"]),
@@ -15826,54 +14414,6 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     )
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/artifacts/design-systems",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/artifacts/design-systems", response_class=HTMLResponse)
-async def artifacts_design_systems_page(request: Request, user: dict = Depends(get_current_user)):
-    """`/artifacts/design-systems` — the versioned token/component
-    catalogue (spec §12), readable by every signed-in user."""
-    from app.instance_config import artifacts_config
-
-    cfg = artifacts_config()
-    if not cfg.get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.design_systems import load_example_design_systems
-    from app.artifacts.access import human_id
-    from app.auth.access import is_user_admin
-    from src.repositories import users_repo
-
-    svc = _service()
-    rows = svc.design_systems.list()
-    u_repo = users_repo()
-    for row in rows:
-        owner = u_repo.get_by_id(row["owner_user_id"])
-        row["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
-        # The reader host is where a design system's style guide actually
-        # renders; without a configured host there is nothing to link to.
-        row["guide_url"] = f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") else None
-    # "Some of the systems we ship are missing" is what earns the Import
-    # button — an admin who already has all ten is not offered a no-op.
-    have = {r["slug"] for r in rows}
-    missing_examples = sorted(e["slug"] for e in load_example_design_systems() if e["slug"] not in have)
-    return templates.TemplateResponse(
-        request,
-        "artifacts_design_systems.html",
-        {
-            **_chrome_ctx(request, user),
-            "design_systems": rows,
-            "host": cfg.get("host"),
-            "is_page_admin": is_user_admin(human_id(user)),
-            "missing_examples": missing_examples,
-            "content_systems_count": len(_content_system_cards(user)),
-        },
-    )
-
-
 _ALL_CONTENT_SYSTEMS = 1_000_000
 
 
@@ -15898,9 +14438,7 @@ def _content_system_cards(user: dict) -> list[dict]:
         builtin = found.kind == "starter"
         slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
         example = starters.example_markdown(slug) if slug else None
-        example_title = next(
-            (line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None
-        )
+        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
         is_style = found.content_kind == "style"
         cards.append(
             {
@@ -15933,7 +14471,6 @@ async def artifacts_content_systems_page(request: Request, user: dict = Depends(
         return RedirectResponse(url="/", status_code=302)
 
     from app.api.artifacts import _service
-
     from app.api.content_system_examples import example_link_for, missing_example_slugs
     from app.artifacts.access import human_id
     from app.auth.access import is_user_admin

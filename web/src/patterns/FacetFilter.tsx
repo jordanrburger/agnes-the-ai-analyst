@@ -667,6 +667,7 @@ export interface ExclusiveFacetFilterProps {
       single to point at. */
   controls?: string
   variant?: 'segmented' | 'cards'
+  compact?: boolean
 }
 
 export function ExclusiveFacetFilter({
@@ -675,6 +676,7 @@ export function ExclusiveFacetFilter({
   onChange,
   controls,
   variant = 'segmented',
+  compact = false,
 }: ExclusiveFacetFilterProps) {
   const has = (v: string) => facet.options.some((o) => o.value === v)
   const current = has(value)
@@ -699,7 +701,9 @@ export function ExclusiveFacetFilter({
     return (
       <ToggleGroup
         type="single"
-        className="fbar-exclusive-cards"
+        className={
+          compact ? 'fbar-exclusive-cards fbar-exclusive-cards--compact' : 'fbar-exclusive-cards'
+        }
         aria-label={facet.label}
         value={current === undefined ? undefined : toItem(current)}
         onValueChange={handleValueChange}

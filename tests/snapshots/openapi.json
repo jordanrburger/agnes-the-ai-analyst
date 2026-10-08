@@ -9603,6 +9603,34 @@
         "title": "BatchActionRequest",
         "type": "object"
       },
+      "BigQueryTestConnectionResponse": {
+        "properties": {
+          "billing_project": {
+            "title": "Billing Project",
+            "type": "string"
+          },
+          "data_project": {
+            "title": "Data Project",
+            "type": "string"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "billing_project",
+          "data_project",
+          "elapsed_ms"
+        ],
+        "title": "BigQueryTestConnectionResponse",
+        "type": "object"
+      },
       "BindAgentPromptRequest": {
         "properties": {
           "git_path": {
@@ -10543,7 +10571,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           },
@@ -13093,6 +13121,60 @@
           "payload"
         ],
         "title": "ContentSystemUpdateBody",
+        "type": "object"
+      },
+      "ContributedSkillResponse": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "detail_url": {
+            "title": "Detail Url",
+            "type": "string"
+          },
+          "granted_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Group"
+          },
+          "marketplace_slug": {
+            "title": "Marketplace Slug",
+            "type": "string"
+          },
+          "plugin_count": {
+            "title": "Plugin Count",
+            "type": "integer"
+          },
+          "plugin_name": {
+            "title": "Plugin Name",
+            "type": "string"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "skill_url": {
+            "title": "Skill Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "plugin_name",
+          "description",
+          "marketplace_slug",
+          "detail_url",
+          "skill_url",
+          "plugin_count"
+        ],
+        "title": "ContributedSkillResponse",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -16813,6 +16895,56 @@
         "title": "DatasourceSecretBody",
         "type": "object"
       },
+      "DatasourceSecretStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "env",
+              "vault",
+              "unset"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value"
+        ],
+        "title": "DatasourceSecretStatus",
+        "type": "object"
+      },
+      "DatasourceSecretsResponse": {
+        "description": "Presence and source of every known datasource secret, and whether the vault can accept writes.",
+        "properties": {
+          "can_store_secrets": {
+            "title": "Can Store Secrets",
+            "type": "boolean"
+          },
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasourceSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets",
+          "can_store_secrets"
+        ],
+        "title": "DatasourceSecretsResponse",
+        "type": "object"
+      },
       "DbJobStatus": {
         "description": "``GET /job/{job_id}`` \u2014 the migration job file on disk, URL fields\nredacted. Optional fields reflect the job's lifecycle stage: a pending\njob carries ``queued_at`` + the ``*_pinned_ip`` fields, a running/\nterminal job (written by the migrator, schema_version 1) carries\n``started_at``/``summary``/``error``/``table_progress`` instead.\n``summary`` and ``error`` are genuinely open-ended (the migrator's own\nper-run diagnostics), so they stay ``dict[str, Any]``.",
         "properties": {
@@ -19384,7 +19516,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           },
@@ -21721,6 +21853,34 @@
         "title": "GroupResponse",
         "type": "object"
       },
+      "GuardrailThresholds": {
+        "properties": {
+          "min_body_chars": {
+            "title": "Min Body Chars",
+            "type": "integer"
+          },
+          "min_command_description_chars": {
+            "title": "Min Command Description Chars",
+            "type": "integer"
+          },
+          "min_description_chars": {
+            "title": "Min Description Chars",
+            "type": "integer"
+          },
+          "min_distinct_words": {
+            "title": "Min Distinct Words",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "min_description_chars",
+          "min_command_description_chars",
+          "min_distinct_words",
+          "min_body_chars"
+        ],
+        "title": "GuardrailThresholds",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -23272,6 +23432,11 @@
             ],
             "title": "External Key"
           },
+          "external_replies_closed": {
+            "default": false,
+            "title": "External Replies Closed",
+            "type": "boolean"
+          },
           "external_updated_at": {
             "anyOf": [
               {
@@ -23296,6 +23461,10 @@
             "format": "date-time",
             "title": "Last Activity At",
             "type": "string"
+          },
+          "max_upload_bytes": {
+            "title": "Max Upload Bytes",
+            "type": "integer"
           },
           "next_attempt_at": {
             "format": "date-time",
@@ -23425,13 +23594,32 @@
           "external_attempts",
           "screenshot_expected",
           "comment_count",
-          "comments"
+          "comments",
+          "max_upload_bytes"
         ],
         "title": "IssueDetail",
         "type": "object"
       },
+      "IssueMirrorGap": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "why"
+        ],
+        "title": "IssueMirrorGap",
+        "type": "object"
+      },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.",
+        "description": "``_envelope``'s shape, shared by the admin queue and a caller's own\n``/api/issues/mine`` list. ``categorizes`` says whether the Category\ncolumn can ever fill on this instance; ``null`` means unknown.\n``mirror_gap`` is set on the admin queue only: the settings that stop\nreports reaching an external support tracker while reports are waiting\nto go out.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -23454,6 +23642,20 @@
             },
             "title": "Data",
             "type": "array"
+          },
+          "mirror_gap": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/IssueMirrorGap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mirror Gap"
           },
           "truncated": {
             "anyOf": [
@@ -23571,6 +23773,11 @@
               }
             ],
             "title": "External Key"
+          },
+          "external_replies_closed": {
+            "default": false,
+            "title": "External Replies Closed",
+            "type": "boolean"
           },
           "external_updated_at": {
             "anyOf": [
@@ -26323,6 +26530,24 @@
         "title": "MarkedRead",
         "type": "object"
       },
+      "MarketplaceFormatGuide": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "markdown"
+        ],
+        "title": "MarketplaceFormatGuide",
+        "type": "object"
+      },
       "MarketplaceItem": {
         "properties": {
           "added": {
@@ -26822,6 +27047,69 @@
         "title": "MaterializeRequest",
         "type": "object"
       },
+      "McpConnectConfig": {
+        "properties": {
+          "editors": {
+            "items": {
+              "$ref": "#/components/schemas/McpConnectEditor"
+            },
+            "title": "Editors",
+            "type": "array"
+          },
+          "endpoint_url": {
+            "title": "Endpoint Url",
+            "type": "string"
+          },
+          "token_placeholder": {
+            "title": "Token Placeholder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint_url",
+          "token_placeholder",
+          "editors"
+        ],
+        "title": "McpConnectConfig",
+        "type": "object"
+      },
+      "McpConnectEditor": {
+        "properties": {
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "bash",
+              "json"
+            ],
+            "title": "Language",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "language",
+          "snippet",
+          "hint"
+        ],
+        "title": "McpConnectEditor",
+        "type": "object"
+      },
       "McpDraft": {
         "description": "The panel as it stands. Untrusted; used only to build the prompt.",
         "properties": {
@@ -26951,7 +27239,7 @@
           },
           "message": {
             "default": "",
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -29436,6 +29724,11 @@
             "title": "Kind",
             "type": "string"
           },
+          "needs_you": {
+            "default": false,
+            "title": "Needs You",
+            "type": "boolean"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -29451,6 +29744,29 @@
           "reason": {
             "title": "Reason",
             "type": "string"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
           },
           "target_id": {
             "anyOf": [
@@ -29723,6 +30039,31 @@
             "default": "",
             "title": "Group Prefix",
             "type": "string"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "membership_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Membership Mode"
           }
         },
         "required": [
@@ -29730,6 +30071,39 @@
           "client_id"
         ],
         "title": "OktaConfigBody",
+        "type": "object"
+      },
+      "OktaGroupReport": {
+        "properties": {
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "member_count",
+          "error_code",
+          "hint"
+        ],
+        "title": "OktaGroupReport",
         "type": "object"
       },
       "OktaSourceStatus": {
@@ -29757,6 +30131,13 @@
           "group_prefix": {
             "title": "Group Prefix",
             "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
           },
           "it_request": {
             "title": "It Request",
@@ -29801,6 +30182,10 @@
             ],
             "title": "Last Success At"
           },
+          "membership_mode": {
+            "title": "Membership Mode",
+            "type": "string"
+          },
           "not_eligible_users": {
             "title": "Not Eligible Users",
             "type": "integer"
@@ -29837,6 +30222,8 @@
           "domain",
           "client_id",
           "group_prefix",
+          "groups",
+          "membership_mode",
           "key_present",
           "public_jwk",
           "vault_ready",
@@ -29942,6 +30329,11 @@
       },
       "OktaTestResult": {
         "properties": {
+          "discovery_path": {
+            "default": "",
+            "title": "Discovery Path",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -29949,6 +30341,14 @@
           "error_code": {
             "title": "Error Code",
             "type": "string"
+          },
+          "group_reports": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/OktaGroupReport"
+            },
+            "title": "Group Reports",
+            "type": "array"
           },
           "groups": {
             "items": {
@@ -29959,6 +30359,16 @@
           },
           "hint": {
             "title": "Hint",
+            "type": "string"
+          },
+          "listing_error_code": {
+            "default": "",
+            "title": "Listing Error Code",
+            "type": "string"
+          },
+          "listing_hint": {
+            "default": "",
+            "title": "Listing Hint",
             "type": "string"
           },
           "login": {
@@ -30825,7 +31235,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -32538,6 +32948,8 @@
             "type": "string"
           },
           "max_amount_usd": {
+            "default": "",
+            "description": "Most this call may pay, in USD. Required and positive to buy; a quote_only call may omit it or send 0.",
             "title": "Max Amount Usd",
             "type": "string"
           },
@@ -32564,7 +32976,6 @@
         },
         "required": [
           "url",
-          "max_amount_usd",
           "purpose",
           "expected_deliverable",
           "idempotency_key"
@@ -36023,7 +36434,7 @@
             "type": "array"
           },
           "message": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "title": "Message",
             "type": "string"
           }
@@ -38479,6 +38890,7 @@
         "type": "object"
       },
       "SsoConfigBody": {
+        "description": "``preset`` picks the identity provider: ``entra`` (locate it by\n``tenant_id``), ``okta`` or ``generic`` (locate it by ``issuer``, an\nabsolute https URL). Only the locator the preset uses is read.",
         "properties": {
           "allowed_email_domains": {
             "items": {
@@ -38492,6 +38904,7 @@
             "type": "string"
           },
           "display_name": {
+            "description": "Provider name, shown on the login page as \u201cSign in with <name>\u201d \u2014 the name only, e.g. Okta",
             "title": "Display Name",
             "type": "string"
           },
@@ -38500,13 +38913,35 @@
             "title": "Enabled",
             "type": "boolean"
           },
-          "tenant_id": {
-            "title": "Tenant Id",
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "preset": {
+            "default": "entra",
+            "title": "Preset",
             "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
           }
         },
         "required": [
-          "tenant_id",
           "client_id",
           "display_name",
           "allowed_email_domains"
@@ -42285,6 +42720,21 @@
           "count": {
             "title": "Count",
             "type": "integer"
+          },
+          "needs_you": {
+            "default": 0,
+            "title": "Needs You",
+            "type": "integer"
+          },
+          "needs_you_new": {
+            "default": 0,
+            "title": "Needs You New",
+            "type": "integer"
+          },
+          "updates_unread": {
+            "default": 0,
+            "title": "Updates Unread",
+            "type": "integer"
           }
         },
         "required": [
@@ -44258,6 +44708,19 @@
         "title": "ValidateGwsBody",
         "type": "object"
       },
+      "ValidateGwsResponse": {
+        "properties": {
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "valid"
+        ],
+        "title": "ValidateGwsResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -45379,6 +45842,18 @@
       },
       "WalletStatusView": {
         "properties": {
+          "funds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`real` when purchases spend real USDC (mainnet), `test` on a testnet.",
+            "title": "Funds"
+          },
           "mandate_id": {
             "anyOf": [
               {
@@ -45389,6 +45864,42 @@
               }
             ],
             "title": "Mandate Id"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The instance wallet's network key: `base` or `base-sepolia`.",
+            "title": "Network"
+          },
+          "network_caip2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The same network as a CAIP-2 id, e.g. `eip155:8453`.",
+            "title": "Network Caip2"
+          },
+          "network_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Human-readable network, e.g. `Base mainnet`.",
+            "title": "Network Label"
           },
           "outstanding_usd": {
             "title": "Outstanding Usd",
@@ -47252,7 +47763,7 @@
     },
     "/admin/chat": {
       "get": {
-        "description": "List active chat sessions (or render the dashboard shell).\n\nContent-negotiated: browsers (``Accept: text/html``) get the\n``admin_chat.html`` shell which then re-fetches this endpoint with\n``Accept: application/json`` to populate the table.  Programmatic\ncallers and the dashboard JS get the JSON payload directly.\n\nSingle-endpoint design (per Task B.3 + architect finding #8) \u2014 the\ndashboard URL must match the JSON URL so admins typing /admin/chat\nin the address bar see something, not a 404.",
+        "description": "List active chat sessions (or render the dashboard shell).\n\nContent-negotiated: browsers (``Accept: text/html``) get the React\npage shell, which then re-fetches this endpoint with\n``Accept: application/json`` to populate the table.  Programmatic\ncallers get the JSON payload directly.\n\nSingle-endpoint design (per Task B.3 + architect finding #8) \u2014 the\ndashboard URL must match the JSON URL so admins typing /admin/chat\nin the address bar see something, not a 404.",
         "operationId": "list_active_admin_chat_get",
         "parameters": [
           {
@@ -47856,56 +48367,6 @@
         ]
       }
     },
-    "/admin/data-packages": {
-      "get": {
-        "description": "Admin audit view \u2014 every Data Package + Memory Domain, regardless of\ngrant.\n\nThe Catalog reshape (follow-up to auto-membership) removed\n``browse_admin`` god-mode from the user-facing /catalog and\n/corporate-memory pages \u2014 both now show the same grant-scoped,\naddable-only view for every visitor. This page is where the old\n\"see everything\" audit affordance moved to: admins still need a full\ninventory (which packages/domains exist, how many tables they bundle,\nwhether an empty package needs table assignment) independent of their\nown group grants.",
-        "operationId": "admin_data_packages_admin_data_packages_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Data Packages",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/data-packages/new": {
       "get": {
         "description": "Author a data package, in the same builder shell /agents and /skills use.\n\nA PAGE, not the drawer \u2014 and now the ONLY surface that writes a package.\nCreate was a page opened from the Library, edit was a drawer over whatever\nlens you were standing on, and the Library's own detail page opened a third\ncopy of the same form: three chromes for one object. The drawer keeps only\nthe case it was built for \u2014 mid-sentence on /admin/tables, assigning a\ntable to a package that does not exist yet \u2014 where losing the page you are\non is the whole cost.\n\nThe FORM is still the drawer component's; this route only gives it a page\nto render into (`mount`), so there is one implementation of a package's\nfields and grants rather than two that drift.",
@@ -47967,65 +48428,6 @@
           }
         },
         "summary": "Admin Package Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/data-packages/{package_id}": {
-      "get": {
-        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".\n\nThe computation itself lives in\n`app.services.package_overview.build_package_overview` \u2014 the same\nfunction `GET /api/admin/data-packages/{pkg_id}/overview` calls \u2014 so the\ntwo surfaces can never drift. This handler only resolves the query\nstring, 404s on a missing package, and maps the typed result back onto\nthe template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,\n\u2026) so the Jinja template itself needed no change.",
-        "operationId": "admin_package_detail_admin_data_packages__package_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "package_id",
-            "required": true,
-            "schema": {
-              "title": "Package Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Package Detail",
         "tags": [
           "web"
         ]
@@ -48151,106 +48553,6 @@
           }
         },
         "summary": "Admin Data Sources Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/database": {
-      "get": {
-        "description": "DB backend state machine \u2014 current backend, allowed transitions,\nactive migration progress. Standalone page (not buried in\n/admin/server-config) so the operator workflow is one click from\nthe admin menu.",
-        "operationId": "admin_database_page_admin_database_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Database Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/datasource-credentials": {
-      "get": {
-        "description": "Instance-level secrets (Google Workspace, BigQuery) via the server\nvault. Keboola project connect/browse/rotate lives on\n/admin/data-sources \u2014 this page carries a callout linking there.\n\nPasses ``vault_key_configured`` so the template can render a blocking\nbanner when ``AGNES_VAULT_KEY`` is absent. Secret values are never read\nhere \u2014 the JS loads presence/source status from\n``GET /api/admin/datasource-secrets`` and writes via PUT/DELETE.",
-        "operationId": "admin_datasource_credentials_page_admin_datasource_credentials_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Datasource Credentials Page",
         "tags": [
           "web"
         ]
@@ -48515,106 +48817,6 @@
         ]
       }
     },
-    "/admin/issues": {
-      "get": {
-        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply,\nresolve and clearing a report's external-tracker link all run against the\nEXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,\n``POST /api/issues/{id}/comments``, ``POST\n/api/admin/issues/{id}/resolve``, ``POST\n/api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its\nadmin mode \u2014 no new REST surface. Same Postgres-only gate as\n``/me/issues``: a DuckDB-backed instance redirects home rather than\nrendering a queue that would 501 on load.",
-        "operationId": "admin_issues_page_admin_issues_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Issues Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/knowledge-digests": {
-      "get": {
-        "description": "List page for admin-defined maintained digests.",
-        "operationId": "admin_knowledge_digests_page_admin_knowledge_digests_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Knowledge Digests Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/linked-apps": {
       "get": {
         "description": "Publish apps from a tool server that is already connected.\n\nThe other half of the MCP builder's apps section, and a different errand:\nthere you are connecting a server and its apps are the obvious next move;\nhere the server was connected weeks ago and today's job starts from the\napp list. Routing that through the connection form would ask an admin to\nre-answer questions they answered once.\n\nIt is the same panel in both places (``linked_apps_panel.js``), so \"what\ndoes reading the list write\" cannot have two answers. What the retired\nwizard did wrong is not repeated: the source is CHOSEN from a list rather\nthan detected by elimination, and the empty state hands off to the builder\ninstead of saying \"register one first, then come back\".\n\n``?source=`` preselects a server \u2014 how the builder's \"publish these\nelsewhere\" link and a return trip from connecting one land on the right\nrow instead of an empty picker.",
@@ -48724,106 +48926,6 @@
           }
         },
         "summary": "Admin Linked Apps Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/marketplaces": {
-      "get": {
-        "description": "Admin page for marketplace git repositories (register / sync / delete).",
-        "operationId": "admin_marketplaces_page_admin_marketplaces_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Marketplaces Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/mcp-sources": {
-      "get": {
-        "description": "List page for registered MCP sources.",
-        "operationId": "admin_mcp_sources_page_admin_mcp_sources_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Sources Page",
         "tags": [
           "web"
         ]
@@ -48992,65 +49094,6 @@
           }
         },
         "summary": "Admin Mcp Builder Edit",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/mcp-tools/{tool_id}/grants": {
-      "get": {
-        "description": "Grant-management page for a passthrough MCP tool.",
-        "operationId": "admin_mcp_tool_grants_page_admin_mcp_tools__tool_id__grants_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "tool_id",
-            "required": true,
-            "schema": {
-              "title": "Tool Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Tool Grants Page",
         "tags": [
           "web"
         ]
@@ -49304,56 +49347,6 @@
         ]
       }
     },
-    "/admin/semantic-sources": {
-      "get": {
-        "description": "List page for registered semantic sources.",
-        "operationId": "admin_semantic_sources_page_admin_semantic_sources_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Semantic Sources Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/server-config": {
       "get": {
         "description": "Server configuration editor \u2014 instance.yaml fields grouped by section.\n\nShell-only page. The form is populated client-side from\nGET /api/admin/server-config (which redacts secrets) and submitted\nsection-by-section to POST /api/admin/server-config. Auth/server\nsections require an explicit confirmation dialog before save (see\n``_DANGER_SECTIONS`` in the API). Saves trigger the \"restart required\"\nbanner \u2014 hot-reload is out of scope for #91.",
@@ -49567,106 +49560,6 @@
           }
         },
         "summary": "Admin Session Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/store": {
-      "get": {
-        "description": "Moderation & Trust \u2014 one admin surface for entity verification,\nsubmission review, and marketplace curation.\n\nLists Store entities awaiting verification (``verification_state='requested'``)\nwith a direct link to each entity's detail page, where the Verify /\nRequest changes / Archive / Override actions live. The pre-publish\nsubmission queue and marketplace curation are surfaced as links (count +\njump-off), not rebuilt here. ``/admin/store`` is the natural parent of the\n``/admin/store/submissions`` review queue.\n\nHidden by default (``features.store_moderation_enabled``): the two links\nit surfaces are their own nav rows, and verification has its own switch,\nso the page was a landing spot for doors already in the column. Redirect\nrather than 404 \u2014 its entry points were a sidebar row and a palette shortcut,\nand a bookmark from before the flip should land somewhere useful.\n\nNOTE: this page is the only UI that renders the queued agent-share\napprovals (Track C6). While it is hidden they are decided through\n``GET/PATCH /api/admin/share-requests`` only, which is deliberate \u2014 owner-\ninitiated agent sharing is itself V2-deferred in the agent-profiles spec,\nso on a default instance the queue this page would show is empty.",
-        "operationId": "admin_moderation_hub_page_admin_store_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Moderation Hub Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/store/lint": {
-      "get": {
-        "description": "Curator view of advisory skill-lint findings (#687).\n\nFindings are rendered server-side (grouped per entity); the page's JS only\ndrives the \"Audit now\" and per-row Dismiss mutations against the admin lint\nAPI. Dismissed findings are hidden unless ``?include_dismissed=true``.",
-        "operationId": "store_lint_admin_page_admin_store_lint_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store Lint Admin Page",
         "tags": [
           "web"
         ]
@@ -49913,106 +49806,6 @@
         ]
       }
     },
-    "/admin/studio": {
-      "get": {
-        "description": "Studio landing page \u2014 a card grid linking to every authoring domain.\n\nWhen Studio is enabled, available to all signed-in users (same gate as\n``/admin/studio/{domain}``, not admin-only \u2014 most domains route non-admins\nthrough the suggestions queue instead of blocking them outright); when the\ninstance-level toggle is off, every viewer is redirected home.\nRegistered as a static path\nalongside (and before) ``/admin/studio/{domain}`` so it does not fall\nthrough to the dynamic domain matcher.",
-        "operationId": "studio_index_admin_studio_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Studio Index",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/studio/suggestions": {
-      "get": {
-        "description": "Admin moderation queue for authoring-studio suggestions.\n\nRegistered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``\npath wins over the dynamic domain matcher. A React build exists for this\npage (``web/src/routes/admin/studio/suggestions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers `/admin/studio/suggestions` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"studio\"]`, `app/web/spa.py`) rather than `RedirectResponse`'s\n307 default, so the two twins' status codes agree.",
-        "operationId": "studio_suggestions_admin_admin_studio_suggestions_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Studio Suggestions Admin",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/studio/{domain}": {
       "get": {
         "description": "Authoring-agent studio \u2014 available to all signed-in users while the\ninstance-level Studio toggle is on (off \u2192 redirect home).\n\nA generic form-based builder with an embedded assistant panel. The domain\nconfig (``app/web/studio.py``) drives the fields, the chat profile, and the\ncreate endpoint, so all five authoring agents share one surface. Most\ndomains: admins create directly, non-admins submit a suggestion to the\nmoderation queue (the page renders the right action via ``is_admin``).\nDomains with ``submit_directly=True`` (e.g. the Skill Builder) skip the\nqueue entirely \u2014 everyone posts straight to ``endpoint``, which runs its\nown guardrail/review pipeline instead.",
@@ -50067,56 +49860,6 @@
           }
         },
         "summary": "Studio",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/sync": {
-      "get": {
-        "description": "Sync status dashboard \u2014 per-table extraction state + manual trigger.",
-        "operationId": "admin_sync_page_admin_sync_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Sync Page",
         "tags": [
           "web"
         ]
@@ -50216,56 +49959,6 @@
           }
         },
         "summary": "Admin Telemetry Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/tokens": {
-      "get": {
-        "description": "Admin \u2014 list of ALL tokens for incident response + offboarding.\n\nAdmin-only. No create form here (admins mint their own PATs via /me/profile).\nURL param ?user=<email> pre-fills the owner filter (deep-link from\n/admin/users \"Tokens\" action).",
-        "operationId": "admin_tokens_page_admin_tokens_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Tokens Page",
         "tags": [
           "web"
         ]
@@ -50591,56 +50284,6 @@
           }
         },
         "summary": "Agents Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/agents/schedules": {
-      "get": {
-        "description": "Schedules \u2014 what the caller has scheduled, and how it has been going.\n\nThe second tab on /agents. The builder answers \"what should this agent\nbe\"; this answers \"what has been happening\", which is a different question\nasked at a different time, and \u2014 unlike the builder \u2014 one that spans every\nagent at once. Someone arriving in the morning asks \"did anything break\novernight\", not \"how is agent number four\".\n\nSERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the\nsame assembly `GET /api/v1/agent-schedules` serves, so the first paint is\nalready the answer rather than a spinner over a fetch. Run history for one\nschedule loads on demand when a row is opened (`agent_schedules.js`), which\nis the only part that is worth a round trip.\n\nA React build exists for this page (`web/src/routes/agents/schedules.tsx`)\nbut its `web/spa-routes.json` entry stays `spa: false`, so this Jinja\nhandler is still what answers `/agents/schedules` in production; the\n`/_legacy` mirror above is the pre-flip parity target every other route in\nthe manifest already carries (`test_spa_role_parity.py` forces every\nmanifest entry to `spa: True` and diffs it against this same handler).\nRedirect is an explicit 302, matching the SPA shell's own guard\n(`GUARDS[\"agent_profiles\"]`, `app/web/spa.py`) rather than\n`RedirectResponse`'s 307 default, so the two twins' status codes agree.",
-        "operationId": "agents_activity_page_agents_schedules_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Agents Activity Page",
         "tags": [
           "web"
         ]
@@ -53560,7 +53203,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BigQueryTestConnectionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -54010,9 +53655,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Post Contributed Skill Api Admin Contributed Skills Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ContributedSkillResponse"
                 }
               }
             },
@@ -55361,7 +55004,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DatasourceSecretsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -56767,7 +56412,7 @@
     },
     "/api/admin/group-sources/okta/config": {
       "put": {
-        "description": "Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off.",
+        "description": "Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are.",
         "operationId": "put_okta_config_api_admin_group_sources_okta_config_put",
         "parameters": [
           {
@@ -69571,6 +69216,216 @@
         ]
       }
     },
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/extraction": {
+      "get": {
+        "description": "The per-conversation \"what actually produced this\" reconstruction\n(design TEAG-37).\n\nThe raw LLM response is never stored \u2014 only the parsed/coerced fields in\n``session_facets`` \u2014 so this is a RECONSTRUCTION, in one of three\nstates, never a replay of what the model actually saw:\n\n* ``faithful`` \u2014 the transcript can still be located AND the stored row's\n  ``prompt_version`` matches the prompt running today: the clipped\n  transcript this driver would build today is shown alongside the\n  stored facets.\n* ``stale`` \u2014 the transcript is still there but the prompt has moved on;\n  showing today's prompt against yesterday's facets would misrepresent\n  what produced them, so only the stored facets come back.\n* ``gone`` \u2014 the transcript cannot be located at all (file rotated away,\n  chat window unreachable); only the stored facets come back.\n\nSame three states and the same field names for both corpora \u2014 nothing\nhere distinguishes \"analyst file missing\" from \"chat window\nunreachable\" by wording.",
+        "operationId": "extraction_api_admin_session_analysis_facets__source___thread_id__extraction_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Extraction Api Admin Session Analysis Facets  Source   Thread Id  Extraction Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extraction",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/facets/{source}/{thread_id}/reextract": {
+      "post": {
+        "description": "Re-run extraction for one conversation now, synchronously.\n\nThe counterpart to a ``stale`` reconstruction: one LLM call, blocking\nthis request, then the ``session_facets`` row is overwritten with the\nfresh generation (new ``prompt_version``, refreshed facets) via the same\n``upsert`` every driver already writes through.",
+        "operationId": "reextract_api_admin_session_analysis_facets__source___thread_id__reextract_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reextract Api Admin Session Analysis Facets  Source   Thread Id  Reextract Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reextract",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
+    "/api/admin/session-analysis/prompt-disclosure": {
+      "get": {
+        "description": "What actually produced these numbers: the live system prompt and the\nfour closed vocabularies the model chooses from (design TEAG-37).\n\nPurely static \u2014 it renders the current in-process constants\n(``src/session_analysis/prompt.py`` + ``record.py``), never reconstructs\na stored row. There is nothing to store: an instance runs exactly one\nprompt generation at a time, and this route always answers with it.\n\nResolves ``knowledge_signals`` the same way both scheduled drivers do\n(``get_memory_config() is not None``, see ``_estimate_token_shape``\nabove) \u2014 corporate memory being on selects the signals generation\n(``SIGNALS_PROMPT_VERSION``, the extended prompt), so a disclosure that\nalways answered with the base generation would show the wrong live\nprompt on every instance with memory enabled.",
+        "operationId": "prompt_disclosure_api_admin_session_analysis_prompt_disclosure_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Prompt Disclosure Api Admin Session Analysis Prompt Disclosure Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prompt Disclosure",
+        "tags": [
+          "admin-session-analysis"
+        ]
+      }
+    },
     "/api/admin/session-analysis/run": {
       "post": {
         "description": "Process a batch now, without waiting for (or restarting) the scheduler.\n\nThis is what makes the feature manageable rather than merely\nconfigurable: after turning it on, an operator can see real rows in the\ntime it takes one batch to run, instead of restarting a service and\nwaiting out a cadence.\n\nBoth corpora are dispatched the way the scheduler dispatches them \u2014 the\nanalyst one through the session-pipeline runner, the chat one as a\nqueued job \u2014 so \"Run now\" exercises the same path the schedule will,\nnot a second one that could diverge from it.",
@@ -75994,7 +75849,7 @@
         ]
       },
       "get": {
-        "description": "Config status for the admin panel. Never returns the secret.",
+        "description": "Config status for the admin panel. Never returns the secret.\n\n``idp_registration`` lists, per preset, what the identity provider's\nadmin must register for this instance: redirect URI, app type, scopes and\nthe claims the sign-in reads.",
         "operationId": "get_sso_config_api_admin_sso_config_get",
         "parameters": [
           {
@@ -76046,7 +75901,7 @@
         ]
       },
       "put": {
-        "description": "Upsert the singleton config. Validates the tenant via the imported\nsingle-tenant validator; ``enabled=true`` additionally requires a stored,\ndecryptable secret (and the always-required non-empty domain list).",
+        "description": "Upsert the singleton config. ``entra`` validates ``tenant_id`` via the\nimported single-tenant validator; ``okta`` and ``generic`` validate\n``issuer`` as an absolute https URL with no query or fragment.\n``enabled=true`` additionally requires a stored, decryptable secret (and\nthe always-required non-empty domain list).",
         "operationId": "put_sso_config_api_admin_sso_config_put",
         "parameters": [
           {
@@ -76244,7 +76099,7 @@
     },
     "/api/admin/sso/test-config": {
       "post": {
-        "description": "Server-side reachability probe: tenant validation, secret presence +\ndecryptability, then the tenant's OIDC discovery document. No SSRF\nsurface: fixed host, tenant validated and quoted into a single path\nsegment (the ``microsoft.py`` discovery-URL pattern).",
+        "description": "Server-side reachability probe: locator validation, secret presence +\ndecryptability, then the provider's OIDC discovery document. For an\nissuer-located preset the document's ``issuer`` must equal the configured\none, which is what the ID token's ``iss`` is later checked against. The\nEntra URL is a fixed host with the tenant quoted into a single path\nsegment (the ``microsoft.py`` discovery-URL pattern); an issuer URL has\nbeen validated as absolute https with no query or fragment.",
         "operationId": "test_sso_config_api_admin_sso_test_config_post",
         "parameters": [
           {
@@ -80093,7 +79948,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ValidateGwsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -94537,6 +94394,72 @@
         ]
       }
     },
+    "/api/issue-file-links/{issue_id}/{upload_id}/{expires}/{signature}": {
+      "get": {
+        "description": "Download a reporter's file through the signed link its comment carried to support.\n\n**No login, on purpose.** A file over the support transport's attachment\ncap (3.5 MB) cannot cross as an attachment, so the copy of the comment\nsent to the support tracker carries a link to it instead, and the person\nwho follows that link works in the tracker with no account on this\ninstance. A file mirrored into the tracker stays there indefinitely; a\nlink that expires 30 days after the comment was sent is less exposure\nover time. The trade is that whoever holds a copied URL can download the\nfile until it expires. These guards bound that:\n\n* the path carries an HMAC-SHA256 signature over this report, this upload\n  and the expiry, under a key derived only for these links from the\n  server's signing secret, compared in constant time and checked BEFORE\n  anything is read from the database;\n* a bad signature, an expired link, a deleted upload and a missing file\n  all answer the same 404, so the route is no oracle for which ids exist;\n* the file is always a download: ``Content-Disposition: attachment``,\n  ``application/octet-stream``, ``nosniff`` and a sandboxing CSP, so an\n  uploaded HTML or SVG never renders in this instance's origin;\n  ``Cache-Control: private, no-store``;\n* no session is read or written, and every download is audit-logged with\n  the upload id (never the bytes).",
+        "operationId": "download_linked_upload_api_issue_file_links__issue_id___upload_id___expires___signature__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "issue_id",
+            "required": true,
+            "schema": {
+              "title": "Issue Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "expires",
+            "required": true,
+            "schema": {
+              "title": "Expires",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "signature",
+            "required": true,
+            "schema": {
+              "title": "Signature",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Linked Upload",
+        "tags": [
+          "issues"
+        ]
+      }
+    },
     "/api/issues": {
       "post": {
         "description": "Report a problem (any signed-in caller). Stored in the instance; a text\nsummary is mirrored to ``issues.webhook_url`` in the background.",
@@ -94822,7 +94745,7 @@
     },
     "/api/issues/{issue_id}/comments": {
       "post": {
-        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.",
+        "description": "Add a public comment \u2014 the reporter follows up, or an admin replies.\n\nBoth reach the support tracker. ``author_kind`` is derived here and never\ntaken from the caller: ``reporter`` when the author filed the report,\n``admin`` otherwise. The third kind, ``support``, is written only by the\ninbound push and is never one of these.\n\n``409 replies_closed`` once the support tracker has closed the report:\nneither the reporter nor an admin can reply on it any more.",
         "operationId": "add_comment_api_issues__issue_id__comments_post",
         "parameters": [
           {
@@ -94897,7 +94820,7 @@
     },
     "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
       "post": {
-        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.",
+        "description": "Attach one file to a comment that already exists.\n\n**A raw-body POST with an explicit content type, NOT a\n``multipart/form-data`` form post, and that is what stands in for a CSRF\ntoken.** A cross-origin HTML form can only produce a *simple* request:\nits ``Content-Type`` is one of ``application/x-www-form-urlencoded``,\n``multipart/form-data`` or ``text/plain``, and it cannot send a raw\nbinary body at all. Requiring ``application/octet-stream`` therefore puts\nthis request outside what a form can forge \u2014 the browser preflights it,\nand a cross-origin preflight this app does not answer never reaches the\nhandler. It is the same reason ``put_screenshot`` needs no token, written\ndown here because it is the whole justification and none of it is visible\nin the code.\n\nThe content type is FIXED rather than \"the file's own type\" for one\nconcrete reason: ``text/plain`` IS form-encodable, so accepting the\nbrowser's declared type would hand a plain-text log upload the exact\nshape the paragraph above rules out. The file's real type travels as the\n``media_type`` query parameter, where it is data rather than a transport\ninstruction, and the filename travels the same way.\n\n**RBAC: whoever may comment on a report may attach to that comment** \u2014\n``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT\n``put_screenshot``'s owner-only rule. That rule does not generalise: a\nscreenshot of the page the reporter saw is a claim about their session\nand an admin cannot make it on their behalf, while a file chosen from a\npicker carries no such claim. The admin comment gate widened on\n2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an\nadmin's words already travel under their own name; a file is not a\ndifferent question from the words it accompanies.\n\n**The comment must be one the CALLER wrote**, which is narrower than the\ngate and follows from the same sentence: a comment's ``author_kind`` is\nwhat says whose its files are, so putting a file on somebody else's\ncomment would attribute it to them. Nothing legitimate does it \u2014 a client\nuploads onto the comment it has just been handed a 201 for \u2014 and the\nanswer is 404 rather than 403, like every other ownership refusal here.\n\n``409 replies_closed`` once the support tracker has closed the report,\nthe same refusal ``add_comment`` gives.",
         "operationId": "post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post",
         "parameters": [
           {
@@ -97240,6 +97163,62 @@
         ]
       }
     },
+    "/api/marketplace/format-guide": {
+      "get": {
+        "description": "The Curated Marketplace authoring guide as Markdown, its first heading split off as the title.",
+        "operationId": "format_guide_api_marketplace_format_guide_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceFormatGuide"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Format Guide",
+        "tags": [
+          "marketplace"
+        ]
+      }
+    },
     "/api/marketplace/items": {
       "get": {
         "description": "Paginated, RBAC-scoped item list for the ``/marketplace`` browse page.\n\nPer-tab dispatch:\n\n* ``curated`` \u2192 ``MarketplacePluginsRepository.list_with_filters`` scoped to\n  the caller's ``user_group_members``. Results are tagged with the\n  caller's subscription state.\n* ``flea`` \u2192 ``StoreEntitiesRepository.list`` (community Store).\n* ``my`` \u2192 direct read from ``user_curated_subscriptions`` (filtered\n  against the caller's RBAC-allowed plugins) \u222a ``user_store_installs``\n  (all flea types \u2014 skill / agent / plugin \u2014 surface as individual\n  cards). We deliberately don't reuse ``resolve_user_marketplace``\n  here: that resolver bundles flea skills/agents into a single\n  synthetic ``store-bundle`` entry useful for the served Claude Code\n  marketplace ZIP/git endpoints but wrong for /marketplace browsing,\n  where each item should appear as its own card. Mirrors the\n  ``/api/my-stack`` reading pattern.\n\n``sort`` controls ordering after stats are joined:\n  * ``recent``    \u2014 existing DB order (default, backward-compatible).\n  * ``most_used`` \u2014 DESC by invocations_30d, ties by install_count then name.\n  * ``trending``  \u2014 DESC by trend_pct; items with no trend data are excluded.",
@@ -98056,6 +98035,62 @@
         "summary": "Trigger Sync",
         "tags": [
           "marketplaces"
+        ]
+      }
+    },
+    "/api/mcp-connect": {
+      "get": {
+        "description": "Editor setup for headless MCP clients: this instance's SSE endpoint and a\nready-to-paste config per editor, each holding ``token_placeholder`` where\nthe token from ``POST /api/mcp-connect/token`` goes. Never carries a token.",
+        "operationId": "get_mcp_connect_config_api_mcp_connect_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Mcp Connect Config",
+        "tags": [
+          "mcp-connect"
         ]
       }
     },
@@ -103523,7 +103558,7 @@
     },
     "/api/notifications": {
       "get": {
-        "description": "Your notification inbox, newest first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``).",
+        "description": "Your notification inbox, most recent activity first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else; a\nhandled item no longer counts as unread, ``unread=true`` leaves it out,\nand it sorts by when it was handled.\n``needs_you`` is true while the item asks you to do something that is not\ndone yet; reading it does not change that, only handling the work does.",
         "operationId": "list_notifications_api_notifications_get",
         "parameters": [
           {
@@ -103566,6 +103601,28 @@
               ],
               "description": "Cursor from a previous page's next_cursor",
               "title": "Before"
+            }
+          },
+          {
+            "description": "needs_you: work still waiting on you; updates: everything else. Omit for both.",
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "needs_you",
+                    "updates"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "needs_you: work still waiting on you; updates: everything else. Omit for both.",
+              "title": "Section"
             }
           },
           {
@@ -103621,9 +103678,31 @@
     },
     "/api/notifications/read-all": {
       "post": {
-        "description": "Mark every notification you had when you asked as read.\n\nItems that arrive while this runs stay unread.",
+        "description": "Mark every notification you had when you asked as read.\n\nItems that arrive while this runs stay unread. With ``section=updates``\nwork that still waits on you is left alone; ``section=needs_you`` records\nthat you have looked at it without handling anything.",
         "operationId": "mark_all_read_api_notifications_read_all_post",
         "parameters": [
+          {
+            "description": "Only this section; omit for every notification",
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "needs_you",
+                    "updates"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this section; omit for every notification",
+              "title": "Section"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -103677,7 +103756,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "How many of your notifications are unread.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those changed since you last looked. ``updates_unread`` counts unread\nitems that ask nothing of you.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -105130,7 +105209,7 @@
     },
     "/api/semantic-models/{slug}/objects/{object_id}": {
       "get": {
-        "description": "One semantic-layer object, the same computation the Jinja route renders, as JSON.",
+        "description": "One semantic-layer object as JSON \u2014 the read model of the `/semantic-layer/{slug}/{object_id}` page.",
         "operationId": "get_semantic_object_api_semantic_models__slug__objects__object_id__get",
         "parameters": [
           {
@@ -108477,6 +108556,62 @@
           }
         },
         "summary": "Restore Version",
+        "tags": [
+          "store"
+        ]
+      }
+    },
+    "/api/store/guardrails": {
+      "get": {
+        "description": "The content guardrail's length and word-count floors a submission must clear.",
+        "operationId": "guardrail_thresholds_api_store_guardrails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuardrailThresholds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Guardrail Thresholds",
         "tags": [
           "store"
         ]
@@ -119505,7 +119640,7 @@
     },
     "/api/v1/wallet/purchases": {
       "post": {
-        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool\non the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual.",
+        "description": "Make a Wallet Purchase for the calling agent: fetch the URL and, when the merchant answers\n402 with x402 terms, pay it from the Agent Wallet within the agent's Spending Mandate.\n\nReached by the in-sandbox `paid_fetch` tool through the chat relay, by the `wallet_paid_fetch` MCP tool\non the kai engine, or with an agent PAT (`agnes wallet buy`), which spends the standing mandate the\nagent's owner gave it. A refusal is a 402 whose `error` names the reason. Request and response bodies\ntravel base64-encoded.\n\nWith `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,\nnetwork, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back\nunpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same\nper-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the\nmerchant's published maximum, `over_instance_ceiling` above the instance ceiling.",
         "operationId": "create_purchase_api_v1_wallet_purchases_post",
         "parameters": [
           {
@@ -119793,7 +119928,7 @@
     },
     "/api/v1/wallet/status": {
       "get": {
-        "description": "The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet\nPurchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).",
+        "description": "The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet\nPurchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`).",
         "operationId": "wallet_status_api_v1_wallet_status_get",
         "parameters": [
           {
@@ -120938,56 +121073,6 @@
           }
         },
         "summary": "Artifacts Content System Detail Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/artifacts/design-systems": {
-      "get": {
-        "description": "`/artifacts/design-systems` \u2014 the versioned token/component\ncatalogue (spec \u00a712), readable by every signed-in user.",
-        "operationId": "artifacts_design_systems_page_artifacts_design_systems_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Artifacts Design Systems Page",
         "tags": [
           "web"
         ]
@@ -122785,65 +122870,6 @@
         ]
       }
     },
-    "/catalog/p/{slug}": {
-      "get": {
-        "description": "Per-package drill-down \u2014 header + table list (Task 8.3 of v49 plan).\n\nRBAC: admin god-mode or grant on this package. The page mirrors the\nsurface of ``GET /api/data-packages/{slug}`` (which carries the\ntelemetry emit + audit-log path) \u2014 the JS side also issues GET on\nthat endpoint so behavior is identical regardless of entry point.",
-        "operationId": "catalog_package_detail_catalog_p__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Package Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/catalog/r/{slug}": {
       "get": {
         "description": "Per-recipe drill-down \u2014 title, description, SQL template, related\ntables. Admins see every recipe (incl. drafts); non-admins see only\n``prod`` recipes their groups have a ``resource_grants`` row for.\nReturns 404 (not 403) so unprivileged callers can't probe for the\nexistence of a recipe they aren't allowed to know about.",
@@ -122948,65 +122974,6 @@
           }
         },
         "summary": "Catalog Semantics",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/catalog/t/{table_id}": {
-      "get": {
-        "description": "Per-table drill-down \u2014 sample questions, columns, things to know,\npairs-well-with. Closes the \"/catalog detail bounces into /admin\"\nUX gap: this is the user-facing surface for table docs, and admins\nedit those docs inline on the same page instead of round-tripping\nthrough /admin/tables.\n\nRBAC: admin god-mode or grant on ANY data package containing this\ntable. Falls back to 403 otherwise \u2014 analysts only see tables that\nbelong to packages they're granted on.",
-        "operationId": "catalog_table_detail_catalog_t__table_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "table_id",
-            "required": true,
-            "schema": {
-              "title": "Table Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Catalog Table Detail",
         "tags": [
           "web"
         ]
@@ -123432,65 +123399,6 @@
         ]
       }
     },
-    "/connections/{source_id}": {
-      "get": {
-        "description": "One MCP source the caller's agents can reach: its tools and, for a\npersonal connection, whether the caller is signed in. 404 for a source\nthe caller has no visible tool on.",
-        "operationId": "connection_detail_page_connections__source_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "source_id",
-            "required": true,
-            "schema": {
-              "title": "Source Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Connection Detail Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/corporate-memory": {
       "get": {
         "description": "Curated Memory web view \u2014 any authenticated user.\n\nv49 (Task 8.4): the top-level page is a Browse of memory domains\nusing the shared `_stack_card.html` macro; the per-item richness\n(votes, contributors, tags, edit, dismiss) moves to /memory/d/<slug>\n(Task 8.5). The admin review queue lives separately at\n/admin/corporate-memory behind require_admin.\n\nGating matches the underlying ``/api/memory/*`` endpoints, which\nalready run on ``get_current_user`` \u2014 CLI / agent flows that POST a\nknowledge item or read ``/api/memory`` work for any authenticated\nuser, so the web view does too. Admin-only affordances on this page\n(the pending-review banner) stay gated server-side: ``is_admin_view``\nzeroes ``pending_review_count`` for non-admins.",
@@ -123725,72 +123633,6 @@
           }
         },
         "summary": "Data Packages Listing",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/documentation": {
-      "get": {
-        "description": "The user guide shipped with this instance (``app/user_docs/``).\n\nAny authenticated user. Lists the pages whose feature is on here,\ngrouped by section; ``?q=`` searches them with the same ranking as\n``GET /api/documentation`` and ``agnes docs list TERM``. See\n``app/documentation.py`` for the page format and the per-instance rules.\nRegistered after ``/documentation/api`` so that page keeps its path.",
-        "operationId": "documentation_index_documentation_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Index",
         "tags": [
           "web"
         ]
@@ -125538,104 +125380,6 @@
         ]
       }
     },
-    "/marketplace/guide/curated": {
-      "get": {
-        "operationId": "marketplace_guide_curated_marketplace_guide_curated_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Guide Curated",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/marketplace/guide/flea": {
-      "get": {
-        "operationId": "marketplace_guide_flea_marketplace_guide_flea_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Guide Flea",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/marketplace/info": {
       "get": {
         "operationId": "marketplace_info_marketplace_info_get",
@@ -125883,56 +125627,6 @@
         ]
       }
     },
-    "/me/connections": {
-      "get": {
-        "description": "Self-service page: connect / replace / test / remove your own credential\nfor the per_user MCP sources you are granted. Any authenticated user.\n\n``auth_method='oauth'`` sources (2026-07-30 outbound MCP OAuth sources\nspec \u00a73) report against ``mcp_user_oauth_tokens`` instead of the\nvault-backed per-user secrets table \u2014 same card, a Connect/Disconnect\nbutton in place of the paste-field (template branches on\n``s.auth_kind``).",
-        "operationId": "me_connections_page_me_connections_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Connections Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/me/cowork": {
       "get": {
         "description": "Legacy aliases \u2192 /me/ai-connector.\n\n302, not 301: a permanent redirect is cached by the browser forever, so\nit would be very hard to walk back if the routing is revisited.",
@@ -125955,56 +125649,6 @@
         ]
       }
     },
-    "/me/issues": {
-      "get": {
-        "description": "A reporter's own \"Report a problem\" filings \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nThe page itself is a static shell: list, filter and detail are all\nfetched client-side from the EXISTING JSON API (``GET /api/issues/mine``,\n``GET /api/issues/{id}``, ``POST /api/issues/{id}/comments``) by\n``issue_pages.js`` \u2014 no new REST surface. Gated the same way the rail's\n\"Report a problem\" button and dialog are: issue reports are a\nPostgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed\ninstance redirects home rather than rendering a page that fetches a\n501 on load. Also answers at ``/_legacy/me/issues`` \u2014 same mirror\npattern as ``admin_issues_page`` below.",
-        "operationId": "me_issues_page_me_issues_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Issues Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/me/mcp": {
       "get": {
         "description": "Legacy aliases \u2192 /me/ai-connector.\n\n302, not 301: a permanent redirect is cached by the browser forever, so\nit would be very hard to walk back if the routing is revisited.",
@@ -126022,56 +125666,6 @@
           }
         },
         "summary": "Me Mcp Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/me/memory-mining": {
-      "get": {
-        "description": "User-facing privacy control: opt in/out of having one's own session\ntranscripts mined into shared corporate memory (design spec \u00a74.4).",
-        "operationId": "me_memory_mining_me_memory_mining_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Memory Mining",
         "tags": [
           "web"
         ]
@@ -126705,84 +126299,6 @@
           }
         },
         "summary": "Semantic Layer Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/semantic-layer/{slug}/{object_id}": {
-      "get": {
-        "description": "Level 3 \u2014 one object, rendering everything the flat projection drops:\na dataset's ``fields[]`` as a Name/Type/Role/Description table, the\n``ai_context`` block in five groups (keywords, synonyms, anti_keywords,\nhints, warnings), a metric's SQL fragment(s) with their dialect, a\nrelationship with both sides linked.\n\n``object_id`` is ``\"<type>:<name>\"`` \u2014 a ``:path`` parameter, not a single\nsegment, so a ``name``/``term`` carrying a ``/`` (a glossary phrase like\n\"ARR/MRR\") is captured whole instead of 404ing; ``partition(\":\")`` splits\non the FIRST colon, so a colon in the name survives too. ``type`` one of\ndataset/metric/relationship/constraint/ glossary, ``name`` the object's\n``name`` (``term`` for glossary),\ncase-insensitively matched.\n\n``model_id`` (Devin review, #2534): the same pin the level-2 detail page\naccepts, via the same ``_readable_model_for_link`` resolver. That page's\nown object links now carry it forward whenever the row they resolved\nwas not simply \"the newest for this slug\" \u2014 without it, a model reached\nby pinning an OLDER same-slug row (two sources sharing a slug, one\nnarrowed via `source_ref`) would have every one of its object links\nsilently resolve back to the NEWEST row instead, opening a different\nsource's document or 404ing.",
-        "operationId": "semantic_layer_object_semantic_layer__slug___object_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "object_id",
-            "required": true,
-            "schema": {
-              "title": "Object Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model_id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Model Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer Object",
         "tags": [
           "web"
         ]

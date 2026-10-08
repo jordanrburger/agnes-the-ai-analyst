@@ -55,8 +55,10 @@ from src.access_policy import (
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user
-from src.db import _open_duckdb, get_analytics_db_readonly
+from src.db import _open_duckdb, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
+from src.googlesql_lexer import googlesql_hidden_spans
+from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
 from src.rbac import get_accessible_tables, require_table_access
@@ -79,6 +81,7 @@ from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
+from src.sql_safe import SQL_EMBEDDED_CATALOG_STATEMENT_RE, SQL_INTROSPECTION_RE
 
 logger = logging.getLogger(__name__)
 
@@ -836,12 +839,8 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed) -> None:
     # (resource_grants.resource_id); DuckDB master views are named by registry
     # display `name`, so map name->id to compare apples to apples (avoids the
     # over-deny when id != name — Devin Review iter #5 on PR #168).
-    all_views = {
-        row[0]
-        for row in analytics.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_type='VIEW'"
-        ).fetchall()
-    }
+    all_views = local_view_names(analytics)
+    discard_local_views_snapshot(analytics)
     allowed_ids = set(allowed)
     registry_rows = table_registry_repo().list_all()
     allowed_view_names = {
@@ -1092,6 +1091,40 @@ def _masked_text(lexed: DuckdbLexed, *, mask_literals: bool, mask_comments: bool
             copied = span.end
     pieces.append(lexed.text[copied:])
     return "".join(pieces)
+
+
+def _googlesql_reading_agrees(sql: str) -> bool:
+    duckdb_hidden = [(span.start, span.end) for span in duckdb_lex(sql).spans if span.kind != "identifier"]
+    if not duckdb_hidden:
+        return True
+    google_hidden = googlesql_hidden_spans(sql)
+    g = 0
+    for start, end in duckdb_hidden:
+        while g < len(google_hidden) and google_hidden[g][1] <= start:
+            g += 1
+        if g == len(google_hidden) or google_hidden[g][0] > start or google_hidden[g][1] < end:
+            return False
+    return True
+
+
+def _assert_googlesql_reading_agrees(sql: str) -> None:
+    if _googlesql_reading_agrees(sql):
+        return
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "reason": "bq_sql_read_differently",
+            "message": (
+                "Refused: this statement runs on BigQuery, and BigQuery would read a string or comment in it "
+                "differently than Agnes's access checks do (backslash escapes, `#` comments, double-quoted "
+                "strings, triple quotes and nested block comments differ between the two)."
+            ),
+            "hint": (
+                "Remove backslashes from string literals, use `--` instead of `#` for comments, and do not "
+                "nest `/* */` comments or put quote and comment markers inside one another."
+            ),
+        },
+    )
 
 
 def _scan_and_mask_sql(
@@ -1461,8 +1494,10 @@ _BLOCKED_CATALOG_METADATA_TOKENS: tuple[str, ...] = (
     "pragma_storage_info",
 )
 _CATALOG_METADATA_MESSAGE = (
-    "Catalog/metadata views (information_schema, duckdb_*, sqlite_*) are "
-    "not allowed — they disclose schema details regardless of access "
+    "Catalog/metadata views and functions (information_schema, duckdb_*, "
+    "pragma_*, pg_catalog/pg_*, sqlite_*, current_setting, getvariable, "
+    "which_secret) are not allowed — they disclose server paths, settings, "
+    "secrets and schema details regardless of access "
     "rules. Use the `schema` tool (or `agnes schema <table>`) to inspect a "
     "table's columns, and `catalog` (or `agnes catalog`) to list what's "
     "registered."
@@ -1512,6 +1547,8 @@ def _blocked_token_message(masked_body: str, *, scan_statement_separator: bool =
         if not scan_statement_separator and tokens is _BLOCKED_MULTI_STATEMENT_TOKENS:
             continue
         if any(token in masked_body for token in tokens):
+            return message
+        if tokens is _BLOCKED_CATALOG_METADATA_TOKENS and SQL_INTROSPECTION_RE.search(masked_body):
             return message
     return None
 
@@ -1608,6 +1645,28 @@ def _has_file_table_source(sql: str) -> bool:
             continue
         for table in statement.find_all(exp.Table):
             if _name_looks_like_file(table.name):
+                return True
+    return False
+
+
+def _has_embedded_catalog_statement(sql: str) -> bool:
+    return SQL_EMBEDDED_CATALOG_STATEMENT_RE.search(_mask_sql_for_guard(sql.lower(), mask_comments=True)) is not None
+
+
+def _has_introspection_table_source(sql: str) -> bool:
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        statements = sqlglot.parse(sql, read="duckdb")
+    except Exception:
+        return _has_from_string_literal(sql)
+    for statement in statements:
+        if statement is None:
+            continue
+        for table in statement.find_all(exp.Table):
+            parts = (table.name, table.db, table.catalog)
+            if any(part and SQL_INTROSPECTION_RE.search(part.lower()) for part in parts):
                 return True
     return False
 
@@ -1717,6 +1776,137 @@ def _has_sql_string_table_function(sql: str) -> bool:
     return False
 
 
+_REFUSED_FUNCTIONS = frozenset(
+    {
+        *_SQL_STRING_TABLE_FUNCTIONS,
+        "glob",
+        "list_files",
+        "sniff_csv",
+        "write_csv",
+        "write_parquet",
+        "which_secret",
+        "json_execute_serialized_sql",
+        "checkpoint",
+        "force_checkpoint",
+        "enable_logging",
+        "disable_logging",
+        "truncate_duckdb_logs",
+        "enable_profiling",
+        "disable_profiling",
+        "start_ui",
+        "start_ui_server",
+        "stop_ui_server",
+        "get_ui_url",
+        "ui_is_started",
+        "clear_httpfs_connection_cache",
+        "copy_dir",
+        "set_iceberg_table_properties",
+        "remove_iceberg_table_properties",
+        "python_map_function",
+    }
+)
+
+_REFUSED_FUNCTION_PREFIXES = (
+    "read_",
+    "parquet_",
+    "iceberg_",
+    "delta_",
+    "ducklake_",
+    "duckdb_",
+    "pragma_",
+    "postgres_",
+    "sqlite_",
+    "mysql_",
+    "snowflake_",
+    _BIGQUERY_EXTENSION_FUNCTION_PREFIX,
+)
+
+_REFUSED_FUNCTION_SUFFIXES = ("_scan", "_attach")
+
+_REFUSED_FUNCTION_MESSAGE = (
+    "Table functions that read files, list directories, inspect the engine or run SQL given "
+    "as a string (glob, read_csv, read_parquet, parquet_metadata, duckdb_*, query, …) are "
+    "not allowed; query registered views by name"
+)
+
+_FUNCTION_CALL_FALLBACK_RE = re.compile(r"""(?<![\w$])["`\[]?(?P<name>[a-z_][\w$]*)["`\]]?[^\w('"`;,.]*\(""")
+
+_FUNCTION_ORACLE_PROBE_SQL = "SELECT json_execute_serialized_sql('') FROM glob('__agnes_function_probe__')"
+_FUNCTION_ORACLE_PROBE_NAMES = frozenset({"glob", "json_execute_serialized_sql"})
+_FUNCTION_ORACLE_HEALTHY: bool | None = None
+
+
+def _is_refused_function(name: str) -> bool:
+    lowered = name.lower()
+    return (
+        lowered in _REFUSED_FUNCTIONS
+        or lowered.startswith(_REFUSED_FUNCTION_PREFIXES)
+        or lowered.endswith(_REFUSED_FUNCTION_SUFFIXES)
+    )
+
+
+def _sql_called_function_names_unguarded(sql: str) -> set[str] | None:
+    try:
+        cursor = _parse_connection().cursor()
+        try:
+            row = cursor.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
+        finally:
+            cursor.close()
+        document = json.loads(row[0]) if row and row[0] else None
+    except (duckdb.Error, OSError, ValueError, TypeError):
+        return None
+    if not isinstance(document, dict) or document.get("error"):
+        return None
+    names: set[str] = set()
+    stack = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            name = node.get("function_name")
+            if isinstance(name, str) and name:
+                names.add(name.lower())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return names
+
+
+def _function_oracle_answers_as_expected() -> bool:
+    global _FUNCTION_ORACLE_HEALTHY
+    if _FUNCTION_ORACLE_HEALTHY is None:
+        probe = _sql_called_function_names_unguarded(_FUNCTION_ORACLE_PROBE_SQL)
+        if probe is None:
+            return False
+        _FUNCTION_ORACLE_HEALTHY = _FUNCTION_ORACLE_PROBE_NAMES <= probe
+        if not _FUNCTION_ORACLE_HEALTHY:
+            logger.error(
+                "DuckDB parse oracle no longer reports function names (got %r); the function "
+                "guard falls back to text scanning for the life of this process.",
+                probe,
+            )
+    return _FUNCTION_ORACLE_HEALTHY
+
+
+def _sql_called_function_names(sql: str) -> set[str] | None:
+    if len(sql) > _MAX_ORACLE_SQL_CHARS or not _function_oracle_answers_as_expected():
+        return None
+    return _sql_called_function_names_unguarded(sql)
+
+
+def _refused_function_call(sql: str) -> str | None:
+    names = _sql_called_function_names(sql)
+    if names is not None:
+        return next((name for name in sorted(names) if _is_refused_function(name)), None)
+    try:
+        scanned = _mask_sql_for_guard(sql.lower(), mask_comments=True)
+    except HTTPException:
+        scanned = sql.lower()
+    for match in _FUNCTION_CALL_FALLBACK_RE.finditer(scanned):
+        if _is_refused_function(match.group("name")):
+            return match.group("name")
+    return None
+
+
 def _strip_trailing_semicolon_outside_comments(sql: str) -> str:
     """Blank exactly one trailing `;` from *sql* — the normalized form every
     caller downstream of ``_assert_select_only`` must agree on, so a
@@ -1777,6 +1967,8 @@ def _assert_select_only(sql_lower: str) -> None:
             status_code=400,
             detail="File-path table sources are not allowed; query registered views by name",
         )
+    if _has_introspection_table_source(body) or _has_embedded_catalog_statement(body):
+        raise HTTPException(status_code=400, detail=_CATALOG_METADATA_MESSAGE)
     # Agnes's own access-policy functions (`agnes_hmac`) are registered on the
     # very connection this statement runs on, so a caller could otherwise call
     # them directly — and `agnes_hmac('alice@example.com')` next to a column
@@ -1802,6 +1994,8 @@ def _assert_select_only(sql_lower: str) -> None:
                 "query registered views by name"
             ),
         )
+    if _refused_function_call(body) is not None:
+        raise HTTPException(status_code=400, detail=_REFUSED_FUNCTION_MESSAGE)
     # Accept any whitespace (newline, tab, space) after the keyword so
     # multi-line SQL doesn't 400 on `SELECT\n  col, ...`. Strip leading `--`
     # / `/* */` comments first so a query whose stored SQL opens with a header
@@ -2318,7 +2512,7 @@ def run_catalog_query(
                         # buffer the full table into the worker process — the cap
                         # is pushed into the BQ job itself. Aliased subquery so the
                         # outer LIMIT applies to the final rewritten result.
-                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {request.limit + 1}"
+                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {int(request.limit) + 1}"
                         # BigQuery composes and runs the inner statement here
                         # (DuckDB only relays it), so this is BQ dialect —
                         # unless the fallback below undoes it.
@@ -3512,12 +3706,10 @@ def _databricks_attach_views_available(sql_lower: str, rows: list[dict] | None =
         if not referenced:
             return False
         analytics = get_analytics_db_readonly()
-        views = {
-            row[0].lower()
-            for row in analytics.execute(
-                "SELECT table_name FROM information_schema.tables WHERE table_type='VIEW'"
-            ).fetchall()
-        }
+        try:
+            views = {name.lower() for name in local_view_names(analytics)}
+        finally:
+            analytics.close()
         return all(n.lower() in views for n in referenced)
     except Exception:
         # No catalog, no ATTACH — the caller's refusal branch is the safe answer.
@@ -4427,6 +4619,24 @@ def _rewrite_user_sql_for_bigquery_query(
     return rewritten, did_rewrite
 
 
+_DOLLAR_TAG_OCCURRENCE_RE = re.compile(r"(?=\$bqq_inner(?:_(\d+))?\$)")
+
+
+def _dollar_tag(index: int) -> str:
+    return "$bqq_inner$" if index == 0 else f"$bqq_inner_{index}$"
+
+
+def _dollar_quote(body: str) -> str:
+    used = {match.group(1) or "" for match in _DOLLAR_TAG_OCCURRENCE_RE.finditer(body)}
+    index = 0
+    while True:
+        if (str(index) if index else "") not in used:
+            tag = _dollar_tag(index)
+            if (body[-len(tag) :] + tag).find(tag) == min(len(body), len(tag)):
+                return tag + body + tag
+        index += 1
+
+
 def _bq_remote_execution_plan(
     user_sql: str,
     conn: duckdb.DuckDBPyConnection,
@@ -4632,28 +4842,16 @@ def _bq_remote_execution_plan(
     if not data_project:
         return user_sql, False, None, None
 
+    _assert_googlesql_reading_agrees(user_sql)
+
     # Rewrite identifiers using the DATA project — backtick paths
     # `<data-project>.<dataset>.<table>` resolve to the same logical
     # source no matter which project bills the query.
     inner_sql = _rewrite_bq_table_refs_to_native(user_sql, name_lookups, data_project)
 
-    # Embed the inner SQL using DuckDB's dollar-quoted string literal form
-    # (`$tag$ ... $tag$`). Naive `replace("'", "''")` doubling misses
-    # backslash-escape sequences DuckDB's lexer recognises (`\\`, `\n`,
-    # `\t`, …) — a predicate like `WHERE name = 'O\'Brien'` is unsafe
-    # under doubling. Dollar-quoting takes the inner SQL verbatim with no
-    # escape sequences whatsoever, so the user's exact bytes reach BQ.
-    # Tag is a fixed conventional value; the absurdly unlikely collision
-    # (user SQL containing the literal `$bqq_inner$`) falls back to the
-    # legacy doubling path so the rewrite still proceeds — over-doubled
-    # quotes are at worst a parse error caught by the handler's fallback
-    # at the call site, not a silent bad result.
-    DOLLAR_TAG = "$bqq_inner$"
-    if DOLLAR_TAG in inner_sql:
-        escaped_inner = inner_sql.replace("'", "''")
-        rewritten = f"SELECT * FROM bigquery_query('{billing_project}', '{escaped_inner}')"
-    else:
-        rewritten = f"SELECT * FROM bigquery_query('{billing_project}', {DOLLAR_TAG}{inner_sql}{DOLLAR_TAG})"
+    quoted_inner = _dollar_quote(inner_sql)
+    escaped_billing_project = escape_sql_string_literal(billing_project)
+    rewritten = f"SELECT * FROM bigquery_query('{escaped_billing_project}', {quoted_inner})"
     return rewritten, True, billing_project, inner_sql
 
 
@@ -4779,7 +4977,7 @@ def _execute_policied_remote_bq(
     # Databricks arm.
     _assert_policy_substitution_complete(expected_ids, policied_table_ids)
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_policy_outer LIMIT {int(outer_limit)}"
 
     query_parameters = bq_query_parameters_from_policy_params(policy_params)
     from connectors.bigquery import delegated as _sa_bq
@@ -5075,7 +5273,7 @@ def _run_passthrough_select(
         raise SourceAccessRefusal("passthrough_path_unsupported", user_id=getattr(passthrough.bq, "user_id", None))
     bq_sql = passthrough.inner_sql
     if outer_limit is not None:
-        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_outer LIMIT {outer_limit}"
+        bq_sql = f"SELECT * FROM ({terminate_subquery_body(bq_sql)}) AS _bqq_outer LIMIT {int(outer_limit)}"
     try:
         return _sa_bq.run_user_query_to_arrow(
             passthrough.bq,
@@ -5176,6 +5374,8 @@ def _bq_quota_and_cap_guard(
         except QuotaExceededError as exc:
             raise _concurrent_slot_http(exc)
         return
+
+    _assert_googlesql_reading_agrees(sql)
 
     try:
         bq = get_bq_access()
@@ -5569,6 +5769,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
             # Mirror /api/query's `remote_estimate_failed` behavior.
             total_bq_bytes = 0
             if dry_run_set:
+                _assert_googlesql_reading_agrees(sql)
                 try:
                     project = bq.projects.data
                     rewritten = _rewrite_user_sql_for_bq_dry_run(

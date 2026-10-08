@@ -22,7 +22,7 @@ from typing import Any
 import duckdb
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 
 from app.auth.access import (
     can_access,
@@ -33,6 +33,7 @@ from app.auth.access import (
 )
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
@@ -505,7 +506,7 @@ async def download_knowledge_artifact(
     except Exception:
         logger.exception("audit_log write failed for knowledge.artifact_download; continuing")
 
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=path,
         filename=f"{corpus_id}.duckdb",
         media_type="application/octet-stream",

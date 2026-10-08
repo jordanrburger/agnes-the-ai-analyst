@@ -1,5 +1,23 @@
 import type { Column } from '../../patterns'
 import { computeStatus, fmtAbs, initialsFor, relTime, statusTooltip, SEVEN_DAYS_MS } from './status'
+import {
+  AVATAR,
+  CARD_BODY,
+  CHIP_MONO,
+  pillDotStyle,
+  pillStyle,
+  REVOKE_BUTTON,
+  REVOKE_BUTTON_DISABLED,
+  STRUCK,
+  TOKEN_MAIN,
+  TOKEN_META,
+  TOKEN_NAME,
+  TOKEN_TEXT,
+  USAGE,
+  USAGE_MAIN,
+  USAGE_MAIN_NEVER,
+  USAGE_SUB,
+} from './styles'
 import type { AdminToken, TokenStatus } from './types'
 
 const STATUS_INFO: Record<TokenStatus, { cls: string; label: string; aria: string }> = {
@@ -16,8 +34,8 @@ function ownerEmailOf(t: AdminToken): string {
 function StatusPill({ status }: { status: TokenStatus }) {
   const info = STATUS_INFO[status]
   return (
-    <span className={'status-pill ' + info.cls} aria-label={info.aria}>
-      <span className="pill-dot" aria-hidden="true" />
+    <span className={'status-pill ' + info.cls} style={pillStyle(status)} aria-label={info.aria}>
+      <span className="pill-dot" style={pillDotStyle(status)} aria-hidden="true" />
       {info.label}
     </span>
   )
@@ -26,11 +44,13 @@ function StatusPill({ status }: { status: TokenStatus }) {
 function Owner({ t }: { t: AdminToken }) {
   const email = ownerEmailOf(t)
   return (
-    <span className="token-main">
-      <span className="avatar-sm" aria-hidden="true">
+    <span className="token-main" style={TOKEN_MAIN}>
+      <span className="avatar-sm" style={AVATAR} aria-hidden="true">
         {initialsFor(email)}
       </span>
-      <span className="owner-email">{email}</span>
+      <span className="owner-email" style={t.revoked_at ? STRUCK : undefined}>
+        {email}
+      </span>
     </span>
   )
 }
@@ -65,8 +85,10 @@ function ExpiryPart({ t, now }: { t: AdminToken; now: number }) {
 
 function TokenMeta({ t, now }: { t: AdminToken; now: number }) {
   return (
-    <span className="token-meta">
-      <span className="chip-mono">{t.prefix}&hellip;</span>
+    <span className="token-meta" style={TOKEN_META}>
+      <span className="chip-mono" style={CHIP_MONO}>
+        {t.prefix}&hellip;
+      </span>
       <span aria-hidden="true"> &middot; </span>
       <span>Created {relTime(t.created_at)}</span>
       <span aria-hidden="true"> &middot; </span>
@@ -78,24 +100,36 @@ function TokenMeta({ t, now }: { t: AdminToken; now: number }) {
 function Usage({ t }: { t: AdminToken }) {
   if (!t.last_used_at) {
     return (
-      <span className="token-usage never" title="never used">
-        <span className="usage-main">Never used</span>
+      <span className="token-usage never" style={USAGE} title="never used">
+        <span className="usage-main" style={USAGE_MAIN_NEVER}>
+          Never used
+        </span>
       </span>
     )
   }
   const title = fmtAbs(t.last_used_at) + (t.last_used_ip ? ' from ' + t.last_used_ip : '')
   return (
-    <span className="token-usage" title={title}>
-      <span className="usage-main">Last used {relTime(t.last_used_at)}</span>
-      {t.last_used_ip && <span className="usage-sub">from {t.last_used_ip}</span>}
+    <span className="token-usage" style={USAGE} title={title}>
+      <span className="usage-main" style={USAGE_MAIN}>
+        Last used {relTime(t.last_used_at)}
+      </span>
+      {t.last_used_ip && (
+        <span className="usage-sub" style={USAGE_SUB}>
+          from {t.last_used_ip}
+        </span>
+      )}
     </span>
   )
 }
 
 function TokenName({ t }: { t: AdminToken }) {
   return (
-    <span className="token-text">
-      <span className="token-name" title={t.name}>
+    <span className="token-text" style={TOKEN_TEXT}>
+      <span
+        className="token-name"
+        style={t.revoked_at ? { ...TOKEN_NAME, ...STRUCK } : TOKEN_NAME}
+        title={t.name}
+      >
         {t.name}
       </span>
       <TokenMeta t={t} now={Date.now()} />
@@ -129,7 +163,7 @@ export function tokenCard(t: AdminToken) {
   const now = Date.now()
   const status = computeStatus(t, now)
   return (
-    <div className="token-card-body">
+    <div className="token-card-body" style={CARD_BODY}>
       <Owner t={t} />
       <TokenName t={t} />
       <Usage t={t} />
@@ -170,6 +204,7 @@ export function tokenRowActions(
     <button
       type="button"
       className="revoke-btn"
+      style={disabled || t.revoked_at ? REVOKE_BUTTON_DISABLED : REVOKE_BUTTON}
       disabled={disabled || Boolean(t.revoked_at)}
       aria-label={`Revoke token ${t.name} owned by ${email}`}
       title="Revoke token"

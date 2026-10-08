@@ -270,28 +270,6 @@ COVERED: frozenset[str] = frozenset(
         # `policied_relation` to decide admin-bypass vs. suppress.
         "app/api/catalog.py::get_table_profile",
         "app/api/catalog.py::refresh_profile",
-        # Task 13 -- catalog_table_detail called `build_schema_uncached`
-        # DIRECTLY (skips RBAC AND the Task 9 effective-schema override by
-        # its own docstring) and read `profile_repo()`'s raw column list
-        # with no policy awareness -- a non-admin saw an EXCLUDE'd column
-        # name in "What's inside". Now calls `effective_schema` to filter
-        # the column list from EITHER source (profile-derived or the
-        # `build_schema` fallback), and `policied_relation` was reachable
-        # already via the schema fallback but is now also the basis for
-        # the (see EXEMPT note) profile-stat suppression this route itself
-        # never rendered in the first place.
-        # …and since #2258 that filtering lives in
-        # `app/web/catalog_view.py::table_columns`, which this route now calls
-        # instead of inlining the three layers. The enforcement is unchanged
-        # and the helper is a COVERED node of its own below; the delegation is
-        # recorded HERE so a reader auditing this entry by reading the source
-        # does not find no `effective_schema` and conclude the filter is gone.
-        "app/web/router.py::catalog_table_detail",
-        # #2258 -- the one column-resolution path (profile -> schema
-        # introspection -> access-policy filter) shared by
-        # `catalog_table_detail` and the chat citation panel. Calls
-        # `effective_schema` directly and fails CLOSED (returns [] and shows
-        # no columns at all) when the policy cannot be resolved.
         "app/web/catalog_view.py::table_columns",
         # Task 17 -- the effective-access self-audit (§10.2): GET
         # /api/me/effective-access and GET /api/admin/users/{id}/effective-
@@ -354,7 +332,7 @@ EXEMPT: frozenset[str] = frozenset(
         # and no caller of it forwards min/max/sample_values/top_values,
         # because it never returns them.
         "app/api/chat_citation.py::_table",
-        "app/api/catalog.py::get_catalog_table_detail",
+        "app/api/catalog.py::table_parent_packages_and_access",
         # `_metric` resolves a `metric:` chip out of `metric_definitions` —
         # a DEFINITION (description, grain, expression, the SQL text as
         # authored), never a registered table's rows or columns. Its
@@ -844,7 +822,7 @@ def test_detector_finds_the_known_covered_and_exempt_nodes():
     up, so a scan-root typo (e.g. scanning the wrong directory) fails loudly
     here instead of silently passing an empty-set ratchet."""
     nodes = set(scan_policy_relevant_nodes())
-    assert "app/web/router.py::catalog_table_detail" in nodes
+    assert "app/api/catalog.py::table_parent_packages_and_access" in nodes
     assert "app/api/catalog.py::list_catalog_tables" in nodes
     assert "app/api/v2_sample.py::build_sample" in nodes
     assert "app/api/data.py::download_table" in nodes

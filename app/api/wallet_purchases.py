@@ -43,7 +43,10 @@ class PurchaseBody(BaseModel):
     method: str = "GET"
     body_base64: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
-    max_amount_usd: str
+    max_amount_usd: str = Field(
+        default="",
+        description="Most this call may pay, in USD. Required and positive to buy; a quote_only call may omit it or send 0.",
+    )
     purpose: str = Field(min_length=1, max_length=2000)
     expected_deliverable: str = Field(min_length=1, max_length=2000)
     idempotency_key: str = Field(min_length=1, max_length=200)
@@ -86,6 +89,10 @@ class WalletPurchaseSummary(BaseModel):
 
 
 class WalletStatusView(BaseModel):
+    network: str | None = Field(None, description="The instance wallet's network key: `base` or `base-sepolia`.")
+    network_caip2: str | None = Field(None, description="The same network as a CAIP-2 id, e.g. `eip155:8453`.")
+    network_label: str | None = Field(None, description="Human-readable network, e.g. `Base mainnet`.")
+    funds: str | None = Field(None, description="`real` when purchases spend real USDC (mainnet), `test` on a testnet.")
     mandate_id: str | None
     task: str | None
     remaining_usd: str
@@ -225,7 +232,9 @@ async def create_purchase(
 
     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
-    unpaid as usual."""
+    unpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same
+    per-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the
+    merchant's published maximum, `over_instance_ceiling` above the instance ceiling."""
     spender, caller_user_id = resolved
     try:
         request = PurchaseRequest(
@@ -291,8 +300,8 @@ async def create_purchase(
 
 @router.get("/status", response_model=WalletStatusView)
 async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_spender)):
-    """The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-    Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`)."""
+    """The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet
+    Purchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`)."""
     spender, _caller = resolved
     return await wallet_service().status(spender)
 

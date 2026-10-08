@@ -22,6 +22,7 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
+from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
@@ -2138,6 +2139,25 @@ async def set_session_archived(
     return {"id": chat_id, "archived": body.archived}
 
 
+def fence_runs_before_teardown(session_ids: list[str], *, user_id: str | None = None) -> None:
+    from src.repositories import agent_runs_repo
+
+    try:
+        agent_runs_repo().fence_sessions(session_ids, user_id=user_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("purge: could not stop the runs of %s / user %s before teardown", session_ids, user_id)
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "run_fence_unavailable", "message": "the running agents could not be stopped; retry"},
+        ) from None
+
+
+async def tear_down_for_purge(request: Request, chat_id: str) -> tuple[bool, str]:
+    return await _kill_quietly(request, chat_id, reason=PERMANENT_DELETE_KILL_REASON, confirm=True)
+
+
 @router.delete("/sessions/{chat_id}/permanent", status_code=204)
 async def delete_session_permanently(
     chat_id: str,
@@ -2178,6 +2198,7 @@ async def delete_session_permanently(
         # `require_archived=` on the delete below, which decides the
         # condition inside the statement.
         raise HTTPException(409, detail=dict(_NOT_ARCHIVED_DETAIL))
+    await asyncio.to_thread(fence_runs_before_teardown, [chat_id])
     # A teardown that FAILED must not be followed by deleting the row
     # (Devin Review on #2529, round 10): the session row is the only handle
     # an operator has on a sandbox that is still running, so deleting it
@@ -3397,6 +3418,23 @@ async def _deliver_user_msg(
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
                 )
             return
+        except JobSessionBusy:
+            busy_error: dict[str, Any] = {
+                "type": "error",
+                "kind": "job_session_busy",
+                "persisted": False,
+                "message": JOB_SESSION_BUSY_MESSAGE,
+            }
+            if client_msg_id:
+                busy_error["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, busy_error)
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "job_session_busy"},
+                )
+            return
         except ConcurrencyCapHit:
             # TEAG-214: `send_user_message` refused to resume an idle/
             # awaiting-answer conversation into a running turn because the
@@ -3633,6 +3671,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
         # dropped-connection retry, which would just retry into the same
         # drain.
         await ws.close(code=4512, reason="chat_shutting_down")
+    except TakeoverDeferred:
+        await ws.close(code=1013, reason="takeover_deferred")
     finally:
         await mgr.detach_sink(chat_id_v, gate)
 

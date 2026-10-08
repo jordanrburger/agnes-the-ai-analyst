@@ -277,3 +277,8 @@ def test_the_error_body_carries_the_findings_for_the_author():
         _validate([_q(name="Bad")])
     assert exc.value.as_dict()["findings"] == body
     assert exc.value.as_dict()["error"] == "invalid_queries"
+
+
+def test_live_data_introspection_is_refused():
+    findings = _findings([_q(sql="SELECT current_setting('temp_directory')")])
+    assert "Catalog/metadata" in findings[0]["error"]

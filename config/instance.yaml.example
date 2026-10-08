@@ -1130,8 +1130,8 @@ ai:
 #   # out of scope for #1971's detection-observability/routing work.
 #   review_period_months: 6
 #
-#   # Notify every Admin-group member's desktop when a collection run
-#   # leaves new items pending review
+#   # Keep one Notifications item for every admin while Corporate Memory
+#   # items wait for review
 #   notify_on_new_items: true
 #
 #   # --- V1 Context Engineering ---
@@ -1662,6 +1662,8 @@ graph:
 knowledge:
   retrieval:
     # max_candidate_chunks: 5000
+  packaging:
+    # max_chunks: 300000
 
 
 # --- SharePoint connector (optional, off by default) ---

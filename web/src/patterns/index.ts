@@ -1,6 +1,6 @@
 import './patterns.css'
 
-export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage'] as const
+export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage', 'ProseView'] as const
 
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
@@ -46,6 +46,7 @@ export {
   type PrimaryAction,
   type QueryLike,
 } from './IndexPage'
+export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'

@@ -178,7 +178,16 @@ have to describe them. On some instances the button opens your organization's
 own reporting form instead, and it collects the same details.
 
 To follow up, open [My reports](/me/issues). It shows each report's status,
-any replies and the full comment thread, where you can add more details.
+any replies and the full comment thread, where you can add more details and attach up to five
+files to a comment (browse, drop them, or paste a screenshot).
+Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
+download link instead of an attachment: the link works for 30 days and needs
+no sign-in, so anyone who has it can download the file in that time. An
+instance with no public https address set takes files up to 3.5 MB only.
+When support replies, you also get a [notification](/notifications) that
+opens the report.
+Once support closes a report for good, it takes no more comments: report a
+new problem instead, from the link on that report.
 
 From the CLI:
 
