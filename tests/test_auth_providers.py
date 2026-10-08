@@ -1757,7 +1757,7 @@ class TestAdminSessionPredicateLockstep:
     shared primitive set so a check added to one without the other fails
     loudly instead of drifting silently."""
 
-    PRIMITIVES = ("PRINCIPAL_TYPES", "is_user_admin", "elevation_paused")
+    PRIMITIVES = ("PRINCIPAL_TYPES", "admin_gate_closed", "is_user_admin", "elevation_paused")
 
     def test_both_gates_compose_the_same_primitives(self):
         import inspect

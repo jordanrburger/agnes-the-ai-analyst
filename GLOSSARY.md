@@ -313,6 +313,18 @@ _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
+**Memory Item**:
+One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them.
+_Avoid_: Knowledge item (the legacy store), memory (alone), fact
+
+**Improvement Proposal**:
+A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal, a reviewer retiring it, or the legacy import.
+_Avoid_: Suggestion, candidate, pending item
+
+**Memory Curator**:
+Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
+_Avoid_: Moderator, knowledge admin
+
 **Memory Notebook**:
 An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base

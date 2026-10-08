@@ -219,6 +219,8 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "memory_items_repo",
+    "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -865,6 +867,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
+    "memory_items": {
+        PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
+    },
+    "improvement_proposals": {
+        PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
     },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
@@ -1602,6 +1610,14 @@ def memory_detection_runs_repo() -> Any:
 
 def memory_signals_repo() -> Any:
     return _build("memory_signals")
+
+
+def memory_items_repo() -> Any:
+    return _build("memory_items")
+
+
+def improvement_proposals_repo() -> Any:
+    return _build("improvement_proposals")
 
 
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go

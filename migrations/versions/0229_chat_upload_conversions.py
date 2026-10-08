@@ -1,6 +1,6 @@
 """chat_upload_conversions: state of the Office-to-PDF fallback for a chat upload
 
-Revision ID: 0228_chat_upload_conversions
+Revision ID: 0229_chat_upload_conversions
 Revises: 0227_artifact_covers
 Create Date: 2026-10-07
 """
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0228_chat_upload_conversions"
-down_revision: str | None = "0227_artifact_covers"
+revision: str = "0229_chat_upload_conversions"
+down_revision: str | None = "0228_memory_items_and_proposals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

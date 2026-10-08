@@ -593,6 +593,19 @@ def _next_action_mining_schedule() -> "str | None":
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
 
 
+def _corporate_memory_import_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-import row")
+        return None
+    return _seconds_to_schedule(3600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
@@ -961,6 +974,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "next-action-mining": {
         "kind": "next-action-mining",
         "idempotency_key": "next-action-mining",
+    },
+    "corporate-memory-import": {
+        "kind": "corporate-memory-import",
+        "idempotency_key": "corporate-memory-import",
     },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
@@ -1500,6 +1517,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["next-action-mining"],
+            )
+        )
+
+    import_sched = _corporate_memory_import_schedule()
+    if import_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-import",
+                import_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-import"],
             )
         )
 

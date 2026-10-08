@@ -123,6 +123,34 @@ class SharePoint:
     def delete(self, path: str) -> None:
         assert self._call("DELETE", path) in (204, 404)
 
+    def _json(self, method: str, url: str, body: dict | None = None) -> dict:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(body).encode() if body is not None else None,
+            method=method,
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read() or b"{}")
+
+    def item(self, path: str) -> dict:
+        return self._json("GET", f"{GRAPH}/drives/{self.drive}/root:/{urllib.parse.quote(path)}")
+
+    def create_folder(self, parent: str, name: str) -> dict:
+        parent_id = self.item(parent)["id"]
+        return self._json(
+            "POST",
+            f"{GRAPH}/drives/{self.drive}/items/{parent_id}/children",
+            {"name": name, "folder": {}, "@microsoft.graph.conflictBehavior": "fail"},
+        )
+
+    def sharing_link(self, path: str) -> str:
+        item_id = self.item(path)["id"]
+        created = self._json(
+            "POST", f"{GRAPH}/drives/{self.drive}/items/{item_id}/createLink", {"type": "view", "scope": "organization"}
+        )
+        return created["link"]["webUrl"]
+
 
 class Browser:
     def __init__(self, shots: Path, video: Path | None) -> None:
@@ -187,12 +215,17 @@ def ui(tmp_path_factory):
     browser.close()
 
 
+NEW_FOLDER = f"{FOLDER}/teag319-e2e-{RUN}-new-folder"
+LINKED_NAME = f"teag319-e2e-{RUN}-linked.txt"
+
+
 @pytest.fixture(scope="module")
 def sharepoint():
     sp = SharePoint()
     yield sp
     sp.delete(f"{FOLDER}/{NEW_NAME}")
     sp.delete(f"{FOLDER}/{DOOMED_NAME}")
+    sp.delete(NEW_FOLDER)
 
 
 def _folder_page(ui: Browser, folder: str = FOLDER) -> None:
@@ -281,6 +314,37 @@ def test_a_file_deleted_in_sharepoint_disappears_with_the_next_reindex(ui, share
     assert _file_row(ui, DOOMED_NAME).count() == 0
     assert _file_row(ui, NEW_NAME).count() > 0
     ui.shot("5b-deleted")
+    assert ui.take_problems() == []
+
+
+@pytest.mark.parametrize("kind", ["copy-link", "address-bar"])
+def test_a_pasted_link_to_a_brand_new_folder_reindexes_it(ui, sharepoint, kind):
+    if kind == "copy-link":
+        sharepoint.create_folder(FOLDER, NEW_FOLDER.rsplit("/", 1)[-1])
+        sharepoint.upload(f"{NEW_FOLDER}/{LINKED_NAME}", "A file in a folder nobody indexed yet.")
+        link = sharepoint.sharing_link(NEW_FOLDER)
+    else:
+        sharepoint.upload(f"{NEW_FOLDER}/second-{LINKED_NAME}", "A second file, found through the address-bar URL.")
+        link = sharepoint.item(NEW_FOLDER)["webUrl"]
+    ui.page.goto(f"{BASE}/library/{SLUG}?q={urllib.parse.quote(link, safe='')}")
+    ui.page.wait_for_load_state("load")
+    button = ui.page.locator("#folder-reindex-btn")
+    assert button.inner_text().strip() == f"Reindex folder “{NEW_FOLDER}”"
+    assert ui.page.locator("#folder-reindex").get_attribute("data-link") == link
+    ui.shot(f"7-{kind}-pasted")
+
+    job = _reindex_and_reload(ui, f"7-{kind}-working")
+
+    assert job["path"] == NEW_FOLDER
+    assert _file_row(ui, LINKED_NAME).count() > 0
+    ui.shot(f"7-{kind}-fresh")
+    assert ui.take_problems() == []
+
+
+def test_a_link_outside_the_collection_is_refused_on_the_page(ui):
+    ui.page.goto(f"{BASE}/library/{SLUG}?q={urllib.parse.quote('https://example.com/not-sharepoint', safe='')}")
+    assert ui.page.locator("#folder-reindex-btn").count() == 0
+    assert ui.page.get_by_text("This SharePoint link is not a folder of this collection").count() == 1
     assert ui.take_problems() == []
 
 
