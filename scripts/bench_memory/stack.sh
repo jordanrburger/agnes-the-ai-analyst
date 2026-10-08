@@ -131,14 +131,24 @@ engine() {
   wait_http http://127.0.0.1:3000/health 120
 }
 
+stop_agnes() {
+  if [ -f "$STATE/agnes.pid" ]; then kill "$(cat "$STATE/agnes.pid")" 2>/dev/null || true; rm -f "$STATE/agnes.pid"; fi
+  pkill -f "uvicorn app.main:app --env-file $STATE/agnes.env" 2>/dev/null || true
+  sleep 2
+}
+
 agnes() {
-  if [ -f "$STATE/agnes.pid" ] && kill -0 "$(cat "$STATE/agnes.pid")" 2>/dev/null; then
-    kill "$(cat "$STATE/agnes.pid")"
-    sleep 2
+  stop_agnes
+  if lsof -nP -iTCP:"$AGNES_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "port $AGNES_PORT is already in use; stop whatever holds it first" >&2
+    return 1
   fi
   (cd "$REPO" && set -a && . "$STATE/agnes.env" && set +a && .venv/bin/alembic upgrade head >"$STATE/alembic.log" 2>&1)
-  (cd "$REPO" && nohup .venv/bin/uvicorn app.main:app --env-file "$STATE/agnes.env" --host 127.0.0.1 \
-    --port "$AGNES_PORT" >"$STATE/agnes.log" 2>&1 & echo $! >"$STATE/agnes.pid")
+  pushd "$REPO" >/dev/null
+  nohup .venv/bin/uvicorn app.main:app --env-file "$STATE/agnes.env" --host 127.0.0.1 \
+    --port "$AGNES_PORT" >"$STATE/agnes.log" 2>&1 &
+  echo $! >"$STATE/agnes.pid"
+  popd >/dev/null
   wait_http "http://127.0.0.1:$AGNES_PORT/api/version" 40
 }
 
@@ -178,7 +188,7 @@ status() {
 }
 
 down() {
-  if [ -f "$STATE/agnes.pid" ]; then kill "$(cat "$STATE/agnes.pid")" 2>/dev/null || true; rm -f "$STATE/agnes.pid"; fi
+  stop_agnes
   for id in $(docker ps -aq --filter name=agnes-kaisbx-); do docker rm -f "$id" >/dev/null; done
   docker rm -f agnes-bench-engine agnes-bench-gateway agnes-bench-pg >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
