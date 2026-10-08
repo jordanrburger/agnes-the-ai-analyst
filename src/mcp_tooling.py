@@ -246,7 +246,9 @@ def _cap_envelope(payload: dict, cap: int, *, envelope_fields: tuple[str, ...] =
 ListPath = tuple[str | int, ...]
 
 
-def _trimmable_lists(payload: dict, *, skip: tuple[str, ...] = (), walk: tuple[str, ...] = ()) -> list[ListPath]:
+def _trimmable_lists(
+    payload: dict, *, skip: tuple[str, ...] = (), walk: tuple[str, ...] = (), trim: tuple[str, ...] = ()
+) -> list[ListPath]:
     found: list[ListPath] = []
 
     def visit(node: dict, path: ListPath, top: bool) -> None:
@@ -258,7 +260,8 @@ def _trimmable_lists(payload: dict, *, skip: tuple[str, ...] = (), walk: tuple[s
                     if isinstance(element, dict):
                         visit(element, (key, index), False)
             elif isinstance(value, list):
-                found.append((*path, key))
+                if not trim or key in trim:
+                    found.append((*path, key))
             elif isinstance(value, dict):
                 visit(value, (*path, key), False)
 
@@ -312,9 +315,11 @@ def _largest_fitting_cap(build: Callable[[int], Any], longest: int, room: int) -
     return lo
 
 
-def _fit_envelope_lists(payload: dict, *, list_field: str, envelope_fields: tuple[str, ...], room: int) -> dict:
+def _fit_envelope_lists(
+    payload: dict, *, list_field: str, envelope_fields: tuple[str, ...], room: int, trim: tuple[str, ...] = ()
+) -> dict:
     probe = {**_cap_envelope(payload, SEARCH_TEXT_FLOOR, envelope_fields=envelope_fields), list_field: []}
-    paths = _trimmable_lists(probe, skip=(list_field, "truncated_fields"))
+    paths = _trimmable_lists(probe, skip=(list_field, "truncated_fields"), trim=trim)
     if not paths or wire_size(probe) <= room:
         return payload
     longest = max(len(_list_at(probe, p)) for p in paths)
@@ -328,31 +333,52 @@ def compact_nested_lists(
     tool_name: str,
     *,
     walk: tuple[str, ...] = (),
+    trim: tuple[str, ...] = (),
     budget: int | None = None,
     next_step: str,
 ) -> Any:
     effective = search_max_chars() if budget is None else budget
     if effective <= 0 or not isinstance(payload, dict) or wire_size(payload) <= effective:
         return payload
-    paths = _trimmable_lists(payload, walk=walk)
+    paths = _trimmable_lists(payload, walk=walk, trim=trim)
     if not paths:
         return payload
 
+    def _note(cut_count: int, cap: int) -> str:
+        return (
+            f"{tool_name}: {cut_count} list(s) in the response were cut to at most {cap} entries to fit the "
+            f"{effective:,}-character tool output budget; `truncated_lists` says what was kept of how many. "
+            f"{next_step}"
+        )
+
     def _candidate(cap: int) -> dict:
         capped, cut = _cap_lists(payload, paths, cap)
-        listing = ", ".join(f"{p} ({c['kept']} of {c['total']})" for p, c in cut.items())
-        return {
-            **capped,
-            "truncated": True,
-            "truncated_lists": cut,
-            "truncated_note": (
-                f"{tool_name}: the response's own list(s) {listing} were cut to a prefix to fit the "
-                f"{effective:,}-character tool output budget. {next_step}"
-            ),
-        }
+        return {**capped, "truncated": True, "truncated_lists": cut, "truncated_note": _note(len(cut), cap)}
 
     longest = max(len(_list_at(payload, p)) for p in paths)
-    return _candidate(_largest_fitting_cap(_candidate, longest, effective))
+    candidate = _candidate(_largest_fitting_cap(_candidate, longest, effective))
+    if wire_size(candidate) <= effective:
+        return candidate
+
+    emptied, cut = _cap_lists(payload, paths, 0)
+    summary = {
+        **emptied,
+        "truncated": True,
+        "truncated_lists": {
+            "summary": {
+                "lists": len(cut),
+                "kept": 0,
+                "total": sum(c["total"] for c in cut.values()),
+            }
+        },
+        "truncated_note": _note(len(cut), 0),
+    }
+    if wire_size(summary) <= effective:
+        return summary
+    raise MCPOutputTooLarge(
+        f"{tool_name}: the response is {wire_size(summary):,} characters even with every list emptied, over "
+        f"the {effective:,}-character tool output budget (AGNES_MCP_SEARCH_MAX_CHARS); raise it. {next_step}"
+    )
 
 
 #: Default trailing sentence in :func:`_with_results` — read the document a
@@ -526,6 +552,7 @@ def compact_listing(
     dropped_note: str = _DEFAULT_DROPPED_NOTE,
     next_step: str,
     item_noun: str = "item",
+    trim: tuple[str, ...] = (),
 ) -> Any:
     """:func:`compact_search_results`'s shorten-then-drop algorithm,
     generalized to any list-shaped tool response whose growable field is not
@@ -558,7 +585,9 @@ def compact_listing(
 
     hits = list(items)
     total = len(hits)
-    payload = _fit_envelope_lists(payload, list_field=list_field, envelope_fields=envelope_fields, room=effective // 2)
+    payload = _fit_envelope_lists(
+        payload, list_field=list_field, envelope_fields=envelope_fields, room=effective // 2, trim=trim
+    )
 
     def _candidate(kept: list[Any], cap: int) -> dict:
         capped_envelope = _cap_envelope(payload, cap, envelope_fields=envelope_fields) if envelope_fields else payload

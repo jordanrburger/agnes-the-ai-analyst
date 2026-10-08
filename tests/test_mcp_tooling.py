@@ -638,6 +638,31 @@ class TestCompactNestedLists:
         assert set(out["truncated_lists"]) == {f"items[{i}].source.paths" for i in range(3)}
         assert out["truncated_note"].endswith("narrow it.")
 
+    def test_only_the_named_lists_are_cut(self):
+        paths = [f"folder/{i:05d}/with/a/long/enough/name" for i in range(1_000)]
+        connections = [{"id": f"c{i}", "name": f"conn {i}"} for i in range(3)]
+        payload = {"items": [{"id": i, "source": {"paths": paths, "connections": connections}} for i in range(3)]}
+        out = compact_nested_lists(payload, "x", walk=("items",), trim=("paths",), budget=3_000, next_step="n/a")
+        assert wire_size(out) <= 3_000
+        assert all(i["source"]["connections"] == connections for i in out["items"])
+        assert set(out["truncated_lists"]) == {f"items[{i}].source.paths" for i in range(3)}
+
+    def test_per_list_disclosure_collapses_to_a_summary_when_it_alone_overflows(self):
+        paths = [f"folder/{i:03d}" for i in range(300)]
+        payload = {"items": [{"id": i, "name": f"collection {i}", "source": {"paths": paths}} for i in range(80)]}
+        bare = {"items": [{"id": i, "name": f"collection {i}", "source": {"paths": []}} for i in range(80)]}
+        budget = wire_size(bare) + 1_000
+        out = compact_nested_lists(payload, "x", walk=("items",), trim=("paths",), budget=budget, next_step="n/a")
+        assert wire_size(out) <= budget
+        assert [i["id"] for i in out["items"]] == list(range(80))
+        assert out["truncated_lists"] == {"summary": {"lists": 80, "kept": 0, "total": 80 * 300}}
+        assert "80 list(s)" in out["truncated_note"]
+
+    def test_raises_when_even_emptied_lists_do_not_fit(self):
+        payload = {"items": [{"id": i, "name": "n" * 200, "source": {"paths": ["a"] * 50}} for i in range(50)]}
+        with pytest.raises(MCPOutputTooLarge, match="even with every list emptied"):
+            compact_nested_lists(payload, "x", walk=("items",), budget=2_000, next_step="n/a")
+
     def test_zero_budget_disables(self):
         payload = {"items": [{"source": {"paths": ["a"] * 1_000}}]}
         assert compact_nested_lists(payload, "x", walk=("items",), budget=0, next_step="n/a") is payload

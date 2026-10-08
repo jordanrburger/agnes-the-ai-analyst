@@ -2474,7 +2474,13 @@ class TestCollectionsListBudget:
                 "id": "col_big",
                 "name": "00_Customers",
                 "description": "d",
-                "source": {"type": "sharepoint", "type_label": "SharePoint", "paths": paths, "label": "x"},
+                "source": {
+                    "type": "sharepoint",
+                    "type_label": "SharePoint",
+                    "connections": [{"id": f"conn_{i}", "name": f"Conn {i}"} for i in range(3)],
+                    "paths": paths,
+                    "label": "x",
+                },
             },
         ]
         out = self._list(mod, {"items": items})
@@ -2485,4 +2491,5 @@ class TestCollectionsListBudget:
         assert kept == paths[: len(kept)]
         assert out["truncated"] is True
         assert out["truncated_lists"]["items[1].source.paths"] == {"kept": len(kept), "total": len(paths)}
-        assert "items[1].source.paths" in out["truncated_note"]
+        assert out["items"][1]["source"]["connections"] == items[1]["source"]["connections"]
+        assert "1 list(s)" in out["truncated_note"]

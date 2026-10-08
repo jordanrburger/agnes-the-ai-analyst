@@ -1602,6 +1602,7 @@ def register_foundation_tools(
             result,
             "collections_list",
             walk=("items",),
+            trim=("paths",),
             next_step=(
                 "Every file of a mirror stays reachable: list a folder's files with "
                 "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
@@ -1702,6 +1703,7 @@ def register_foundation_tools(
             ),
             next_step="lower `limit`, or narrow with `q`.",
             item_noun="file",
+            trim=("paths",),
         )
         # The offset to continue from, accounting for whatever ACTUALLY came
         # back in `files` — whether it is shorter than `limit` because the
