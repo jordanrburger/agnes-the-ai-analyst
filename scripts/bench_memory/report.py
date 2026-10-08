@@ -8,7 +8,7 @@ from typing import Any
 
 from scripts.bench_memory import cost, locomo, longmemeval, scoring
 from scripts.bench_memory.items import Item
-from scripts.bench_memory.run import ALL_ARMS, ARM_NAMES, NOTEBOOK_ARMS, Settings, _item_dir, read_jsonl
+from scripts.bench_memory.run import ALL_ARMS, ARM_NAMES, NOTEBOOK_ARMS, Settings, _item_dir, latest, read_jsonl
 
 
 def _accuracy(rows: list[dict]) -> float | None:
@@ -107,10 +107,12 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "e2e_cost_usd": None,
     }
     for arm in ALL_ARMS:
-        judged = [r for r in read_jsonl(settings.run_dir / arm / "judged.jsonl") if r["item_id"] in item_ids]
+        judged = [r for r in latest(read_jsonl(settings.run_dir / arm / "judged.jsonl")) if r["item_id"] in item_ids]
         if not judged:
             continue
-        diagnosis = {r["question_id"]: r["outcome"] for r in read_jsonl(settings.run_dir / arm / "diagnosis.jsonl")}
+        diagnosis = {
+            r["question_id"]: r["outcome"] for r in latest(read_jsonl(settings.run_dir / arm / "diagnosis.jsonl"))
+        }
         arm_result: dict[str, Any] = {}
         for dataset in ("locomo", "longmemeval"):
             rows = [r for r in judged if r["dataset"] == dataset]

@@ -160,7 +160,7 @@ def lme_judge(
     extractor: Any, *, kind: str, abstention: bool, question: str, answer: str, response: str
 ) -> dict[str, Any]:
     prompt = lme_prompt(kind, abstention=abstention, question=question, answer=answer, response=response)
-    raw = extractor.extract_json(prompt, max_tokens=20, json_schema=VERDICT_SCHEMA, schema_name="verdict")
+    raw = extractor.extract_json(prompt, max_tokens=200, json_schema=VERDICT_SCHEMA, schema_name="verdict")
     verdict = str(raw.get("verdict") or "").strip().lower()
     return {"correct": verdict == "yes", "label": verdict.upper() or "ERROR", "reasoning": ""}
 
@@ -179,7 +179,7 @@ notes say, not what could be inferred from general knowledge. Answer yes or no."
 def notes_contain(extractor: Any, *, notes: str, question: str, answer: str) -> bool:
     raw = extractor.extract_json(
         CONTAINS_PROMPT.format(notes=notes, question=question, answer=answer),
-        max_tokens=20,
+        max_tokens=200,
         json_schema=VERDICT_SCHEMA,
         schema_name="verdict",
     )

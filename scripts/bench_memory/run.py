@@ -63,6 +63,10 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return list({row["question_id"]: row for row in rows}.values())
+
+
 def append_jsonl(path: Path, row: dict[str, Any]) -> None:
     with _write_lock:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -314,7 +318,7 @@ def judge(settings: Settings, arm: str) -> None:
     rows = sorted(read_jsonl(settings.run_dir / arm / "answers.jsonl"), key=lambda r: r.get("error") is None)
     answers = list({r["question_id"]: r for r in rows}.values())
     path = settings.run_dir / arm / "judged.jsonl"
-    done = {row["question_id"] for row in read_jsonl(path)}
+    done = {row["question_id"] for row in latest(read_jsonl(path)) if row["j"]["label"] != "ERROR"}
     pending = [row for row in answers if row["question_id"] not in done]
     extractor = _extractor(settings.judge_model)
 
@@ -331,13 +335,26 @@ def judge(settings: Settings, arm: str) -> None:
     print(f"{arm}: judged {len(pending)} answers", flush=True)
 
 
+def _classify(extractor: Any, row: dict, directory: Path) -> str:
+    meta = json.loads((directory / "notebook.json").read_text())
+    delivered = (directory / "notebook.md").read_text()
+    if scoring.notes_contain(extractor, notes=delivered, question=row["question"], answer=row["gold"]):
+        return "written, not used"
+    all_notes = (directory / "notebook_all.md").read_text()
+    if meta["shadowed_notes"] and scoring.notes_contain(
+        extractor, notes=all_notes, question=row["question"], answer=row["gold"]
+    ):
+        return "shadowed by the budget"
+    return "never written"
+
+
 def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
     from src.observability.llm_context import llm_context
 
     by_id = {item.item_id: item for item in items}
-    judged = read_jsonl(settings.run_dir / arm / "judged.jsonl")
+    judged = latest(read_jsonl(settings.run_dir / arm / "judged.jsonl"))
     path = settings.run_dir / arm / "diagnosis.jsonl"
-    done = {row["question_id"] for row in read_jsonl(path)}
+    done = {row["question_id"] for row in read_jsonl(path) if not row["outcome"].startswith("diagnosis error")}
     extractor = _extractor(settings.judge_model)
 
     def one(row: dict) -> dict:
@@ -346,20 +363,11 @@ def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
         if row["abstention"]:
             return {"question_id": row["question_id"], "outcome": "abstention missed"}
         directory = _item_dir(settings, arm, by_id[row["item_id"]])
-        delivered = (directory / "notebook.md").read_text()
-        meta = json.loads((directory / "notebook.json").read_text())
         with llm_context(workload="memory_benchmark", purpose=f"diagnose:{arm}"):
-            if scoring.notes_contain(extractor, notes=delivered, question=row["question"], answer=row["gold"]):
-                outcome = "written, not used"
-            elif meta["shadowed_notes"] and scoring.notes_contain(
-                extractor,
-                notes=(directory / "notebook_all.md").read_text(),
-                question=row["question"],
-                answer=row["gold"],
-            ):
-                outcome = "shadowed by the budget"
-            else:
-                outcome = "never written"
+            try:
+                outcome = _classify(extractor, row, directory)
+            except Exception as exc:  # noqa: BLE001
+                outcome = f"diagnosis error: {str(exc)[:120]}"
         return {"question_id": row["question_id"], "outcome": outcome}
 
     pending = [row for row in judged if row["question_id"] not in done and row["item_id"] in by_id]
