@@ -173,7 +173,7 @@ export function InboxToolbar({
           <DisplayMenu display={display} onChange={onDisplay} />
         </div>
       </div>
-      <div className="tw:px-4 tw:pb-3">
+      <div className="tw:px-4" style={{ paddingBottom: 12 }}>
         <ToggleGroup
           type="single"
           size="small"

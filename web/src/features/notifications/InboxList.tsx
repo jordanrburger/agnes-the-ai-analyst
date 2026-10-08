@@ -150,7 +150,10 @@ export function InboxList({
       {groups.map((group) => (
         <section key={group.key} aria-label={group.label ?? undefined}>
           {group.label && (
-            <h2 className="tw:m-0 tw:px-4 tw:pt-4 tw:pb-1 tw:text-xs tw:font-medium tw:text-muted-foreground">
+            <h2
+              className="tw:m-0 tw:px-4 tw:pt-4 tw:text-xs tw:font-medium tw:text-muted-foreground"
+              style={{ paddingBottom: 4 }}
+            >
               {group.label}
             </h2>
           )}
