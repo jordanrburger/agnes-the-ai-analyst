@@ -3744,7 +3744,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # read-only, with no INLINE editor anywhere on them — but the model detail
 # page does now offer a real write affordance: the F3 "detach & override"
 # escape hatch (commit 52d52e772), a `Detach to edit` button available to an
-# admin on Postgres (see semantic_layer_detail.html). It detaches the model
+# admin on Postgres (the React route web/src/routes/semantic-layer/$slug/). It detaches the model
 # from its source's provenance and hands it to the manual editor rather than
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
@@ -3814,7 +3814,7 @@ def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
 #: retired ``/catalog/semantics``.
 #:
 #: "All", not "Metrics"/"Glossary": ONE model's tabs already carry those two
-#: names a level down (``_SEMANTIC_LAYER_TABS``), and these are a different
+#: names a level down (``SEMANTIC_LAYER_TABS`` in app/services/semantic_model_overview.py), and these are a different
 #: collection — every row in the instance, including the many written by hand,
 #: by ``yaml_import`` or by a connector with no Ossie document behind them.
 #: Those rows appear on no model card, which is why folding the page in could
