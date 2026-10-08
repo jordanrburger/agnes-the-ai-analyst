@@ -86,7 +86,7 @@ function HostedInPane(args: ComponentProps<typeof SidePanel>) {
     <div
       style={{
         position: 'relative',
-        width: 640,
+        width: 960,
         height: 360,
         border: '1px solid var(--ds-border)',
       }}
@@ -109,8 +109,7 @@ export const HostedInAPane: Story = {
     await expect(
       await within(canvasElement).findByRole('dialog', { name: samplePackage.name }),
     ).toBeVisible()
-    await expect(
-      within(canvasElement).getByRole('button', { name: 'Back to the list' }),
-    ).toBeVisible()
+    await expect(within(canvasElement).getByRole('button', { name: 'Close' })).toBeVisible()
+    await expect(canvasElement.querySelector('[data-pane-scrim]')).not.toBeNull()
   },
 }

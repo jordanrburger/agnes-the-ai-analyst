@@ -9,10 +9,22 @@ import {
   type InboxDisplay,
 } from './display'
 import { spaPortalContainer } from '../../patterns/spaPortalContainer'
+import { useElementWidth } from '../../patterns/useElementWidth'
 import { cappedCount } from './format'
 import type { InboxTab } from './inboxSearch'
 
 const ORDERING_ITEMS: SelectItem[] = ORDERINGS.map((o) => ({ value: o.value, label: o.label }))
+
+export const COMPACT_WIDTH = 380
+
+const VISUALLY_HIDDEN: CSSProperties = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+}
 
 export function iconButtonStyle(phone: boolean): CSSProperties {
   return { width: phone ? 44 : 28, height: phone ? 44 : 28, color: 'var(--ds-text-muted)' }
@@ -229,8 +241,14 @@ export function InboxToolbar({
   onDeleteRead,
   phone,
 }: InboxToolbarProps) {
+  const [row, setRow] = useState<HTMLElement | null>(null)
+  const rowWidth = useElementWidth(row)
   const tabs = (
-    <div role="tablist" aria-label="Inbox sections" style={{ display: 'flex', gap: 2 }}>
+    <div
+      role="tablist"
+      aria-label="Inbox sections"
+      style={{ display: 'flex', gap: 2, flex: '0 0 auto', whiteSpace: 'nowrap' }}
+    >
       <Tab
         active={tab === 'needs_you'}
         label="Needs you"
@@ -247,13 +265,15 @@ export function InboxToolbar({
       />
     </div>
   )
+  const compact = rowWidth > 0 && rowWidth < COMPACT_WIDTH
   return (
     <div style={{ borderBottom: '1px solid var(--ds-border)' }}>
       <div
+        ref={setRow}
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: 12,
+          gap: 8,
           height: phone ? 52 : 48,
           padding: '0 12px 0 18px',
           boxSizing: 'border-box',
@@ -261,12 +281,26 @@ export function InboxToolbar({
       >
         <h1
           className="tw:m-0"
-          style={{ fontSize: 15, fontWeight: 600, color: 'var(--ds-text-primary)' }}
+          style={{
+            fontSize: 15,
+            fontWeight: 600,
+            color: 'var(--ds-text-primary)',
+            flex: '0 0 auto',
+            ...(compact && !phone ? VISUALLY_HIDDEN : {}),
+          }}
         >
           Inbox
         </h1>
         {!phone && tabs}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div
+          style={{
+            marginLeft: 'auto',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 2,
+            flex: '0 0 auto',
+          }}
+        >
           {tab === 'updates' && updatesCount > 0 && (
             <Tooltip tooltip="Mark all as read" triggerAsChild>
               <Button

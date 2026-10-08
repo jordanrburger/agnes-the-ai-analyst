@@ -1069,6 +1069,62 @@ describe('Inbox status marks', () => {
   })
 })
 
+describe('Inbox header fit', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  function listWidth(width: number) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width,
+      height: 48,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: 48,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+  }
+
+  const mountUpdates = () =>
+    mount([], [[item('m1', 'First', { read_at: read }), item('m2', 'Second')]], {
+      at: `${PAGE}?tab=updates`,
+    })
+
+  it('keeps the tabs and all four icon buttons, and hides only the title text, at 340px', async () => {
+    listWidth(340)
+    mountUpdates()
+    await screen.findByText('First')
+    const title = screen.getByRole('heading', { level: 1, name: 'Inbox' })
+    expect(title.style.clip).toBe('rect(0px)')
+    expect(title).toBeInTheDocument()
+    const tablist = screen.getByRole('tablist')
+    expect(tablist.style.whiteSpace).toBe('nowrap')
+    expect(tablist.style.flex).toContain('0 0 auto')
+    expect(within(tablist).getAllByRole('tab')).toHaveLength(2)
+    const names = ['Mark all as read', 'Delete all read', 'Filter', 'Display']
+    names.forEach((name) =>
+      expect(screen.getByRole('button', { name: new RegExp(`^${name}`) })).toBeInTheDocument(),
+    )
+  })
+
+  it('draws the icon buttons 28px wide, 2px apart', async () => {
+    listWidth(340)
+    mountUpdates()
+    await screen.findByText('First')
+    const markAll = screen.getByRole('button', { name: 'Mark all as read' })
+    expect(markAll).toHaveStyle({ width: '28px', height: '28px' })
+    expect(markAll.parentElement).toHaveStyle({ gap: '2px' })
+  })
+
+  it('shows the title at a comfortable width', async () => {
+    listWidth(500)
+    mountUpdates()
+    await screen.findByText('First')
+    expect(screen.getByRole('heading', { level: 1, name: 'Inbox' }).style.clip).toBe('')
+  })
+})
+
 describe('Inbox status tooltip', () => {
   it('explains a mark in a tooltip on hover', async () => {
     mount(

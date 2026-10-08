@@ -8,7 +8,7 @@ import {
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PaneHostContext } from './PaneHost'
 import { SidePanel } from './SidePanel'
 
@@ -154,14 +154,25 @@ describe('SidePanel — URL-addressable open state', () => {
 })
 
 describe('SidePanel hosted in a pane', () => {
-  function Hosted({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
+  function Hosted({
+    onOpenChange,
+    size,
+  }: {
+    onOpenChange?: (open: boolean) => void
+    size?: 'default' | 'wide'
+  }) {
     const [element, setElement] = useState<HTMLElement | null>(null)
     return (
       <>
         <button type="button">Outside</button>
         <div data-testid="pane">
           <PaneHostContext.Provider value={{ element }}>
-            <SidePanel open onOpenChange={(next) => onOpenChange?.(next)} title="Record alpha">
+            <SidePanel
+              open
+              size={size}
+              onOpenChange={(next) => onOpenChange?.(next)}
+              title="Record alpha"
+            >
               <p>Body content</p>
             </SidePanel>
           </PaneHostContext.Provider>
@@ -171,39 +182,93 @@ describe('SidePanel hosted in a pane', () => {
     )
   }
 
-  it('renders inside the pane host, filling it, without an overlay', async () => {
+  function paneWidth(width: number) {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width,
+      height: 400,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+  }
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('is a right-anchored drawer inside the host with a scrim over the pane only', async () => {
+    paneWidth(900)
     render(<Hosted />)
     const dialog = await screen.findByRole('dialog', { name: 'Record alpha' })
-    expect(screen.getByTestId('host')).toContainElement(dialog)
+    const host = screen.getByTestId('host')
+    expect(host).toContainElement(dialog)
     expect(dialog.style.position).toBe('absolute')
-    expect(dialog.style.width).toBe('100%')
-    expect(screen.getByTestId('host').children).toHaveLength(1)
+    expect(dialog.style.right).toBe('0px')
+    expect(dialog.style.width).toBe('min(37.5rem, 100%)')
+    const scrim = host.querySelector('[data-pane-scrim]')
+    expect(scrim).not.toBeNull()
+    expect(screen.getByTestId('pane')).toContainElement(scrim as HTMLElement)
+    expect(
+      screen.getByRole('button', { name: 'Outside' }).closest('[data-testid="pane"]'),
+    ).toBeNull()
   })
 
-  it('stays open when something outside it is pressed, and closes on its own back control, with no second close button', async () => {
+  it('uses the wide scale when asked', async () => {
+    paneWidth(900)
+    render(<Hosted size="wide" />)
+    expect((await screen.findByRole('dialog')).style.width).toBe('min(46rem, 100%)')
+  })
+
+  it('has its own close X and no back control', async () => {
+    paneWidth(900)
+    render(<Hosted />)
+    await screen.findByRole('dialog', { name: 'Record alpha' })
+    expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to the list' })).toBeNull()
+  })
+
+  it('closes on a click on the scrim, and not on a click elsewhere', async () => {
+    paneWidth(900)
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
     render(<Hosted onOpenChange={onOpenChange} />)
     await screen.findByRole('dialog', { name: 'Record alpha' })
     await user.click(screen.getByRole('button', { name: 'Outside' }))
     expect(onOpenChange).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Back to the list' }))
+    await user.click(screen.getByTestId('host').querySelector('[data-pane-scrim]') as HTMLElement)
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('shows a back control instead of the X', async () => {
-    render(<Hosted />)
-    await screen.findByRole('dialog', { name: 'Record alpha' })
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Back to the list' })).toHaveTextContent('Back')
-  })
-
-  it('closes on Escape', async () => {
+  it('closes on its X', async () => {
+    paneWidth(900)
     const user = userEvent.setup()
     const onOpenChange = vi.fn()
     render(<Hosted onOpenChange={onOpenChange} />)
     await screen.findByRole('dialog', { name: 'Record alpha' })
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('closes on Escape before anything behind it', async () => {
+    paneWidth(900)
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const behind = vi.fn()
+    document.addEventListener('keydown', behind)
+    render(<Hosted onOpenChange={onOpenChange} />)
+    await screen.findByRole('dialog', { name: 'Record alpha' })
     await user.keyboard('{Escape}')
     expect(onOpenChange).toHaveBeenCalledWith(false)
+    document.removeEventListener('keydown', behind)
+  })
+
+  it('fills a narrow pane and shows no scrim band', async () => {
+    paneWidth(600)
+    render(<Hosted />)
+    const dialog = await screen.findByRole('dialog', { name: 'Record alpha' })
+    expect(dialog.style.width).toBe('100%')
+    expect(screen.getByTestId('host').querySelector('[data-pane-scrim]')).toBeNull()
   })
 })
