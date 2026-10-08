@@ -314,11 +314,14 @@
     },
     {
       "path": "/catalog/t/{table_id}",
-      "spa": false,
+      "spa": true,
+      "legacy": false,
+      "sheet": true,
       "title": "Table",
       "chrome": "app",
       "admin": false,
-      "entity": "table"
+      "entity": "table",
+      "detail_back": "data_package"
     },
     {
       "path": "/catalog/r/{slug}",

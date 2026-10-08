@@ -322,6 +322,24 @@ def test_chain_unavailable_is_503_without_detail(env):
     assert r.json() == {"error": "chain_unavailable"}
 
 
+def test_same_key_after_chain_unavailable_is_402_purchase_released_naming_it(env):
+    session_id = _session()
+    _mandate("ag_buyer", session_id)
+    env["chain"].unavailable = True
+    body = _body()
+    first = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert first.status_code == 503
+    assert first.json() == {"error": "chain_unavailable"}
+    env["chain"].unavailable = False
+    again = env["client"].post("/api/v1/wallet/purchases", headers=_chat_headers(session_id), json=body)
+    assert again.status_code == 402
+    assert again.json() == {
+        "error": "purchase_released",
+        "detail": "this purchase was released before payment (chain_unavailable); retry with a new idempotency key",
+    }
+    assert env["merchant"].paid == []
+
+
 def test_undelivered_purchase_is_signed_but_not_delivered(env):
     session_id = _session()
     _mandate("ag_buyer", session_id)

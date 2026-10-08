@@ -53,17 +53,6 @@
       "shared": []
     },
     {
-      "route": "/catalog/t/{table_id}",
-      "heads": {
-        "jinja": ["app/web/templates/catalog_table_detail.html"],
-        "react": [
-          "web/src/routes/catalog/t/$table_id.tsx",
-          "web/src/features/catalog-table-detail/"
-        ]
-      },
-      "shared": []
-    },
-    {
       "route": "/catalog/r/{slug}",
       "heads": {
         "jinja": ["app/web/templates/catalog_recipe_detail.html"],

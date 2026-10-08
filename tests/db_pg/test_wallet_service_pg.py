@@ -260,6 +260,53 @@ def test_rpc_on_another_chain_refuses_before_signing_and_releases(repo, world, a
     assert [tuple(r) for r in rows] == [("released", "chain_unavailable")]
 
 
+@pytest.mark.parametrize("failing", ["chain_id", "token_domain"])
+def test_unreachable_rpc_releases_as_chain_unavailable_and_replays_that_name(repo, world, account, failing):
+    from src.wallet.chain import ChainUnavailable
+
+    if failing == "chain_id":
+        chain = FakeChain(unavailable=True)
+    else:
+        chain = FakeChain(domain_error=ChainUnavailable("token domain undecodable"))
+    merchant = FakeMerchant()
+    signer = CountingSigner(account)
+    req = _request()
+    with pytest.raises(ChainUnavailable):
+        _purchase(_service(repo, merchant, account, signer=signer, chain=chain), req)
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).all()
+    assert [tuple(r) for r in rows] == [("released", "chain_unavailable")]
+    with pytest.raises(WalletRefused) as exc:
+        _purchase(_service(repo, merchant, account, signer=signer), req)
+    assert exc.value.code is Refusal.purchase_released
+    assert "(chain_unavailable)" in exc.value.detail
+    assert "signing_unavailable" not in exc.value.detail
+    assert signer.calls == 0
+    assert merchant.paid == []
+
+
+def test_signer_mismatch_releases_as_signing_unavailable(repo, world, account):
+    from src.wallet.signer import SignerMismatch
+
+    class MismatchedSigner(CountingSigner):
+        def sign_authorization(self, auth, token_name, token_version, network):
+            self.calls += 1
+            raise SignerMismatch("authorization is not from the operating address")
+
+    merchant = FakeMerchant()
+    req = _request()
+    with pytest.raises(SignerMismatch):
+        _purchase(_service(repo, merchant, account, signer=MismatchedSigner(account)), req)
+    with repo._engine.connect() as conn:
+        rows = conn.execute(sa.text("SELECT state, refusal FROM wallet_purchases")).all()
+    assert [tuple(r) for r in rows] == [("released", "signing_unavailable")]
+    with pytest.raises(WalletRefused) as exc:
+        _purchase(_service(repo, merchant, account), req)
+    assert exc.value.code is Refusal.purchase_released
+    assert "(signing_unavailable)" in exc.value.detail
+    assert merchant.paid == []
+
+
 def test_default_chain_is_the_wallets_network(repo, world, account, monkeypatch):
     base = _base_world(repo, account)
     asked: list[str] = []

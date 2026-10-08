@@ -1146,6 +1146,9 @@ def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined(
     # tests/test_chat_tool_rendering_ui.py) — ship its registry block too so
     # the shipped function runs unmodified.
     labels = chat[chat.index("const _TOOL_LABELS") : chat.index("function renderApprovalRequest")]
+    masking = chat[
+        chat.index("const _HEADER_CONTAINER_RE") : chat.index("/** A labeled, syntax-highlighted JSON block")
+    ]
     cases = [
         {"tool": "agnes_query", "args": {"sql": "SELECT 1"}},
         {"cancelled": True},
@@ -1154,6 +1157,8 @@ def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined(
     ]
     script = (
         labels
+        + "\n"
+        + masking
         + "\n"
         + decl.group(0)
         + "\n"

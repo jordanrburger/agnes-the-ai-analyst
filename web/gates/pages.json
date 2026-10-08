@@ -686,6 +686,12 @@
       "seed": "doc-page"
     },
     {
+      "path": "/catalog/t/{table_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "table"
+    },
+    {
       "path": "/semantic-layer/{slug}/{_splat:path}",
       "maxDiffRatio": 0.001,
       "masks": [],

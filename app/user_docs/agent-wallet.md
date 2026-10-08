@@ -634,7 +634,10 @@ fetch and pay for a service.
 
 Every purchase carries an idempotency key. If a call fails or its answer is
 lost, retry with the **same** key: the stored result comes back and nothing is
-paid twice. A new key is a new purchase. While the wallet is frozen, halted or
+paid twice. A new key is a new purchase. The one exception: when a same-key retry
+answers `purchase_released`, the purchase was released before payment and a new
+key is safe. Never switch keys after an ambiguous failure, such as a lost answer
+or a timeout. While the wallet is frozen, halted or
 switched off, or your allowance is frozen, a retry of a signed purchase is not
 sent to the merchant again: it comes back as `signed` with
 `response_available: false` (or the stored response, if there is one) and
@@ -654,7 +657,8 @@ A refusal names its reason and nothing was paid; do not repeat the same call.
 |---|---|
 | `wallet_disabled`, `wallet_not_configured`, `wallet_frozen` | The wallet is off, has no key or RPC yet, or is frozen. |
 | `wallet_halted` | Reconciliation stopped on a chain mismatch; an admin must check the chain and resume it. |
-| `chain_unavailable` | The chain endpoint points at another network. The hold was released and nothing was paid. |
+| `chain_unavailable` | The wallet's own chain endpoint points at another network (a 402 refusal) or could not be reached (a 503). Either way it is an Agnes-side failure and the purchase was released before payment; a same-key retry answers `purchase_released (chain_unavailable)`. |
+| `signing_unavailable` | The wallet's signing key does not match its operating address (a 503). The purchase was released before payment; an admin checks the wallet key. |
 | `wallet_requires_agent` | The call does not come from an agent working for the calling person: no agent, a shared chat joined as a participant, or a session working for someone else. |
 | `no_active_mandate`, `mandate_exhausted` | No budget for this agent, or it is used up. |
 | `allowance_missing`, `allowance_daily_exhausted`, `allowance_monthly_exhausted`, `user_frozen` | The person's allowance does not allow it. |
