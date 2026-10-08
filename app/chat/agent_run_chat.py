@@ -221,6 +221,7 @@ def open_chat_run(
     session_id: str,
     prompt: str,
     triggered_by_user_id: str | None,
+    turn_id: str | None = None,
 ) -> ChatRun | None:
     """Open an ``agent_runs`` row for one chat turn; ``None`` if it cannot be.
 
@@ -272,6 +273,7 @@ def open_chat_run(
             triggered_by_user_id=triggered_by_user_id,
             session_id=session_id,
             started_at=datetime.now(UTC),
+            turn_id=turn_id,
         )
         return ChatRun(run_id=run_id, owner_is_chatting=owner_is_chatting, owner_user_id=owner_user_id)
     except RequiresPostgresBackend:
