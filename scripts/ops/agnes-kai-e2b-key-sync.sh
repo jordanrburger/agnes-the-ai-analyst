@@ -19,9 +19,21 @@ dc() { docker compose "$@"; }
 PENDING_TMP=""
 trap '[ -z "$PENDING_TMP" ] || rm -f "$PENDING_TMP"' EXIT
 
+resolve_api_service() {
+    local running candidate
+    running=$(dc "$@" ps --services --status running 2>/dev/null) || return 1
+    for candidate in app api1; do
+        if grep -qx "$candidate" <<<"$running"; then
+            API_SERVICE="$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
 read_key() {
     local out rc=0
-    out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key get) || rc=$?
+    out=$(dc "$@" exec -T "$API_SERVICE" python -m scripts.kai_e2b_key get) || rc=$?
     if [ "$rc" -eq 3 ]; then KEY=""; return 0; fi
     if [ "$rc" -ne 0 ]; then return 1; fi
     if ! [[ "$out" =~ ^e2b_[A-Za-z0-9]+$ ]]; then
@@ -33,7 +45,7 @@ read_key() {
 
 read_domain() {
     local out rc=0
-    out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key domain) || rc=$?
+    out=$(dc "$@" exec -T "$API_SERVICE" python -m scripts.kai_e2b_key domain) || rc=$?
     if [ "$rc" -eq 3 ]; then DOMAIN=""; return 0; fi
     if [ "$rc" -ne 0 ]; then return 1; fi
     case "$out" in
@@ -77,19 +89,25 @@ build_template() {
 
 KEY=""
 DOMAIN=""
+API_SERVICE=""
 case "$MODE" in
     boot)
-        if ! read_key "$@"; then
+        resolve_api_service "$@" || say "WARN: no running API service found"
+        if [ -z "$API_SERVICE" ] || ! read_key "$@"; then
             KEY=""
             say "WARN: could not read the E2B key from the vault; the engine starts without E2B"
         fi
-        if ! read_domain "$@"; then
+        if [ -z "$API_SERVICE" ] || ! read_domain "$@"; then
             DOMAIN=""
             say "WARN: could not read the E2B domain; the engine starts with the deployment's E2B_DOMAIN, if any"
         fi
         write_block
         ;;
     apply)
+        if ! resolve_api_service "$@"; then
+            say "no running API service (app or api1) found; nothing changed"
+            exit 1
+        fi
         if ! read_key "$@"; then
             say "could not read the E2B key from the vault; nothing changed"
             exit 1

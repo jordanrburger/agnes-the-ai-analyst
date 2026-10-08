@@ -10,11 +10,17 @@ SEED = "HOST_MODULE=jwt\nSANDBOX_BACKEND_DEFAULT=keboola\n"
 FAKE_DOCKER = """#!/bin/bash
 echo "$*" >> "$FAKE_CALLS"
 case "$*" in
-  *"exec -T app python -m scripts.kai_e2b_key domain"*)
+  *"ps --services --status running"*)
+    printf '%s\n' $FAKE_RUNNING
+    exit 0
+    ;;
+  *"exec -T "*" python -m scripts.kai_e2b_key domain"*)
+    case "$*" in *"exec -T $FAKE_EXEC_OK "*) ;; *) exit 1 ;; esac
     printf '%s' "$FAKE_DOMAIN"
     exit "${FAKE_DOMAIN_RC:-3}"
     ;;
-  *"exec -T app python -m scripts.kai_e2b_key get"*)
+  *"exec -T "*" python -m scripts.kai_e2b_key get"*)
+    case "$*" in *"exec -T $FAKE_EXEC_OK "*) ;; *) exit 1 ;; esac
     echo "kai_e2b_key: fake cli diagnostics" >&2
     printf '%s' "$FAKE_KEY"
     exit "${FAKE_GET_RC:-0}"
@@ -53,10 +59,12 @@ def host(tmp_path):
             "FAKE_CALLS": str(calls),
             "FAKE_KEY": key,
             "FAKE_GET_RC": str(get_rc),
+            "FAKE_RUNNING": "app",
         }
         env.pop("COMPOSE_FILE", None)
         env.pop("KAI_SANDBOX_BACKEND", None)
         env.update(extra)
+        env["FAKE_EXEC_OK"] = (env["FAKE_RUNNING"].split() or ["none"])[0]
         return subprocess.run(["bash", str(SCRIPT), mode], env=env, capture_output=True, text=True, check=False)
 
     run.env_file = env_file
@@ -249,3 +257,26 @@ def test_no_domain_writes_no_domain_line(host):
     r = host("apply")
     assert r.returncode == 0
     assert "E2B_DOMAIN" not in host.env_file.read_text()
+
+
+def test_apply_on_a_role_split_deployment_execs_into_api1(host):
+    r = host("apply", FAKE_RUNNING="api1\nkai-agent")
+    assert r.returncode == 0
+    assert "E2B_API_KEY=e2b_abc" in host.env_file.read_text()
+    execs = [c for c in host.calls() if " exec -T " in f" {c} "]
+    assert execs and all("exec -T api1 " in c for c in execs)
+
+
+def test_apply_without_a_running_api_service_changes_nothing(host):
+    before = host.env_file.read_bytes()
+    r = host("apply", FAKE_RUNNING="kai-agent")
+    assert r.returncode == 1
+    assert host.env_file.read_bytes() == before
+    assert _mutating(host.calls()) == []
+
+
+def test_boot_without_a_running_api_service_writes_placeholder_block(host):
+    r = host("boot", FAKE_RUNNING="kai-agent")
+    assert r.returncode == 0
+    assert host.env_file.read_text().endswith(PLACEHOLDER_BLOCK)
+    assert _mutating(host.calls()) == []
