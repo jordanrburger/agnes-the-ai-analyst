@@ -1,5 +1,5 @@
 ---
-paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_cost.py", "app/services/usage_stats.py", "app/api/admin_sessions.py", "app/api/broker.py", "app/api/admin_usage.py", "app/api/broker_agent_policy.py", "src/repositories/llm_calls*.py"]
+paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_cost.py", "app/services/usage_stats.py", "app/api/admin_sessions.py", "app/api/broker.py", "app/api/admin_usage.py", "app/api/broker_agent_policy.py", "src/repositories/llm_calls*.py", "app/api/admin_session_analysis.py", "src/conversation_export.py", "src/repositories/graph_ingest_runs_pg.py"]
 ---
 
 # LLM cost accounting (`src/llm_pricing.py`)

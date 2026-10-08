@@ -1,5 +1,5 @@
 ---
-paths: ["src/session_analysis/**", "services/session_processors/**", "app/worker/kinds_session_*.py", "app/api/admin_session_analysis.py", "services/scheduler/__main__.py", "src/repositories/session_facets*.py", "src/repositories/session_topics*.py"]
+paths: ["src/session_analysis/**", "services/session_processors/**", "app/worker/kinds_session_*.py", "app/api/admin_session_analysis.py", "services/scheduler/__main__.py", "src/repositories/session_facets*.py", "src/repositories/session_topics*.py", "src/repositories/session_facet_embeddings_pg.py", "app/api/admin_sessions.py"]
 ---
 
 # Session analysis (conversation facet extraction)
