@@ -601,7 +601,7 @@ def _corporate_memory_import_schedule() -> "str | None":
         if not use_pg() or get_memory_config() is None:
             return None
     except Exception:
-        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-import row")
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory rows")
         return None
     return _seconds_to_schedule(3600)
 

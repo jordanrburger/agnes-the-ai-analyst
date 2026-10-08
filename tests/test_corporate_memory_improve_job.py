@@ -1,5 +1,7 @@
 import pytest
 
+from src.repository_errors import RequiresPostgresBackend
+
 
 def test_skips_when_memory_is_off(monkeypatch):
     import app.worker.kinds_corporate_memory as mod
@@ -49,3 +51,18 @@ def test_an_unusable_llm_configuration_raises(monkeypatch):
     monkeypatch.setattr(mod, "_build_extractor", boom)
     with pytest.raises(ValueError):
         mod.run_corporate_memory_improve({})
+
+
+def test_skips_on_the_duckdb_backend(monkeypatch):
+    import app.worker.kinds_corporate_memory as mod
+
+    def refuse():
+        raise RequiresPostgresBackend("corporate memory improvement")
+
+    monkeypatch.setattr(mod, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: {"model": "m1"})
+    monkeypatch.setattr(mod, "_require_postgres", refuse)
+    assert mod.run_corporate_memory_improve({}) == {
+        "status": "skipped",
+        "reason": "requires the Postgres app-state backend",
+    }
