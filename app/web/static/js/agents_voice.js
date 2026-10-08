@@ -15,7 +15,7 @@
     artifact_not_found: 'That artifact no longer exists, or you cannot open it.',
     instructions_too_long: 'The artifact is too long to be an agent\'s instructions. Shorten it first.',
     instruction_artifact_owner_cannot_read: 'The agent\'s owner cannot read the artifact. Share it with them first.',
-    instruction_artifact_unreadable: 'The artifact\'s published content could not be read. Publish a new version and try again.',
+    instruction_artifact_unreadable: 'The artifact\'s published content could not be read right now. Try again; if it keeps failing, publish a new version.',
     artifacts_disabled: 'Artifacts are switched off on this instance.',
     requires_postgres_backend: 'This needs the Postgres app-state backend, which this instance does not run.',
     invalid_voice_settings: 'Check the voice name and the phone number. Write the number in international format, for example +420 followed by the number.'

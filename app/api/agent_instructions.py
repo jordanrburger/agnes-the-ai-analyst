@@ -119,7 +119,7 @@ async def put_instruction_artifact(
         raise _err(
             422,
             "instruction_artifact_unreadable",
-            "The artifact's published content could not be read; publish a new version and try again.",
+            "The artifact's published content could not be read right now; try again, and if it keeps failing, publish a new version.",
         ) from exc
     agent_prompt_bindings_repo().bind_artifact(agent_id, artifact_id=str(artifact["id"]), updated_by=user["id"])
     return _response(row, viewer)
