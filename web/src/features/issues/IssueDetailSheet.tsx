@@ -197,19 +197,14 @@ function CommentItem({
   const facet = commentFacet(comment.author_kind)
 
   return (
-    <li
-      className={'iss-comment tw:flex tw:flex-col tw:gap-1 ' + facet.align}
-      style={facet.style}
-    >
-      <div className="iss-comment-meta tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
-        <span className="iss-comment-author" style={COMMENT_AUTHOR}>
-          {authorName(comment)}
-        </span>
+    <li className={'tw:flex tw:flex-col tw:gap-1 ' + facet.align} style={facet.style}>
+      <div className="tw:flex tw:items-center tw:gap-2" style={COMMENT_META}>
+        <span style={COMMENT_AUTHOR}>{authorName(comment)}</span>
         <Badge variant="tag">{facet.label}</Badge>
         <span>{fmtTime(comment.created_at)}</span>
       </div>
       {comment.body ? (
-        <div className="iss-comment-body" style={COMMENT_BODY}>
+        <div style={COMMENT_BODY}>
           <IssueMarkdown components={components}>{comment.body}</IssueMarkdown>
         </div>
       ) : null}
@@ -357,7 +352,7 @@ export function IssueDetailSheetBody({
   const [deleting, setDeleting] = useState<IssueCommentUpload | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
 
-  if (error) return <StateView state="failed" message={'Failed to load: ' + error} />
+  if (error && !detail) return <StateView state="failed" message={'Failed to load: ' + error} />
   if (loading || !detail) return <StateView state="loading" message="Loading…" />
 
   const facts = contextFacts(detail)
@@ -443,7 +438,7 @@ export function IssueDetailSheetBody({
           {detail.comments.length === 0 ? (
             <p className="tw:text-neutral-500">No comments yet.</p>
           ) : (
-            <ul className="iss-comments tw:flex tw:flex-col tw:gap-3">
+            <ul className="tw:flex tw:flex-col tw:gap-3">
               {detail.comments.map((comment) => (
                 <CommentItem key={comment.id} comment={comment} onAskDelete={setDeleting} />
               ))}

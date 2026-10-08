@@ -154,7 +154,7 @@ function MyIssuesRoute() {
         <IssueDetailSheetBody
           detail={detail.data}
           loading={detail.isPending}
-          error={detail.isError && !detail.data ? detail.error.message : null}
+          error={detail.isError ? detail.error.message : null}
           composer={composer}
           onReportNew={
             window.AgnesIssueReport
