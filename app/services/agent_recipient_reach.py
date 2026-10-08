@@ -42,7 +42,7 @@ _NOUN = {
 
 
 def hidden_label(types: list[str]) -> str | None:
-    """ "1 collection you can't see", or "N items you can't see" when mixed."""
+    """ "1 collection you can’t see", or "N items you can’t see" when mixed."""
     if not types:
         return None
     kinds = set(types)
@@ -50,7 +50,37 @@ def hidden_label(types: list[str]) -> str | None:
         one, many = _NOUN.get(types[0], ("item", "items"))
     else:
         one, many = "item", "items"
-    return f"{len(types)} {one if len(types) == 1 else many} you can't see"
+    return f"{len(types)} {one if len(types) == 1 else many} you can’t see"
+
+
+def _readable_memory_domains(caller_id: str, domain_ids: list[str]) -> frozenset[str]:
+    """Domains whose notes the caller can actually read.
+
+    A domain grant is additive: it reveals notes restricted to a group, it
+    does not hide the rest. So a domain is the caller's when they hold a
+    grant on it, or when at least one non-personal note in it is open to
+    them by audience (everyone, or one of their groups).
+    """
+    from src.repositories import (
+        knowledge_repo,
+        memory_domains_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+    )
+
+    granted = set(resource_grants_repo().list_resource_ids_for_user(caller_id, "memory_domain"))
+    visible = {d for d in domain_ids if d in granted}
+    rest = [d for d in domain_ids if d not in visible]
+    if rest:
+        slugs = memory_domains_repo().resolve_ids_to_slugs(rest)
+        groups = [f"group:{n}" for n in user_group_members_repo().list_group_names_for_user(caller_id)]
+        for domain_id in rest:
+            slug = slugs.get(domain_id)
+            if slug and knowledge_repo().list_items(
+                domain=slug, exclude_personal=True, user_groups=groups, granted_domains=None, limit=1
+            ):
+                visible.add(domain_id)
+    return frozenset(visible)
 
 
 def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
@@ -62,12 +92,26 @@ def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
 
     allowed: dict[str, frozenset[str]] = {}
     for item_type, resource_type in _GRANT_TYPE.items():
-        if any(i["type"] == item_type for i in items):
-            try:
+        if not any(i["type"] == item_type for i in items):
+            continue
+        try:
+            if item_type == "table":
+                # What the caller can actually query: analyst access to a
+                # table runs through data packages, so a stale raw table
+                # grant must not make a table nameable.
+                from src.rbac import get_accessible_tables
+
+                tables = get_accessible_tables({"id": caller_id})
+                allowed[item_type] = frozenset(str(t) for t in (tables or []))
+            elif item_type == "memory_domain":
+                allowed[item_type] = _readable_memory_domains(
+                    caller_id, [i["id"] for i in items if i["type"] == item_type]
+                )
+            else:
                 allowed[item_type] = _allowed_ids_for_user(caller_id, resource_type)
-            except Exception:
-                logger.warning("agent reach: grants unreadable for %s", resource_type, exc_info=True)
-                allowed[item_type] = frozenset()
+        except Exception:
+            logger.warning("agent reach: grants unreadable for %s", resource_type, exc_info=True)
+            allowed[item_type] = frozenset()
     sources = [i["id"] for i in items if i["type"] == "connection"]
     visible_sources: frozenset[str] = frozenset()
     if sources:
@@ -100,7 +144,13 @@ def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_ad
     except Exception:
         logger.warning("agent reach: owner name unreadable for %s", agent_id, exc_info=True)
 
-    out: dict[str, Any] = {"agent_id": agent_id, "owner_name": owner_name, "areas": [], "acts_as_owner": []}
+    out: dict[str, Any] = {
+        "agent_id": agent_id,
+        "owner_name": owner_name,
+        "areas": [],
+        "acts_as_owner": [],
+        "acts_as_owner_hidden": 0,
+    }
     try:
         built = preview_svc.build_share_preview(agent, "", "", True, show_all=True)
     except Exception:
@@ -142,4 +192,9 @@ def build_recipient_reach(agent: dict[str, Any], *, caller_id: str, caller_is_ad
         out["acts_as_owner"] = [
             {"name": i["name"]} for i in items if i["type"] == "connection" and i.get("acts_as_owner") and visible(i)
         ]
+        # Counted, never named: connections that run with the owner's login
+        # but sit outside what the caller can see.
+        out["acts_as_owner_hidden"] = sum(
+            1 for i in items if i["type"] == "connection" and i.get("acts_as_owner") and not visible(i)
+        )
     return out
