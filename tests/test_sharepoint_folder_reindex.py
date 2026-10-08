@@ -436,6 +436,30 @@ class TestResolveLink:
             "Projects/Fresh",
         )
 
+    def test_one_failing_connection_does_not_stop_a_later_one_from_resolving_the_link(self, crawl_env, monkeypatch):
+        other_drive = "b!drive2"
+        first = _connection([_drive_scope()])
+        second = {**_connection([_drive_scope(source_scope_id=other_drive)]), "id": "conn2"}
+        shared = {
+            **_folder_body("01NEW", "Fresh", "/Projects"),
+            "parentReference": {"driveId": other_drive, "path": f"/drives/{other_drive}/root:/Projects"},
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == f"/v1.0/drives/{DRIVE}":
+                return httpx.Response(400, json={"error": {"code": "invalidRequest"}})
+            if request.url.path == f"/v1.0/drives/{other_drive}":
+                return httpx.Response(200, json={"webUrl": f"https://{HOST}/sites/team/Shared Documents"})
+            if request.url.path.startswith("/v1.0/shares/"):
+                return httpx.Response(200, json=shared)
+            return httpx.Response(404, json={})
+
+        _wire(monkeypatch, [first, second], handler)
+
+        resolved = asyncio.run(fr.resolve_link("col1", LINK, can_access=lambda _c: True))
+
+        assert isinstance(resolved, ResolvedFolder) and resolved.connection_id == "conn2"
+
     def test_sharepoint_failing_the_drive_lookup_is_an_outage_not_a_refusal(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             if request.url.path == f"/v1.0/drives/{DRIVE}":
