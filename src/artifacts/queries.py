@@ -32,10 +32,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 
+from cachetools import LRUCache
+
 from src.artifacts.errors import ArtifactError
+from src.sql_length import max_sql_bytes
 
 #: Schema version of the document itself. Only ``1`` exists; an unknown
 #: value is refused rather than guessed at, because guessing means running
@@ -188,10 +192,16 @@ def validate_manifest(raw: Any, *, remote_allowed: bool, catalog: Any) -> Manife
         raise InvalidQueries(findings)
 
     remote_rows = _remote_rows(catalog) if not remote_allowed else []
+    sql_limit = max_sql_bytes()
+    rows_fingerprint = _rows_fingerprint(remote_rows)
     for index, query in enumerate(manifest.queries):
-        error = _sql_error(query.sql)
+        error = _memoized(_SQL_ERROR_CACHE, (query.sql, sql_limit), lambda sql=query.sql: _sql_error(sql))
         if error is None and not remote_allowed:
-            remote = _remote_reference(query.sql, remote_rows)
+            remote = _memoized(
+                _REMOTE_REFERENCE_CACHE,
+                (query.sql, rows_fingerprint),
+                lambda sql=query.sql: _remote_reference(sql, remote_rows),
+            )
             if remote is not None:
                 error = f"{remote}; turn on 'allow remote tables' in the artifact's data settings to query it"
         if error is not None:
@@ -292,6 +302,27 @@ def _sql_error(sql: str) -> str | None:
         if pattern.search(masked):
             return message
     return None
+
+
+_VERDICT_CACHE_SIZE = 1024
+_SQL_ERROR_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
+_REMOTE_REFERENCE_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
+_CACHE_LOCK = threading.Lock()
+
+
+def _memoized(cache: LRUCache, key: tuple, compute: Any) -> str | None:
+    with _CACHE_LOCK:
+        if key in cache:
+            return cache[key]
+    verdict = compute()
+    with _CACHE_LOCK:
+        cache[key] = verdict
+    return verdict
+
+
+def _rows_fingerprint(rows: list[dict[str, Any]]) -> str:
+    canonical = sorted(json.dumps(row, sort_keys=True, default=str) for row in rows)
+    return hashlib.sha256("\n".join(canonical).encode("utf-8")).hexdigest()
 
 
 def _remote_rows(catalog: Any) -> list[dict[str, Any]]:

@@ -282,3 +282,22 @@ def test_the_error_body_carries_the_findings_for_the_author():
 def test_live_data_introspection_is_refused():
     findings = _findings([_q(sql="SELECT current_setting('temp_directory')")])
     assert "Catalog/metadata" in findings[0]["error"]
+
+
+def test_revalidating_an_unchanged_manifest_reuses_the_sql_verdicts(monkeypatch):
+    import src.artifacts.queries as queries_module
+
+    calls: list[str] = []
+    real_sql_error = queries_module._sql_error
+    monkeypatch.setattr(queries_module, "_sql_error", lambda sql: calls.append(sql) or real_sql_error(sql))
+    manifest = [_q(name="first", sql="SELECT 11 AS n FROM orders"), _q(name="second", sql="SELECT 12 AS n FROM orders")]
+
+    _validate(manifest)
+    _validate(manifest)
+    assert len(calls) == 2
+
+    moved = [*CATALOG, {"id": "orders_remote", "query_mode": "remote"}]
+    assert _findings([_q(sql="SELECT 13 AS n FROM orders_remote")], catalog=moved)
+    assert _validate([_q(sql="SELECT 13 AS n FROM orders_remote")], remote_allowed=True, catalog=moved).names == [
+        "revenue"
+    ]
