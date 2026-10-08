@@ -7,6 +7,8 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
+
+from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
@@ -15,7 +17,8 @@ ADMIN_QUEUE_KIND = "admin_queue"
 ADMIN_QUEUE_TARGET = "admin_queue"
 ITEMS_PER_QUEUE_CAP = 500
 JOB_KIND = "admin-queue-notifications"
-DECISION_REFRESH_KEY = "admin-queue-notifications:decision"
+DECISION_REFRESH_LOCK = "admin-queue-notifications:decision"
+_NO_QUEUED_REFRESH = "NOT EXISTS (SELECT 1 FROM jobs WHERE kind = :refresh_kind AND status = 'queued')"
 DECISION_REFRESH_DELAY = timedelta(seconds=2)
 
 _F = TypeVar("_F", bound=Callable[..., Any])
@@ -435,7 +438,9 @@ def request_refresh() -> None:
             {},
             run_after=datetime.now(UTC) + DECISION_REFRESH_DELAY,
             max_attempts=job_max_attempts(JOB_KIND),
-            idempotency_key=DECISION_REFRESH_KEY,
+            require_sql=_NO_QUEUED_REFRESH,
+            require_params={"refresh_kind": JOB_KIND},
+            lock_key=DECISION_REFRESH_LOCK,
         )
     except Exception:
         logger.warning("admin-queue-notifications: could not queue a refresh after a decision", exc_info=True)
@@ -447,7 +452,7 @@ def refreshes_admin_queue(func: _F) -> _F:
         @functools.wraps(func)
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             result = await func(*args, **kwargs)
-            request_refresh()
+            await run_in_threadpool(request_refresh)
             return result
 
         return async_wrapper  # type: ignore[return-value]

@@ -79,3 +79,8 @@
   live data on hold gets a blocked mark ("On hold"), empty tabs show one
   centred message with a blank panel, and the Inbox makes far fewer duplicate
   requests on load.
+- A page opened in the Inbox panel shows the "can't open this page any more"
+  message only when the page itself fails to load with a 403 or 404, not when an
+  ordinary request inside a working page returns one. The list refresh after a
+  change is now one trailing refresh instead of one per change, and new work is
+  marked seen only while Needs you is the open tab.

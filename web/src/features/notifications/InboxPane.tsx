@@ -1,7 +1,5 @@
 import { Badge, Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
-import { useQueryClient } from '@tanstack/react-query'
-import { ApiError } from '../../api/errors'
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { PaneHostContext } from '../../patterns/PaneHost'
 import { FactList, StateView, type Fact } from '../../patterns'
@@ -28,10 +26,6 @@ export interface InboxPaneProps {
 }
 
 export const PANE_ID = 'inbox-pane'
-
-function nativeHrefForGuard(content: PaneContent): boolean {
-  return content.kind === 'native'
-}
 
 function PageLink({
   item,
@@ -94,11 +88,9 @@ function Summary({
   now,
   onOpenPage,
   onMarkRead,
-  unavailable = false,
 }: {
   item: NotificationItem
   now: Date
-  unavailable?: boolean
   onOpenPage: (item: NotificationItem, href: string) => void
   onMarkRead: (item: NotificationItem) => void
 }) {
@@ -139,11 +131,7 @@ function Summary({
         {item.body && <p className="tw:text-sm tw:text-muted-foreground">{item.body}</p>}
       </div>
       <FactList facts={facts} />
-      {unavailable ? (
-        <p className="tw:text-sm tw:text-muted-foreground" data-pane-unavailable>
-          You can’t open this page any more. You may have lost access, or it was deleted.
-        </p>
-      ) : item.url ? (
+      {item.url ? (
         <div>
           <PageLink
             item={item}
@@ -175,20 +163,9 @@ export function InboxPane({
   onMarkRead,
   onLeave,
 }: InboxPaneProps) {
-  const queryClient = useQueryClient()
   const [denied, setDenied] = useState(false)
   const itemId = item?.id
   useEffect(() => setDenied(false), [itemId])
-  useEffect(() => {
-    if (!nativeHrefForGuard(content)) return
-    return queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated' || event.action.type !== 'error') return
-      if (event.query.queryKey[0] === 'notifications') return
-      const error = event.action.error
-      if (error instanceof ApiError && (error.status === 403 || error.status === 404))
-        setDenied(true)
-    })
-  }, [queryClient, content])
   const nativeHref = content.kind === 'native' ? content.href : null
   const [current, setCurrent] = useState(nativeHref)
   useEffect(() => setCurrent(nativeHref), [nativeHref])
@@ -290,14 +267,6 @@ export function InboxPane({
               state="not_found"
               message="This notification is not in your Inbox any more, or it is further down the list."
             />
-          ) : denied ? (
-            <Summary
-              item={item}
-              now={now}
-              onOpenPage={onOpenPage}
-              onMarkRead={onMarkRead}
-              unavailable
-            />
           ) : nativeHref ? (
             <div style={{ padding: fullScreen ? '16px 0' : '20px 24px' }}>
               <PaneHostContext.Provider value={host}>
@@ -306,6 +275,7 @@ export function InboxPane({
                   stylesheets={content.kind === 'native' ? content.stylesheets : []}
                   onLocation={setCurrent}
                   onLeave={onLeave}
+                  onUnavailable={setDenied}
                 />
               </PaneHostContext.Provider>
             </div>

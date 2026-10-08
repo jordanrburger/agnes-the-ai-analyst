@@ -57,6 +57,7 @@ const COUNTS = ['notifications', 'counts'] as const
 const INBOX_MUTATION = ['inbox'] as const
 const REFRESH_MS = 60_000
 export const inboxTiming = { staleMs: 3_000 }
+const REFRESH_DEBOUNCE_MS = 400
 const TYPE_FACET: Facet<NotificationItem> = {
   key: 'type',
   label: 'Type',
@@ -326,14 +327,21 @@ export function InboxPage({
   const newCount = counts.data?.needs_you_new ?? 0
   const seenSent = useRef(false)
   useEffect(() => {
+    if (tab !== 'needs_you') return
     if (newCount === 0) {
       seenSent.current = false
       return
     }
     if (seenSent.current) return
     seenSent.current = true
-    void client.seen().then(() => refetchCounts())
-  }, [newCount, client, refetchCounts])
+    void (async () => {
+      await client.seen()
+      const first = await refetchCounts()
+      if ((first.data?.needs_you_new ?? 0) === 0) return
+      await client.seen()
+      await refetchCounts()
+    })()
+  }, [tab, newCount, client, refetchCounts])
 
   useEffect(() => {
     const resync = () => {
@@ -419,10 +427,15 @@ export function InboxPage({
     [markReadOnce],
   )
 
-  const refreshNotifications = useCallback(
-    () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
-    [queryClient],
-  )
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const refreshNotifications = useCallback(() => {
+    clearTimeout(refreshTimer.current)
+    refreshTimer.current = setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ['notifications'] }),
+      REFRESH_DEBOUNCE_MS,
+    )
+  }, [queryClient])
+  useEffect(() => () => clearTimeout(refreshTimer.current), [])
   useEffect(() => {
     return queryClient.getMutationCache().subscribe((event) => {
       if (event.type !== 'updated' || event.mutation.state.status !== 'success') return
