@@ -474,7 +474,10 @@ export function InboxPage({
   const menu = useFacetMenu()
 
   const pendingRemovals = useRef(
-    new Map<string, { timer: ReturnType<typeof setTimeout>; item: NotificationItem }>(),
+    new Map<
+      string,
+      { timer: ReturnType<typeof setTimeout>; item: NotificationItem; dismiss: () => void }
+    >(),
   )
   const unhide = useCallback((id: string) => {
     setHidden((current) => {
@@ -484,31 +487,42 @@ export function InboxPage({
     })
   }, [])
   const commitRemoval = useCallback(
-    (item: NotificationItem) =>
-      client
-        .remove(item.id)
-        .then(() => {
-          dropFromCache(item.id)
-          unhide(item.id)
-          void queryClient.invalidateQueries({ queryKey: ['notifications'] })
-        })
+    (item: NotificationItem, init: { keepalive?: boolean } = {}) => {
+      const settle = () => {
+        dropFromCache(item.id)
+        unhide(item.id)
+        void queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      }
+      return client
+        .remove(item.id, init)
+        .then(settle)
         .catch((error: Error) => {
+          if (error instanceof ApiError && error.status === 404) {
+            settle()
+            return
+          }
           unhide(item.id)
           toast(failureText(error), 'error')
-        }),
+        })
+    },
     [client, dropFromCache, unhide, queryClient, toast],
   )
-  const flushRemovals = useCallback(() => {
-    pendingRemovals.current.forEach(({ timer, item }) => {
-      clearTimeout(timer)
-      void client.remove(item.id).catch(() => undefined)
-    })
-    pendingRemovals.current.clear()
-  }, [client])
+  const flushRemovals = useCallback(
+    (init: { keepalive?: boolean } = {}) => {
+      pendingRemovals.current.forEach(({ timer, item, dismiss }) => {
+        clearTimeout(timer)
+        dismiss()
+        void commitRemoval(item, init)
+      })
+      pendingRemovals.current.clear()
+    },
+    [commitRemoval],
+  )
   useEffect(() => {
-    window.addEventListener('pagehide', flushRemovals)
+    const onPageHide = () => flushRemovals({ keepalive: true })
+    window.addEventListener('pagehide', onPageHide)
     return () => {
-      window.removeEventListener('pagehide', flushRemovals)
+      window.removeEventListener('pagehide', onPageHide)
       flushRemovals()
     }
   }, [flushRemovals])
@@ -546,8 +560,7 @@ export function InboxPage({
         pendingRemovals.current.delete(item.id)
         void commitRemoval(item)
       }, UNDO_MS)
-      pendingRemovals.current.set(item.id, { timer, item })
-      toast('Deleted', 'success', {
+      const dismiss = toast('Deleted', 'success', {
         timeout: UNDO_MS,
         action: {
           label: 'Undo',
@@ -560,6 +573,7 @@ export function InboxPage({
           },
         },
       })
+      pendingRemovals.current.set(item.id, { timer, item, dismiss })
     },
     [openId, close, commitRemoval, toast, unhide],
   )
@@ -687,7 +701,10 @@ export function InboxPage({
     />
   )
 
-  const updatesUnread = counts.data?.updates_unread ?? 0
+  const hiddenUnread = updateRows.filter(
+    (item) => hidden.has(item.id) && !item.read_at && !item.resolved_at,
+  ).length
+  const updatesUnread = Math.max(0, (counts.data?.updates_unread ?? 0) - hiddenUnread)
   const needsYouCount = counts.data?.needs_you ?? 0
   const list = (
     <div data-pane="list" style={narrow ? LIST_ALONE_STYLE : LIST_STYLE}>
