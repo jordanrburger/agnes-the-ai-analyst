@@ -23,13 +23,37 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: The verb a notification uses for each asking status — the same words the
-#: Needs-you panel says.
-_VERB = {
-    "failed": "failed",
-    "needs_input": "is asking you something",
-    "needs_attention": "had a tool call refused",
+
+def _inbox_body(run: dict[str, Any]) -> str:
+    status = str(run.get("status"))
+    if status == "needs_input":
+        return "Asking you a question"
+    if status == "needs_attention":
+        return "Tool call refused"
+    reason = _failure_reason(run.get("error_code"))
+    return f"Run failed: {reason}" if reason else "Run failed"
+
+
+FAILURE_REASONS: dict[str, str] = {
+    "run_budget_exhausted": "run budget used up",
+    "budget_exhausted": "budget used up",
+    "daily_budget": "daily budget used up",
+    "max_session_tokens": "conversation too long",
+    "rate_limit": "model was busy",
+    "server_restarting": "Agnes was restarting",
+    "subprocess_crashed": "sandbox stopped",
+    "turn_idle_timeout": "timed out",
+    "human_input_timeout": "timed out",
+    "start_deadline_passed": "never started",
+    "wait_exhausted": "timed out",
+    "engine_approval_failed": "approval not delivered",
+    "mandate_refused": "tool call refused",
+    "misconfigured": "misconfigured",
 }
+
+
+def _failure_reason(code: Any) -> str | None:
+    return FAILURE_REASONS.get(str(code or "").strip().lower())
 
 
 ATTENTION_KIND = "agent_schedule_attention"
@@ -99,7 +123,7 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
             # more: the owner was already told about this schedule.
             return False
         schedule = agent_schedules_repo().get(schedule_id) or {}
-        name = schedule.get("name") or "A schedule"
+        name = schedule.get("name") or "Schedule"
         detail = run.get("error_message") or run.get("attention_reason") or ""
         from app.notifications import publish_notification
 
@@ -107,7 +131,8 @@ def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
             owner,
             {
                 "kind": "agent_schedule_attention",
-                "title": f"{name} {_VERB.get(str(run.get('status')), 'needs you')}",
+                "title": " ".join(str(name).split()),
+                "body": _inbox_body(run),
                 "message": str(detail).splitlines()[0][:200] if detail else "Open Schedules to see what happened.",
                 "url": "/agents/schedules?show=attention",
                 "schedule_id": schedule_id,

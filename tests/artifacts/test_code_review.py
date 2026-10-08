@@ -188,7 +188,9 @@ def test_model_reject_flags_with_traced_findings_and_tells_the_owner(env, monkey
     assert hold["error"] == "code_review_flagged"
     assert notes and notes[0][0] == "u1" and notes[0][1]["state"] == "flagged"
     note = notes[0][1]
-    assert note["title"].startswith("Live data held on “") and note["body"] == note["summary"]
+    assert note["title"] == "t"
+    assert note["body"] == "Live data on hold · security check · Version 1"
+    assert note["body"] != note["summary"]
     assert note["event_key"].startswith(f"code_review:{note['artifact_id']}:")
     assert note["target_type"] == "artifact" and note["target_id"] == note["artifact_id"]
 

@@ -1095,17 +1095,19 @@ def _announce_hold(artifact: dict, number: int, state: str) -> None:
     try:
         from app.notifications import publish_notification
 
-        name = " ".join(str(artifact.get("title") or "Untitled").split())
+        from src.notification_wording import row_body, thing_name
+
+        name = thing_name(artifact.get("title"), "Untitled")
         publish_notification(
             str(owner),
             {
                 "kind": "artifact_code_review",
                 "artifact_id": artifact.get("id"),
-                "title": f"Live data held on “{name}” version {number}",
+                "title": name,
                 "version": number,
                 "state": state,
                 "summary": HOLDS[state][1],
-                "body": HOLDS[state][1],
+                "body": row_body("Live data on hold", "security check", f"Version {number}"),
                 "url": f"/artifacts/{artifact.get('id')}#pd-data",
                 "event_key": f"code_review:{artifact.get('id')}:{number}:{state}",
                 "target_type": "artifact",
