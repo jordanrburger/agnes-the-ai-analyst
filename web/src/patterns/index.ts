@@ -34,6 +34,7 @@ export {
   type ActionsColumn,
   type Column,
   type IndexBodyProps,
+  type IndexGroup,
   type IndexView,
 } from './IndexBody'
 export {
@@ -49,6 +50,7 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { KindTile, type KindTileProps } from './KindTile'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { Note, type NoteProps } from './Note'
 export { PageHeader, type PageHeaderProps } from './PageHeader'

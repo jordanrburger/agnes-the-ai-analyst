@@ -1,7 +1,17 @@
-import type { ReactElement } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 
 export type KindGlyphName =
-  'group' | 'doc' | 'plugins' | 'memory' | 'agent' | 'flag' | 'bulb' | 'fallback'
+  | 'group'
+  | 'doc'
+  | 'plugins'
+  | 'memory'
+  | 'agent'
+  | 'data'
+  | 'library'
+  | 'skill'
+  | 'flag'
+  | 'bulb'
+  | 'fallback'
 
 export interface KindGlyphProps {
   kind: KindGlyphName
@@ -12,9 +22,35 @@ interface ShapeProps {
   size?: number
 }
 
-function GroupShape({ size }: ShapeProps) {
+function Shape({ size, children }: ShapeProps & { children: ReactNode }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {children}
+    </svg>
+  )
+}
+
+function Stroked({ size, children }: ShapeProps & { children: ReactNode }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  )
+}
+
+function GroupShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
       <path
         d="M16 20v-1.6a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"
         stroke="currentColor"
@@ -30,35 +66,35 @@ function GroupShape({ size }: ShapeProps) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-    </svg>
+    </Shape>
   )
 }
 
 function DocShape({ size }: ShapeProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Shape size={size}>
       <path d="M7 4h7l4 4v12H7z" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" />
       <path d="M13 4v4h4" stroke="currentColor" strokeWidth={1.6} />
-    </svg>
+    </Shape>
   )
 }
 
 function PluginsShape({ size }: ShapeProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Shape size={size}>
       <path
         d="M10 4a2 2 0 1 1 4 0v2h3a1 1 0 0 1 1 1v3h2a2 2 0 1 1 0 4h-2v3a1 1 0 0 1-1 1h-3v-2a2 2 0 1 0-4 0v2H7a1 1 0 0 1-1-1v-3H4a2 2 0 1 1 0-4h2V7a1 1 0 0 1 1-1h3V4Z"
         stroke="currentColor"
         strokeWidth={1.6}
         strokeLinejoin="round"
       />
-    </svg>
+    </Shape>
   )
 }
 
 function MemoryShape({ size }: ShapeProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Shape size={size}>
       <rect
         x={4.5}
         y={3.5}
@@ -74,13 +110,13 @@ function MemoryShape({ size }: ShapeProps) {
         strokeWidth={1.6}
         strokeLinejoin="round"
       />
-    </svg>
+    </Shape>
   )
 }
 
 function AgentShape({ size }: ShapeProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Shape size={size}>
       <rect x={4} y={8} width={16} height={11} rx={2.5} stroke="currentColor" strokeWidth={1.6} />
       <path
         d="M12 4v4M8.5 13h.01M15.5 13h.01"
@@ -89,51 +125,75 @@ function AgentShape({ size }: ShapeProps) {
         strokeLinecap="round"
       />
       <circle cx={12} cy={4} r={1.2} fill="currentColor" />
-    </svg>
+    </Shape>
+  )
+}
+
+function DataShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <ellipse cx={12} cy={6} rx={7} ry={3} stroke="currentColor" strokeWidth={1.7} />
+      <path d="M5 6v6c0 1.66 3.13 3 7 3s7-1.34 7-3V6" stroke="currentColor" strokeWidth={1.7} />
+      <path d="M5 12v6c0 1.66 3.13 3 7 3s7-1.34 7-3v-6" stroke="currentColor" strokeWidth={1.7} />
+    </Shape>
+  )
+}
+
+function LibraryShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M9 7h6l4 4v9a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+      <path d="M15 7v4h4" stroke="currentColor" strokeWidth={1.6} />
+      <path
+        d="M6 16H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h6l1 1"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Shape>
+  )
+}
+
+function SkillShape({ size }: ShapeProps) {
+  return (
+    <Shape size={size}>
+      <path
+        d="M13 3 4 14h6l-1 7 9-11h-6l1-7Z"
+        stroke="currentColor"
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+    </Shape>
   )
 }
 
 function FlagShape({ size }: ShapeProps) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
+    <Stroked size={size}>
       <path d="M5.5 21V4M5.5 4h11l-2.2 4 2.2 4h-11" />
-    </svg>
+    </Stroked>
   )
 }
 
 function BulbShape({ size }: ShapeProps) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
+    <Stroked size={size}>
       <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V17h6v-.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2z" />
-    </svg>
+    </Stroked>
   )
 }
 
 function FallbackShape({ size }: ShapeProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <Shape size={size}>
       <rect x={4} y={4} width={16} height={16} rx={3} stroke="currentColor" strokeWidth={1.7} />
-    </svg>
+    </Shape>
   )
 }
 
@@ -143,12 +203,15 @@ const SHAPE: Record<KindGlyphName, (props: ShapeProps) => ReactElement> = {
   plugins: PluginsShape,
   memory: MemoryShape,
   agent: AgentShape,
+  data: DataShape,
+  library: LibraryShape,
+  skill: SkillShape,
   flag: FlagShape,
   bulb: BulbShape,
   fallback: FallbackShape,
 }
 
 export function KindGlyph({ kind, size }: KindGlyphProps) {
-  const Shape = SHAPE[kind]
-  return <Shape size={size} />
+  const Glyph = SHAPE[kind]
+  return <Glyph size={size} />
 }

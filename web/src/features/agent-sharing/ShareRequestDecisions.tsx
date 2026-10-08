@@ -1,31 +1,38 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useRouteContext } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppToast } from '../../components/Toaster'
 import { Note, StateView } from '../../patterns'
 import { adminAgentsApi } from '../admin-agents/api'
-import { AgentPanel } from '../admin-agents/AgentPanel'
 import { useShareDecisions } from '../admin-agents/decisions'
 import type { ShareDecision } from '../admin-agents/types'
 import {
   SHARE_QUERY_KEY,
   useAgentInventory,
   useAgentSharingHistory,
+  useSharePreview,
   useShareRequests,
   type ShareRequestFilter,
 } from './api'
-import { RequestCard } from './RequestCard'
+import { RequestList } from './RequestList'
+import { RequestReview } from './RequestReview'
+
+function setLinkHash(hash: string) {
+  const { pathname, search } = window.location
+  if (window.location.hash !== hash)
+    window.history.replaceState(window.history.state, '', `${pathname}${search}${hash}`)
+}
 
 export interface ShareRequestDecisionsProps extends ShareRequestFilter {
   /** Called after a request was approved or declined (not on a failed save). */
   onDecided?: (requestId: string, decision: ShareDecision) => void
 }
 
-/** The admin's list of agent share requests waiting for a decision: one card
-    per agent with a row per requested group, Decline / Approve with their
-    dialogs and toasts, and the agent side panel. A `#request-<id>` in the URL
-    highlights and scrolls to that request. Must render inside the app router
-    (it reads the API client from the root route context). */
+/** The admin's list of agent share requests waiting for a decision: one row
+    per request, and a review panel where it is approved or declined. A
+    `#request-<id>` in the URL opens the review of that request. Must render
+    inside the app router (it reads the API client from the root route
+    context). */
 export function ShareRequestDecisions({
   agentId,
   requestedBy,
@@ -40,21 +47,61 @@ export function ShareRequestDecisions({
   const [openId, setOpenId] = useState<string | null>(null)
 
   const inventory = useAgentInventory(client)
-  const history = useAgentSharingHistory(client, openId)
+  const { requests } = useShareRequests(inventory.data?.rows, { agentId, requestedBy })
+  const open = openId ? (requests.find((r) => r.request.request_id === openId) ?? null) : null
+  const history = useAgentSharingHistory(client, open?.row.id ?? null)
+  const preview = useSharePreview(client, open?.row.id ?? null, open?.request.group_id)
+  const [allFor, setAllFor] = useState<string | null>(null)
+  const fullPreview = useSharePreview(
+    client,
+    open && allFor === open.request.request_id ? open.row.id : null,
+    open?.request.group_id,
+    true,
+  )
+
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (openId) {
+      wasOpen.current = true
+      setLinkHash(`#request-${openId}`)
+    } else if (wasOpen.current) {
+      wasOpen.current = false
+      setLinkHash('')
+    }
+  }, [openId])
+
+  // After a decision the review moves to the agent's next waiting request, or closes.
+  const requestsRef = useRef(requests)
+  requestsRef.current = requests
   const decisions = useShareDecisions({
     client,
     queryClient,
     queryKey: SHARE_QUERY_KEY,
     toast,
-    onDecided,
+    onDecided: (requestId, decision) => {
+      const decided = requestsRef.current.find((r) => r.request.request_id === requestId)
+      const next = requestsRef.current.find(
+        (r) => r.row.id === decided?.row.id && r.request.request_id !== requestId,
+      )
+      setOpenId(next?.request.request_id ?? null)
+      onDecided?.(requestId, decision)
+    },
   })
-  const { requests, groups } = useShareRequests(inventory.data?.rows, { agentId, requestedBy })
-  const openRow = openId ? (inventory.data?.rows.find((r) => r.id === openId) ?? null) : null
 
+  // A `#request-<id>` link opens that request's review once, when the list is
+  // there; a request somebody already decided says so.
+  const openedFor = useRef('')
   useEffect(() => {
-    if (!targetId || !inventory.data) return
-    document.getElementById(`request-${targetId}`)?.scrollIntoView?.({ block: 'center' })
-  }, [targetId, inventory.data])
+    if (!targetId || !inventory.data || openedFor.current === targetId) return
+    openedFor.current = targetId
+    if (requests.some((r) => r.request.request_id === targetId)) setOpenId(targetId)
+    else toast('That request was already decided or withdrawn.')
+  }, [targetId, inventory.data, requests, toast])
+
+  // The open request left the list (decided elsewhere, withdrawn): close.
+  useEffect(() => {
+    if (openId && inventory.data && !open) setOpenId(null)
+  }, [openId, inventory.data, open])
 
   const unreadable = inventory.data?.pending_total === null
 
@@ -73,30 +120,35 @@ export function ShareRequestDecisions({
     body = <StateView state="empty" message="Nothing is waiting for you." />
   } else {
     body = (
-      <div className="tw:flex tw:flex-col tw:gap-3">
-        {groups.map((group) => (
-          <RequestCard
-            key={group.row.id}
-            group={group}
-            actions={decisions.actions}
-            highlightedId={targetId}
-            onOpen={(row) => setOpenId(row.id)}
-          />
-        ))}
-      </div>
+      <RequestList
+        items={requests}
+        openId={openId}
+        onOpen={(item) => setOpenId(item.request.request_id)}
+      />
     )
   }
 
   return (
     <>
       {body}
-      {!openRow && decisions.dialogs}
-      <AgentPanel
-        row={openRow}
+      {!open && decisions.dialogs}
+      <RequestReview
+        item={open}
+        others={
+          open
+            ? requests.filter(
+                (r) => r.row.id === open.row.id && r.request.request_id !== open.request.request_id,
+              )
+            : []
+        }
+        preview={preview}
+        fullPreview={fullPreview}
+        onShowAll={() => open && setAllFor(open.request.request_id)}
         history={history}
-        pending={decisions.actions}
+        actions={decisions.actions}
+        onSwitch={(item) => setOpenId(item.request.request_id)}
         onClose={() => setOpenId(null)}
-        dialogs={openRow ? decisions.dialogs : null}
+        dialogs={open ? decisions.dialogs : null}
       />
     </>
   )

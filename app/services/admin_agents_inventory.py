@@ -42,6 +42,19 @@ class AdminAgentReach(BaseModel):
     #: share request ("what would this group be able to reach?").
     knowledge_names: list[str] = []
     plugin_names: list[str] = []
+    #: Per area: does the agent use everything its owner has ("all") or only
+    #: what was attached ("selected")? Lets an admin say which areas open up.
+    tables_mode: Literal["all", "selected"] = "selected"
+    plugins_mode: Literal["all", "selected"] = "selected"
+    connections_mode: Literal["all", "selected"] = "selected"
+    memory_mode: Literal["all", "selected"] = "selected"
+    #: Counts of what the owner attached, by type (the vocabulary the share
+    #: review uses). Attachments whose registry could not be read count nowhere.
+    packages: int = 0
+    collections: int = 0
+    memory_domains: int = 0
+    skills: int = 0
+    connections: int = 0
 
 
 class AdminAgentShare(BaseModel):
@@ -67,6 +80,27 @@ class AdminAgentPendingShare(BaseModel):
     #: People the approval would reach: the group's members, or every person
     #: on the instance for Everyone. ``None`` when it could not be counted.
     member_count: int | None = None
+    #: Items the group cannot reach today, memory excluded and identity-aware (a
+    #: connection that would run with the owner's login is new even where the
+    #: group holds the source); ``None`` when that cannot be told (Everyone, or
+    #: nothing could be checked, or the summary was skipped).
+    new_count: int | None = None
+    #: Every item the agent would give the group, memory excluded; ``None`` when
+    #: not summarised.
+    total_count: int | None = None
+    #: Memory domains, counted on their own; ``None`` when not summarised.
+    memory_count: int | None = None
+    #: A connection would act with the owner's login / can change data;
+    #: ``None`` when not summarised.
+    acts_as_owner: bool | None = None
+    can_change_data: bool | None = None
+    #: ``high`` / ``review`` / ``low`` / ``blocked``, from the same rules as the
+    #: share preview. ``None`` only when the request could not be rated at all.
+    severity: Literal["high", "review", "low", "blocked"] | None = None
+    #: Why, as stable codes (see ``SharePreview.severity_reasons``).
+    severity_reasons: list[str] = []
+    #: One plain line for the list ("Keboola as Dana · 5 new").
+    why: str | None = None
     created_at: str | None = None
 
 
@@ -151,11 +185,16 @@ def reach_of(agent: Dict[str, Any]) -> Dict[str, Any]:
         "kind": "narrowed" if narrowed else "all",
         "knowledge": len(knowledge),
         "plugins": len(plugins) + len(connections),
+        "tables_mode": "all" if agent.get("tables_mode") == "all" else "selected",
+        "plugins_mode": "all" if agent.get("plugins_mode") == "all" else "selected",
+        "connections_mode": "all" if agent.get("connections_mode") == "all" else "selected",
+        "memory_mode": "all" if agent.get("memory_mode") == "all" else "selected",
     }
 
 
 def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
-    """``{kind: {id: display name}}`` for what owners attach to agents.
+    """``{kind: {id: display name}}`` for what owners attach to agents
+    (``knowledge`` is the union of ``package``, ``domain`` and ``collection``).
 
     One whole-table read per registry (the same batched posture as the rest
     of the inventory), never one lookup per agent. A registry that fails to
@@ -163,19 +202,20 @@ def _attachment_name_lookup() -> Dict[str, Dict[str, str]]:
     from src.repositories import data_packages_repo, file_corpora_repo, mcp_sources_repo, memory_domains_repo
 
     readers = {
-        "knowledge": (
-            lambda: data_packages_repo().list(limit=100000),
-            lambda: memory_domains_repo().list(limit=100000),
-            lambda: file_corpora_repo().list_all(),
-        ),
+        "package": (lambda: data_packages_repo().list(limit=100000),),
+        "domain": (lambda: memory_domains_repo().list(limit=100000),),
+        "collection": (lambda: file_corpora_repo().list_all(),),
         "connection": (lambda: mcp_sources_repo().list_all(),),
     }
-    out: Dict[str, Dict[str, str]] = {"knowledge": {}, "connection": {}}
+    out: Dict[str, Dict[str, str]] = {"knowledge": {}, "connection": {}, "package": {}, "domain": {}, "collection": {}}
     for kind, fns in readers.items():
         for fn in fns:
             try:
                 for item in fn() or []:
-                    out[kind][str(item["id"])] = str(item.get("name") or item["id"])
+                    name = str(item.get("name") or item["id"])
+                    out[kind][str(item["id"])] = name
+                    if kind != "connection":
+                        out["knowledge"][str(item["id"])] = name
             except Exception:  # noqa: BLE001 — names degrade to ids
                 logger.warning("admin agents: %s name read failed; showing ids", kind, exc_info=True)
     return out
@@ -187,19 +227,32 @@ def _plugin_label(item_id: str) -> str:
     return item_id.split("/", 1)[1] if "/" in item_id else item_id
 
 
-def _attach_member_counts(pending_by_agent: Dict[str, List[Dict[str, Any]]]) -> None:
+def _attach_member_counts(
+    pending_by_agent: Dict[str, List[Dict[str, Any]]],
+    owner_by_agent: Dict[str, Any] | None = None,
+) -> None:
     """Fill ``member_count`` on every pending share: ONE grouped query for all
-    requested groups, plus the people total for the Everyone carrier. A failed
-    count leaves ``None`` (the page then omits the number) — it never hides the
-    request itself."""
+    requested groups, plus the people total for the Everyone carrier. A group's
+    count is its ACTIVE members, without the agent's owner (who already has the
+    agent). A failed count leaves ``None`` (the page then omits the number) — it
+    never hides the request itself."""
     requests = [req for reqs in pending_by_agent.values() for req in reqs]
     for req in requests:
         req.setdefault("member_count", None)
+    owners = owner_by_agent or {}
+    owner_of_request = {
+        id(req): str(owners.get(agent_id) or "") for agent_id, reqs in pending_by_agent.items() for req in reqs
+    }
     try:
         from src.repositories import user_group_members_repo, users_repo
 
         group_ids = [str(r["group_id"]) for r in requests if r.get("group_id") and not r.get("is_everyone")]
-        counts = user_group_members_repo().count_members_by_group(group_ids) if group_ids else {}
+        active = user_group_members_repo().list_active_member_ids_by_group(group_ids) if group_ids else {}
+        counts = {
+            id(r): len([u for u in active.get(str(r["group_id"]), []) if u != owner_of_request[id(r)]])
+            for r in requests
+            if r.get("group_id") and not r.get("is_everyone")
+        }
         people = users_repo().count_people() if any(r.get("is_everyone") for r in requests) else None
     except Exception:  # noqa: BLE001
         logger.exception("admin agents: group sizes unavailable; requests will show without a head count")
@@ -208,7 +261,67 @@ def _attach_member_counts(pending_by_agent: Dict[str, List[Dict[str, Any]]]) -> 
         if req.get("is_everyone"):
             req["member_count"] = people
         elif req.get("group_id"):
-            req["member_count"] = counts.get(str(req["group_id"]))
+            req["member_count"] = counts.get(id(req))
+
+
+def _attach_share_summaries(
+    pending_by_agent: Dict[str, List[Dict[str, Any]]],
+    agents_by_id: Dict[str, Dict[str, Any]],
+    users_by_id: Dict[str, Dict[str, Any]] | None = None,
+    users_known: bool = True,
+) -> None:
+    """Fill the list facts (``new_count``, ``total_count``, ``memory_count``,
+    ``acts_as_owner``, ``can_change_data``, severity and ``why``) on the first
+    ``SUMMARY_REQUEST_CAP`` pending shares by reusing the share-preview
+    projection. Pending requests are few and the list is admin-only. A failed or
+    skipped summary leaves the counts ``None`` and rates the request from what
+    the inventory already knows (always at least ``review``: it was not checked);
+    it never hides the request."""
+    from app.services.agent_share_preview import (
+        SUMMARY_REQUEST_CAP,
+        ShareFacts,
+        _owner_state,
+        build_share_preview,
+        compute_severity,
+        summarize_share_preview,
+    )
+
+    def fallback(agent: Dict[str, Any] | None, req: Dict[str, Any]) -> None:
+        if agent is None:
+            return
+        owner = (users_by_id or {}).get(str(agent.get("owner_user_id") or ""))
+        facts = ShareFacts(
+            owner_state=_owner_state(owner, users_known),
+            owner_name=(owner or {}).get("name") or (owner or {}).get("email"),
+            is_everyone=bool(req.get("is_everyone")),
+            all_data=agent.get("tables_mode") == "all",
+            all_connections=agent.get("connections_mode") == "all",
+            draft=(agent.get("status") or "draft") != "ready",
+            unchecked=True,
+        )
+        req["severity"], req["severity_reasons"], req["why"] = compute_severity(facts)
+
+    done = 0
+    for agent_id, reqs in pending_by_agent.items():
+        agent = agents_by_id.get(agent_id)
+        for req in reqs:
+            for key in ("new_count", "total_count", "memory_count", "acts_as_owner", "can_change_data"):
+                req.setdefault(key, None)
+            req.setdefault("severity", None)
+            req.setdefault("severity_reasons", [])
+            req.setdefault("why", None)
+            if agent is None or done >= SUMMARY_REQUEST_CAP or not req.get("group_id"):
+                fallback(agent, req)
+                continue
+            done += 1
+            try:
+                preview = build_share_preview(
+                    agent, str(req["group_id"]), str(req.get("group") or ""), bool(req.get("is_everyone"))
+                )
+                req.update(summarize_share_preview(preview))
+            except Exception:  # noqa: BLE001
+                logger.exception("admin agents: share summary failed for request %s", req.get("request_id"))
+                fallback(agent, req)
 
 
 def build_inventory() -> Dict[str, Any]:
@@ -308,7 +421,8 @@ def build_inventory() -> Dict[str, Any]:
                         "created_at": str(req["created_at"]) if req.get("created_at") is not None else None,
                     }
                 )
-            _attach_member_counts(pending_by_agent)
+            _attach_member_counts(pending_by_agent, owner_by_agent)
+            _attach_share_summaries(pending_by_agent, {str(r["id"]): r for r in raw_rows}, users_by_id, users_known)
         except Exception:  # noqa: BLE001
             pending_total = None
             logger.exception("admin agents: share-request read failed; pending approvals will not show")
@@ -339,10 +453,17 @@ def build_inventory() -> Dict[str, Any]:
         shares = sorted(grants_by_agent.get(raw["id"], []), key=lambda g: str(g["group"]).lower())
         connection_ids = _connection_ids(scope_by_agent.get(raw["id"], []))
         reach = reach_of({**raw, "knowledge": knowledge, "plugins": plugins, "connections": connection_ids})
-        reach.update(knowledge_names=[], plugin_names=[])
+        reach.update(
+            knowledge_names=[], plugin_names=[], packages=0, collections=0, memory_domains=0, skills=0, connections=0
+        )
         if knowledge or plugins or connection_ids:
             if attachment_names is None:
                 attachment_names = _attachment_name_lookup()
+            reach["packages"] = sum(1 for k in knowledge if str(k) in attachment_names["package"])
+            reach["collections"] = sum(1 for k in knowledge if str(k) in attachment_names["collection"])
+            reach["memory_domains"] = sum(1 for k in knowledge if str(k) in attachment_names["domain"])
+            reach["skills"] = len(plugins)
+            reach["connections"] = len(connection_ids)
             reach["knowledge_names"] = [attachment_names["knowledge"].get(str(k), str(k)) for k in knowledge]
             reach["plugin_names"] = [_plugin_label(str(p)) for p in plugins] + [
                 attachment_names["connection"].get(c, c) for c in connection_ids

@@ -1,4 +1,5 @@
-import { Sheet } from '@keboola/design'
+import { Button, Sheet } from '@keboola/design'
+import { X } from '@keboola/design/icons'
 import { useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { usePaneHost } from './PaneHost'
@@ -12,7 +13,16 @@ export interface SidePanelProps {
   subtitle?: ReactNode
   children: ReactNode
   footer?: ReactNode
+  /** A mark that leads the title and subtitle (a kind tile, an avatar). Gives the header its
+      own bottom hairline; without it the stock sheet header is used. */
+  lead?: ReactNode
+  /** Sits between the title block and Close (a status pill). Only with `lead`. */
+  leadEnd?: ReactNode
+  /** Drops the header's hairline, so a first block can sit right under it. Only with `lead`. */
+  flush?: boolean
   size?: 'default' | 'wide'
+  /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
+  lockEscape?: boolean
 }
 
 const PANEL_STYLE = {
@@ -42,7 +52,11 @@ export function SidePanel({
   subtitle,
   children,
   footer,
+  lead,
+  leadEnd,
+  flush = false,
   size = 'default',
+  lockEscape = false,
 }: SidePanelProps) {
   const host = usePaneHost()
   const contained = host !== null
@@ -92,12 +106,32 @@ export function SidePanel({
         onInteractOutside={(event) => {
           if (contained) event.preventDefault()
         }}
+        onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()
         }}
       >
-        <Sheet.Header title={title} description={subtitle} />
+        {lead ? (
+          <div className="side-panel__lead" data-flush={flush ? '' : undefined}>
+            {lead}
+            <div className="side-panel__lead-text">
+              <Sheet.Title className="side-panel__lead-title" title={title}>
+                {title}
+              </Sheet.Title>
+              {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
+            </div>
+            {leadEnd && <div className="side-panel__lead-end">{leadEnd}</div>}
+            <Sheet.Close asChild>
+              <Button variant="invisible" size="icon-sm">
+                <X />
+                <span className="tw:sr-only">Close</span>
+              </Button>
+            </Sheet.Close>
+          </div>
+        ) : (
+          <Sheet.Header title={title} description={subtitle} />
+        )}
         <Sheet.Body>{children}</Sheet.Body>
         {footer && <Sheet.Footer>{footer}</Sheet.Footer>}
       </Sheet.Content>
