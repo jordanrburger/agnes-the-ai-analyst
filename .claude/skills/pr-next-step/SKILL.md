@@ -55,7 +55,8 @@ could wait for.
 | `devin-errored` | ESCALATE | `Devin Review` is neither pending nor success | Tell the human you work for. |
 | `devin-settling` | WAIT 2 min | `Devin Review` turned success less than 120 s ago | Devin posts a findings review just before it flips the status; give it the same 120 s the bridge does. |
 | `devin-findings-open` | ACT | an unresolved thread opened by Devin whose last comment is Devin's | Fix the finding and push, or reply why no change is needed. **Never resolve a Devin thread yourself.** |
-| `devin-reply-unanswered` | ESCALATE | an unresolved Devin thread whose last comment is not Devin's | Devin never answers a reply. Ask a teammate on the PR to read your reply and resolve the thread if they agree. |
+| `devin-reply-unseen` | ACT | an unresolved Devin thread ends with a reply newer than Devin's last `success` on the head | Devin has not seen the reply, and a reply does not start an analysis; only a push does, and Devin re-checks its open threads on every push. Fix not pushed yet: push it. A rebuttal with nothing to push: ask a teammate, as below. |
+| `devin-reply-unanswered` | ESCALATE | an unresolved Devin thread ends with a reply, and Devin's `success` on the head is newer than that reply | Devin saw the reply and the code and left the thread open; it will not act again on this head. Ask a teammate on the PR to read the reply and resolve the thread if they agree. |
 | `devin-thread-self-resolved` | ESCALATE | a Devin thread resolved by the PR author (or by an unknown account) | A thread you resolved yourself is not a review. Ask a teammate to read it and confirm; do not arm auto-merge until they have. |
 | `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
 | `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no current approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
@@ -107,6 +108,13 @@ gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$
   reviewThreads(first:100){nodes{isResolved resolvedBy{login} comments(first:1){nodes{author{login}}}}}}}}' \
   -F o=keboola -F r=agnes-the-ai-analyst -F n=<N>
 ```
+
+**Devin's review and the approval bridge are two different things.** Devin
+(the app) analyses a push, posts findings and resolves its own threads. The
+bridge (`devin-clean-approves.yml`, a cron in this repo) only reads what Devin
+left — the latest verdict and whether every Devin thread is resolved — and
+approves or dismisses. The `devin-*` states are about Devin; `bridge-stalled`
+and `awaiting-approval` are about the bridge.
 
 **The bridge's approval** is a review `APPROVED` by `github-actions[bot]`
 whose body starts "Approved for an organization member's pull request on

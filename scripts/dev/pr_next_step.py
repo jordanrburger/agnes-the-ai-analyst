@@ -58,6 +58,7 @@ class State(StrEnum):
     DEVIN_ERRORED = "devin-errored"
     DEVIN_SETTLING = "devin-settling"
     DEVIN_FINDINGS_OPEN = "devin-findings-open"
+    DEVIN_REPLY_UNSEEN = "devin-reply-unseen"
     DEVIN_REPLY_UNANSWERED = "devin-reply-unanswered"
     DEVIN_THREAD_SELF_RESOLVED = "devin-thread-self-resolved"
     DEVIN_SECURITY_VERDICT = "devin-security-verdict"
@@ -96,6 +97,7 @@ class Thread:
     opened_by: str
     last_by: str
     review_commit: str | None = None
+    last_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,10 @@ class Signals:
     @property
     def open_devin_threads(self) -> tuple[Thread, ...]:
         return tuple(t for t in self.threads if t.opened_by in DEVIN_LOGINS and not t.resolved)
+
+    @property
+    def replies_after_devin(self) -> tuple[Thread, ...]:
+        return tuple(t for t in self.open_devin_threads if t.last_at is None or t.last_at > self.devin_done_at)
 
     @property
     def self_resolved_devin_threads(self) -> tuple[Thread, ...]:
@@ -371,11 +377,21 @@ RULES: tuple[Rule, ...] = (
         "or reply why no change is needed. Never resolve a Devin thread yourself.",
     ),
     Rule(
+        State.DEVIN_REPLY_UNSEEN,
+        Verdict.ACT,
+        lambda s, now: bool(s.replies_after_devin),
+        "{unseen} open Devin thread(s) end with a reply newer than Devin's last analysis of {head}. A reply does not "
+        "start an analysis; only a push does, and Devin re-checks its open threads on every push. Fix not pushed "
+        "yet: push it. Nothing to push (a rebuttal): this is devin-reply-unanswered, ask a teammate.",
+    ),
+    Rule(
         State.DEVIN_REPLY_UNANSWERED,
         Verdict.ESCALATE,
         lambda s, now: bool(s.open_devin_threads),
-        "{open} open Devin thread(s) end with a reply, and Devin never answers a reply. Ask a teammate on the PR: "
-        "'Please read my reply on Devin's finding and resolve the thread if you agree.'",
+        "{open} open Devin thread(s) end with your reply, and Devin finished analysing {head} after it without "
+        "resolving them: it will not act again on this head. Ask a teammate on the PR: 'Please read my reply on "
+        "Devin's finding and resolve the thread if you agree.' The approval bridge does not approve while a Devin "
+        "thread is open.",
     ),
     Rule(
         State.DEVIN_THREAD_SELF_RESOLVED,
@@ -490,6 +506,7 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
         "pending": ", ".join(s.required_pending),
         "ejection": s.ejection,
         "open": len(s.open_devin_threads),
+        "unseen": len(s.replies_after_devin),
         "self_resolved": len(s.self_resolved_devin_threads),
         "devin_state": status.state if status else "",
         "devin_description": status.description if status else "",
@@ -525,7 +542,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           isResolved
           resolvedBy { login }
           first: comments(first: 1) { nodes { author { login } pullRequestReview { commit { oid } } } }
-          last: comments(last: 1) { nodes { author { login } } }
+          last: comments(last: 1) { nodes { author { login } createdAt } }
         }
       }
       reviews(last: 100) { nodes { author { login } state body submittedAt commit { oid } } }
@@ -633,6 +650,7 @@ def parse_signals(
             resolver=_login(t.get("resolvedBy")),
             opened_by=_login(t["first"]["nodes"][0]["author"]) or "",
             last_by=_login(t["last"]["nodes"][0]["author"]) or "",
+            last_at=_ts(t["last"]["nodes"][0].get("createdAt")),
             review_commit=((t["first"]["nodes"][0].get("pullRequestReview") or {}).get("commit") or {}).get("oid"),
         )
         for t in threads_page["nodes"]

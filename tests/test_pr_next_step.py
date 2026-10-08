@@ -44,8 +44,16 @@ def _green(minutes: float = 20) -> tuple[Check, ...]:
     return tuple(Check(name, "SUCCESS", _at(1), _at(minutes)) for name in REQUIRED_CHECKS)
 
 
-def _devin_thread(resolver: str | None = DEVIN_BOT, *, resolved: bool = True, last_by: str = DEVIN) -> Thread:
-    return Thread(resolved=resolved, resolver=resolver if resolved else None, opened_by=DEVIN, last_by=last_by)
+def _devin_thread(
+    resolver: str | None = DEVIN_BOT, *, resolved: bool = True, last_by: str = DEVIN, last_minutes: float = 1
+) -> Thread:
+    return Thread(
+        resolved=resolved,
+        resolver=resolver if resolved else None,
+        opened_by=DEVIN,
+        last_by=last_by,
+        last_at=_at(last_minutes),
+    )
 
 
 def _ready(**changes: object) -> Signals:
@@ -148,6 +156,12 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 
 
 STATE_CASES = [
+    (
+        {"threads": (_devin_thread(resolved=False, last_by=AUTHOR, last_minutes=5),)},
+        30,
+        State.DEVIN_REPLY_UNSEEN,
+        Verdict.ACT,
+    ),
     ({"base_ref": "feature-parent", "parent_pr": 7, "auto_merge_since": _at(21)}, 30, State.STACKED_ARMED, Verdict.ACT),
     ({"base_ref": "integration"}, 30, State.BASE_WITHOUT_PARENT, Verdict.ESCALATE),
     ({"base_ref": "feature-parent", "parent_pr": 7, "checks": ()}, 90, State.STACKED, Verdict.WAIT),
