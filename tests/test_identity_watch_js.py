@@ -209,3 +209,24 @@ def test_a_failed_identity_read_keeps_what_was_last_known():
         "out.r = await window.AgnesIdentityWatch.check(true); out.hidden = banner.hidden;"
     )
     assert out == {"r": {"accountId": "u2", "email": "u2@x"}, "hidden": False}
+
+
+def test_an_older_identity_answer_does_not_overwrite_a_newer_one():
+    out = _run(
+        "let release;"
+        "const slow = new Promise((r) => { release = r; });"
+        "const realFetch = global.fetch;"
+        "let n = 0;"
+        "global.fetch = (url) => {"
+        "  n += 1;"
+        "  if (n === 1) return slow.then(() => ({ ok: true, status: 200, json: () => Promise.resolve({ account_id: 'admin1' }) }));"
+        "  return realFetch(url);"
+        "};"
+        "replies['/api/me'] = { status: 200, body: { account_id: 'u2', email: 'u2@x' } };"
+        "const first = window.AgnesIdentityWatch.check(true);"
+        "out.second = await window.AgnesIdentityWatch.check(true);"
+        "release(); out.first = await first; out.hidden = banner.hidden;"
+    )
+    assert out["hidden"] is False
+    assert out["second"] == {"accountId": "u2", "email": "u2@x"}
+    assert out["first"] == {"accountId": "u2", "email": "u2@x"}

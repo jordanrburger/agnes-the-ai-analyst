@@ -2,6 +2,7 @@
   var MIN_GAP_MS = 15000;
   var lastCheckedAt = null;
   var found = null;
+  var latest = 0;
 
   function changedIdentity(pageAccountId, me) {
     if (!pageAccountId || !me || !me.account_id) return null;
@@ -35,8 +36,9 @@
     var now = Date.now();
     if (!force && !dueForCheck(lastCheckedAt, now)) return Promise.resolve(found);
     lastCheckedAt = now;
+    var seq = ++latest;
     return fetchIdentity().then(function (me) {
-      if (me) {
+      if (me && seq === latest) {
         found = changedIdentity(el.getAttribute('data-account-id'), me);
         render(el, found);
       }
