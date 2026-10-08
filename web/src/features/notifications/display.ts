@@ -101,14 +101,17 @@ function sortRows(
   rows: NotificationItem[],
   display: InboxDisplay,
   isNew: (item: NotificationItem) => boolean,
+  held?: { id: string; at: string },
 ): NotificationItem[] {
+  const activity = (item: NotificationItem) =>
+    held && item.id === held.id ? held.at : activityAt(item)
   const direction = display.ordering === 'oldest' ? 1 : -1
   return [...rows].sort((a, b) => {
     if (display.unreadFirst) {
       const unread = Number(isNew(b)) - Number(isNew(a))
       if (unread !== 0) return unread
     }
-    const at = activityAt(a).localeCompare(activityAt(b))
+    const at = activity(a).localeCompare(activity(b))
     return at !== 0 ? at * direction : a.id.localeCompare(b.id)
   })
 }
@@ -156,9 +159,9 @@ export function groupRows(
   display: InboxDisplay,
   isNew: (item: NotificationItem) => boolean,
   now: Date,
-  options: { sections: boolean } = { sections: false },
+  options: { sections: boolean; held?: { id: string; at: string } } = { sections: false },
 ): InboxGroup[] {
-  const sorted = sortRows(rows, display, isNew)
+  const sorted = sortRows(rows, display, isNew, options.held)
   if (sorted.length === 0) return []
   if (display.grouping === 'sections') {
     return options.sections
