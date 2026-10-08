@@ -150,8 +150,9 @@ function CopyObtainedValue({
     let obtained: Promise<string>
     try {
       obtained = obtain().then((text) => {
+        if (!mounted.current) throw new Error('unmounted')
         if (typeof text !== 'string' || text === '') throw new Error('empty_value')
-        if (mounted.current) held.current = text
+        held.current = text
         return text
       })
     } catch (error) {
@@ -190,6 +191,8 @@ function CopyObtainedValue({
         </Button>
       </div>
       <div aria-live="polite">
+        {pending && <span className="tw:sr-only">{pendingLabel}</span>}
+        {state === 'copied' && <span className="tw:sr-only">{copiedLabel}</span>}
         {state === 'obtain_failed' && <StateView state="failed" message={obtainFailedText} />}
         {state === 'copy_failed' && (
           <StateView

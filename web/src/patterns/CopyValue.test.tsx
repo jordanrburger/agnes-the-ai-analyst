@@ -234,5 +234,37 @@ describe('CopyValue obtaining its value on click', () => {
     unmount()
     await act(async () => pending.resolve(SECRET))
     expect(document.body.innerHTML).not.toContain(SECRET)
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('does not let a ClipboardItem write a value that arrives after unmount', async () => {
+    const pending = deferred<string>()
+    const written: Array<Promise<Blob>> = []
+    const writeText = stubClipboardItem(async (items) => {
+      const blob = items[0]?.items['text/plain']
+      if (blob) written.push(blob)
+      await blob
+    })
+    const { unmount } = render(
+      <CopyValue label="Copy login command" obtain={() => pending.promise} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Copy login command' }))
+    unmount()
+    await act(async () => pending.resolve(SECRET))
+    await expect(written[0]).rejects.toThrow()
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('announces creating and copied in the live region', async () => {
+    const pending = deferred<string>()
+    stubClipboard(vi.fn().mockResolvedValue(undefined))
+    const { container } = render(
+      <CopyValue label="Copy login command" obtain={() => pending.promise} />,
+    )
+    const live = container.querySelector('[aria-live="polite"]')
+    await userEvent.click(screen.getByRole('button', { name: 'Copy login command' }))
+    expect(live).toHaveTextContent('Creating…')
+    await act(async () => pending.resolve(SECRET))
+    await waitFor(() => expect(live).toHaveTextContent('Copied'))
   })
 })
