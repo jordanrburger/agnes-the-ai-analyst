@@ -308,16 +308,27 @@ _VERDICT_CACHE_SIZE = 1024
 _SQL_ERROR_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
 _REMOTE_REFERENCE_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
 _CACHE_LOCK = threading.Lock()
+_IN_FLIGHT: dict[tuple, threading.Lock] = {}
 
 
 def _memoized_allowance(cache: LRUCache, key: tuple, compute: Any) -> str | None:
+    flight_key = (id(cache), key)
     with _CACHE_LOCK:
         if key in cache:
             return None
-    verdict = compute()
-    if verdict is None:
+        key_lock = _IN_FLIGHT.setdefault(flight_key, threading.Lock())
+    with key_lock:
         with _CACHE_LOCK:
-            cache[key] = True
+            if key in cache:
+                return None
+        try:
+            verdict = compute()
+        finally:
+            with _CACHE_LOCK:
+                _IN_FLIGHT.pop(flight_key, None)
+        if verdict is None:
+            with _CACHE_LOCK:
+                cache[key] = True
     return verdict
 
 

@@ -312,3 +312,49 @@ def test_a_refusal_is_recomputed_so_a_transient_parser_fallback_does_not_stick(m
 
     assert _findings(manifest)
     assert _validate(manifest).names == ["revenue"]
+
+
+def test_the_remote_verdict_is_reused_until_the_catalog_moves(monkeypatch):
+    import src.artifacts.queries as queries_module
+
+    calls: list[str] = []
+    real_remote_reference = queries_module._remote_reference
+    monkeypatch.setattr(
+        queries_module,
+        "_remote_reference",
+        lambda sql, rows: calls.append(sql) or real_remote_reference(sql, rows),
+    )
+    manifest = [_q(sql="SELECT 31 AS n FROM orders")]
+
+    _validate(manifest)
+    _validate(manifest)
+    assert len(calls) == 1
+
+    moved = [{"id": "orders", "query_mode": "remote"}]
+    assert _findings(manifest, catalog=moved)
+    assert len(calls) == 2
+
+
+def test_concurrent_cold_validations_compute_each_verdict_once(monkeypatch):
+    import threading
+    import time
+
+    import src.artifacts.queries as queries_module
+
+    calls: list[str] = []
+    real_sql_error = queries_module._sql_error
+
+    def slow_sql_error(sql):
+        calls.append(sql)
+        time.sleep(0.05)
+        return real_sql_error(sql)
+
+    monkeypatch.setattr(queries_module, "_sql_error", slow_sql_error)
+    manifest = [_q(name=f"q{i}", sql=f"SELECT {40 + i} AS n FROM orders") for i in range(3)]
+    threads = [threading.Thread(target=_validate, args=(manifest,)) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert sorted(calls) == sorted(q["sql"] for q in manifest)
