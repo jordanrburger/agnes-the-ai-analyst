@@ -1,5 +1,6 @@
 import { matchesTemplate, servedAsSpa, type ServerRoute } from '../../routePattern'
 import type { NotificationItem } from './api'
+import { panelFor, type PanelSpec } from './panels/panelFor'
 
 export const INBOX_PATH = '/inbox'
 
@@ -8,6 +9,7 @@ export type PaneRoute = ServerRoute & { stylesheets?: string[] }
 export type PaneContent =
   | { kind: 'native'; href: string; stylesheets: string[] }
   | { kind: 'framed'; src: string }
+  | { kind: 'panel'; panel: PanelSpec }
   | { kind: 'summary' }
 
 export function localHref(url: string | null | undefined, origin: string): string | null {
@@ -35,10 +37,12 @@ function routeFor(routes: PaneRoute[], pathname: string): PaneRoute | undefined 
 }
 
 export function paneContent(
-  item: Pick<NotificationItem, 'url' | 'frame_url'>,
+  item: Pick<NotificationItem, 'kind' | 'url' | 'frame_url' | 'target_id'>,
   routes: PaneRoute[],
   origin: string = window.location.origin,
 ): PaneContent {
+  const panel = panelFor(item)
+  if (panel) return { kind: 'panel', panel }
   const href = localHref(item.url, origin)
   if (!href) return { kind: 'summary' }
   const pathname = new URL(href, origin).pathname

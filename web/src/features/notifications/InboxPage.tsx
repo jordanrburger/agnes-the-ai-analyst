@@ -784,6 +784,7 @@ export function InboxPage({
 
   const pane = openId ? (
     <InboxPane
+      api={api}
       item={selected}
       loading={needsYou.isPending || updates.isPending}
       content={selected ? paneContent(selected, routes) : { kind: 'summary' }}

@@ -1,19 +1,23 @@
-import { Badge, Button, Tooltip } from '@keboola/design'
+import { Button, Tooltip } from '@keboola/design'
 import { ChevronLeftIcon, Maximize2Icon, XIcon } from '@keboola/design/icons'
-import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PaneHostContext } from '../../patterns/PaneHost'
-import { FactList, StateView, type Fact } from '../../patterns'
+import { StateView } from '../../patterns'
+import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
-import { isHandled } from './state'
-import { activityAt, relativeTime } from './format'
 import type { PaneContent } from './paneContent'
 import { KindTile } from './KindTile'
 import { displayTitle } from './kinds'
 import { NativePage } from './NativePage'
 import { FramedPage } from './FramedPage'
 import { PaneSkeleton } from './skeletons'
+import { PageLink } from './PageLink'
+import { KindPanel } from './panels/KindPanel'
+import { KindSummary } from './panels/KindSummary'
+import { detailsHref, detailsSrc } from './panels/panelFor'
 
 export interface InboxPaneProps {
+  api: ApiClient
   item: NotificationItem | undefined
   loading: boolean
   content: PaneContent
@@ -26,50 +30,6 @@ export interface InboxPaneProps {
 }
 
 export const PANE_ID = 'inbox-pane'
-
-function PageLink({
-  item,
-  href,
-  primary,
-  onOpenPage,
-  onMarkRead,
-  children,
-  iconOnly = false,
-}: {
-  item: NotificationItem
-  href: string
-  primary: boolean
-  onOpenPage: (item: NotificationItem, href: string) => void
-  onMarkRead: (item: NotificationItem) => void
-  children: ReactNode
-  iconOnly?: boolean
-}) {
-  const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
-      onMarkRead(item)
-      return
-    }
-    event.preventDefault()
-    onOpenPage(item, href)
-  }
-  if (iconOnly)
-    return (
-      <Tooltip tooltip="Open full page" triggerAsChild>
-        <Button asChild variant="invisible" size="icon-sm" style={ICON_STYLE}>
-          <a href={href} onClick={onClick} aria-label="Open full page">
-            {children}
-          </a>
-        </Button>
-      </Tooltip>
-    )
-  return (
-    <Button asChild variant={primary ? 'primary' : 'outline'} size="small">
-      <a href={href} onClick={onClick}>
-        {children}
-      </a>
-    </Button>
-  )
-}
 
 const ICON_STYLE = { color: 'var(--ds-text-muted)' } as const
 const PANE_STYLE = { height: '100%', minHeight: 0 } as const
@@ -95,76 +55,8 @@ const FRAME_SKELETON_STYLE = {
   zIndex: 1,
 } as const
 
-function Summary({
-  item,
-  now,
-  onOpenPage,
-  onMarkRead,
-}: {
-  item: NotificationItem
-  now: Date
-  onOpenPage: (item: NotificationItem, href: string) => void
-  onMarkRead: (item: NotificationItem) => void
-}) {
-  const handled = isHandled(item)
-  const at = activityAt(item)
-  const facts: Fact[] = [
-    { label: 'Why you got it', value: item.reason },
-    {
-      label: handled ? 'Handled' : 'When',
-      value: (
-        <time dateTime={at} title={new Date(at).toLocaleString()}>
-          {relativeTime(at, now)}
-        </time>
-      ),
-    },
-    {
-      label: 'State',
-      value: handled ? (
-        <Badge variant="pill" color="green-inverse">
-          {item.resolution ? `Handled: ${item.resolution}` : 'Handled'}
-        </Badge>
-      ) : item.needs_you ? (
-        'Waiting on you'
-      ) : (
-        'Nothing to do'
-      ),
-    },
-  ]
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-4" style={{ padding: '20px 24px' }}>
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <h2
-          className="tw:m-0 tw:text-foreground"
-          style={{ fontSize: 20, lineHeight: '28px', fontWeight: 600 }}
-        >
-          {item.title}
-        </h2>
-        {item.body && <p className="tw:text-sm tw:text-muted-foreground">{item.body}</p>}
-      </div>
-      <FactList facts={facts} />
-      {item.url ? (
-        <div>
-          <PageLink
-            item={item}
-            href={item.url}
-            primary={Boolean(item.needs_you)}
-            onOpenPage={onOpenPage}
-            onMarkRead={onMarkRead}
-          >
-            Open page
-          </PageLink>
-        </div>
-      ) : (
-        <p className="tw:text-sm tw:text-muted-foreground">
-          This notification has no page to open.
-        </p>
-      )}
-    </div>
-  )
-}
-
 export function InboxPane({
+  api,
   item,
   loading,
   content,
@@ -176,15 +68,22 @@ export function InboxPane({
   onLeave,
 }: InboxPaneProps) {
   const nativeHref = content.kind === 'native' ? content.href : null
-  const framedSrc = content.kind === 'framed' ? content.src : null
+  const [detailsId, setDetailsId] = useState<string | null>(null)
+  useEffect(() => setDetailsId(null), [item?.id])
+  const framedSrc = detailsId
+    ? detailsSrc(detailsId)
+    : content.kind === 'framed'
+      ? content.src
+      : null
   const [current, setCurrent] = useState(nativeHref)
-  useEffect(() => setCurrent(nativeHref), [nativeHref, item?.id])
+  useEffect(() => setCurrent(nativeHref), [nativeHref, item?.id, detailsId])
   const [unavailable, setUnavailable] = useState<string | null>(null)
   const frameFailed = framedSrc !== null && unavailable === framedSrc
   const markUnavailable = useCallback(() => setUnavailable(framedSrc), [framedSrc])
   const [loadedFrame, setLoadedFrame] = useState<string | null>(null)
   const markLoaded = useCallback(() => setLoadedFrame(framedSrc), [framedSrc])
-  const fullHref = current ?? item?.url ?? null
+  const fullHref = current ?? (detailsId ? detailsHref(detailsId) : (item?.url ?? null))
+  const hasFullPage = content.kind !== 'summary' && (content.kind !== 'panel' || detailsId !== null)
   const [hostElement, setHostElement] = useState<HTMLElement | null>(null)
   const host = useMemo(() => ({ element: hostElement }), [hostElement])
   return (
@@ -219,6 +118,11 @@ export function InboxPane({
             <ChevronLeftIcon aria-hidden size={20} />
           </Button>
         )}
+        {detailsId && (
+          <Button variant="invisible" size="small" onClick={() => setDetailsId(null)}>
+            Back
+          </Button>
+        )}
         {item && (
           <KindTile
             kind={item.kind}
@@ -246,7 +150,7 @@ export function InboxPane({
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
-          {item && fullHref && content.kind !== 'summary' && !frameFailed && (
+          {item && fullHref && hasFullPage && !frameFailed && (
             <PageLink
               item={item}
               href={fullHref}
@@ -310,8 +214,17 @@ export function InboxPane({
                 onLoaded={markLoaded}
               />
             </>
+          ) : content.kind === 'panel' && !detailsId ? (
+            <KindPanel
+              api={api}
+              item={item}
+              panel={content.panel}
+              now={now}
+              onMarkRead={onMarkRead}
+              onViewDetails={setDetailsId}
+            />
           ) : (
-            <Summary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
+            <KindSummary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />
           )}
         </div>
         <div ref={setHostElement} data-pane-host style={HOST_STYLE} />

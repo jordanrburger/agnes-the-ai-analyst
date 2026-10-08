@@ -332,7 +332,8 @@ describe('Inbox', () => {
     await userEvent.click(await screenFindRow('Petr wanted access'))
     const region = await screen.findByRole('region', { name: 'Petr wanted access' })
     expect(within(region).getByText('Handled: Approved by Petr')).toBeInTheDocument()
-    expect(within(region).getByText('This notification has no page to open.')).toBeInTheDocument()
+    expect(within(region).queryByText(/no page to open/)).toBeNull()
+    expect(within(region).queryByRole('link')).toBeNull()
     await waitFor(() => expect(posts()).toContain('/api/notifications/m1/read'))
   })
 
@@ -404,7 +405,7 @@ describe('Inbox', () => {
       { at: `${PAGE}?item=r1` },
     )
     const region = await screen.findByRole('region', { name: 'First request' })
-    await userEvent.click(within(region).getByText('Why you got it'))
+    await userEvent.click(within(region).getByText('You own this artifact'))
     await userEvent.keyboard('{ArrowDown}')
     expect(router.state.location.search).toEqual({ item: 'r1' })
   })

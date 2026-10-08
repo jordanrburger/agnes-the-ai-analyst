@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest'
+import { paneContent } from './paneContent'
+
+const ORIGIN = 'http://localhost'
+
+describe('paneContent', () => {
+  it('chooses the mention panel for a mention with a thread link', () => {
+    const content = paneContent(
+      {
+        kind: 'artifact_mention',
+        url: 'https://reader.example.com/p/s/review#rv-thread-th_1',
+        frame_url: null,
+        target_id: 'a1',
+      },
+      [],
+      ORIGIN,
+    )
+    expect(content).toMatchObject({ kind: 'panel', panel: { name: 'mention', threadId: 'th_1' } })
+  })
+
+  it('chooses the share panel for a share', () => {
+    expect(
+      paneContent(
+        {
+          kind: 'artifact_share',
+          url: 'https://reader.example.com/p/s',
+          frame_url: null,
+          target_id: 'a1',
+        },
+        [],
+        ORIGIN,
+      ),
+    ).toMatchObject({ kind: 'panel', panel: { name: 'share', artifactId: 'a1' } })
+  })
+
+  it('keeps the summary for a mention it cannot place in a thread', () => {
+    expect(
+      paneContent(
+        { kind: 'artifact_mention', url: null, frame_url: null, target_id: 'a1' },
+        [],
+        ORIGIN,
+      ),
+    ).toEqual({ kind: 'summary' })
+  })
+
+  it('still frames an embeddable older page', () => {
+    expect(
+      paneContent(
+        {
+          kind: 'store_submission',
+          url: '/admin/store/submissions',
+          frame_url: '/admin/store/submissions?embedded=1',
+          target_id: 's1',
+        },
+        [],
+        ORIGIN,
+      ),
+    ).toEqual({ kind: 'framed', src: '/admin/store/submissions?embedded=1' })
+  })
+})
