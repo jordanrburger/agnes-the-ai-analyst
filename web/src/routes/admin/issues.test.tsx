@@ -432,7 +432,10 @@ describe('AdminIssuesPage thread', () => {
   ]
 
   it('sides the thread by the same rule as the reporter page', async () => {
-    mount({ 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) }, PILOT + '?report=i1')
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) },
+      PILOT + '?report=i1',
+    )
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Mine')
     const card = (body: string) => within(panel).getByText(body).closest('li') as HTMLElement
@@ -460,7 +463,9 @@ describe('AdminIssuesPage thread', () => {
       await within(panel).findByText('Clicking Export shows a spinner forever.')
       await vi.advanceTimersByTimeAsync(10_000)
       await vi.waitFor(() => expect(served).toBeGreaterThan(1))
-      expect(within(panel).getByText('Clicking Export shows a spinner forever.')).toBeInTheDocument()
+      expect(
+        within(panel).getByText('Clicking Export shows a spinner forever.'),
+      ).toBeInTheDocument()
       expect(within(panel).queryByText(/Failed to load/)).toBeNull()
     } finally {
       vi.useRealTimers()

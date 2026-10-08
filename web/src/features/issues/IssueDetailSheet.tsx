@@ -41,16 +41,16 @@ interface CommentFacet {
   tone?: 'support'
 }
 
-const COMMENT_FACETS: Record<string, CommentFacet> = {
-  reporter: { label: 'Reporter', side: 'left' },
-  admin: { label: 'Admin', side: 'right' },
-  support: { label: 'Support', side: 'right', tone: 'support' },
-}
+const COMMENT_FACETS = new Map<string, CommentFacet>([
+  ['reporter', { label: 'Reporter', side: 'left' }],
+  ['admin', { label: 'Admin', side: 'right' }],
+  ['support', { label: 'Support', side: 'right', tone: 'support' }],
+])
 
 const UNKNOWN_FACET: CommentFacet = { label: 'Other', side: 'right' }
 
-export function commentFacet(kind: string): CommentFacet {
-  return Object.hasOwn(COMMENT_FACETS, kind) ? COMMENT_FACETS[kind] : UNKNOWN_FACET
+function commentFacet(kind: string): CommentFacet {
+  return COMMENT_FACETS.get(kind) ?? UNKNOWN_FACET
 }
 
 export function issueDetailTitle(detail: IssueDetail | undefined): string {

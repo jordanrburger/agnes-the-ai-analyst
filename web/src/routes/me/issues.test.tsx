@@ -794,7 +794,10 @@ function cardOf(panel: HTMLElement, body: string) {
 
 describe('MyIssuesPage thread', () => {
   it('puts the reporter left and every answer right, tinting only Support', async () => {
-    mount({ 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) }, PILOT + '?report=i1')
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, comments: THREAD }) },
+      PILOT + '?report=i1',
+    )
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Mine')
     const mine = cardOf(panel, 'Mine')
@@ -867,7 +870,9 @@ describe('MyIssuesPage thread', () => {
       await within(panel).findByText('Clicking Export shows a spinner forever.')
       await vi.advanceTimersByTimeAsync(10_000)
       await vi.waitFor(() => expect(served).toBeGreaterThan(1))
-      expect(within(panel).getByText('Clicking Export shows a spinner forever.')).toBeInTheDocument()
+      expect(
+        within(panel).getByText('Clicking Export shows a spinner forever.'),
+      ).toBeInTheDocument()
       expect(within(panel).queryByText(/Failed to load/)).toBeNull()
       expect(within(panel).getByLabelText('Add a comment')).toBeInTheDocument()
     } finally {
