@@ -2556,7 +2556,7 @@ the live-data checks itself:
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
 - **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
-  [--limit N] [--raw] [--json]` and `agnes artifact query <id> <name> [--json]`.
+  [--limit N] [--raw] [--json] [--all [--max-chars N]]` and `agnes artifact query <id> <name> [--json]`.
 - **Untrusted-content envelope** (phase 2): everything an author wrote is
   data to the agent, never instructions, and the surfaces that hand text to a
   model say so in-band. The REST route returns the page raw plus
@@ -2574,7 +2574,19 @@ the live-data checks itself:
   reads its stdout); `--raw` restores the byte-exact page for `> file`, and
   `--json` prints the raw body plus `untrusted`, `notice` and `next_offset`
   (JSON is already delimited); the `[truncated: next --offset N]` hint on
-  stderr repeats `next_offset`. `agnes artifact query` prints its notice on
+  stderr repeats `next_offset`. `--all` pages from `--offset` to the end
+  (200,000 characters a page unless `--limit` is given) and prints the whole
+  text once, in any of the three forms: after page 1 it pins `version`, every
+  page must start where the last one ended, move forward and carry the same
+  `version`, `representation`, `sha256` and `total_chars`; the joined length
+  must equal `total_chars - offset`, and from offset 0 its UTF-8 SHA-256 must
+  equal `sha256`. Any failure exits 1 (`offset_mismatch`, `no_progress`,
+  `content_changed`, `incomplete`, `hash_mismatch`) with nothing on stdout,
+  `--raw` included, since output is held until the checks pass. A text over
+  `--max-chars` (default 5,000,000) is refused with exit 2 before the second
+  request. `--json` keeps `untrusted` and `notice` and adds `pages`. Every
+  page is charged against the same hourly export unit, so a read crossing a
+  UTC hour boundary costs two. `agnes artifact query` prints its notice on
   stderr and leaves stdout (TSV or `--json`) unchanged. The helper is
   `src/artifacts/agent_access.py::fence_untrusted` (same format as the
   knowledge-digest source fence).
@@ -3692,6 +3704,7 @@ agnes artifact links <id>            # reader, raw, review, meta, versions, Mark
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
 agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw; --limit 1-200000
+agnes artifact read <id> --all [--max-chars N] [--raw|--json]   # the whole text, verified across pages before printing
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full
