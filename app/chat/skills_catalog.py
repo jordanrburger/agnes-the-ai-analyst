@@ -176,12 +176,19 @@ def _marketplace_skill_entries(conn: duckdb.DuckDBPyConnection, user: dict) -> l
     resolution around it. Order is the resolver's (deterministic), then path, so
     a duplicate name resolves the same way in every consumer.
     """
+    from app.chat.marketplace_payload import shadowed_skill_names
+
     out: list[dict] = []
-    for plugin in resolve_user_marketplace(conn, user):
+    plugins = resolve_user_marketplace(conn, user)
+    shadowed = shadowed_skill_names(plugins)
+    for plugin in plugins:
+        skipped = shadowed.get(plugin["prefixed_name"], frozenset())
         for plugin_dir in _plugin_dirs(plugin):
             if plugin_dir is None or not plugin_dir.is_dir():
                 continue
             for name, description, skill_md in plugin_skill_entries(plugin_dir):
+                if name in skipped:
+                    continue
                 out.append({"name": name, "description": description, "dir": skill_md.parent})
     return out
 

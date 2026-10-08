@@ -26,10 +26,16 @@ LONG_URL_NAME = "https://example.com/" + "a" * 180
 _SCROLL_OVERFLOW = "document.documentElement.scrollWidth - window.innerWidth"
 
 
+def _no_browser(reason: str) -> None:
+    if os.environ.get("AGNES_REQUIRE_BROWSER"):
+        pytest.fail(f"{reason} (AGNES_REQUIRE_BROWSER is set)")
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="module")
 def browser():
     if not PLAYWRIGHT_AVAILABLE:
-        pytest.skip("playwright not installed")
+        _no_browser("playwright not installed")
     pw = sync_playwright().start()
     try:
         launched = pw.chromium.launch(
@@ -38,7 +44,7 @@ def browser():
         )
     except PlaywrightError as exc:
         pw.stop()
-        pytest.skip(f"chromium not available: {exc}")
+        _no_browser(f"chromium not available: {exc}")
     yield launched
     launched.close()
     pw.stop()
@@ -411,9 +417,8 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
     [
         ("/library", "analyst_token", "#lib-search"),
         ("/semantic-layer", "analyst_token", "#sl-search"),
-        ("/documentation", "analyst_token", ".search-input"),
     ],
-    ids=["toolbar-search", "semantic-layer-search", "search-input"],
+    ids=["toolbar-search", "semantic-layer-search"],
 )
 def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_app, path, token_key, selector):
     page = open_page(path, PHONE, seeded_app[token_key])

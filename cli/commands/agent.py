@@ -63,7 +63,7 @@ import typer
 from typer.core import TyperGroup
 
 from cli.client import AgnesTransportError, api_delete, api_get, api_patch, api_post, api_put
-from cli.error_render import render_error
+from cli.error_render import agent_not_found_access_hint, render_error
 
 agent_app = typer.Typer(help="Manage agents, scope, tokens, and one-shot asks")
 scope_app = typer.Typer(help="Manage an agent's resource scope grants")
@@ -122,7 +122,7 @@ _POLL_INTERVAL_S = 2.0
 _TERMINAL_JOB_STATUSES = ("completed", "failed")
 
 
-def _fail(resp) -> None:
+def _fail(resp, *, agent_not_found_hint: bool = False) -> None:
     """Render an HTTP error response and exit non-zero.
 
     Uses the shared ``cli.error_render`` formatter so ``{"detail": {"code":
@@ -135,6 +135,9 @@ def _fail(resp) -> None:
     except Exception:
         body = resp.text
     typer.echo(render_error(resp.status_code, body, web_path="/agents"), err=True)
+    hint = agent_not_found_access_hint(resp.status_code, body) if agent_not_found_hint else None
+    if hint is not None:
+        typer.echo(hint, err=True)
     raise typer.Exit(1)
 
 
@@ -257,6 +260,20 @@ def _print_agent(row: dict) -> None:
     typer.echo(f"is_default:        {row.get('is_default', False)}")
     typer.echo(f"created_at:        {row.get('created_at')}")
     _print_policy_disclosure(row)
+    _print_tools_unavailable(row)
+
+
+def _print_tools_unavailable(row: dict, *, err: bool = False) -> None:
+    unavailable = row.get("tools_unavailable") or []
+    if not unavailable:
+        return
+    from cli.tool_preflight_text import unavailable_tools_lines
+
+    head, *details = unavailable_tools_lines(unavailable)
+    typer.echo("", err=err)
+    typer.echo(f"Warning: {head}", err=err)
+    for line in details:
+        typer.echo(line, err=err)
 
 
 def _print_policy_disclosure(row: dict) -> None:
@@ -935,6 +952,7 @@ def _render_ask_answer(body: dict, as_json: bool) -> None:
     if as_json:
         typer.echo(json.dumps(body, indent=2))
         return
+    _print_tools_unavailable(body, err=True)
     typer.echo(body.get("answer") or "(no answer)")
 
 
@@ -1097,7 +1115,7 @@ def ask(
         job = _poll_job(job_id, remaining, budget_s=total_timeout)
         _render_job_result(job, as_json)
         return
-    _fail(resp)
+    _fail(resp, agent_not_found_hint=True)
 
 
 @agent_app.command("job")

@@ -189,7 +189,7 @@ def _agnes_app(monkeypatch, *, bound=True, can_chat=True):
         list_live=lambda: [], create_session=create_session, attach=attach,
         wait_until_live=wait_until_live,
         send_user_message=send_user_message,
-        _config=SimpleNamespace(concurrency_per_user=3),
+        config=SimpleNamespace(concurrency_per_user=3),
         _created=created, _attached=attached, _sent=sent,
     )
     app = SimpleNamespace(state=SimpleNamespace(
@@ -340,7 +340,7 @@ def test_agnes_status_reports_count_and_cap(monkeypatch):
     app, cmds = _agnes_app(monkeypatch)
     mgr = app.state.chat_manager
     mgr.active_count_for_user = lambda email: 2
-    mgr._config = __import__("types").SimpleNamespace(concurrency_per_user=3)
+    mgr.config = __import__("types").SimpleNamespace(concurrency_per_user=3)
     eph: list = []
     async def fake_eph(url, text, blocks=None): eph.append((url, text))
     monkeypatch.setattr(cmds, "send_ephemeral", fake_eph)

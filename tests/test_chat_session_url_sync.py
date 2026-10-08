@@ -143,7 +143,7 @@ def test_both_new_chat_gestures_share_the_recovery():
     the silent-failure path this function exists to close."""
     js = _chat_js()
     assert js.count("startNewChatFromGesture()") >= 2, "the keyboard shortcut no longer shares the recovery"
-    shortcut = _slice(js, 'if (e.key === "n" || e.key === "N")', 'else if (e.key === "/")')
+    shortcut = _slice(js, "const armed = _shortcutArmed;", "\n});\n")
     assert "startNewChatFromGesture()" in shortcut
     assert "newChat()" not in shortcut, "the shortcut calls newChat() bare again — rejections vanish"
 

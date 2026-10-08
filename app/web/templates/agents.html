@@ -939,6 +939,7 @@
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       attentionLineHtml(a) +
+      withheldCardLine(a) +
       '<div class="ag-card-foot">' +
         '<span class="ag-card-count">' + facts + '</span>' +
         '<span class="ag-card-acts">' + alt + '</span>' +
@@ -1356,6 +1357,40 @@
      take opposite actions: the resource was deleted (remove the row) or it was
      un-shared from you (ask an admin, and removing it loses the attachment).
      Without that the row was a dead end with one button on it. */
+  function withheldTools(a, sourceId) {
+    return (a.tools_unavailable || []).filter(function (t) { return (t.source_id || null) === sourceId; });
+  }
+
+  function withheldToolsHtml(withheld) {
+    return '<div class="ag-row-desc ag-row-desc--warn">Not available to you:</div>' +
+      '<ul class="ag-row-desc ag-row-desc--warn ag-withheld">' +
+        withheld.map(function (t) {
+          return '<li>' + (t.name ? '<code>' + esc(t.name) + '</code>' : 'a tool') + ' — ' + esc(t.detail || t.reason) + '</li>';
+        }).join('') +
+      '</ul>';
+  }
+
+  function withheldConnectionRow(a, sourceId) {
+    var withheld = withheldTools(a, sourceId);
+    return '<div class="ag-row" data-added="yes">' +
+      '<div class="ag-row-body">' +
+        '<div class="ag-row-name">' + esc(withheld[0].source_name || 'A connection you cannot see') +
+          '<span class="ag-kind ag-kind--plugin">Connection</span>' +
+          '<span class="ag-row-meta ag-row-meta--warn">Not available to you</span>' +
+          (sourceId ? '' : '<span class="ag-row-meta">one of the unavailable connections above</span>') + '</div>' +
+        withheldToolsHtml(withheld) +
+      '</div>' +
+    '</div>';
+  }
+
+  function withheldCardLine(a) {
+    var n = (a.tools_unavailable || []).length;
+    if (!n) return '';
+    return '<div class="ag-card-role ag-row-desc--warn">' +
+      (n === 1 ? '1 tool of this agent is not available to you' : n + ' tools of this agent are not available to you') +
+      '</div>';
+  }
+
   function unknownRow(id, attr) {
     return '<div class="ag-row">' +
       '<div class="ag-row-body">' +
@@ -1589,6 +1624,8 @@
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];
+      var withheld = withheldTools(a, c.id);
+      if (withheld.length) body = withheldToolsHtml(withheld);
     } else {
       var mode = signInMode(a, c.id);
       line = 'When someone you share this agent with uses ' + name + ', whose account does it use?';
@@ -1752,7 +1789,10 @@
         attached.map(function (p) { return capabilityRow(a, p, 'attached'); }).join('') +
         unknown.map(function (id) { return unknownRow(id, 'data-ag-cap'); }).join('') +
         attachedConn.map(function (c) { return connectionRow(a, c, 'attached'); }).join('') +
-        unknownConn.map(function (id) { return unknownRow(id, 'data-ag-conn'); }).join('') +
+        unknownConn.map(function (id) {
+          return withheldTools(a, id).length ? withheldConnectionRow(a, id) : unknownRow(id, 'data-ag-conn');
+        }).join('') +
+        (withheldTools(a, null).length ? withheldConnectionRow(a, null) : '') +
       '</div>' +
       '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
   }

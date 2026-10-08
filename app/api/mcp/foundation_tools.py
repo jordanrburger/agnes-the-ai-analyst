@@ -1,12 +1,10 @@
 """Shared foundation-tool registry for Agnes MCP servers.
 
 The SSE MCP server (``app/api/mcp_http.py``) and the Streamable-HTTP MCP
-server (``app/api/mcp_streamable.py``) each expose the same 24 server-side
+server (``app/api/mcp_streamable.py``) each expose the same server-side
 tools — catalog/schema/query, Collections, knowledge search, skills, stack
 subscription, store, and admin surfaces — but authenticate callers through
-different mechanisms (PAT context var vs. OAuth access token). Historically
-each transport hand-duplicated the ``@mcp.tool()`` definitions, and the
-duplicates drifted: the streamable transport silently lost 18 of 24 tools.
+different mechanisms (PAT context var vs. OAuth access token).
 
 This module is the single source of truth. ``register_foundation_tools``
 registers every tool onto a caller-supplied ``FastMCP`` instance, parameterized
@@ -38,6 +36,7 @@ from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
+    compact_nested_lists,
     compact_search_results,
     ensure_output_size,
     ensure_query_output_size,
@@ -1608,11 +1607,27 @@ def register_foundation_tools(
         ``slug``, ``description`` and ``source``
         (``{type, type_label, connection_name, paths, label}`` or ``null``).
         Use ``collection_get`` for the files in one collection.
+
+        A mirror's ``source.paths`` can name hundreds of folders; when the
+        response would exceed the tool output budget, each such list is cut
+        to a prefix and ``truncated_lists`` says what was kept of how many.
+        Every collection is always listed.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/collections", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            result = r.json()
+        return compact_nested_lists(
+            result,
+            "collections_list",
+            walk=("items",),
+            trim=("paths",),
+            next_step=(
+                "Every file of a mirror stays reachable: list a folder's files with "
+                "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
+                "`collections_search(path_prefix=<folder>)`."
+            ),
+        )
 
     @tool(read_only=True)
     async def collection_get(collection_id: str, limit: int = 25, offset: int = 0, q: str = "") -> dict:
@@ -1635,6 +1650,10 @@ def register_foundation_tools(
         very last page even though that page was itself compacted).
         ``files_limit`` and ``files_offset`` say exactly what page you just
         saw.
+
+        A mirror's ``source.paths`` can name hundreds of folders. It never
+        crowds out the file page: past half the tool output budget it is cut
+        to a prefix, and ``truncated_lists`` says what was kept of how many.
 
         ``q`` filters files by a case-insensitive SUBSTRING match over the
         filename OR path — this is NOT the whole-word content search
@@ -1703,6 +1722,7 @@ def register_foundation_tools(
             ),
             next_step="lower `limit`, or narrow with `q`.",
             item_noun="file",
+            trim=("paths",),
         )
         # The offset to continue from, accounting for whatever ACTUALLY came
         # back in `files` — whether it is shorter than `limit` because the
@@ -7493,7 +7513,7 @@ def register_foundation_tools(
 
         The app is created empty. Seed it before deploying: clone the repo with
         `data_app_git_credential`, copy the baked scaffold from
-        `/work/scaffolds/nodejs-dashboard/`, push to `main`, then
+        `scaffolds/nodejs-dashboard/` inside the `agnes-data-apps-extras` skill directory, push to `main`, then
         `data_app_create_draft` and `data_app_deploy(draft_slug, mode="dev")`
         — every dev deploy needs a draft, the very first included
         (`dev_requires_draft` otherwise). A prod deploy of a brand-new app
