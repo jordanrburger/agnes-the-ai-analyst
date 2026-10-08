@@ -65,6 +65,7 @@ from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import agent_not_found_access_hint, render_error
 from cli.query_hints import chat_session_not_found_hint
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
+from src.transcript_parts import fixed_interruption_notice as _fixed_interruption_notice
 
 try:
     # Importing the module is what engages GNU readline (or libedit's
@@ -2834,6 +2835,9 @@ def render_transcript(
             out.append("")
             out.append("</details>")
             out.append("")
+        notice = _fixed_interruption_notice(msg.get("content"), msg.get("tool_calls"))
+        if notice:
+            out += [notice, ""]
     return "\n".join(out).rstrip() + "\n"
 
 

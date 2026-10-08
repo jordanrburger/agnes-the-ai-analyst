@@ -755,6 +755,8 @@ def _run_row_text(row: dict) -> str:
     """The row's text column. A `needs_attention` run has an answer AND a
     reason it was flagged; the reason (which names the denied tool) leads,
     since it is why the `~` row is worth looking at."""
+    if row.get("content_withheld"):
+        return "(started by someone else — content withheld)"
     summary = row.get("summary") or ""
     reason = row.get("attention_reason") or ""
     if row.get("status") == "needs_attention" and reason:
@@ -858,11 +860,18 @@ def agent_run_show(
     slug: str = typer.Argument(..., help="Agent slug or id"),
     run_id: str = typer.Argument(..., help="Run id (from `agnes agent runs`)"),
     as_json: bool = typer.Option(False, "--json"),
+    transcript: bool = typer.Option(
+        False, "--transcript", help="Show what the run said and did: messages, tool results and purchases"
+    ),
 ):
     """Show one run in full, including the prompt it was given.
 
-    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`.
+    Maps to `GET /api/v1/agents/{slug}/runs/{run_id}`; with `--transcript`,
+    to `GET /api/v1/agents/{slug}/runs/{run_id}/transcript` only.
     """
+    if transcript:
+        _show_run_transcript(slug, run_id, as_json)
+        return
     resp = api_get(f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}")
     if resp.status_code != 200:
         _fail(resp)
@@ -881,13 +890,18 @@ def agent_run_show(
     typer.echo(f"started:     {body.get('started_at')}")
     typer.echo(f"finished:    {body.get('finished_at') or '(still running)'}")
     typer.echo(f"took:        {_fmt_duration(body.get('duration_ms'))}")
-    typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
-    usage = body.get("usage") or {}
-    typer.echo(
-        "tokens:      in "
-        f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
-        f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
-    )
+    if body.get("content_withheld"):
+        typer.echo("cost:        withheld")
+        typer.echo("tokens:      withheld")
+        typer.echo("content:     withheld — someone else started this run")
+    else:
+        typer.echo(f"cost:        {_fmt_cost(body.get('cost_usd'))}")
+        usage = body.get("usage") or {}
+        typer.echo(
+            "tokens:      in "
+            f"{usage.get('input') or 0}, out {usage.get('output') or 0}, "
+            f"cache read {usage.get('cache_read') or 0}, cache write {usage.get('cache_creation') or 0}"
+        )
     if body.get("session_id"):
         typer.echo(f"session:     {body.get('session_id')}")
     if body.get("attention_reason"):
@@ -904,6 +918,124 @@ def agent_run_show(
         typer.echo("")
         typer.echo("prompt:")
         typer.echo(f"  {body.get('prompt')}")
+
+
+_TRANSCRIPT_FORBIDDEN_MESSAGE = (
+    "Only the agent owner (for runs under the owner's own permissions), the person who started the run, "
+    "or an Admin can read its transcript."
+)
+_TRANSCRIPT_PAGE_SIZE = 200
+
+
+def _fetch_run_transcript(slug: str, run_id: str) -> dict:
+    url = f"/api/v1/agents/{_resolve_runtime_ref(slug)}/runs/{_segment(run_id, 'run id')}/transcript"
+    pages: list[dict] = []
+    cursor: str | None = None
+    while True:
+        params: dict[str, str | int] = {"limit": _TRANSCRIPT_PAGE_SIZE}
+        if cursor:
+            params["cursor"] = cursor
+        resp = api_get(url, params=params)
+        if resp.status_code == 403 and _error_code(resp) == "run_transcript_forbidden":
+            typer.echo(f"Error: {_TRANSCRIPT_FORBIDDEN_MESSAGE}", err=True)
+            raise typer.Exit(1)
+        if resp.status_code != 200:
+            _fail(resp)
+        page = resp.json()
+        pages.append(page)
+        cursor = page.get("next_cursor")
+        if not cursor:
+            break
+    merged = {k: v for k, v in pages[0].items() if k != "next_cursor"}
+    merged["messages"] = [m for page in pages for m in page.get("messages") or []]
+    merged["messages_truncated"] = any(page.get("messages_truncated") for page in pages)
+    return merged
+
+
+def _error_code(resp) -> str | None:
+    try:
+        detail = resp.json().get("detail")
+    except Exception:
+        return None
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+def _truncation_note(part: dict, flag: str, chars: str) -> str:
+    return f"… truncated ({part.get(chars)} chars)" if part.get(flag) else ""
+
+
+def _render_tool_part(part: dict) -> list[str]:
+    from cli.commands.chat import _tool_label
+
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    if "result" not in part:
+        outcome = "no result"
+    else:
+        outcome = "error" if part.get("is_error") else "ok"
+    lines = [f"tool: {_tool_label(tool, args if isinstance(args, dict) else {})} ({tool}) [{outcome}]"]
+    lines.append("  args: " + (args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)))
+    note = _truncation_note(part, "args_truncated", "args_original_chars")
+    if note:
+        lines.append(f"  {note}")
+    if "result" in part:
+        result = part.get("result")
+        lines.append("  result: " + (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)))
+        note = _truncation_note(part, "result_truncated", "original_chars")
+        if note:
+            lines.append(f"  {note}")
+    return lines
+
+
+def _render_run_transcript(body: dict) -> None:
+    typer.echo(f"run:      {body.get('run_id')}")
+    typer.echo(f"status:   {body.get('status')}{'' if body.get('complete') else ' (still running)'}")
+    if body.get("session_id"):
+        typer.echo(f"session:  {body.get('session_id')}")
+    if body.get("scope") != "turn" or body.get("history") != "exact":
+        typer.echo(f"scope: {body.get('scope')}, history: {body.get('history')}")
+    for message in body.get("messages") or []:
+        who = "You" if message.get("role") == "user" else "Agent"
+        typer.echo("")
+        typer.echo(f"## {who} · {message.get('created_at') or ''}")
+        for part in message.get("parts") or []:
+            if part.get("type") == "tool":
+                for line in _render_tool_part(part):
+                    typer.echo(line)
+            else:
+                typer.echo(part.get("text") or "")
+                note = _truncation_note(part, "truncated", "original_chars")
+                if note:
+                    typer.echo(note)
+        if message.get("parts_omitted"):
+            typer.echo(f"… {message['parts_omitted']} more parts not shown")
+    if body.get("messages_truncated"):
+        typer.echo("")
+        typer.echo("… some messages were shortened to fit a page")
+    purchases = body.get("purchases") or []
+    if purchases:
+        typer.echo("")
+        typer.echo("purchases:")
+        for p in purchases:
+            typer.echo(
+                f"  {p.get('id')}  {p.get('state')}  ${p.get('amount_usd')}  {p.get('merchant_origin') or '-'}  "
+                f"{p.get('reserved_at') or '-'}  {p.get('resolved_at') or '-'}  {p.get('refusal') or ''}".rstrip()
+            )
+        if body.get("purchases_truncated"):
+            typer.echo("  … more purchases not shown")
+    if body.get("unattributed_purchases"):
+        typer.echo(f"unattributed purchases: {body.get('unattributed_purchases')}")
+
+
+def _show_run_transcript(slug: str, run_id: str, as_json: bool) -> None:
+    body = _fetch_run_transcript(slug, run_id)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    from cli.query_hints import scope_line
+
+    typer.echo(scope_line("server — run history is server-side only"), err=True)
+    _render_run_transcript(body)
 
 
 @run_app.command("outcome")
@@ -2085,3 +2217,116 @@ def approvals_remove(
         typer.echo(json.dumps(body, indent=2))
         return
     _print_approvals(body, show_available=False)
+
+
+def _print_voice_settings(slug: str, body: dict) -> None:
+    usage = body.get("usage") or {}
+    limits = body.get("limits") or {}
+    typer.echo(f"agent:          {slug}")
+    typer.echo(f"calls:          {'on' if body.get('enabled') else 'off'}")
+    typer.echo(f"voice:          {body.get('voice_name') or '(default)'}")
+    typer.echo(f"language:       {body.get('language_hint') or 'auto'}")
+    typer.echo(f"phone number:   {body.get('twilio_number') or '(none)'}")
+    typer.echo(
+        f"this month:     {usage.get('calls_this_month', 0)} calls, "
+        f"{usage.get('minutes_this_month', 0)} min, {usage.get('active_calls', 0)} active"
+    )
+    typer.echo(
+        f"limits:         {limits.get('max_concurrent_calls')} concurrent, "
+        f"{limits.get('monthly_minutes')} min/month, {limits.get('max_call_minutes')} min/call"
+    )
+
+
+@agent_app.command("voice-settings")
+def agent_voice_settings(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    enabled: bool | None = typer.Option(None, "--enabled/--disabled", help="Turn calls to the agent on or off"),
+    voice: str | None = typer.Option(None, "--voice", help="Voice name; an empty value restores the default voice"),
+    language: str | None = typer.Option(
+        None, "--language", click_type=click.Choice(["auto", "cs", "en"]), help="Language the agent expects"
+    ),
+    twilio_number: str | None = typer.Option(
+        None, "--twilio-number", help="E.164 phone number that reaches the agent; an empty value removes it"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or change whether people can call the agent, its voice, language and phone number.
+
+    Without options it shows the current settings and this month's call usage.
+    Owner or admin only.
+    """
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/voice-settings"
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if any(value is not None for value in (enabled, voice, language, twilio_number)):
+        payload = {
+            "enabled": body.get("enabled", False) if enabled is None else enabled,
+            "voice_name": body.get("voice_name") if voice is None else (voice or None),
+            "language_hint": (body.get("language_hint") or "auto") if language is None else language,
+            "twilio_number": body.get("twilio_number") if twilio_number is None else (twilio_number or None),
+        }
+        resp = api_put(path, json=payload)
+        if resp.status_code != 200:
+            _fail(resp)
+        body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_voice_settings(slug, body)
+
+
+def _print_instruction_artifact(slug: str, body: dict) -> None:
+    typer.echo(f"agent:        {slug}")
+    typer.echo(f"instructions: {body.get('source_mode')}")
+    if body.get("artifact_id"):
+        typer.echo(f"artifact:     {body.get('title') or ''} ({body['artifact_id']})")
+    editors = body.get("editors") or []
+    if editors:
+        typer.echo("editors:")
+        for editor in editors:
+            typer.echo(f"  {editor.get('kind')}: {editor.get('name')}")
+    if body.get("warning"):
+        typer.echo(f"warning:      {body['warning']}")
+
+
+@agent_app.command("instruction-artifact")
+def agent_instruction_artifact(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    set_artifact: str | None = typer.Option(
+        None, "--set", help="Artifact id whose current version becomes the agent's instructions"
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Go back to the agent's stored prompt"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show, set or clear the artifact an agent takes its instructions from.
+
+    Owner or admin only.
+    """
+    if set_artifact is not None and clear:
+        typer.echo("Use either --set or --clear, not both.", err=True)
+        raise typer.Exit(2)
+    row = _resolve_agent(slug)
+    path = f"/api/v1/agents/{row['id']}/instruction-artifact"
+    if set_artifact is not None:
+        resp = api_put(path, json={"artifact_id": set_artifact})
+        if resp.status_code != 200:
+            _fail(resp)
+    elif clear:
+        resp = api_delete(path)
+        if resp.status_code != 204:
+            _fail(resp)
+        resp = api_get(path)
+        if resp.status_code != 200:
+            _fail(resp)
+    else:
+        resp = api_get(path)
+        if resp.status_code != 200:
+            _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    _print_instruction_artifact(slug, body)

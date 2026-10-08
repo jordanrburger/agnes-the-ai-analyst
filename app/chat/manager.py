@@ -1872,6 +1872,7 @@ class ChatManager:
             session_id=live.chat_id,
             prompt=prompt,
             triggered_by_user_id=user_id,
+            turn_id=str(live.turn_id) if live.turn_id else None,
         )
 
     @staticmethod
@@ -2064,7 +2065,7 @@ class ChatManager:
         if self._agent_job_turns.get(live.chat_id, turn_id) is None:
             return agent_job_turns.BoundWrite.UNBOUND
         content = frame.get("content", "")
-        if live.turn_error_kind and not content:
+        if live.turn_error_kind and not content and not frame.get("interrupted_reason"):
             self._capture_bound_turn_end(live, turn_id)
             return agent_job_turns.BoundWrite.REJECTED
         repo = agent_job_turns.protocol_repo()
@@ -2361,6 +2362,10 @@ class ChatManager:
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
+        if agent_id:
+            from src.voice.instructions import assert_email_may_use
+
+            await asyncio.to_thread(assert_email_may_use, user_email, agent_id)
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         self._refuse_if_shutting_down("create a session")
@@ -5631,6 +5636,14 @@ class ChatManager:
                 if ftype != "confirmation_required" and not frame.get("attended"):
                     await self._resolve_if_unattended(live, frame)
             if ftype == "assistant_message":
+                interrupted_reason = frame.get("interrupted_reason")
+                if isinstance(interrupted_reason, str) and interrupted_reason:
+                    live.turn_error_kind = interrupted_reason
+                    live.turn_error_message = str(frame.get("interrupted_message") or interrupted_reason)
+                    frame["tool_calls"] = [
+                        {"interrupted": True, "reason": interrupted_reason},
+                        *(frame.get("tool_calls") or []),
+                    ]
                 # Broker-observed usage: drain once per turn, hydrate a
                 # usage-less frame BEFORE persist so chat_messages, the
                 # daily counters and usage_turns all see one set of numbers.
