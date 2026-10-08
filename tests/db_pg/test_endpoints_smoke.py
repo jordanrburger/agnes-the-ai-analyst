@@ -6429,6 +6429,10 @@ class TestAgentRunsSmoke:
 
         real = switches.switch_value
         monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "agent_run_cancel" else real(name))
+        listed = env["client"].get("/api/v1/agents/run-smoke/runs", headers=headers)
+        assert listed.status_code == 200, listed.text
+        offered = {row["id"]: row["can_cancel"] for row in listed.json()["data"]}
+        assert (offered["run_cancel_own"], offered["run_cancel_theirs"]) == (True, False)
         for run_id in ("run_cancel_theirs", "run_cancel_missing"):
             hidden = env["client"].post(f"/api/v1/agent-runs/{run_id}/cancel", headers=headers)
             assert hidden.status_code == 404, hidden.text
@@ -6444,6 +6448,9 @@ class TestAgentRunsSmoke:
         again = env["client"].post("/api/v1/agent-runs/run_cancel_own/cancel", headers=headers)
         assert again.status_code == 200, again.text
         assert again.json()["state"] == "already_cancelled"
+        relisted = env["client"].get("/api/v1/agents/run-smoke/runs", headers=headers)
+        own = next(row for row in relisted.json()["data"] if row["id"] == "run_cancel_own")
+        assert (own["can_cancel"], own["cancel_status"]) == (False, "stopped")
 
         from app.chat.types import Surface
         from src.repositories import chat_session_repo

@@ -392,6 +392,13 @@ The answer also lists what the run bought: paid, signed but not yet settled,
 reserved, and refused. A caller waiting on the run gets `409` with
 `run_cancelled` and the answer so far.
 
+On the [Agents](/agents) page, open your agent and its **Runs** section: a run
+you may stop has a **Cancel run** button. After you confirm, the run's row says
+what happened — stopped, stop requested, already finished, or already stopped —
+and lists what the run bought. Amounts appear only if you funded those
+purchases or are an Admin; otherwise you see how many there were. A run whose
+stop is not confirmed yet is marked **stop requested**.
+
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see
 [If you hit your conversation limit](/documentation/chats#if-you-hit-your-conversation-limit).

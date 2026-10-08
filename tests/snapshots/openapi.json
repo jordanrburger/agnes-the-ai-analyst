@@ -2009,6 +2009,26 @@
             ],
             "title": "Attention Reason"
           },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
+          },
           "cleared_by": {
             "anyOf": [
               {
@@ -2474,6 +2494,26 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
           },
           "cleared_by": {
             "anyOf": [
@@ -37613,6 +37653,26 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
           },
           "cleared_by": {
             "anyOf": [

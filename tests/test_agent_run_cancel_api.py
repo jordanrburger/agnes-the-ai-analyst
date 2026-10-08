@@ -94,3 +94,42 @@ def test_a_run_that_never_reached_a_turn_bought_nothing(monkeypatch):
     payments = agent_runtime._run_payments({"session_id": None, "turn_id": None}, "x", False)
     assert wallet.asked == []
     assert payments["paid"]["count"] == 0 and payments["refused"] == 0
+
+
+def _viewer(user_id="o", admin=False, enabled=True):
+    return agent_runtime.RunViewer(user_id=user_id, is_admin=admin, cancel_enabled=enabled)
+
+
+_OPEN = {"owner_user_id": "o", "triggered_by_user_id": None, "trigger_kind": "api", "status": "running"}
+
+
+@pytest.mark.parametrize(
+    ("row", "viewer", "expected"),
+    [
+        (_OPEN, _viewer(), True),
+        (_OPEN, _viewer(enabled=False), False),
+        (_OPEN, None, False),
+        ({**_OPEN, "trigger_kind": "chat"}, _viewer(), False),
+        ({**_OPEN, "cancel_requested_at": "t"}, _viewer(), False),
+        ({**_OPEN, "status": "succeeded", "completion_verified_at": "t"}, _viewer(), False),
+        ({**_OPEN, "status": "succeeded", "completion_verified_at": None}, _viewer(), True),
+        ({**_OPEN, "status": "cancelled"}, _viewer(), False),
+        ({**_OPEN, "triggered_by_user_id": "s"}, _viewer(), False),
+        ({**_OPEN, "triggered_by_user_id": "s"}, _viewer(user_id="x", admin=True), True),
+        (_OPEN, _viewer(user_id="x"), False),
+    ],
+)
+def test_the_list_offers_cancel_exactly_where_the_endpoint_would_accept_it(row, viewer, expected):
+    assert agent_runtime.run_can_cancel(row, viewer) is expected
+
+
+@pytest.mark.parametrize(
+    ("row", "status"),
+    [
+        ({}, None),
+        ({"cancel_requested_at": "t"}, "requested"),
+        ({"cancel_requested_at": "t", "cancel_confirmed_at": "t"}, "stopped"),
+    ],
+)
+def test_the_list_says_whether_a_stop_is_pending_or_confirmed(row, status):
+    assert agent_runtime.run_cancel_status(row) == status

@@ -1,0 +1,2 @@
+### Added
+- **Cancel run on the Agents page.** With the `agent_run_cancel` switch on, a run in an agent's **Runs** section has a **Cancel run** button when you may stop it (you started it, it is your agent running with your permissions, or you are an Admin). After a confirmation it shows what happened — stopped, stop requested, already finished or already stopped — and what the run bought, with amounts only for the person who funded them or an Admin. Runs list `cancel_status` (`requested`/`stopped`) and `can_cancel` on `GET /api/v1/agents/{slug}/runs` and the run detail.
