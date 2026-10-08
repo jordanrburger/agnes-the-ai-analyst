@@ -73,4 +73,25 @@ describe('CollapsibleList', () => {
     )
     expect(container.firstChild).not.toHaveClass('collapsible-list--expandable')
   })
+
+  it('rounds a fractional or negative count down to a whole, non-negative one', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(
+      <CollapsibleList label="Releases" items={ITEMS} initialCount={2.5} />,
+    )
+    expect(within(list()).getAllByRole('listitem')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Show 5 more' }))
+    expect(within(list()).getAllByRole('listitem')[2]).toHaveFocus()
+    unmount()
+    render(<CollapsibleList label="Releases" items={ITEMS} initialCount={-1} />)
+    expect(within(list()).queryAllByRole('listitem')).toHaveLength(0)
+    expect(screen.getByRole('button', { name: 'Show 7 more' })).toBeInTheDocument()
+  })
+
+  it('treats a zero detail as detail, not as a missing one', async () => {
+    const user = userEvent.setup()
+    render(<CollapsibleList label="Releases" items={[{ id: 'a', summary: 'Errors', detail: 0 }]} />)
+    await user.click(screen.getByRole('button', { name: 'Errors' }))
+    expect(within(list()).getByText('0')).toBeVisible()
+  })
 })

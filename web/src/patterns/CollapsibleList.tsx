@@ -19,9 +19,10 @@ export function CollapsibleList({ label, items, initialCount = 5 }: CollapsibleL
   const [showAll, setShowAll] = useState(false)
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
   const itemRefs = useRef<(HTMLLIElement | null)[]>([])
-  const hidden = Math.max(items.length - initialCount, 0)
-  const visible = showAll ? items : items.slice(0, initialCount)
-  const expandable = items.some((item) => item.detail)
+  const shownCount = Math.max(Math.trunc(initialCount) || 0, 0)
+  const hidden = Math.max(items.length - shownCount, 0)
+  const visible = showAll ? items : items.slice(0, shownCount)
+  const expandable = items.some((item) => item.detail != null)
 
   useEffect(() => {
     if (focusIndex === null) return
@@ -30,7 +31,7 @@ export function CollapsibleList({ label, items, initialCount = 5 }: CollapsibleL
   }, [focusIndex])
 
   function toggle() {
-    if (!showAll) setFocusIndex(initialCount)
+    if (!showAll) setFocusIndex(shownCount)
     setShowAll(!showAll)
   }
 
@@ -48,7 +49,7 @@ export function CollapsibleList({ label, items, initialCount = 5 }: CollapsibleL
               itemRefs.current[index] = node
             }}
           >
-            {item.detail ? (
+            {item.detail != null ? (
               <Collapsible>
                 <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">
                   <ChevronRight className="collapsible-list__chevron" aria-hidden />
