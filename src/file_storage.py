@@ -51,6 +51,17 @@ def _corpus_dir(corpus_id: str) -> Path:
     return p
 
 
+def _new_tmp_path(directory: Path) -> Path:
+    return directory / f"{uuid.uuid4().hex}.part"
+
+
+def _discard_tmp(tmp: Path) -> None:
+    try:
+        tmp.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("could not remove %s: %s", tmp, exc)
+
+
 def _safe_ext(filename: str) -> str:
     """Extract the file extension, stripping any directory components.
 
@@ -89,7 +100,7 @@ async def store_corpus_file(
     sha = hashlib.sha256()
     total = 0
     corpus_dir = _corpus_dir(corpus_id)
-    tmp = corpus_dir / f"{uuid.uuid4().hex}.part"
+    tmp = _new_tmp_path(corpus_dir)
 
     try:
         with tmp.open("wb") as fh:
@@ -116,10 +127,7 @@ async def store_corpus_file(
         else:
             tmp.replace(target)
     except BaseException:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("store_corpus_file: could not remove %s: %s", tmp, exc)
+        _discard_tmp(tmp)
         raise
 
     logger.info(
@@ -160,12 +168,12 @@ def store_corpus_bytes(corpus_id: str, filename: str, data: bytes) -> StoredFile
     digest = hashlib.sha256(data).hexdigest()
     target = _corpus_dir(corpus_id) / f"{digest}{ext}"
     if not target.exists():
-        tmp = target.with_suffix(target.suffix + ".part")
+        tmp = _new_tmp_path(target.parent)
         try:
             tmp.write_bytes(data)
             tmp.replace(target)
-        except Exception:
-            tmp.unlink(missing_ok=True)
+        except BaseException:
+            _discard_tmp(tmp)
             raise
     return StoredFile(sha256=digest, storage_path=str(target), size_bytes=len(data), ext=ext)
 

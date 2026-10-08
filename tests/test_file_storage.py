@@ -187,6 +187,42 @@ def test_store_accepts_exactly_the_cap_and_rejects_one_more(tmp_path, monkeypatc
     assert [p.name for p in corpus_dir.iterdir()] == [f"{ok.sha256}.bin"]
 
 
+def test_store_bytes_uses_a_unique_temp_path_per_call(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import file_storage
+
+    seen = []
+    original = file_storage._new_tmp_path
+
+    def recording(directory):
+        path = original(directory)
+        seen.append(path)
+        return path
+
+    monkeypatch.setattr(file_storage, "_new_tmp_path", recording)
+    file_storage.store_corpus_bytes("col_b", "a.bin", b"first")
+    file_storage.store_corpus_bytes("col_b", "b.bin", b"second")
+
+    assert len(seen) == 2 and seen[0] != seen[1]
+    assert not list((tmp_path / "file_corpora" / "col_b").glob("*.part"))
+
+
+def test_store_bytes_removes_temp_file_when_rename_fails(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from pathlib import Path
+
+    from src import file_storage
+
+    def boom(self, target):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    with pytest.raises(OSError):
+        file_storage.store_corpus_bytes("col_b", "a.bin", b"data")
+
+    assert not list((tmp_path / "file_corpora" / "col_b").iterdir())
+
+
 def test_store_leaves_no_part_file_after_empty_upload(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from fastapi import HTTPException
