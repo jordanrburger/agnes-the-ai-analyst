@@ -167,8 +167,10 @@ console.log(JSON.stringify({{ text, copies: copied.map((f) => f()), unchanged: J
         '({ content: [{ type: "text", text: JSON.stringify(FIXTURE) }] })',
         'JSON.stringify({ content: [{ type: "text", text: JSON.stringify(FIXTURE) }] })',
         "({ purchase: { outcome: FIXTURE } })",
+        '(() => { const t = JSON.stringify(FIXTURE); const i = t.indexOf(\'"Set-Cookie\'); '
+        'return { content: [{ type: "text", text: t.slice(0, i) }, { type: "text", text: t.slice(i) }] }; })()',
     ],
-    ids=["object", "json-string", "mcp-envelope", "mcp-envelope-string", "nested"],
+    ids=["object", "json-string", "mcp-envelope", "mcp-envelope-string", "nested", "mcp-split-blocks"],
 )
 def test_result_preview_masks_every_shape(result_expr: str) -> None:
     out = _run(

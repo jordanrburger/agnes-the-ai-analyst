@@ -11490,7 +11490,7 @@ function _renderToolResultPreview(result, toolName, isError) {
     // generic renderer below rather than showing nothing.
   }
 
-  result = _unwrapMcpEnvelope(result);
+  result = _maskSecretHeaders(_unwrapMcpEnvelope(result));
   if (result == null || result === "") return null;
 
   // A failure's output is a diagnostic message, not a document: plain text,
