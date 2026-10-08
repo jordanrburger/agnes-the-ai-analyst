@@ -29,29 +29,31 @@ import {
 
 export const STALE_CLASS = 'tw:font-semibold tw:text-warning'
 
-const WAITING_OVER = 'Over 2 days'
+const WAITING_OVER = 'More than 2 days'
+const EVERYONE = 'Everyone'
+const A_GROUP = 'A group'
 
 function requestFacets(now: number): Facet<ShareRequest>[] {
   return [
     {
       key: 'risk',
-      label: 'Needs a closer look',
+      label: 'Risk',
       multi: true,
       order: Object.values(RISK_FACET_VALUES),
       values: ({ row, request }) => riskFacetValues(row, request),
     },
     {
       key: 'who',
-      label: 'Who',
-      order: ['Everyone'],
-      values: ({ request }) => [audienceName(request) ?? ''],
+      label: 'Shared with',
+      order: [EVERYONE, A_GROUP],
+      values: ({ request }) => [request.is_everyone ? EVERYONE : A_GROUP],
     },
     {
       key: 'waiting',
-      label: 'Waiting',
+      label: 'Waiting time',
       values: ({ request }) => (isStale(waitingMs(request, now)) ? [WAITING_OVER] : []),
     },
-    { key: 'owner', label: 'Owner', values: ({ row }) => [ownerLabel(row)] },
+    { key: 'owner', label: 'Agent owner', values: ({ row }) => [ownerLabel(row)] },
   ]
 }
 

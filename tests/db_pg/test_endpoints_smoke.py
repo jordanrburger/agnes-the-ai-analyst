@@ -6327,6 +6327,35 @@ class TestAgentPromptBindingSmoke:
         assert "agents" in r.json()
 
 
+class TestAgentSharePreviewSmoke:
+    COVERED_ROUTES = {"GET /api/admin/agents/{agent_id}/share-preview"}
+
+    def test_unknown_agent_404s(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/nope/share-preview?group_id=everyone", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 404, r.text
+
+    def test_preview_for_everyone(self, seeded_app_both):
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Preview Smoke", slug="preview-smoke")
+        r = seeded_app_both["client"].get(
+            f"/api/admin/agents/{agent_id}/share-preview?group_id=everyone", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["is_everyone"] is True
+
+    def test_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/nope/share-preview?group_id=everyone", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == 403, r.text
+
+
 class TestAdminAgentsInventorySmoke:
     COVERED_ROUTES = {"GET /api/admin/agents"}
 

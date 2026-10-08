@@ -4,13 +4,13 @@ import { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export interface KindTileProps {
   /** A resource kind (coloured by its `--ds-kind-*` token) or `group` (neutral: an audience, not content). */
   kind: KindGlyphProps['kind']
-  /** 44 leads a header, 32 leads a row, 24 a dense row, 20 sits inside a chip. */
-  size?: 20 | 24 | 32 | 44
+  /** 44 leads a header, 32 leads a row, 28 a compact row, 24 a dense row, 20 sits inside a chip. */
+  size?: 20 | 24 | 28 | 32 | 44
   /** A different mark inside the same neutral tile (a globe for "everyone"). */
   children?: ReactNode
 }
 
-const RADIUS = { 20: 6, 24: 7, 32: 9, 44: 11 } as const
+const RADIUS = { 20: 6, 24: 7, 28: 8, 32: 9, 44: 11 } as const
 
 /** A kind's glyph on its soft tint — the way a resource row announces what it is.
     Decorative: the row's own text carries the meaning. */

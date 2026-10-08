@@ -193,14 +193,14 @@ function NewLine({
       <span>
         {summary.fresh === 0 ? (
           <>
-            <b>Nothing new</b> for {target}
+            <b>Nothing new</b> for {target}.
           </>
         ) : (
           <>
             <b>
               {summary.fresh} of {summary.checked}
             </b>{' '}
-            {summary.fresh === 1 ? 'is' : 'are'} new for {target}
+            {summary.fresh === 1 ? 'is' : 'are'} new for {target}.
           </>
         )}
         {summary.unchecked && <small className="rv-muted"> {summary.unchecked}</small>}
@@ -214,14 +214,14 @@ function Mark({ item }: { item: SharePreviewItem }) {
   if (item.type === 'connection') {
     // A logo only when the catalog has one; otherwise a neutral tile, not a guessed monogram.
     if (item.catalog_slug && item.has_icon)
-      return <McpIcon slug={item.catalog_slug} name={item.name} size={24} hasIcon />
+      return <McpIcon slug={item.catalog_slug} name={item.name} size={28} hasIcon />
     return (
-      <KindTile kind="group" size={24}>
+      <KindTile kind="group" size={28}>
         <Plug aria-hidden />
       </KindTile>
     )
   }
-  return <KindTile kind={KIND_FOR_TYPE[item.type]} size={24} />
+  return <KindTile kind={KIND_FOR_TYPE[item.type]} size={28} />
 }
 
 /** “New” / “Has it” for the requested group; nothing when the group says nothing. */

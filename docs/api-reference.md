@@ -1516,6 +1516,7 @@ the owner route does.
 - /api/admin/agents/{agent_id}
 - /api/admin/agents/{agent_id}/revoke-tokens
 - /api/admin/agents/{agent_id}/sharing-history
+- /api/admin/agents/{agent_id}/share-preview
 
 ### `/api/admin/sessions` — Session management (admin)
 

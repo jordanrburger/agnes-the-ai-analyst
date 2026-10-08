@@ -139,14 +139,14 @@ export function requestNews(row: AdminAgentRow, request: AdminAgentPendingShare)
   return open ? { label: '', tone: 'unknown' } : { label: 'Nothing attached', tone: 'empty' }
 }
 
-/** Facet values for “Needs a closer look”. */
+/** Facet values for the “Risk” facet. */
 export const RISK_FACET_VALUES = {
-  acts: 'Acts as the owner',
+  acts: 'Uses the owner’s login',
   change: CHANGES_DATA,
-  everyone: 'Everyone',
-  all: 'All data or connections',
+  everyone: 'Shared with everyone',
+  all: 'Open to all the owner’s data or connections',
   gone: 'Owner deactivated',
-  draft: 'Draft',
+  draft: 'Draft agent',
 } as const
 
 export function riskFacetValues(row: AdminAgentRow, request: AdminAgentPendingShare): string[] {

@@ -44,7 +44,9 @@ def test_share_preview_resolves_items_on_both_backends(tmp_path, monkeypatch, pg
     assert r.status_code == 200, r.text
     body = r.json()
     assert [(i["type"], i["id"], i["group_has"]) for i in body["items"]] == [("data_package", pkg, True)]
-    assert body["items"][0]["detail"] == "1 table · alpha"
+    assert body["items"][0]["detail"] == "1 table"
+    assert body["items"][0]["tables"] == ["alpha"]
+    assert body["items"][0]["table_count"] == 1
     assert body["flags"] == []
 
     nope = client.get("/api/admin/agents/missing/share-preview?group_id=x", headers=_auth(admin_token))

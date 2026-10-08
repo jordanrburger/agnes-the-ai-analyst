@@ -84,12 +84,12 @@ describe('request list signals', () => {
     expect(requestNews(row, req()).label).toBe('1 package, 2 skills')
   })
 
-  it('lists the risk facet values, Everyone and Draft included', () => {
+  it('lists the risk facet values, Shared with everyone and Draft agent included', () => {
     const draft = { ...row, status: 'draft' } as AdminAgentRow
     expect(riskFacetValues(draft, req({ is_everyone: true, can_change_data: true }))).toEqual([
       'Changes data',
-      'Everyone',
-      'Draft',
+      'Shared with everyone',
+      'Draft agent',
     ])
   })
 })

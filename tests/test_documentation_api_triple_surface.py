@@ -2083,6 +2083,14 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
+    "/api/admin/agents/{agent_id}/share-preview": (
+        "read model for the approval panel on /admin/agents — what one group "
+        "would reach through this agent (owner access intersected with the "
+        "agent's scope), resolved from grants, packages and connections that "
+        "other already-classified endpoints serve individually. It exists so "
+        "the approver sees the whole picture in one call; nothing here is "
+        "reachable only through this route"
+    ),
     "/api/admin/agents/{agent_id}/sharing-history": (
         "read model for the agent panel on /admin/agents — the same share "
         "requests GET /api/admin/share-requests already lists (filterable by "

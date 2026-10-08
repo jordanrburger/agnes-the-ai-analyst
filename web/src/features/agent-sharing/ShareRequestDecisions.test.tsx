@@ -398,30 +398,33 @@ describe('ShareRequestDecisions list', () => {
     expect(bodyRows()).toHaveLength(4)
 
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    await userEvent.click(screen.getByRole('button', { name: /^Needs a closer look/ }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Draft' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Risk/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Draft agent' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText(LONG_NAME)).toBeInTheDocument()
   })
 
-  it('filters by who and by waiting over 2 days', async () => {
+  it('filters by audience and by waiting over 2 days', async () => {
     mount()
     await rows()
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    await userEvent.click(screen.getByRole('button', { name: /^Who/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Shared with/ }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Everyone' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText('Partner deal-desk')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Edit filter — Shared with: Everyone' }),
+    ).toBeInTheDocument()
   })
 
   it('filters by waiting over 2 days', async () => {
     mount()
     await rows()
     await userEvent.click(screen.getByRole('button', { name: /^Filter/ }))
-    await userEvent.click(screen.getByRole('button', { name: /^Waiting/ }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Over 2 days' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Waiting time/ }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'More than 2 days' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(bodyRows()).toHaveLength(1)
     expect(screen.getByText('Dana Novak · Ready')).toBeInTheDocument()
