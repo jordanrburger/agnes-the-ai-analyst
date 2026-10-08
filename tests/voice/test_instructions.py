@@ -191,6 +191,19 @@ def test_bind_refused_when_owner_cannot_read(env):
     assert r.status_code == 422 and r.json()["detail"]["error"] == "instruction_artifact_owner_cannot_read"
 
 
+def test_bind_reports_unreadable_content_not_owner_access(env, monkeypatch):
+    from src.artifacts.errors import ArtifactError
+
+    art = _artifact(env, TEXT_V1)
+
+    def missing_content(*args, **kwargs):
+        raise ArtifactError("version_missing", 404, "The published version is missing.")
+
+    monkeypatch.setattr("src.artifacts.agent_access.read_content", missing_content)
+    r = env["c"].put(_url("agent-ceo"), json={"artifact_id": art["id"]}, headers=env["owner"])
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "instruction_artifact_unreadable"
+
+
 def test_text_session_refused_for_caller_without_read(env):
     import asyncio
 

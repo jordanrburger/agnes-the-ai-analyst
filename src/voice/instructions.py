@@ -40,9 +40,10 @@ class ResolvedInstructions:
 
 
 class InstructionsUnavailable(Exception):
-    def __init__(self, code: str = "instructions_unavailable") -> None:
+    def __init__(self, code: str = "instructions_unavailable", *, owner_denied: bool = False) -> None:
         super().__init__(code)
         self.code = code
+        self.owner_denied = owner_denied
 
     @property
     def message(self) -> str:
@@ -116,7 +117,7 @@ def _read_as_owner(agent_row: dict, artifact: dict | None) -> ResolvedInstructio
         raise InstructionsUnavailable("instructions_unavailable")
     level = owner_read_level_for(agent_row, artifact)
     if not at_least(level, "read"):
-        raise InstructionsUnavailable("instructions_unavailable")
+        raise InstructionsUnavailable("instructions_unavailable", owner_denied=True)
     try:
         page = read_content(service(), artifact, level or "none", version=None, limit=MAX_INSTRUCTION_CHARS + 1)
     except ArtifactError as exc:

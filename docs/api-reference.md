@@ -7623,7 +7623,9 @@ artifact_not_found` (missing, trashed, or the caller cannot read it), `409
 prompt_bound_to_git` (an admin must unbind the template-repo prompt first),
 `422 instructions_too_long` (over 40 000 characters of text), `422
 instruction_artifact_owner_cannot_read` (the agent's owner cannot read it; the
-Artifact is read with the owner's access, not the agent's data scope), `404 artifacts_disabled` when Artifacts are switched off.
+Artifact is read with the owner's access, not the agent's data scope), `422
+instruction_artifact_unreadable` (the owner can read it but its published content
+could not be read), `404 artifacts_disabled` when Artifacts are switched off.
 
 `DELETE` unbinds → `204`; the agent goes back to its stored prompt.
 
