@@ -221,6 +221,18 @@ describe('SemanticModelOverviewRoute', () => {
     ).toBe('/semantic-layer/acme?tab=constraints&q=revenue')
   })
 
+  it('switches tabs in place, keeping the pin and dropping the filter', async () => {
+    mount({ path: '/semantic-layer/acme?q=orders&model_id=m-1' })
+    await screen.findByRole('heading', { level: 1, name: 'Acme Model' })
+    const tab = screen.getByRole('tab', { name: /^Metrics/ })
+    expect(fireEvent.click(tab)).toBe(false)
+    await waitFor(() => expect(screen.getByRole('link', { name: 'revenue' })).toBeTruthy())
+    const last = requests.filter((r) => r.url.pathname.endsWith('/overview')).at(-1)
+    expect(last?.url.searchParams.get('tab')).toBe('metrics')
+    expect(last?.url.searchParams.get('q')).toBeNull()
+    expect(last?.url.searchParams.get('model_id')).toBe('m-1')
+  })
+
   it('distinguishes nothing found from an empty tab', async () => {
     mount({
       path: '/semantic-layer/acme?tab=metrics&q=zzz',

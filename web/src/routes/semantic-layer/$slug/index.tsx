@@ -91,10 +91,13 @@ function SemanticModelOverviewRoute() {
     () => (data ? overviewRows(data, search.model_id) : undefined),
     [data, search.model_id],
   )
-  const noun = TAB_NOUNS[tab]
+  const shown: OverviewTab = OVERVIEW_TABS.find((t) => t === data?.active_tab) ?? tab
+  const noun = TAB_NOUNS[shown]
   const tabsCount = data?.counts
   const emptyMessage =
-    q.trim() && tabsCount && tabsCount[tab] > 0 ? `No ${noun} match “${q.trim()}”.` : `No ${noun}.`
+    q.trim() && tabsCount && tabsCount[shown] > 0
+      ? `No ${noun} match “${q.trim()}”.`
+      : `No ${noun}.`
 
   const actions = data ? modelActions(data, isAdmin, setPending) : undefined
 
@@ -121,6 +124,14 @@ function SemanticModelOverviewRoute() {
             href: tabHref(slug, t, search),
             active: t === tab,
           }))}
+          onSelect={(selected) => {
+            const next = OVERVIEW_TABS.find((t) => tabHref(slug, t, search) === selected.href)
+            if (next) {
+              void navigate({
+                search: (prev) => validateSearch({ ...prev, tab: next, q: undefined }),
+              })
+            }
+          }}
         />
       }
       notice={data ? modelNotice(data, isAdmin) : undefined}
@@ -142,7 +153,7 @@ function SemanticModelOverviewRoute() {
         matches: () => true,
       }}
       body={{
-        columns: TAB_COLUMNS[tab],
+        columns: TAB_COLUMNS[shown],
         rowKey: (row) => row.key,
         messages: {
           loading: 'Loading…',
@@ -151,7 +162,7 @@ function SemanticModelOverviewRoute() {
           failed: overview.error ? `Failed to load: ${overview.error.message}` : undefined,
         },
         footer:
-          tab === 'constraints' && rows && rows.length > 0 ? (
+          shown === 'constraints' && rows && rows.length > 0 ? (
             <p className="tw:mt-3 tw:text-xs tw:text-muted-foreground">
               Only <code>required_filter</code> constraints are statically checkable today — an
               error-severity constraint of any other type is advisory only, exactly like a warning,

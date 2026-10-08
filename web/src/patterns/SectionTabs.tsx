@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, type MouseEvent } from 'react'
 
 export interface SectionTab {
   label: string
@@ -11,7 +11,16 @@ export interface SectionTab {
 /** The admin section's tab strip, as `app/web/templates/_admin_tabs.html`
     renders it. The server resolves the tabs (`resolve_section_tabs`) and the
     bootstrap carries them; nothing here decides which tab is active. */
-export function SectionTabs({ items }: { items: readonly SectionTab[] }) {
+export interface SectionTabsProps {
+  items: readonly SectionTab[]
+  onSelect?: (tab: SectionTab) => void
+}
+
+function isPlainClick(e: MouseEvent) {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+}
+
+export function SectionTabs({ items, onSelect }: SectionTabsProps) {
   if (items.length === 0) return null
   const flow = items.some((t) => t.chain)
   return (
@@ -38,6 +47,15 @@ export function SectionTabs({ items }: { items: readonly SectionTab[] }) {
                 href={t.href}
                 role="tab"
                 aria-selected={t.active ? 'true' : 'false'}
+                onClick={
+                  onSelect
+                    ? (e) => {
+                        if (!isPlainClick(e)) return
+                        e.preventDefault()
+                        if (!t.active) onSelect(t)
+                      }
+                    : undefined
+                }
               >
                 {t.label}
               </a>
