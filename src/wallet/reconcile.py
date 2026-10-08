@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any
 
 from app.instance_config import get_value
-from src.repositories import wallet_finance_repo, wallet_repo
+from src.repositories import RequiresPostgresBackend, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.attention import ScanFailure
 from src.wallet.chain import Block, ChainClient, ChainEvent, ChainRangeRefused, ChainUnavailable
@@ -127,8 +127,11 @@ def _balance_shortfalls(
     try:
         balances = physical_balances(repo.wallets_to_scan())
         finance = wallet_finance_repo()
+    except RequiresPostgresBackend:
+        return
     except Exception:
         logger.exception("wallet-reconcile: preparing the balance check failed")
+        report.failures.append({"wallet_id": "", "error": "balance_check_failed"})
         return
     for wallet in balances:
         try:

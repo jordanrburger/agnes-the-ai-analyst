@@ -243,7 +243,21 @@ def test_an_unavailable_finance_repository_does_not_break_the_scan(env, monkeypa
     chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
     report = _run(env)
     assert report.topups == 1
+    assert report.failures == []
     assert _incidents(env) == []
+
+
+def test_a_failing_finance_repository_is_reported_and_the_scan_still_runs(env, monkeypatch):
+    def broken():
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr("src.wallet.reconcile.wallet_finance_repo", broken)
+    chain = env["chain"]
+    _run(env)
+    chain.emit("transfer_in", 2, _tx(), 0, counterparty=FUNDER, amount=USD)
+    report = _run(env)
+    assert report.topups == 1
+    assert {"wallet_id": "", "error": "balance_check_failed"} in report.failures
 
 
 def test_a_block_behind_the_scan_cursor_neither_alarms_nor_clears(env):
