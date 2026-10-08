@@ -496,7 +496,9 @@ class CodeIndex:
 
 def repository_files(repo: Path) -> list[str]:
     listing = run_git(repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
-    return sorted(path for path in set(listing.split("\0")) if path and (repo / path).is_file())
+    return sorted(
+        path for path in set(listing.split("\0")) if path and ((repo / path).is_symlink() or (repo / path).is_file())
+    )
 
 
 def covered_files(workspace: Workspace, files: list[str]) -> list[str]:
@@ -581,18 +583,19 @@ def coverage(workspace: Workspace, repo: Path) -> list[str]:
     files = repository_files(repo)
     index = CodeIndex.build(workspace)
     problems: list[str] = []
-    for path in covered_files(workspace, files):
-        owners = index.owners(path)
-        if not owners:
+    covered = set(covered_files(workspace, files))
+    alive: set[tuple[str, str]] = set()
+    for path in files:
+        winners = index.winning(path)
+        alive.update(winners)
+        owners = list(dict.fromkeys(owner for owner, _ in winners))
+        if len(owners) > 1:
+            globs = ", ".join(f"'{glob}' ({owner})" for owner, glob in winners)
+            problems.append(f"{path}: equally specific globs of several elements match it: {globs} — make one narrower")
+        elif not owners and path in covered:
             problems.append(
                 f'{path}: no element owns this file — add a glob to the "code" of the component it belongs to'
             )
-        elif len(owners) > 1:
-            globs = ", ".join(f"'{glob}' ({owner})" for owner, glob in index.winning(path))
-            problems.append(f"{path}: equally specific globs of several elements match it: {globs} — make one narrower")
-    alive: set[tuple[str, str]] = set()
-    for path in files:
-        alive.update(index.winning(path))
     for element in workspace.elements.values():
         for glob in element.code:
             if glob_problem(glob) is None and (element.id, glob) not in alive:
@@ -672,21 +675,21 @@ def where(repo: Path, workspace: Workspace, queries: list[str]) -> list[str]:
     covered = set(covered_files(workspace, files))
     index = CodeIndex.build(workspace)
     output: list[str] = []
+    root = repo.resolve()
     for query in queries:
-        path = query
-        candidate = Path(query)
-        if candidate.is_absolute():
-            try:
-                path = candidate.resolve().relative_to(repo.resolve()).as_posix()
-            except ValueError:
-                output.append(f"{query}: outside the repository")
-                continue
-        path = path.rstrip("/") or "."
         if output:
             output.append("")
-        if path in workspace.elements:
-            output.extend(describe(workspace, workspace.elements[path]))
-        elif (repo / path).is_dir():
+        if query in workspace.elements:
+            output.extend(describe(workspace, workspace.elements[query]))
+            continue
+        candidate = Path(query)
+        normalized = Path(os.path.normpath(candidate if candidate.is_absolute() else root / candidate))
+        try:
+            path = normalized.relative_to(root).as_posix()
+        except ValueError:
+            output.append(f"{query}: outside the repository")
+            continue
+        if (repo / path).is_dir():
             output.extend(where_directory(workspace, index, files, covered, path))
         else:
             output.extend(where_file(workspace, index, files, covered, path))
@@ -752,9 +755,9 @@ def load_side(repo: Path, workspace_path: str, ref: str | None) -> Workspace:
     return load_workspace(workspace_path, reader)
 
 
-def resolve_base(repo: Path, base: str) -> str:
+def resolve_base(repo: Path, base: str, head: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(repo), "merge-base", "HEAD", base], capture_output=True, text=True, check=False
+        ["git", "-C", str(repo), "merge-base", head, base], capture_output=True, text=True, check=False
     )
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else base
 
@@ -786,7 +789,7 @@ def element_line(workspace: Workspace, element: Element) -> str:
     place = ""
     if element.parent:
         place = f" in `{element.parent}`" + (f" › {element.group}" if element.group else "")
-    code = f" Code: {' '.join(f'`{g}`' for g in element.code)}." if element.code else ""
+    code = f" (code: {' '.join(f'`{g}`' for g in element.code)})" if element.code else ""
     description = f" — {element.description}" if element.description else ""
     return f"- `{element.id}` {KIND_LABEL[element.kind].lower()} **{element.name}**{place}{description}{code}"
 
@@ -1177,7 +1180,7 @@ def command_diff(repo: Path, workspace_path: str, base: str, head: str | None) -
     require_commit(repo, base)
     if head is not None:
         require_commit(repo, head)
-    base_ref = resolve_base(repo, base)
+    base_ref = resolve_base(repo, base, head or "HEAD")
     before = load_side(repo, workspace_path, base_ref)
     after = load_side(repo, workspace_path, head)
     head_label = f"`{head}`" if head else "working tree"
@@ -1208,7 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
     where_parser.add_argument("queries", nargs="+", metavar="PATH_OR_ID")
     diff_parser = commands.add_parser("diff", help="print the architecture delta against a base ref as Markdown")
     diff_parser.add_argument(
-        "--base", default=DEFAULT_BASE, help=f"base ref; its merge-base with HEAD is used (default: {DEFAULT_BASE})"
+        "--base", default=DEFAULT_BASE, help=f"base ref; its merge-base with the head is used (default: {DEFAULT_BASE})"
     )
     diff_parser.add_argument("--head", default=None, help="head ref (default: the working tree)")
     commands.add_parser("generate", help="write CODEMAP.md and DIAGRAMS.md next to the workspace")

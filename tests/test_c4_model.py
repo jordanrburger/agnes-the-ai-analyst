@@ -216,6 +216,52 @@ def test_diff_against_a_base_without_a_model_lists_every_element(toy: Path) -> N
         assert element in result.stdout
 
 
+def with_component(model: str, identifier: str) -> str:
+    end_of_beta = """                        "code" "src/b/**"
+                    }
+                }
+"""
+    component = f"""                {identifier} = component "{identifier.title()}" "does {identifier}" "Python" {{
+                    properties {{
+                        "code" "src/{identifier}.py"
+                    }}
+                }}
+"""
+    return model.replace(end_of_beta, end_of_beta + component)
+
+
+def test_a_dangling_symlink_no_element_owns_fails(toy: Path) -> None:
+    (toy / "src" / "link.py").symlink_to("missing-target.py")
+    assert_check_fails(toy, "src/link.py: no element owns this file")
+
+
+def test_equally_specific_globs_outside_the_roots_fail(toy: Path) -> None:
+    write(toy, {"notes/x.md": "x\n"})
+    model = toy_model(alpha_code="src/a.py notes/**").replace('"code" "src/b/**"', '"code" "src/b/** notes/**"')
+    rewrite_model(toy, model)
+    assert_check_fails(toy, "notes/x.md: equally specific globs")
+
+
+def test_where_normalizes_a_relative_path_and_refuses_an_escape(toy: Path) -> None:
+    assert "alpha" in run_c4(toy, "where", "./src/a.py").stdout
+    assert "outside the repository" in run_c4(toy, "where", "src/b/../../../outside.py").stdout
+
+
+def test_diff_with_an_explicit_head_uses_the_merge_base_of_that_head(toy: Path) -> None:
+    git(toy, "checkout", "-q", "-b", "feature")
+    rewrite_model(toy, with_component(toy_model(), "gamma"))
+    write(toy, {"src/gamma.py": "G = 1\n"})
+    commit_all(toy, "feature adds gamma")
+    git(toy, "checkout", "-q", "main")
+    rewrite_model(toy, with_component(toy_model(), "delta"))
+    write(toy, {"src/delta.py": "D = 1\n"})
+    commit_all(toy, "main adds delta")
+    result = run_c4(toy, "diff", "--base", "main", "--head", "feature")
+    assert result.returncode == 0, result.stderr
+    assert "`gamma`" in result.stdout
+    assert "`delta`" not in result.stdout
+
+
 def figure_keys() -> list[str]:
     workspace = load_workspace("docs/c4/workspace.dsl", file_reader(REPO))
     keys = [view.key for view in workspace.views]

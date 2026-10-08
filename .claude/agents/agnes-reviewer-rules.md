@@ -297,11 +297,12 @@ see — `python3 scripts/c4.py where <file>` names the element that owns a file:
   `docs/on-prem-deployment.md` Appendix A — and
   `docs/c4/model/external-systems.dsl` has no element for it, or no
   relationship reaches it.
-- **Missing:** the diff makes a component call a component, datastore or
-  outside system it had no relationship with — a new import of another
-  component's module, a new table family, a new HTTP client, a new job kind it
-  queues — and no relationship file under `docs/c4/l3/` changed. Name the
-  source and target ids.
+- **Missing (advisory):** the diff makes a component call a component,
+  datastore or outside system — a new import of another component's module, a
+  new table family, a new HTTP client, a new job kind it queues — and the
+  resulting model has no relationship from that source to that target
+  (`python3 scripts/c4.py where <source id>` lists them), whichever files the
+  diff changed. Name the source and target ids.
 - **Missing:** a new capability with its own entry point (a connector, a
   router family, a job family) was absorbed by a broad glob of an unrelated
   component instead of getting a component of its own.
