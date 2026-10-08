@@ -26,6 +26,11 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from app.services.library_sharing import (
+    approve_pending_for_grant,
+    record_agent_share_added,
+    record_agent_share_removed,
+)
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
@@ -1058,8 +1063,11 @@ async def delete_group(
     # children are already gone and the v14 FK check passes (the same ordering
     # the pre-#430 DuckDB fix relied on — children before parent).
     try:
+        agent_grants = resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value, group_id=group_id)
         user_group_members_repo().delete_all_for_group(group_id)
         resource_grants_repo().delete_all_for_group(group_id)
+        for grant in agent_grants:
+            record_agent_share_removed(grant["resource_id"], group_id, actor_id=user["id"], via="group_deleted")
         repo.delete(group_id)
     except SystemGroupProtected:
         raise HTTPException(status_code=409, detail="Cannot delete a system group")
@@ -1491,6 +1499,15 @@ async def create_grant(
     )
     if not fresh:
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
+    if rt == ResourceType.AGENT:
+        try:
+            granted_group = fresh.get("group_id") or group_id
+            if not approve_pending_for_grant(
+                rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
+            ):
+                record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
+        except Exception:
+            logger.warning("access: could not close the share request for agent %s", payload.resource_id, exc_info=True)
     return _grant_to_response(fresh)
 
 
@@ -1735,6 +1752,10 @@ async def delete_grant(
             "optouts_dropped": optouts_dropped,
         },
     )
+    if existing["resource_type"] == ResourceType.AGENT.value:
+        record_agent_share_removed(
+            existing["resource_id"], existing["group_id"], actor_id=user["id"], via="access_page"
+        )
 
 
 # ---------------------------------------------------------------------------

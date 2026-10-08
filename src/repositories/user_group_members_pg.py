@@ -269,6 +269,22 @@ class UserGroupMembersPgRepository:
             ).first()
         return int(row[0]) if row else 0
 
+    def count_members_by_group(self, group_ids: List[str]) -> Dict[str, int]:
+        """Member counts for several groups in ONE query (see the DuckDB
+        sibling): every requested id is present, 0 when it has no members."""
+        ids = [str(g) for g in dict.fromkeys(group_ids) if g]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT group_id, COUNT(*) FROM user_group_members WHERE group_id = ANY(:ids) GROUP BY group_id"
+                ),
+                {"ids": ids},
+            ).all()
+        counts = {str(g): int(n) for g, n in rows}
+        return {g: counts.get(g, 0) for g in ids}
+
     def delete_all_for_group(self, group_id: str) -> int:
         """Drop every membership row pointing at ``group_id``."""
         with self._engine.begin() as conn:

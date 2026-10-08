@@ -37,6 +37,8 @@ const KINDS: Record<string, KindStyle> = {
   store_submission: { label: 'Store', Icon: BadgeCheck },
   corporate_memory_pending: { label: 'Corporate Memory', Icon: BookOpen },
   issue_support_reply: { label: 'Support reply', Icon: LifeBuoy },
+  agent_share_decision: { label: 'Agent sharing', Icon: Share2 },
+  agent_share_changed: { label: 'Agent sharing', Icon: Share2 },
 }
 
 const ADMIN_QUEUES: Record<string, KindStyle> = {

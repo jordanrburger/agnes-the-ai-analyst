@@ -114,6 +114,45 @@ class NotificationsInboxPgRepository:
             ).first()
         return row is not None and (bool(row[0]) or announce)
 
+    def upsert_rolling_many(
+        self,
+        *,
+        user_ids: list[str],
+        kind: str,
+        title: str,
+        event_key: str,
+        body: str | None = None,
+        url: str | None = None,
+        target_type: str | None = None,
+        target_id: str | None = None,
+    ) -> list[str]:
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "INSERT INTO notifications "
+                    "(id, user_id, kind, title, body, url, target_type, target_id, event_key) "
+                    "SELECT replace(gen_random_uuid()::text, '-', ''), u.id, CAST(:kind AS text), "
+                    "CAST(:title AS text), CAST(:body AS text), CAST(:url AS text), CAST(:tt AS text), "
+                    "CAST(:tid AS text), CAST(:ek AS text) FROM users u WHERE u.id = ANY(CAST(:uids AS text[])) "
+                    "ON CONFLICT (user_id, event_key) DO UPDATE SET "
+                    "kind = EXCLUDED.kind, title = EXCLUDED.title, body = EXCLUDED.body, url = EXCLUDED.url, "
+                    "target_type = EXCLUDED.target_type, target_id = EXCLUDED.target_id, "
+                    "read_at = NULL, resolved_at = NULL, resolution = NULL, created_at = now() "
+                    "RETURNING user_id"
+                ),
+                {
+                    "uids": list(user_ids),
+                    "kind": kind,
+                    "title": title,
+                    "body": body,
+                    "url": url,
+                    "tt": target_type,
+                    "tid": target_id,
+                    "ek": event_key,
+                },
+            ).all()
+        return [str(r[0]) for r in rows]
+
     def resolve_except(self, event_key: str, keep_user_ids: list[str], resolution: str | None = None) -> int:
         with self._engine.begin() as conn:
             result = conn.execute(
@@ -135,6 +174,38 @@ class NotificationsInboxPgRepository:
                 {"kind": kind, "tt": target_type},
             ).all()
         return [(str(user_id), str(target_id)) for user_id, target_id in rows]
+
+    def open_target_rows(self, kind: str, target_type: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id, target_id, title, body, url FROM notifications "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id IS NOT NULL AND resolved_at IS NULL"
+                ),
+                {"kind": kind, "tt": target_type},
+            ).mappings().all()
+        return [dict(r) for r in rows]
+
+    def update_open_text(
+        self,
+        kind: str,
+        target_type: str,
+        target_id: str,
+        *,
+        title: str,
+        body: str | None,
+        url: str | None,
+    ) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE notifications SET title = :title, body = :body, url = :url "
+                    "WHERE kind = :kind AND target_type = :tt AND target_id = :tid AND resolved_at IS NULL "
+                    "AND (title IS DISTINCT FROM :title OR body IS DISTINCT FROM :body OR url IS DISTINCT FROM :url)"
+                ),
+                {"kind": kind, "tt": target_type, "tid": target_id, "title": title, "body": body, "url": url},
+            )
+            return int(result.rowcount or 0)
 
     def resolve_target_except_users(
         self, kind: str, target_type: str, keep_user_ids: list[str], resolution: str | None = None

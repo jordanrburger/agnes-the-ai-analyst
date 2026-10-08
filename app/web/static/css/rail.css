@@ -2536,6 +2536,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
 
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn.is-wide,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn.is-wide {
+        right: 4px;
+        padding: 0 3px;
+    }
+
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-dot,
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-dot {
         position: absolute;
@@ -4071,6 +4077,10 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         overflow: hidden;
         clip-path: inset(50%);
         white-space: nowrap;
+    }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn.is-wide {
+        right: 4px;
+        padding: 0 3px;
     }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn {
         position: absolute;

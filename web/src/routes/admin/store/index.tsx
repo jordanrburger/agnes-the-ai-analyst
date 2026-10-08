@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useAppToast } from '../../../components/Toaster'
 import { ApiError } from '../../../api/errors'
 import { IndexPage, IndexSection, StateView } from '../../../patterns'
@@ -12,17 +12,9 @@ import {
   VERIFICATION_REQUEST_COLUMNS,
   verificationRequestRowActions,
 } from '../../../features/store-moderation/columns'
-import { shareRowClassName } from '../../../features/store-moderation/target'
 import type { ShareRequestItem } from '../../../features/store-moderation/types'
 
-function validateSearch(raw: Record<string, unknown>): { share?: string } {
-  return typeof raw.share === 'string' && raw.share !== '' ? { share: raw.share } : {}
-}
-
-export const Route = createFileRoute('/admin/store/')({
-  validateSearch,
-  component: StoreModerationRoute,
-})
+export const Route = createFileRoute('/admin/store/')({ component: StoreModerationRoute })
 
 const QUERY_BASE = ['store-moderation'] as const
 
@@ -36,7 +28,6 @@ const without = (targets: readonly string[], one: string) => {
 function StoreModerationRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeModerationApi(api), [api])
-  const { share: targetId = '' } = Route.useSearch()
   const queryClient = useQueryClient()
   const toast = useAppToast()
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -56,16 +47,6 @@ function StoreModerationRoute() {
     queryKey: [...QUERY_BASE, 'verification-requests'],
     queryFn: () => client.verificationRequests(),
   })
-
-  const targetPresent =
-    Boolean(targetId) && Boolean(shareRequests.data?.data.some((r) => r.id === targetId))
-  const targetHandled = Boolean(targetId) && Boolean(shareRequests.data) && !targetPresent
-  useEffect(() => {
-    if (!targetPresent) return
-    document
-      .querySelector('.index-row--target, .index-card--target')
-      ?.scrollIntoView?.({ block: 'center' })
-  }, [targetPresent])
 
   const invalidateShareRequests = () =>
     queryClient.invalidateQueries({ queryKey: [...QUERY_BASE, 'share-requests'] })
@@ -167,11 +148,7 @@ function StoreModerationRoute() {
             body={{
               columns: SHARE_REQUEST_COLUMNS,
               rowKey: (r) => r.id,
-              rowClassName: (r) => shareRowClassName(r, targetId),
               tableClassName: 'ds-table',
-              footer: targetHandled ? (
-                <p>The share request you opened has already been decided.</p>
-              ) : undefined,
               rowActions: (r) =>
                 shareRequestRowActions(
                   r,

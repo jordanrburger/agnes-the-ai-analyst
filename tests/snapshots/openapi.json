@@ -1122,6 +1122,79 @@
         "title": "AdminActionRequest",
         "type": "object"
       },
+      "AdminAgentPendingShare": {
+        "description": "One owner request to share this agent with a group, waiting for an\nadmin (Track C6). Decided in place with ``PATCH\n/api/admin/share-requests/{request_id}``.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "is_everyone": {
+            "default": false,
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "requested_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Email"
+          },
+          "requested_by_owner": {
+            "default": false,
+            "title": "Requested By Owner",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request_id",
+          "group"
+        ],
+        "title": "AdminAgentPendingShare",
+        "type": "object"
+      },
       "AdminAgentReach": {
         "properties": {
           "kind": {
@@ -1135,6 +1208,22 @@
           "knowledge": {
             "title": "Knowledge",
             "type": "integer"
+          },
+          "knowledge_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Knowledge Names",
+            "type": "array"
+          },
+          "plugin_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Plugin Names",
+            "type": "array"
           },
           "plugins": {
             "title": "Plugins",
@@ -1211,6 +1300,14 @@
             "title": "Owner State",
             "type": "string"
           },
+          "pending_shares": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdminAgentPendingShare"
+            },
+            "title": "Pending Shares",
+            "type": "array"
+          },
           "reach": {
             "$ref": "#/components/schemas/AdminAgentReach"
           },
@@ -1278,6 +1375,28 @@
       },
       "AdminAgentShare": {
         "properties": {
+          "granted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted At"
+          },
+          "granted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By"
+          },
           "group": {
             "anyOf": [
               {
@@ -1303,6 +1422,17 @@
           "requirement": {
             "title": "Requirement",
             "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           }
         },
         "required": [
@@ -1331,6 +1461,11 @@
       },
       "AdminAgentsInventory": {
         "properties": {
+          "approvals_enabled": {
+            "default": false,
+            "title": "Approvals Enabled",
+            "type": "boolean"
+          },
           "leaver_count": {
             "title": "Leaver Count",
             "type": "integer"
@@ -1342,6 +1477,18 @@
           "owners": {
             "title": "Owners",
             "type": "integer"
+          },
+          "pending_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0,
+            "title": "Pending Total"
           },
           "rows": {
             "items": {
@@ -2371,6 +2518,123 @@
           "usage"
         ],
         "title": "AgentRunOut",
+        "type": "object"
+      },
+      "AgentShareEvent": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "is_everyone": {
+            "default": false,
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "requested",
+              "added",
+              "approved",
+              "declined",
+              "withdrawn",
+              "removed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "pending": {
+            "default": false,
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "kind",
+          "group"
+        ],
+        "title": "AgentShareEvent",
+        "type": "object"
+      },
+      "AgentShareHistory": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "approvals_enabled": {
+            "title": "Approvals Enabled",
+            "type": "boolean"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AgentShareEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "approvals_enabled",
+          "events"
+        ],
+        "title": "AgentShareHistory",
         "type": "object"
       },
       "AllowanceBody": {
@@ -17842,6 +18106,96 @@
           "image_url"
         ],
         "title": "DeckSlide",
+        "type": "object"
+      },
+      "DeclinedShareOut": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "group_id"
+        ],
+        "title": "DeclinedShareOut",
+        "type": "object"
+      },
+      "DeclinesSeenRequest": {
+        "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.",
+            "title": "Group Id"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Newest decline the owner was shown; later ones stay unseen.",
+            "title": "Until"
+          }
+        },
+        "title": "DeclinesSeenRequest",
+        "type": "object"
+      },
+      "DeclinesSeenResponse": {
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acknowledged"
+        ],
+        "title": "DeclinesSeenResponse",
         "type": "object"
       },
       "DelegateRequest": {
@@ -38026,6 +38380,18 @@
           "decision": {
             "title": "Decision",
             "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "required": [
@@ -38176,6 +38542,20 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "declined": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeclinedShareOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declined"
+          },
           "group_ids": {
             "items": {
               "type": "string"
@@ -52229,6 +52609,71 @@
           }
         },
         "summary": "Admin Revoke Agent Tokens",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/sharing-history": {
+      "get": {
+        "description": "Who asked to share this agent with which group, who approved, declined\nor removed it, and why \u2014 newest first. Backs the agent panel on\n/admin/agents.",
+        "operationId": "admin_agent_sharing_history_api_admin_agents__agent_id__sharing_history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentShareHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agent Sharing History",
         "tags": [
           "admin-agents"
         ]
@@ -71648,7 +72093,7 @@
     },
     "/api/admin/share-requests": {
       "get": {
-        "description": "Comma-separated ``status`` (``pending``/``approved``/``rejected``),\ne.g. ``?status=pending``. Omitted returns every decision, newest first \u2014\nthe queue is also the audit trail of past approve/reject calls.",
+        "description": "Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),\ne.g. ``?status=pending``. Omitted returns every decision, newest first \u2014\nthe queue is also the audit trail of past approve/reject calls.",
         "operationId": "list_share_requests_api_admin_share_requests_get",
         "parameters": [
           {
@@ -71665,6 +72110,38 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Id"
             }
           },
           {
@@ -106043,6 +106520,97 @@
           }
         },
         "summary": "Put Share State",
+        "tags": [
+          "sharing"
+        ]
+      }
+    },
+    "/api/sharing/{resource_type}/{resource_id}/declines/seen": {
+      "post": {
+        "description": "The owner dismisses a decline. With ``group_id`` only that group's decline\nis cleared (``everyone`` for the workspace); without it every decline up to\n``until`` is. Declines otherwise stay until the owner asks again. The\ndecision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared.",
+        "operationId": "mark_share_declines_seen_api_sharing__resource_type___resource_id__declines_seen_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_type",
+            "required": true,
+            "schema": {
+              "title": "Resource Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeclinesSeenRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclinesSeenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Share Declines Seen",
         "tags": [
           "sharing"
         ]

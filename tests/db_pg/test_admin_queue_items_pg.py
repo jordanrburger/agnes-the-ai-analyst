@@ -33,7 +33,7 @@ def _suggestion(engine, sid, status="pending", age_days=0):
         )
 
 
-def test_waiting_since_returns_newest_first_within_the_limit(engine):
+def test_waiting_items_returns_newest_first_within_the_limit_and_skips_excluded(engine):
     from src.repositories.admin_queue_items_pg import AdminQueueItemsPgRepository
 
     repo = AdminQueueItemsPgRepository(engine)
@@ -41,11 +41,10 @@ def test_waiting_since_returns_newest_first_within_the_limit(engine):
     _suggestion(engine, "mid", age_days=2)
     _suggestion(engine, "new", age_days=0)
     _suggestion(engine, "done", status="approved")
-    since = datetime.now(UTC) - timedelta(days=5)
-    rows = repo.waiting_since("studio_suggestions", since, limit=10)
+    assert repo.waiting_ids("studio_suggestions") == {"old", "mid", "new"}
+    rows = repo.waiting_items("studio_suggestions", exclude_ids=["old"], limit=10)
     assert [r["id"] for r in rows] == ["new", "mid"]
-    assert [r["id"] for r in repo.waiting_since("studio_suggestions", since, limit=1)] == ["new"]
-    assert repo.waiting_before("studio_suggestions", since) == 1
+    assert [r["id"] for r in repo.waiting_items("studio_suggestions", exclude_ids=[], limit=1)] == ["new"]
 
 
 def test_states_reports_whether_each_item_still_waits(engine):
@@ -65,26 +64,43 @@ def test_an_unknown_queue_is_refused(engine):
     from src.repositories.admin_queue_items_pg import AdminQueueItemsPgRepository
 
     with pytest.raises(ValueError):
-        AdminQueueItemsPgRepository(engine).waiting_before("nope", datetime.now(UTC))
+        AdminQueueItemsPgRepository(engine).waiting_ids("nope")
 
 
-def test_the_cutoff_is_set_on_first_call_and_never_moves(engine):
+def test_a_rollout_records_the_marker_and_backlog_once_and_a_reset_forgets_both(engine):
     from src.repositories.admin_queue_notification_state_pg import AdminQueueNotificationStatePgRepository
 
     repo = AdminQueueNotificationStatePgRepository(engine)
     assert repo.cutoffs() == {}
-    first = repo.ensure_cutoff("memory_items")
-    assert repo.ensure_cutoff("memory_items") == first
-    repo.set_count("memory_items", 4)
-    assert repo.cutoffs() == {"memory_items": first}
-    assert repo.counts() == {"memory_items": 4}
+    repo.start_rollout("memory_items", ["a", "b"])
+    marker = repo.cutoffs()["memory_items"]
+    repo.start_rollout("memory_items", ["c"])
+    assert repo.cutoffs()["memory_items"] == marker
+    assert repo.backlog_ids("memory_items") == {"c"}
+    repo.start_rollout("memory_items", ["a", "b"])
+    repo.remove_backlog("memory_items", ["a"])
+    assert repo.backlog_ids("memory_items") == {"b"}
+    repo.reset_queue("memory_items")
+    assert repo.cutoffs() == {} and repo.backlog_ids("memory_items") == set()
 
 
-def test_a_queue_with_an_existing_count_gets_its_cutoff_without_losing_the_count(engine):
+def test_a_queue_with_an_existing_count_keeps_it_through_a_rollout(engine):
     from src.repositories.admin_queue_notification_state_pg import AdminQueueNotificationStatePgRepository
 
     repo = AdminQueueNotificationStatePgRepository(engine)
     repo.set_count("issue_reports", 7)
-    repo.ensure_cutoff("issue_reports")
+    repo.start_rollout("issue_reports", [])
     assert repo.counts() == {"issue_reports": 7}
     assert "issue_reports" in repo.cutoffs()
+
+
+def test_only_one_run_holds_the_lock_at_a_time(engine):
+    from src.repositories.admin_queue_notification_state_pg import AdminQueueNotificationStatePgRepository
+
+    repo = AdminQueueNotificationStatePgRepository(engine)
+    with repo.exclusive_run() as first:
+        assert first is True
+        with repo.exclusive_run() as second:
+            assert second is False
+    with repo.exclusive_run() as again:
+        assert again is True
