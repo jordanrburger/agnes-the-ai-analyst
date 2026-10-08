@@ -92531,7 +92531,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description twilio_number_taken or agent_extensions_exhausted */
+            /** @description twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted */
             409: {
                 headers: {
                     [name: string]: unknown;

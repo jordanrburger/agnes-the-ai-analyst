@@ -118788,7 +118788,7 @@
             "description": "Insufficient permissions"
           },
           "409": {
-            "description": "twilio_number_taken or agent_extensions_exhausted"
+            "description": "twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted"
           },
           "422": {
             "content": {

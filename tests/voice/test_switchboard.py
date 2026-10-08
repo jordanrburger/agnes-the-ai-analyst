@@ -444,3 +444,68 @@ def test_unlocked_agent_needs_no_pin(signed, registered):
     _set_pin("4826")
     twiml = _dial(signed, _sid(), To=AGENT_NUMBER)
     assert "<Stream" in twiml and "<Gather" not in twiml
+
+
+def _put_voice(env, agent_id: str, **body):
+    from src.repositories import agents_repo
+
+    agents_repo().create(id=agent_id, owner_user_id="analyst1", name=agent_id, slug=agent_id, system_prompt="x")
+    headers = {"Authorization": f"Bearer {env['analyst_token']}"}
+    return env["client"].put(f"/api/v1/agents/{agent_id}/voice-settings", json=body, headers=headers)
+
+
+def test_a_save_rejected_for_a_taken_number_allocates_no_extension(env):
+    from src.repositories import agent_voice_extensions_repo
+
+    r = _put_voice(env, "agent-dup", enabled=True, twilio_number=AGENT_NUMBER)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "twilio_number_taken"
+    assert agent_voice_extensions_repo().get("agent-dup") is None
+
+
+def test_an_agent_cannot_take_the_switchboard_number(env):
+    from src.repositories import agent_voice_extensions_repo, agent_voice_settings_repo
+
+    r = _put_voice(env, "agent-sb", enabled=True, twilio_number=SWITCHBOARD)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "twilio_number_is_switchboard"
+    assert agent_voice_extensions_repo().get("agent-sb") is None
+    assert agent_voice_settings_repo().get("agent-sb")["twilio_number"] is None
+
+
+def test_the_switchboard_cannot_take_an_agent_number(env):
+    headers = {"Authorization": f"Bearer {env['admin_token']}"}
+    r = env["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"voice": {"switchboard_number": AGENT_NUMBER}}},
+        headers=headers,
+    )
+    assert r.status_code == 409, r.text
+    assert "switchboard_number" in r.text
+
+
+def test_an_agent_number_that_equals_the_switchboard_still_reaches_the_agent(signed, registered, monkeypatch):
+    monkeypatch.setattr(
+        "src.voice.switchboard.get_value",
+        lambda *keys, default=None: AGENT_NUMBER if keys == ("voice", "switchboard_number") else default,
+    )
+    sid = _sid()
+    twiml = _dial(signed, sid, To=AGENT_NUMBER)
+    assert "<Stream" in twiml
+    assert _row(sid)["agent_id"] == "agent-ceo"
+
+
+def test_a_pending_valid_code_is_refused_once_the_caller_limit_is_reached(signed, registered, pg_engine):  # noqa: F811
+    sid = _sid()
+    gather = _dial(signed, sid)
+    now = datetime.now(UTC)
+    with pg_engine.begin() as conn:
+        for n in range(10):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO voice_dtmf_failures (call_sid, kind, seq, caller_number, created_at) "
+                    "VALUES (:s, 'extension', 1, :c, :t)"
+                ),
+                {"s": f"other-{n}", "c": CALLER, "t": now - timedelta(minutes=1)},
+            )
+    twiml = _press(signed, gather, sid, str(_extension("agent-ceo")))
+    assert "<Stream" not in twiml and "Příliš mnoho neplatných pokusů" in twiml
+    assert _row(sid) is None

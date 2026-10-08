@@ -394,9 +394,9 @@ def _decide(ctx: _Ctx) -> _Outcome:
     if existing is not None:
         return _replay(existing, ctx.account_sid, ctx.stream_url, language)
     dialled = _normalized(ctx.params.get("To"))
-    if dialled is not None and dialled == switchboard_number():
-        return _switchboard(ctx)
     settings = agent_voice_settings_repo().by_twilio_number(dialled) if dialled else None
+    if settings is None and dialled is not None and dialled == switchboard_number():
+        return _switchboard(ctx)
     agent = agents_repo().get_by_id(str(settings["agent_id"])) if settings else None
     if agent is None:
         return _Outcome(_say_hangup("unknown_agent", language), "unknown_agent")
@@ -480,6 +480,8 @@ def _route_extension(ctx: _Ctx) -> _Outcome:
         prompt = (_text("switchboard_prompt", language),)
         twiml = _gather_extension(ctx, started=started, seq=seq + 1, language=language, texts=prompt)
         return _Outcome(twiml, "extension_prompt", user_id=user_id)
+    if extension_limit_reached(ctx.call_sid, caller, datetime.now(UTC)):
+        return _Outcome(_goodbye("too_many_codes", language), "extension_limit", user_id=user_id)
     agent = _routable_agent(digits, user)
     if agent is None:
         record_wrong_extension(call_sid=ctx.call_sid, seq=seq, caller=caller, user_id=user_id)

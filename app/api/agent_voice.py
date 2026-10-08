@@ -141,7 +141,7 @@ async def get_voice_settings(
     "/api/v1/agents/{agent_id}/voice-settings",
     response_model=VoiceSettingsResponse,
     dependencies=[Depends(require_agent_profiles_enabled)],
-    responses={409: {"description": "twilio_number_taken or agent_extensions_exhausted"}},
+    responses={409: {"description": "twilio_number_taken, twilio_number_is_switchboard or agent_extensions_exhausted"}},
 )
 async def put_voice_settings(
     agent_id: str,
@@ -155,13 +155,12 @@ async def put_voice_settings(
     """
     admin = bool(is_user_admin(user["id"], conn))
     _load_agent(agent_id, user, conn, require_owner=not admin)
-    if body.enabled:
-        try:
-            agent_voice_extensions_repo().ensure(agent_id)
-        except ExtensionsExhausted as exc:
-            raise _err(409, "agent_extensions_exhausted", "Every agent extension is in use.") from exc
+    if body.twilio_number is not None and body.twilio_number == switchboard_number():
+        raise _err(409, "twilio_number_is_switchboard", "This phone number is the switchboard number.")
+    settings_repo = agent_voice_settings_repo()
+    previous = settings_repo.get(agent_id)
     try:
-        agent_voice_settings_repo().upsert(
+        settings_repo.upsert(
             agent_id,
             enabled=body.enabled,
             voice_name=body.voice_name,
@@ -172,4 +171,18 @@ async def put_voice_settings(
         )
     except TwilioNumberTaken as exc:
         raise _err(409, "twilio_number_taken", "Another agent already answers this phone number.") from exc
+    if body.enabled:
+        try:
+            agent_voice_extensions_repo().ensure(agent_id)
+        except ExtensionsExhausted as exc:
+            settings_repo.upsert(
+                agent_id,
+                enabled=bool(previous.get("enabled")),
+                voice_name=previous.get("voice_name"),
+                language_hint=previous.get("language_hint") or "auto",
+                twilio_number=previous.get("twilio_number"),
+                updated_by=user["id"],
+                require_pin=bool(previous.get("require_pin")),
+            )
+            raise _err(409, "agent_extensions_exhausted", "Every agent extension is in use.") from exc
     return _settings_response(agent_id)
