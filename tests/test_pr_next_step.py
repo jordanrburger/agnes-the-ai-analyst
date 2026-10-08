@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import dataclasses
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from scripts.dev.pr_next_step import (
+    DEVIN_SETTLE,
+    DEVIN_STATUS_CONTEXT,
+    REQUIRED_CHECKS,
+    Check,
+    DevinStatus,
+    Removal,
+    Signals,
+    SignalsUnavailable,
+    State,
+    Thread,
+    Verdict,
+    classify,
+    parse_signals,
+    pushed_at_of,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).parent / "fixtures" / "pr_next_step"
+DEVIN = "devin-ai-integration"
+DEVIN_BOT = "devin-ai-integration[bot]"
+AUTHOR = "an-author"
+TEAMMATE = "a-teammate"
+PUSHED = datetime(2026, 10, 7, 12, 0, tzinfo=UTC)
+
+
+def _at(minutes: float) -> datetime:
+    return PUSHED + timedelta(minutes=minutes)
+
+
+def _green(minutes: float = 20) -> tuple[Check, ...]:
+    return tuple(Check(name, "SUCCESS", _at(minutes)) for name in REQUIRED_CHECKS)
+
+
+def _devin_thread(resolver: str | None = DEVIN_BOT, *, resolved: bool = True, last_by: str = DEVIN) -> Thread:
+    return Thread(resolved=resolved, resolver=resolver if resolved else None, opened_by=DEVIN, last_by=last_by)
+
+
+def _ready(**changes: object) -> Signals:
+    base = Signals(
+        number=1,
+        state="OPEN",
+        is_draft=False,
+        author=AUTHOR,
+        head_sha="f" * 40,
+        pushed_at=PUSHED,
+        mergeable="MERGEABLE",
+        review_decision="APPROVED",
+        auto_merge_since=None,
+        queued_since=None,
+        last_removal=None,
+        checks=_green(),
+        devin_status=DevinStatus("SUCCESS", "Completed analysis in 2m 16s", _at(3)),
+        threads=(),
+        bridge_last_run_at=_at(25),
+    )
+    return dataclasses.replace(base, **changes)
+
+
+def _decide(signals: Signals, minutes: float = 30):
+    return classify(signals, now=_at(minutes))
+
+
+def test_pr_3526_rebased_head_with_author_resolved_threads_escalates_to_a_teammate():
+    signals = _ready(
+        devin_status=DevinStatus("SUCCESS", "Completed analysis in 2s", _at(0.1)),
+        threads=tuple(_devin_thread(AUTHOR, last_by=AUTHOR) for _ in range(4)),
+    )
+    decision = _decide(signals)
+    assert (decision.state, decision.verdict) == (State.DEVIN_THREAD_SELF_RESOLVED, Verdict.ESCALATE)
+    assert "teammate" in decision.step
+
+
+def test_pr_3526_a_two_second_analysis_is_done_not_something_to_wait_for():
+    signals = _ready(devin_status=DevinStatus("SUCCESS", "Completed analysis in 2s", _at(0.1)))
+    decision = _decide(signals)
+    assert (decision.state, decision.verdict) == (State.AUTO_MERGE_OFF, Verdict.ACT)
+    assert "gh pr merge 1 --merge --auto" in decision.step
+
+
+def test_pr_3626_devin_resolved_every_thread_without_a_new_review_so_wait_for_the_bridge_not_a_review():
+    signals = _ready(
+        review_decision="REVIEW_REQUIRED",
+        devin_status=DevinStatus("SUCCESS", "Completed analysis in 7m 9s", _at(7)),
+        threads=tuple(_devin_thread(DEVIN_BOT) for _ in range(7)),
+        bridge_last_run_at=_at(10),
+    )
+    decision = _decide(signals, minutes=12)
+    assert (decision.state, decision.verdict) == (State.AWAITING_APPROVAL, Verdict.WAIT)
+    assert decision.wait_until == _at(37)
+
+
+def test_pr_3626_once_the_bridge_approved_arm_auto_merge():
+    signals = _ready(threads=tuple(_devin_thread(DEVIN_BOT) for _ in range(7)))
+    assert _decide(signals).state == State.AUTO_MERGE_OFF
+
+
+def test_pr_3643_red_ci_on_own_head_is_act_even_when_approved_and_armed():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    signals = parse_signals(
+        raw,
+        pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC),
+        bridge_last_run_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
+    )
+    assert signals.review_decision == "APPROVED"
+    assert signals.auto_merge_since is not None
+    decision = classify(signals, now=datetime(2026, 10, 8, 11, 5, tzinfo=UTC))
+    assert (decision.state, decision.verdict) == (State.CI_FAILED, Verdict.ACT)
+    assert "test-shard (4)" in decision.step
+
+
+def test_issue_3619_a_rebuttal_devin_never_answers_goes_to_a_teammate():
+    signals = _ready(
+        review_decision="REVIEW_REQUIRED",
+        threads=(_devin_thread(resolved=False, last_by=AUTHOR), _devin_thread(DEVIN_BOT)),
+    )
+    decision = _decide(signals)
+    assert (decision.state, decision.verdict) == (State.DEVIN_REPLY_UNANSWERED, Verdict.ESCALATE)
+
+
+def test_a_thread_resolved_by_a_teammate_counts():
+    signals = _ready(threads=(_devin_thread(TEAMMATE, last_by=AUTHOR),))
+    assert _decide(signals).state == State.AUTO_MERGE_OFF
+
+
+def test_a_thread_resolved_by_an_unknown_account_does_not_count():
+    signals = _ready(threads=(_devin_thread(None),))
+    assert _decide(signals).state == State.DEVIN_THREAD_SELF_RESOLVED
+
+
+def test_a_devin_success_from_before_the_last_push_does_not_count():
+    signals = _ready(devin_status=DevinStatus("SUCCESS", "Completed analysis in 2m", _at(-5)))
+    decision = _decide(signals, minutes=4)
+    assert (decision.state, decision.verdict) == (State.DEVIN_NOT_STARTED, Verdict.WAIT)
+    assert _decide(signals, minutes=11).verdict == Verdict.ESCALATE
+
+
+STATE_CASES = [
+    ({"state": "MERGED"}, 30, State.MERGED, Verdict.DONE),
+    ({"state": "CLOSED"}, 30, State.CLOSED, Verdict.DONE),
+    ({"is_draft": True}, 30, State.DRAFT, Verdict.ACT),
+    ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
+    ({"checks": (*_green(), Check("lint", "CANCELLED", _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
+    ({"last_removal": Removal("FAILED_CHECKS", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
+    ({"last_removal": Removal("MERGE_CONFLICT", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
+    ({"last_removal": Removal("MANUAL", _at(40))}, 45, State.QUEUE_EJECTED_MANUAL, Verdict.ESCALATE),
+    ({"last_removal": Removal("FAILED_CHECKS", _at(-1))}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
+    ({"review_decision": "CHANGES_REQUESTED"}, 30, State.CHANGES_REQUESTED, Verdict.ACT),
+    ({"devin_status": None}, 5, State.DEVIN_NOT_STARTED, Verdict.WAIT),
+    ({"devin_status": None}, 11, State.DEVIN_NOT_STARTED, Verdict.ESCALATE),
+    (
+        {"devin_status": DevinStatus("PENDING", "Analyzing your changes", _at(0.5))},
+        10,
+        State.DEVIN_ANALYSING,
+        Verdict.WAIT,
+    ),
+    (
+        {"devin_status": DevinStatus("PENDING", "Analyzing your changes", _at(0.5))},
+        16,
+        State.DEVIN_ANALYSING,
+        Verdict.ESCALATE,
+    ),
+    ({"devin_status": DevinStatus("ERROR", "Review failed", _at(1))}, 30, State.DEVIN_ERRORED, Verdict.ESCALATE),
+    ({}, 4, State.DEVIN_SETTLING, Verdict.WAIT),
+    ({"threads": (_devin_thread(resolved=False),)}, 30, State.DEVIN_FINDINGS_OPEN, Verdict.ACT),
+    ({"checks": (Check("docker-build", "SUCCESS", _at(3)),)}, 30, State.CI_PENDING, Verdict.WAIT),
+    ({"checks": (Check("test", "IN_PROGRESS", None),)}, 61, State.CI_PENDING, Verdict.ESCALATE),
+    (
+        {"review_decision": "REVIEW_REQUIRED", "bridge_last_run_at": _at(-40)},
+        30,
+        State.BRIDGE_STALLED,
+        Verdict.ESCALATE,
+    ),
+    ({"review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
+    (
+        {"review_decision": "REVIEW_REQUIRED", "bridge_last_run_at": _at(30)},
+        34,
+        State.AWAITING_APPROVAL,
+        Verdict.ESCALATE,
+    ),
+    ({}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
+    ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 30, State.IN_QUEUE, Verdict.WAIT),
+    ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, State.IN_QUEUE, Verdict.ESCALATE),
+    ({"auto_merge_since": _at(21)}, 30, State.AWAITING_QUEUE, Verdict.WAIT),
+    ({"auto_merge_since": _at(21)}, 37, State.AWAITING_QUEUE, Verdict.ESCALATE),
+    ({"threads": (_devin_thread(resolved=False, last_by=AUTHOR),)}, 30, State.DEVIN_REPLY_UNANSWERED, Verdict.ESCALATE),
+    ({"threads": (_devin_thread(AUTHOR),)}, 30, State.DEVIN_THREAD_SELF_RESOLVED, Verdict.ESCALATE),
+]
+
+
+@pytest.mark.parametrize(("changes", "minutes", "state", "verdict"), STATE_CASES)
+def test_state_table(changes, minutes, state, verdict):
+    decision = _decide(_ready(**changes), minutes=minutes)
+    assert (decision.state, decision.verdict) == (state, verdict)
+    assert decision.step
+
+
+def test_every_reachable_state_has_a_case():
+    covered = {state for _, _, state, _ in STATE_CASES}
+    assert covered == set(State) - {State.UNRECOGNISED}
+
+
+def test_a_status_named_devin_review_from_anyone_else_is_ignored():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    contexts = raw["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"]
+    for node in contexts:
+        if node.get("context") == DEVIN_STATUS_CONTEXT:
+            node["creator"] = {"login": AUTHOR}
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+    assert signals.devin_status is None
+
+
+def test_parse_reads_resolver_and_last_reply_of_each_thread():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+    resolvers = {t.resolver for t in signals.threads}
+    assert DEVIN_BOT in resolvers
+    assert signals.author in resolvers
+    assert all(t.opened_by == DEVIN for t in signals.threads)
+
+
+def test_more_than_one_page_of_threads_refuses_to_classify():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["reviewThreads"]["pageInfo"]["hasNextPage"] = True
+    with pytest.raises(SignalsUnavailable):
+        parse_signals(raw, pushed_at=PUSHED, bridge_last_run_at=None)
+
+
+def test_push_time_comes_from_the_push_or_force_push_that_set_the_head():
+    activity = [
+        {"activity_type": "push", "after": "b" * 40, "timestamp": "2026-10-08T10:46:51Z"},
+        {"activity_type": "force_push", "after": "a" * 40, "timestamp": "2026-10-08T09:12:20Z"},
+    ]
+    assert pushed_at_of(activity, "a" * 40) == datetime(2026, 10, 8, 9, 12, 20, tzinfo=UTC)
+    with pytest.raises(SignalsUnavailable):
+        pushed_at_of(activity, "c" * 40)
+
+
+def test_the_constants_still_match_the_workflows():
+    bridge = (REPO_ROOT / ".github/workflows/devin-clean-approves.yml").read_text()
+    assert f'.context == "{DEVIN_STATUS_CONTEXT}"' in bridge
+    assert f'"{DEVIN_BOT}", "{DEVIN}"' in bridge
+    assert f'"$age" -ge {int(DEVIN_SETTLE.total_seconds())}' in bridge
+    assert 'cron: "*/10 * * * *"' in bridge
+    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    assert all(name in jobs for name in REQUIRED_CHECKS)
+
+
+def test_the_skill_documents_every_state():
+    skill = (REPO_ROOT / ".claude/skills/pr-next-step/SKILL.md").read_text()
+    missing = [state.value for state in State if f"`{state.value}`" not in skill]
+    assert not missing

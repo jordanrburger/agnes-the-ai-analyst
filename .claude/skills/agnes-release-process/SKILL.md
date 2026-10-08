@@ -193,7 +193,8 @@ need their own bump.
 
 Run `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
 (2:57) before every push, after `--lane impacted` for what the diff touches.
-CI runs the full suite on the push — running it locally too is what makes a
+CI runs the impacted lane on the PR and the full suite in the merge queue —
+running the full suite locally too is what makes a
 merge cycle take hours. Failures in code you touched: fix before pushing.
 Failures unrelated: confirm they reproduce on a clean branch, note in the PR
 body, do not block.

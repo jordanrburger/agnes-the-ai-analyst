@@ -1,0 +1,862 @@
+{
+ "number": 3643,
+ "state": "OPEN",
+ "isDraft": false,
+ "headRefName": "tomasfejfar-3622-slice1-folder-reindex",
+ "headRefOid": "051ecf33ca2e6b059b07af2fb57546be2b09da92",
+ "mergeable": "MERGEABLE",
+ "reviewDecision": "APPROVED",
+ "author": {
+  "login": "tomasfejfar"
+ },
+ "autoMergeRequest": {
+  "enabledAt": "2026-10-08T10:08:58Z"
+ },
+ "mergeQueueEntry": null,
+ "reviewThreads": {
+  "pageInfo": {
+   "hasNextPage": false
+  },
+  "nodes": [
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "devin-ai-integration[bot]"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "isResolved": true,
+    "resolvedBy": {
+     "login": "tomasfejfar"
+    },
+    "first": {
+     "nodes": [
+      {
+       "author": {
+        "login": "devin-ai-integration"
+       }
+      }
+     ]
+    },
+    "last": {
+     "nodes": [
+      {
+       "author": {
+        "login": "tomasfejfar"
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "timelineItems": {
+  "nodes": []
+ },
+ "commits": {
+  "nodes": [
+   {
+    "commit": {
+     "oid": "051ecf33ca2e6b059b07af2fb57546be2b09da92",
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "decide",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:01Z",
+         "completedAt": "2026-10-08T10:47:20Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "frontend-gates",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:01Z",
+         "completedAt": "2026-10-08T11:06:13Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "decide",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:46:56Z",
+         "completedAt": "2026-10-08T10:47:17Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "tlc",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:01Z",
+         "completedAt": "2026-10-08T11:16:42Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lock-check",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:01Z",
+         "completedAt": "2026-10-08T10:47:18Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "build-and-push",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:25Z",
+         "completedAt": "2026-10-08T10:53:05Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lean",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:00Z",
+         "completedAt": "2026-10-08T10:47:47Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "rich-extras",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "startedAt": "2026-10-08T10:46:59Z",
+         "completedAt": "2026-10-08T10:46:58Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "smoke-test",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "startedAt": "2026-10-08T10:53:06Z",
+         "completedAt": "2026-10-08T10:53:05Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docs-tests",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "startedAt": "2026-10-08T10:47:20Z",
+         "completedAt": "2026-10-08T10:47:20Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "e2e-bind-mount",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "startedAt": "2026-10-08T10:53:06Z",
+         "completedAt": "2026-10-08T10:53:05Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "rollback-on-smoke-fail",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "startedAt": "2026-10-08T10:53:06Z",
+         "completedAt": "2026-10-08T10:53:06Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (1)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:53:56Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (2)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:58:49Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (3)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:57:21Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (4)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:59:05Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (5)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:54:15Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (6)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:54:01Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (7)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:53:13Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (8)",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:58:11Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (9)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:56:47Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (10)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:54:37Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (11)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:56:05Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-shard (12)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:55:49Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (1)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:56:00Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (2)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:59:02Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (3)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:56:56Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (4)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:55:32Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (5)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:55:49Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (6)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:54:43Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (7)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:24Z",
+         "completedAt": "2026-10-08T10:57:58Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (8)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:53:59Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (9)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:57:11Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (10)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:53:34Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (11)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:57:29Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (12)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:55:42Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (13)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:55:14Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (14)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:59Z",
+         "completedAt": "2026-10-08T10:54:23Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (15)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:55:05Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (16)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:58Z",
+         "completedAt": "2026-10-08T10:56:01Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (17)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:58:43Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (18)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:56:32Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (19)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:56:45Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (20)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:53:39Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (21)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:57:54Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test-pg (22)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:55:26Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "Web (lint, format, typecheck, unit tests, build)",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:54:19Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "agent-rules",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:47:50Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:48:12Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "cli-wheel-clean-install",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:23Z",
+         "completedAt": "2026-10-08T10:48:01Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docker-build",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS",
+         "startedAt": "2026-10-08T10:47:22Z",
+         "completedAt": "2026-10-08T10:50:02Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "test",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE",
+         "startedAt": "2026-10-08T10:59:08Z",
+         "completedAt": "2026-10-08T10:59:13Z"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docker-e2e",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED",
+         "startedAt": "2026-10-08T10:50:03Z",
+         "completedAt": "2026-10-08T10:50:03Z"
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "Devin Review",
+         "state": "SUCCESS",
+         "description": "Completed analysis in 2m 26s",
+         "createdAt": "2026-10-08T10:49:23Z",
+         "creator": {
+          "login": "devin-ai-integration"
+         }
+        }
+       ]
+      }
+     }
+    }
+   }
+  ]
+ }
+}

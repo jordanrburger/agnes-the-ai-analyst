@@ -1,0 +1,594 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+
+DEVIN_LOGINS = frozenset({"devin-ai-integration", "devin-ai-integration[bot]"})
+DEVIN_STATUS_CONTEXT = "Devin Review"
+DEVIN_NO_NEW_DIFF_RE = re.compile(r"^Completed analysis in [0-9]s$")
+BRIDGE_WORKFLOW = "devin-clean-approves.yml"
+REQUIRED_CHECKS = ("test", "docker-build")
+FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
+DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+
+DEVIN_SETTLE = timedelta(seconds=120)
+DEVIN_START_TIMEOUT = timedelta(minutes=10)
+DEVIN_ANALYSIS_TIMEOUT = timedelta(minutes=15)
+CI_TIMEOUT = timedelta(minutes=60)
+APPROVAL_TIMEOUT = timedelta(minutes=30)
+BRIDGE_STALE_AFTER = timedelta(minutes=30)
+QUEUE_PICKUP_TIMEOUT = timedelta(minutes=15)
+QUEUE_TIMEOUT = timedelta(minutes=60)
+
+
+class Verdict(StrEnum):
+    WAIT = "WAIT"
+    ACT = "ACT"
+    ESCALATE = "ESCALATE"
+    DONE = "DONE"
+
+
+class State(StrEnum):
+    MERGED = "merged"
+    CLOSED = "closed"
+    DRAFT = "draft"
+    CONFLICTS = "conflicts"
+    CI_FAILED = "ci-failed"
+    QUEUE_EJECTED_CHECKS = "queue-ejected-checks"
+    QUEUE_EJECTED_CONFLICT = "queue-ejected-conflict"
+    QUEUE_EJECTED_MANUAL = "queue-ejected-manual"
+    CHANGES_REQUESTED = "changes-requested"
+    DEVIN_NOT_STARTED = "devin-not-started"
+    DEVIN_ANALYSING = "devin-analysing"
+    DEVIN_ERRORED = "devin-errored"
+    DEVIN_SETTLING = "devin-settling"
+    DEVIN_FINDINGS_OPEN = "devin-findings-open"
+    DEVIN_REPLY_UNANSWERED = "devin-reply-unanswered"
+    DEVIN_THREAD_SELF_RESOLVED = "devin-thread-self-resolved"
+    CI_PENDING = "ci-pending"
+    BRIDGE_STALLED = "bridge-stalled"
+    AWAITING_APPROVAL = "awaiting-approval"
+    AUTO_MERGE_OFF = "auto-merge-off"
+    IN_QUEUE = "in-queue"
+    AWAITING_QUEUE = "awaiting-queue"
+    UNRECOGNISED = "unrecognised"
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    outcome: str
+    completed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class DevinStatus:
+    state: str
+    description: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Thread:
+    resolved: bool
+    resolver: str | None
+    opened_by: str
+    last_by: str
+
+
+@dataclass(frozen=True)
+class Removal:
+    reason: str
+    at: datetime
+
+
+@dataclass(frozen=True)
+class Signals:
+    number: int
+    state: str
+    is_draft: bool
+    author: str
+    head_sha: str
+    pushed_at: datetime
+    mergeable: str
+    review_decision: str | None
+    auto_merge_since: datetime | None
+    queued_since: datetime | None
+    last_removal: Removal | None
+    checks: tuple[Check, ...]
+    devin_status: DevinStatus | None
+    threads: tuple[Thread, ...]
+    bridge_last_run_at: datetime | None
+
+    @property
+    def devin_on_head(self) -> DevinStatus | None:
+        status = self.devin_status
+        return status if status is not None and status.created_at >= self.pushed_at else None
+
+    @property
+    def devin_done_at(self) -> datetime:
+        status = self.devin_on_head
+        return status.created_at if status is not None else self.pushed_at
+
+    @property
+    def open_devin_threads(self) -> tuple[Thread, ...]:
+        return tuple(t for t in self.threads if t.opened_by in DEVIN_LOGINS and not t.resolved)
+
+    @property
+    def self_resolved_devin_threads(self) -> tuple[Thread, ...]:
+        return tuple(
+            t for t in self.threads if t.opened_by in DEVIN_LOGINS and t.resolved and t.resolver in (None, self.author)
+        )
+
+    @property
+    def failed_checks(self) -> tuple[str, ...]:
+        return tuple(c.name for c in self.checks if c.outcome in FAILED_OUTCOMES)
+
+    @property
+    def required_pending(self) -> tuple[str, ...]:
+        done = {c.name for c in self.checks if c.outcome in DONE_OUTCOMES}
+        return tuple(name for name in REQUIRED_CHECKS if name not in done)
+
+    @property
+    def ci_finished_at(self) -> datetime:
+        stamps = [c.completed_at for c in self.checks if c.name in REQUIRED_CHECKS and c.completed_at]
+        return max(stamps, default=self.pushed_at)
+
+    @property
+    def ejection(self) -> str | None:
+        removal = self.last_removal
+        if self.queued_since or removal is None or removal.reason == "MERGED":
+            return None
+        return removal.reason if removal.at >= self.pushed_at else None
+
+
+Predicate = Callable[[Signals, datetime], bool]
+
+
+@dataclass(frozen=True)
+class Rule:
+    state: State
+    verdict: Verdict
+    applies: Predicate
+    step: str
+    deadline: Callable[[Signals], datetime] | None = None
+    escalation: str = ""
+
+
+@dataclass(frozen=True)
+class Decision:
+    pr: int
+    head: str
+    state: State
+    verdict: Verdict
+    step: str
+    wait_until: datetime | None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "pr": self.pr,
+            "head": self.head,
+            "state": str(self.state),
+            "verdict": str(self.verdict),
+            "step": self.step,
+            "wait_until": self.wait_until.isoformat() if self.wait_until else None,
+        }
+
+
+def _devin_is(state: str) -> Predicate:
+    return lambda s, now: s.devin_on_head is not None and s.devin_on_head.state == state
+
+
+def _bridge_stalled(s: Signals, now: datetime) -> bool:
+    if s.review_decision == "APPROVED":
+        return False
+    return s.bridge_last_run_at is None or now - s.bridge_last_run_at > BRIDGE_STALE_AFTER
+
+
+TELL = "Tell the human you work for: "
+
+RULES: tuple[Rule, ...] = (
+    Rule(
+        State.MERGED,
+        Verdict.DONE,
+        lambda s, now: s.state == "MERGED",
+        "Merged. Remove the worktree and the local branch.",
+    ),
+    Rule(
+        State.CLOSED,
+        Verdict.DONE,
+        lambda s, now: s.state == "CLOSED",
+        "Closed without merging. Nothing to do unless it was closed by mistake.",
+    ),
+    Rule(
+        State.DRAFT,
+        Verdict.ACT,
+        lambda s, now: s.is_draft,
+        "Draft: no Devin review, no approval, no queue. When the change is complete and its lane is green: gh pr ready {n}",
+    ),
+    Rule(
+        State.CONFLICTS,
+        Verdict.ACT,
+        lambda s, now: s.mergeable == "CONFLICTING",
+        "Conflicts with main: git fetch origin && git merge origin/main, resolve, push.",
+    ),
+    Rule(
+        State.CI_FAILED,
+        Verdict.ACT,
+        lambda s, now: bool(s.failed_checks),
+        "Red on your head: {failed}. Read it: gh pr checks {n}, then gh run view <run-id> --log-failed. "
+        "Caused by your diff: fix and push. Also red on origin/main: say so in the PR body and re-run once "
+        "with gh run rerun <run-id> --failed. Red again: escalate.",
+    ),
+    Rule(
+        State.QUEUE_EJECTED_CHECKS,
+        Verdict.ACT,
+        lambda s, now: s.ejection == "FAILED_CHECKS",
+        "The merge queue ejected it on failed checks. Read the merge-group run: "
+        "gh run list --workflow ci.yml --event merge_group --limit 5. Your change: fix and push; auto-merge "
+        "re-enqueues it. Not your change: gh pr merge {n} --merge --auto",
+    ),
+    Rule(
+        State.QUEUE_EJECTED_CONFLICT,
+        Verdict.ACT,
+        lambda s, now: s.ejection == "MERGE_CONFLICT",
+        "The merge queue ejected it on a conflict: git fetch origin && git merge origin/main, resolve, push.",
+    ),
+    Rule(
+        State.QUEUE_EJECTED_MANUAL,
+        Verdict.ESCALATE,
+        lambda s, now: s.ejection is not None,
+        "Someone removed it from the merge queue ({ejection}). Do not re-queue. "
+        + TELL
+        + "'PR #{n} was taken out of the merge queue; should it go back in?'",
+    ),
+    Rule(
+        State.CHANGES_REQUESTED,
+        Verdict.ACT,
+        lambda s, now: s.review_decision == "CHANGES_REQUESTED",
+        "A reviewer requested changes: gh pr view {n} --comments. Address them, push, ask that reviewer to re-review.",
+    ),
+    Rule(
+        State.DEVIN_NOT_STARTED,
+        Verdict.WAIT,
+        lambda s, now: s.devin_on_head is None,
+        "No 'Devin Review' status on {head} yet. Wait for it.",
+        deadline=lambda s: s.pushed_at + DEVIN_START_TIMEOUT,
+        escalation="No 'Devin Review' status on {head} {age} after the push. Comment '/devin review' once; "
+        "nothing 10 minutes later: " + TELL + "'Devin has not analysed PR #{n} at {head}.'",
+    ),
+    Rule(
+        State.DEVIN_ANALYSING,
+        Verdict.WAIT,
+        _devin_is("PENDING"),
+        "Devin is analysing {head}. Wait for the 'Devin Review' status to turn success.",
+        deadline=lambda s: s.devin_done_at + DEVIN_ANALYSIS_TIMEOUT,
+        escalation="Devin has been analysing {head} for over 15 minutes. " + TELL + "'Devin is stuck on PR #{n}.'",
+    ),
+    Rule(
+        State.DEVIN_ERRORED,
+        Verdict.ESCALATE,
+        lambda s, now: not _devin_is("SUCCESS")(s, now),
+        "Devin's status on {head} is {devin_state} ({devin_description}). " + TELL + "'Devin failed on PR #{n}.'",
+    ),
+    Rule(
+        State.DEVIN_SETTLING,
+        Verdict.WAIT,
+        lambda s, now: now < s.devin_done_at + DEVIN_SETTLE,
+        "Devin finished {head} moments ago ({devin_description}); its findings review can still land. Wait.",
+        deadline=lambda s: s.devin_done_at + DEVIN_SETTLE,
+    ),
+    Rule(
+        State.DEVIN_FINDINGS_OPEN,
+        Verdict.ACT,
+        lambda s, now: any(t.last_by in DEVIN_LOGINS for t in s.open_devin_threads),
+        "{open} open Devin thread(s). Fix each finding and push (Devin resolves a thread it agrees is fixed), "
+        "or reply why no change is needed. Never resolve a Devin thread yourself.",
+    ),
+    Rule(
+        State.DEVIN_REPLY_UNANSWERED,
+        Verdict.ESCALATE,
+        lambda s, now: bool(s.open_devin_threads),
+        "{open} open Devin thread(s) end with a reply, and Devin never answers a reply. Ask a teammate on the PR: "
+        "'Please read my reply on Devin's finding and resolve the thread if you agree.'",
+    ),
+    Rule(
+        State.DEVIN_THREAD_SELF_RESOLVED,
+        Verdict.ESCALATE,
+        lambda s, now: bool(s.self_resolved_devin_threads),
+        "{self_resolved} Devin thread(s) were resolved by the PR author, which is not a review. Ask a teammate "
+        "on the PR to read them and confirm; do not arm auto-merge until they have.",
+    ),
+    Rule(
+        State.CI_PENDING,
+        Verdict.WAIT,
+        lambda s, now: bool(s.required_pending),
+        "Required checks not finished: {pending}. Wait.",
+        deadline=lambda s: s.pushed_at + CI_TIMEOUT,
+        escalation="Required checks {pending} unfinished {age} after the push. Look at gh pr checks {n}; a run "
+        "stuck in queued or action_required needs a maintainer. " + TELL + "'CI is stuck on PR #{n}.'",
+    ),
+    Rule(
+        State.BRIDGE_STALLED,
+        Verdict.ESCALATE,
+        _bridge_stalled,
+        "The Devin approval bridge has not run for over 30 minutes (gh run list --workflow "
+        + BRIDGE_WORKFLOW
+        + " --limit 3). "
+        + TELL
+        + "'The Devin approval bridge is not running; PR #{n} waits on it.'",
+    ),
+    Rule(
+        State.AWAITING_APPROVAL,
+        Verdict.WAIT,
+        lambda s, now: s.review_decision != "APPROVED",
+        "Devin is done and its threads are settled. The bridge polls every 10 minutes; wait for its approval.",
+        deadline=lambda s: s.devin_done_at + APPROVAL_TIMEOUT,
+        escalation="No approval 30 minutes after Devin finished. Read the bridge's reason: gh run list --workflow "
+        + BRIDGE_WORKFLOW
+        + " --limit 1, then gh run view <run-id> --log | grep '#{n}:'. A bot's or outside collaborator's PR "
+        "needs a human approval: ask a teammate.",
+    ),
+    Rule(
+        State.AUTO_MERGE_OFF,
+        Verdict.ACT,
+        lambda s, now: s.auto_merge_since is None and s.queued_since is None,
+        "Approved, Devin done, required checks green. Arm auto-merge: gh pr merge {n} --merge --auto",
+    ),
+    Rule(
+        State.IN_QUEUE,
+        Verdict.WAIT,
+        lambda s, now: s.queued_since is not None,
+        "In the merge queue; it tests main + this PR and merges. Wait.",
+        deadline=lambda s: (s.queued_since or s.pushed_at) + QUEUE_TIMEOUT,
+        escalation="In the merge queue for over 60 minutes. " + TELL + "'PR #{n} is stuck in the merge queue.'",
+    ),
+    Rule(
+        State.AWAITING_QUEUE,
+        Verdict.WAIT,
+        lambda s, now: s.auto_merge_since is not None,
+        "Auto-merge is armed; the queue picks it up shortly. BEHIND is normal: do not merge main.",
+        deadline=lambda s: max(s.auto_merge_since or s.pushed_at, s.ci_finished_at) + QUEUE_PICKUP_TIMEOUT,
+        escalation="Armed, approved and green, but not in the queue after 15 minutes. "
+        + TELL
+        + "'PR #{n} does not enter the merge queue.'",
+    ),
+)
+
+FALLBACK = Rule(
+    State.UNRECOGNISED,
+    Verdict.ESCALATE,
+    lambda s, now: True,
+    "No rule matches PR #{n}. Do not wait. " + TELL + "'pr_next_step does not recognise PR #{n}.'",
+)
+
+
+def _context(s: Signals, now: datetime) -> dict[str, object]:
+    status = s.devin_on_head
+    return {
+        "n": s.number,
+        "head": s.head_sha[:9],
+        "failed": ", ".join(s.failed_checks),
+        "pending": ", ".join(s.required_pending),
+        "ejection": s.ejection,
+        "open": len(s.open_devin_threads),
+        "self_resolved": len(s.self_resolved_devin_threads),
+        "devin_state": status.state if status else "",
+        "devin_description": status.description if status else "",
+        "age": f"{int((now - s.pushed_at).total_seconds() // 60)} min",
+    }
+
+
+def classify(s: Signals, *, now: datetime) -> Decision:
+    rule = next((r for r in RULES if r.applies(s, now)), FALLBACK)
+    context = _context(s, now)
+    deadline = rule.deadline(s) if rule.deadline else None
+    if deadline is not None and now > deadline and rule.escalation:
+        return Decision(s.number, s.head_sha, rule.state, Verdict.ESCALATE, rule.escalation.format(**context), None)
+    return Decision(s.number, s.head_sha, rule.state, rule.verdict, rule.step.format(**context), deadline)
+
+
+class SignalsUnavailable(RuntimeError):
+    pass
+
+
+QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number state isDraft headRefName headRefOid mergeable reviewDecision
+      author { login }
+      autoMergeRequest { enabledAt }
+      mergeQueueEntry { enqueuedAt }
+      reviewThreads(first: 100) {
+        pageInfo { hasNextPage }
+        nodes {
+          isResolved
+          resolvedBy { login }
+          first: comments(first: 1) { nodes { author { login } } }
+          last: comments(last: 1) { nodes { author { login } } }
+        }
+      }
+      timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
+      }
+      commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) {
+        pageInfo { hasNextPage }
+        nodes {
+          __typename
+          ... on CheckRun { name status conclusion startedAt completedAt }
+          ... on StatusContext { context state description createdAt creator { login } }
+        }
+      } } } } }
+    }
+  }
+}
+"""
+
+
+def _ts(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def _ts_required(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def _login(node: dict | None) -> str | None:
+    return node.get("login") if node else None
+
+
+def _checks(contexts: list[dict]) -> tuple[tuple[Check, ...], DevinStatus | None]:
+    latest: dict[str, tuple[datetime | None, Check]] = {}
+    devin: DevinStatus | None = None
+    for node in contexts:
+        if node["__typename"] == "StatusContext":
+            if node["context"] == DEVIN_STATUS_CONTEXT:
+                if _login(node.get("creator")) in DEVIN_LOGINS:
+                    devin = DevinStatus(node["state"], node.get("description") or "", _ts_required(node["createdAt"]))
+                continue
+            check = Check(node["context"], node["state"], _ts(node["createdAt"]))
+            started = _ts(node["createdAt"])
+        else:
+            outcome = node["conclusion"] if node["status"] == "COMPLETED" else node["status"]
+            check = Check(node["name"], outcome, _ts(node.get("completedAt")))
+            started = _ts(node.get("startedAt"))
+        previous = latest.get(check.name)
+        if previous is None or (started and (previous[0] is None or started > previous[0])):
+            latest[check.name] = (started, check)
+    return tuple(check for _, check in latest.values()), devin
+
+
+def parse_signals(pr: dict, *, pushed_at: datetime, bridge_last_run_at: datetime | None) -> Signals:
+    threads_page = pr["reviewThreads"]
+    commit = pr["commits"]["nodes"][0]["commit"]
+    rollup = commit.get("statusCheckRollup") or {"contexts": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+    if threads_page["pageInfo"]["hasNextPage"] or rollup["contexts"]["pageInfo"]["hasNextPage"]:
+        raise SignalsUnavailable("more than 100 review threads or checks; read them by hand")
+    checks, devin = _checks(rollup["contexts"]["nodes"])
+    removals = [n for n in pr["timelineItems"]["nodes"] if n]
+    last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
+    threads = tuple(
+        Thread(
+            resolved=t["isResolved"],
+            resolver=_login(t.get("resolvedBy")),
+            opened_by=_login(t["first"]["nodes"][0]["author"]) or "",
+            last_by=_login(t["last"]["nodes"][0]["author"]) or "",
+        )
+        for t in threads_page["nodes"]
+        if t["first"]["nodes"]
+    )
+    return Signals(
+        number=pr["number"],
+        state=pr["state"],
+        is_draft=pr["isDraft"],
+        author=_login(pr["author"]) or "",
+        head_sha=pr["headRefOid"],
+        pushed_at=pushed_at,
+        mergeable=pr["mergeable"],
+        review_decision=pr.get("reviewDecision"),
+        auto_merge_since=_ts((pr.get("autoMergeRequest") or {}).get("enabledAt")),
+        queued_since=_ts((pr.get("mergeQueueEntry") or {}).get("enqueuedAt")),
+        last_removal=last_removal,
+        checks=checks,
+        devin_status=devin,
+        threads=threads,
+        bridge_last_run_at=bridge_last_run_at,
+    )
+
+
+def _gh(*args: str) -> str:
+    proc = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise SignalsUnavailable(f"gh {' '.join(args[:2])} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def pushed_at_of(activity: list[dict], head_sha: str) -> datetime:
+    for event in activity:
+        if event.get("after") == head_sha:
+            return _ts_required(event["timestamp"])
+    raise SignalsUnavailable(f"no push of {head_sha[:9]} in the branch activity; is the branch in a fork?")
+
+
+def collect(repo: str, number: int) -> Signals:
+    owner, name = repo.split("/", 1)
+    data = json.loads(
+        _gh(
+            "api",
+            "graphql",
+            "-f",
+            f"query={QUERY}",
+            "-F",
+            f"owner={owner}",
+            "-F",
+            f"name={name}",
+            "-F",
+            f"number={number}",
+        )
+    )
+    pr = data["data"]["repository"]["pullRequest"]
+    activity = json.loads(
+        _gh("api", f"repos/{repo}/activity?ref=refs/heads/{pr['headRefName']}&per_page=30")
+    )
+    pushed_at = pushed_at_of(activity, pr["headRefOid"])
+    runs = json.loads(
+        _gh(
+            "run",
+            "list",
+            "-R",
+            repo,
+            "--workflow",
+            BRIDGE_WORKFLOW,
+            "--event",
+            "schedule",
+            "--limit",
+            "1",
+            "--json",
+            "createdAt",
+        )
+    )
+    bridge_last_run_at = _ts(runs[0]["createdAt"]) if runs else None
+    return parse_signals(pr, pushed_at=pushed_at, bridge_last_run_at=bridge_last_run_at)
+
+
+def render(decision: Decision, *, as_json: bool) -> str:
+    if as_json:
+        return json.dumps(decision.as_dict())
+    until = f" (until {decision.wait_until:%H:%M} UTC)" if decision.wait_until else ""
+    return f"{decision.verdict}{until} [{decision.state}] PR #{decision.pr} at {decision.head[:9]}\n{decision.step}"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Read a pull request's CI, Devin, approval and merge-queue signals and say whether to "
+        "WAIT, ACT or ESCALATE, and the exact next step."
+    )
+    parser.add_argument("pr", type=int)
+    parser.add_argument("--repo", default=None, help="owner/name; defaults to the current checkout's repository")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        repo = args.repo or _gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
+        signals = collect(repo, args.pr)
+    except SignalsUnavailable as exc:
+        message = f"ESCALATE [signals-unavailable] PR #{args.pr}\nCould not read the PR's signals ({exc}). Do not wait."
+        print(
+            json.dumps({"pr": args.pr, "verdict": "ESCALATE", "state": "signals-unavailable", "step": str(exc)})
+            if args.json
+            else message
+        )
+        return 2
+    print(render(classify(signals, now=datetime.now(UTC)), as_json=args.json))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
