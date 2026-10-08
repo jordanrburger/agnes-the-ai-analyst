@@ -655,7 +655,7 @@ class TestJobHandler:
         assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
         assert not (job.objects_dir / "report.docx.pdf").exists()
 
-    def test_a_status_change_after_the_pdf_was_written_removes_the_pdf(self, job, monkeypatch):
+    def test_a_rejected_completion_never_deletes_a_pdf_it_does_not_own(self, job, monkeypatch):
         real_install = job.module._install_derived
 
         def _install_then_lose(converted, parent, name, root):
@@ -668,7 +668,7 @@ class TestJobHandler:
 
         assert result["status"] == "superseded"
         assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "failed"
-        assert not (job.objects_dir / "report.docx.pdf").exists()
+        assert (job.objects_dir / "report.docx.pdf").exists()
 
     def test_a_missing_soffice_is_unavailable(self, job, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)

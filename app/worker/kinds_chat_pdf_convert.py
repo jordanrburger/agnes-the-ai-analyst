@@ -128,7 +128,7 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
     finally:
         if converted is not None:
             shutil.rmtree(converted.parent, ignore_errors=True)
-    result = _finish(
+    return _finish(
         repo,
         owner_email,
         upload_id,
@@ -137,6 +137,3 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         None,
         derived_name=derived_name,
     )
-    if result["status"] == "superseded":
-        (source.parent / derived_name).unlink(missing_ok=True)
-    return result
