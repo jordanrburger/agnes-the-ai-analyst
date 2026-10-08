@@ -67,8 +67,8 @@ A few rules keep this safe:
 
 ## Choosing your language
 
-**Language** at the top of **Phone numbers** on your [profile](/me/profile)
-sets the language you want to hear: **Czech**, **English**, or **Not set**.
+On the [Profile](/me/profile) page, the **Language** setting in the
+**Phone numbers** section sets the language you want to hear: **Czech**, **English**, or **Not set**.
 It is used for the verification call and for calls with agents.
 
 In a call with an agent, the language is chosen in this order:

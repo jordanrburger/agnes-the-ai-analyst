@@ -18,6 +18,15 @@ from tests.voice.test_enrolment import (  # noqa: F401
 )
 
 
+@pytest.fixture
+def users(engine):  # noqa: F811
+    from src.repositories import users_repo
+
+    for uid in ("u1", "u2"):
+        users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
+    return engine
+
+
 def _prefs_client(user: dict) -> TestClient:
     from app.api import me_preferences
 
@@ -27,7 +36,7 @@ def _prefs_client(user: dict) -> TestClient:
     return TestClient(app)
 
 
-def test_repo_round_trips_and_clears(engine):  # noqa: F811
+def test_repo_round_trips_and_clears(users):
     from src.repositories import user_preferences_repo
 
     repo = user_preferences_repo()
@@ -40,7 +49,7 @@ def test_repo_round_trips_and_clears(engine):  # noqa: F811
         repo.set_language("u1", "de")
 
 
-def test_api_reads_and_writes_only_the_callers_own_language(engine):  # noqa: F811
+def test_api_reads_and_writes_only_the_callers_own_language(users):
     mine = _prefs_client({"id": "u1", "email": "u1@example.com"})
     theirs = _prefs_client({"id": "u2", "email": "u2@example.com"})
     assert mine.get("/api/me/preferences/language").json() == {"language": None}
@@ -51,6 +60,16 @@ def test_api_reads_and_writes_only_the_callers_own_language(engine):  # noqa: F8
     assert mine.put("/api/me/preferences/language", json={"language": "de"}).status_code == 422
     assert mine.put("/api/me/preferences/language", json={"language": None}).json() == {"language": None}
     assert mine.get("/api/me/preferences/language").json() == {"language": None}
+
+
+def test_deleting_a_user_removes_their_preference(users):
+    from src.repositories import user_preferences_repo, users_repo
+
+    user_preferences_repo().set_language("u1", "cs")
+    user_preferences_repo().set_language("u2", "en")
+    users_repo().delete("u1")
+    assert user_preferences_repo().get_language("u1") is None
+    assert user_preferences_repo().get_language("u2") == "en"
 
 
 def test_czech_enrolment_twiml_reads_code_slowly_three_times():
@@ -80,7 +99,7 @@ def test_english_enrolment_twiml_keeps_polly_joanna():
     assert twiml == twiml_enrolment_code("Agnes", "123456")
 
 
-def test_enrolment_call_speaks_the_callers_preferred_language(monkeypatch, twilio_capture):  # noqa: F811
+def test_enrolment_call_speaks_the_callers_preferred_language(monkeypatch, users, twilio_capture):  # noqa: F811
     from src.repositories import user_preferences_repo
 
     monkeypatch.setattr("app.instance_config.get_value", lambda *a, default=None, **k: default)

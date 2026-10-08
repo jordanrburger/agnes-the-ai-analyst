@@ -984,14 +984,55 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("pf-phone-code").value = "";
     loadNumbers();
   });
-  document.getElementById("pf-lang").addEventListener("change", async function (event) {
-    clearError();
-    const resp = await fetch("/api/me/preferences/language", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language: event.target.value || null }),
+  const langEl = document.getElementById("pf-lang");
+  const langBtn = document.getElementById("pf-lang-dd-btn");
+  function showLanguage(value) {
+    langEl.value = value;
+    document.querySelectorAll('#pf-lang-dd-menu [role="menuitemradio"]').forEach(function (item) {
+      const selected = item.getAttribute("data-value") === value;
+      item.classList.toggle("is-selected", selected);
+      item.setAttribute("aria-checked", selected ? "true" : "false");
+      if (selected) document.getElementById("pf-lang-dd-btn-label").textContent = item.textContent.trim();
     });
-    if (!resp.ok) showError(await resp.json().catch(() => ({})));
+  }
+  function lockLanguage(locked) {
+    langEl.disabled = locked;
+    if (langBtn) langBtn.disabled = locked;
+  }
+  let langStored = langEl.value;
+  let langWanted = langEl.value;
+  let langSaving = false;
+  async function saveLanguage() {
+    langSaving = true;
+    lockLanguage(true);
+    while (langWanted !== langStored) {
+      const sending = langWanted;
+      let resp = null;
+      try {
+        resp = await fetch("/api/me/preferences/language", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: sending || null }),
+        });
+      } catch (err) {
+        resp = null;
+      }
+      if (!resp || !resp.ok) {
+        showError(resp ? await resp.json().catch(() => ({})) : {});
+        langWanted = langStored;
+        break;
+      }
+      const data = await resp.json().catch(() => ({}));
+      langStored = "language" in data ? data.language || "" : sending;
+    }
+    showLanguage(langStored);
+    lockLanguage(false);
+    langSaving = false;
+  }
+  langEl.addEventListener("change", function () {
+    clearError();
+    langWanted = langEl.value;
+    if (!langSaving) saveLanguage();
   });
   loadNumbers();
   loadCalls();

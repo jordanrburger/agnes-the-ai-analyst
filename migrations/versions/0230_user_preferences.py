@@ -1,10 +1,3 @@
-"""User preferences: preferred language
-
-Revision ID: 0230_user_preferences
-Revises: 0229_agent_run_end_facts
-Create Date: 2026-10-08
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -27,6 +20,7 @@ def upgrade() -> None:
             "updated_at", sa.DateTime(timezone=True), server_default=sa.text("CURRENT_TIMESTAMP"), nullable=False
         ),
         sa.PrimaryKeyConstraint("user_id"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.CheckConstraint("language IN ('cs', 'en')", name="ck_user_preferences_language"),
     )
 
