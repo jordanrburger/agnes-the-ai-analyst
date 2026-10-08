@@ -335,7 +335,7 @@ def test_cover_needs_editor_level(state_backend, seeded_app_both):
     )
     assert promoted.status_code == 200, promoted.text
     assert c.put(url, json={"image": _image_url()}, headers=other).status_code == 200
-    assert c.delete(url, headers=other).status_code == 200
+    assert c.delete(url, headers=other).status_code == 204
 
 
 def test_cover_is_refused_in_the_bin(state_backend, seeded_app_both):
