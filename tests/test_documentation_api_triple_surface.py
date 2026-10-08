@@ -1816,6 +1816,12 @@ _EXEMPT: dict[str, str] = {
         "re-opens first-login email attach for that user (an auth-trust "
         "mutation), and is admin recovery tooling, not analyst tooling"
     ),
+    "/api/setup-advanced": (
+        "web-page-only read backing the /setup-advanced SPA migration (#3132) — "
+        "shipped reference text with the instance brand and workspace folder "
+        "name filled in; the guide is for people reading a page, so it has no "
+        "CLI or MCP surface"
+    ),
     "/api/store/guardrails": (
         "web-page-only read backing the /store/examples SPA migration — the "
         "content guardrail's thresholds only explain a rejected submission, "

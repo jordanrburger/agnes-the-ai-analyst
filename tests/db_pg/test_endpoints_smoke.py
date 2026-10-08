@@ -1459,6 +1459,16 @@ class TestUserDocumentationSmoke:
         assert client.get("/documentation/getting-started", headers=headers).status_code == 200
 
 
+class TestSetupAdvancedSmoke:
+    COVERED_ROUTES = {"GET /api/setup-advanced"}
+
+    def test_api_guide(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = client.get("/api/setup-advanced", headers=headers)
+        assert r.status_code == 200
+        assert "## Plugins" in r.json()["markdown"]
+
+
 class TestMcpConnectConfigSmoke:
     COVERED_ROUTES = {"GET /api/mcp-connect"}
 

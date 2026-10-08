@@ -6880,6 +6880,15 @@ record of what it read, is refused the same way. See
 - /api/settings
 - /api/settings/dataset
 
+### `/api/setup-advanced` — Advanced setup guide (user-facing)
+
+The `/setup-advanced` page as Markdown, with the instance's brand and the
+analyst's local workspace folder name (`workspace_dir`) filled in. Shipped
+reference text; nothing in it depends on who asks and no secret is in it. Any
+authenticated user.
+
+- /api/setup-advanced
+
 ### `/api/slack` — Slack integration
 
 - /api/slack/bind
