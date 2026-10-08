@@ -87,19 +87,18 @@ def test_a_second_press_while_it_runs_is_refused(pg_env):
     assert again.json()["detail"]["run_id"] == first.json()["run_id"]
 
 
-def test_two_presses_before_the_run_is_recorded_land_on_one_job(pg_env, monkeypatch):
+def test_two_presses_before_the_run_is_recorded_land_on_one_job(pg_env):
     """The in-flight check reads runs; a press racing another (or following a
     run row that failed to record) cannot see one. The per-schedule job key
     makes the jobs table refuse the second insert while the first job is
     queued or running — whatever second the presses land in (Devin Review
     on #3066)."""
-    import app.api.agent_schedules as mod
-    from src.repositories import jobs_repo
+    from src.repositories import agent_runs_repo, jobs_repo
 
     _seed(pg_env)
-    monkeypatch.setattr(mod, "_open_run_for_schedule", lambda *a, **k: None)  # no run row recorded
     first = pg_env["client"].post(_URL, headers=_headers(pg_env))
     assert first.status_code == 202, first.text
+    agent_runs_repo().close_run(first.json()["run_id"], "failed", error_code="lost")
     again = pg_env["client"].post(_URL, headers=_headers(pg_env))
     assert again.status_code == 409, again.text
     assert again.json()["detail"]["code"] == "run_in_progress"

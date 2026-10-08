@@ -104,6 +104,7 @@ from src.agent_runs import (
 )
 from src.audit_helpers import log_safe
 from src.repositories import (
+    RequiresPostgresBackend,
     agent_runs_repo,
     agents_repo,
     chat_message_feedback_repo,
@@ -111,9 +112,11 @@ from src.repositories import (
     idempotency_repo,
     jobs_repo,
     llm_usage_repo,
+    use_pg,
 )
 from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
+from src.repositories.agent_runs_pg import RunDispatchRefused
 from src.source_access import session_audience
 from src.source_access.session_origin import origin_for_request
 from src.wallet.mandates import MandateRefused, MandateSpec, check_mandate_request
@@ -562,15 +565,6 @@ def _open_response_run(
     prompt: str,
     trigger_kind: str,
 ) -> str | None:
-    """Open an ``agent_runs`` row for a ``POST /responses`` call; return its id.
-
-    ``None`` on any failure, and the caller treats that as "no run to
-    record" rather than an error: ``agent_runs`` is Postgres-only (A3
-    ratchet), so on a DuckDB-backed instance the factory raises
-    ``RequiresPostgresBackend``. A caller paying for a real agent turn must
-    not get a 500 because the bookkeeping table is absent — the answer is
-    the product, the run row is only the record of it.
-    """
     run_id = f"run_{uuid.uuid4().hex[:16]}"
     try:
         agent_runs_repo().open_run(
@@ -582,10 +576,26 @@ def _open_response_run(
             triggered_by_user_id=user.get("id"),
             started_at=datetime.now(UTC),
         )
-        return run_id
-    except Exception:
-        logger.warning("agent %s: could not open an agent_runs row (non-fatal)", agent.get("id"), exc_info=True)
+    except RequiresPostgresBackend:
         return None
+    except Exception:
+        logger.warning("agent %s: could not open an agent_runs row", agent.get("id"), exc_info=True)
+        raise _run_record_unavailable() from None
+    return run_id
+
+
+def _run_record_unavailable(code: str = "run_record_unavailable") -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={"code": code, "message": "the run could not be recorded, so it was not started; retry"},
+    )
+
+
+def _bind_sync_run(run_id: str) -> Callable[[str, str], str]:
+    def bind(chat_id: str, turn_id: str) -> str:
+        return agent_runs_repo().bind_dispatch(run_id, chat_id, turn_id)
+
+    return bind
 
 
 @contextlib.contextmanager
@@ -781,7 +791,8 @@ async def _create_agent_response_impl(
     # make the record stop matching the request that produced it. Nothing is
     # lost: the directive is derived from `response_format`.
     run_id = _open_response_run(agent, user, body.input, trigger_kind)
-    origin = await asyncio.to_thread(origin_for_request, request, user)
+    with _abandon_run_on_dispatch_failure(run_id):
+        origin = await asyncio.to_thread(origin_for_request, request, user)
 
     # Every exit from the dispatch below must leave the run row in a
     # state something can still act on. The explicit `_abandon_run`
@@ -820,7 +831,12 @@ async def _create_agent_response_impl(
             if body.mandate is not None:
                 fresh_payload["mandate"] = body.mandate.model_dump()
                 fresh_payload["mandate_id"] = uuid.uuid4().hex
-            job = jobs_repo().enqueue(JOB_KIND, fresh_payload, max_attempts=job_max_attempts(JOB_KIND, fresh_payload))
+            if run_id and use_pg():
+                job = agent_jobs.create_legacy_job(fresh_payload, run_id=run_id)
+            else:
+                job = jobs_repo().enqueue(
+                    JOB_KIND, fresh_payload, max_attempts=job_max_attempts(JOB_KIND, fresh_payload)
+                )
             status_code = 202
             result_body: dict = {"job_id": job["id"]}
             # `run_id` rides along whenever the row could be opened (Postgres
@@ -838,14 +854,17 @@ async def _create_agent_response_impl(
             # further.
             if run_id:
                 result_body["run_id"] = run_id
-                _bind_run_to_job(run_id, job["id"])
+                if not job.get("run_id"):
+                    _bind_run_to_job(run_id, job["id"])
         else:
             manager = get_current_chat_manager()
             if manager is None:
                 _abandon_run(run_id, "chat_disabled", "chat is not enabled on this process")
                 raise HTTPException(status_code=503, detail={"code": "chat_disabled"})
 
-            mandate_kwargs = {"mandate": body.mandate} if body.mandate is not None else {}
+            mandate_kwargs: dict[str, Any] = {"mandate": body.mandate} if body.mandate is not None else {}
+            if run_id:
+                mandate_kwargs["bind_run"] = _bind_sync_run(run_id)
             try:
                 run_result = await run_one_shot(
                     manager,
@@ -860,6 +879,9 @@ async def _create_agent_response_impl(
             except MandateRefused as exc:
                 _abandon_run(run_id, "mandate_refused", str(exc))
                 raise _mandate_refusal(exc) from None
+            except RunDispatchRefused as exc:
+                _abandon_run(run_id, exc.code, str(exc))
+                raise _run_record_unavailable(exc.code) from None
             except ConcurrencyCapHit as exc:
                 _abandon_run(run_id, "concurrency_cap", str(exc))
                 # Mirrors `app/api/chat.py::create_session`'s 429 for the same
@@ -868,7 +890,7 @@ async def _create_agent_response_impl(
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
 
-            if run_result["timed_out"] and not run_result["answer"]:
+            if run_result["timed_out"] and not (run_result["answer"] and run_result.get("turn_ended")):
                 # Genuine timeout with nothing usable collected yet. The turn
                 # keeps running server-side — this only bounds the WAIT.
                 # Degrade to a background job that resumes waiting on the SAME

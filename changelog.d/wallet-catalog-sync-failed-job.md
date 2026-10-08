@@ -1,0 +1,2 @@
+### Fixed
+- **A failed wallet discovery catalog refresh is now recorded as a failed job.** The hourly `wallet-catalog-sync` job used to finish as successful even when the upstream catalog could not be read, so the jobs table, the `job.run` audit row and the job metrics all showed success while the stored snapshot silently aged. The job now fails with the stored error message; the previous snapshot is kept and the next hourly run is scheduled as before.

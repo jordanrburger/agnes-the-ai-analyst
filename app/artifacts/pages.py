@@ -476,7 +476,7 @@ def ai_hint_comment(share_id: str) -> str:
         f"in their Agnes profile, {PAT_PAGE_PATH} on the main Agnes site), or use the "
         "Agnes MCP server (artifact_* tools) or the `agnes artifact` CLI. Rules: read "
         "the metadata, versions and comments before writing; send ONE consolidated "
-        'document comment; stop once the status is "final". -->\n'
+        'document comment; stop once the author closes commenting or says the review is over. -->\n'
     )
 
 
