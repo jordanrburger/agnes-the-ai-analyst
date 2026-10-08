@@ -11,6 +11,7 @@ FAKE_DOCKER = """#!/bin/bash
 echo "$*" >> "$FAKE_CALLS"
 case "$*" in
   *"exec -T app python -m scripts.kai_e2b_key get"*)
+    echo "kai_e2b_key: fake cli diagnostics" >&2
     printf '%s' "$FAKE_KEY"
     exit "${FAKE_GET_RC:-0}"
     ;;
@@ -57,6 +58,13 @@ def host(tmp_path):
     return run
 
 
+PLACEHOLDER_BLOCK = "# BEGIN agnes-vault-e2b-key\nE2B_API_KEY=not-configured\n# END agnes-vault-e2b-key\n"
+
+
+def _managed_block(text):
+    return text[text.index("# BEGIN agnes-vault-e2b-key") :]
+
+
 def _mutating(calls):
     return [c for c in calls if " run " in f" {c} " or " up " in f" {c} "]
 
@@ -77,6 +85,7 @@ def test_apply_with_key_writes_block_builds_then_recreates(host):
     assert build < up
     assert r.stdout == ""
     assert "e2b_abc" not in r.stderr
+    assert "fake cli diagnostics" in r.stderr
 
 
 def test_apply_read_error_changes_nothing(host):
@@ -87,12 +96,13 @@ def test_apply_read_error_changes_nothing(host):
     assert _mutating(host.calls()) == []
 
 
-def test_apply_without_key_writes_default_block_and_recreates(host):
+def test_apply_without_key_writes_placeholder_block_and_recreates(host):
     r = host("apply", key="", get_rc=3)
     assert r.returncode == 0
     text = host.env_file.read_text()
-    assert "# BEGIN agnes-vault-e2b-key\nSANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
-    assert "E2B_API_KEY" not in text
+    assert text.endswith(PLACEHOLDER_BLOCK)
+    assert "SANDBOX_BACKEND_DEFAULT" not in _managed_block(text)
+    assert "placeholder" in r.stderr
     calls = host.calls()
     assert not any(" run " in f" {c} " for c in calls)
     assert any("up -d --no-deps --force-recreate kai-agent" in c for c in calls)
@@ -125,12 +135,12 @@ def test_boot_writes_block_without_build_or_recreate(host):
     assert "e2b_abc" not in r.stderr
 
 
-def test_boot_read_error_writes_default_block(host):
+def test_boot_read_error_writes_placeholder_block(host):
     r = host("boot", key="", get_rc=1)
     assert r.returncode == 0
     text = host.env_file.read_text()
-    assert "SANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
-    assert "E2B_API_KEY" not in text
+    assert text.endswith(PLACEHOLDER_BLOCK)
+    assert "SANDBOX_BACKEND_DEFAULT" not in _managed_block(text)
     assert _mutating(host.calls()) == []
 
 
@@ -152,13 +162,14 @@ def test_boot_creates_missing_env_file_without_leftovers(host):
     assert sorted(p.name for p in host.env_file.parent.iterdir()) == [".env"]
 
 
-def test_boot_malformed_key_writes_default_block(host):
+def test_boot_malformed_key_writes_placeholder_block(host):
     r = host("boot", key="e2b_a\nFOO=1")
     assert r.returncode == 0
     text = host.env_file.read_text()
-    assert "SANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
+    assert text.endswith(PLACEHOLDER_BLOCK)
     assert "FOO=" not in text
-    assert "E2B_API_KEY" not in text
+    assert "e2b_a" not in text
+    assert "e2b_a" not in r.stderr
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores file modes")

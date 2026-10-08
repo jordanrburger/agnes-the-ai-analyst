@@ -22,7 +22,7 @@ trap '[ -z "$PENDING_TMP" ] || rm -f "$PENDING_TMP"' EXIT
 
 read_key() {
     local out rc=0
-    out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key get 2>/dev/null) || rc=$?
+    out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key get) || rc=$?
     if [ "$rc" -eq 3 ]; then KEY=""; return 0; fi
     if [ "$rc" -ne 0 ]; then return 1; fi
     if ! [[ "$out" =~ ^e2b_[A-Za-z0-9]+$ ]]; then
@@ -45,7 +45,7 @@ write_block() {
         if [ -n "$KEY" ]; then
             printf 'E2B_API_KEY=%s\n' "$KEY"
         else
-            printf 'SANDBOX_BACKEND_DEFAULT=keboola\n'
+            printf 'E2B_API_KEY=not-configured\n'
         fi
         printf '%s\n' "$END_MARK"
     } >> "$tmp"
@@ -77,7 +77,7 @@ case "$MODE" in
         write_block
         build_template "$@"
         dc "$@" up -d --no-deps --force-recreate kai-agent >/dev/null 2>&1 || { say "kai-agent failed to recreate"; exit 1; }
-        if [ -n "$KEY" ]; then say "applied: the engine runs with the vault's E2B key"; else say "applied: no E2B key, new chats default to the keboola backend"; fi
+        if [ -n "$KEY" ]; then say "applied: the engine runs with the vault's E2B key"; else say "applied: no E2B key; the engine runs with a placeholder and E2B sandbox turns fail until a key is entered"; fi
         ;;
     *)
         say "usage: agnes-kai-e2b-key-sync.sh boot|apply [compose-arg ...]"
