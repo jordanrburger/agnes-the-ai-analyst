@@ -2119,6 +2119,17 @@
             ],
             "title": "Triggered By User Id"
           },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
           }
@@ -2367,6 +2378,17 @@
               }
             ],
             "title": "Triggered By User Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -31972,6 +31994,17 @@
             "title": "Plugin Name",
             "type": "string"
           },
+          "prefixed_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefixed Name"
+          },
           "publisher_kind": {
             "default": "user",
             "title": "Publisher Kind",
@@ -35500,6 +35533,17 @@
           "turn_id": {
             "title": "Turn Id",
             "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "usage": {
             "$ref": "#/components/schemas/RunUsageOut"
@@ -126956,56 +127000,6 @@
           }
         },
         "summary": "My Stack Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/store/examples": {
-      "get": {
-        "description": "Examples of well-formed flea-market submissions.\n\nLinked from the content-guardrail rejection banner so a submitter\nwhose bundle failed review can see what 'good' looks like\nside-by-side with the rule that bit them.",
-        "operationId": "store_examples_store_examples_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Store Examples",
         "tags": [
           "web"
         ]

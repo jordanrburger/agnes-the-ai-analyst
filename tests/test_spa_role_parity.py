@@ -148,3 +148,22 @@ def _normalize_location(location: str) -> str:
     first, then drop every occurrence of the prefix substring — safe because nothing
     else this suite's routes redirect to legitimately contains ``/_legacy``."""
     return unquote(location).replace(LEGACY_MIRROR_PREFIX, "")
+
+
+_STORE_EXAMPLES = next(r for r in _ROUTES if r.path == "/store/examples")
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app, role):
+    client = _forced_spa_app["client"]
+    resp = client.get(_STORE_EXAMPLES.path, headers=_headers(_forced_spa_app, role), follow_redirects=False)
+    if role == "anonymous":
+        assert resp.status_code == 302, resp.status_code
+        assert _normalize_location(resp.headers["location"]).startswith("/login"), resp.headers["location"]
+        return
+    assert resp.status_code == 200, resp.text
+    assert 'id="agnes-spa"' in resp.text
+    assert (
+        client.get(f"{LEGACY_MIRROR_PREFIX}{_STORE_EXAMPLES.path}", headers=_headers(_forced_spa_app, role)).status_code
+        == 404
+    )

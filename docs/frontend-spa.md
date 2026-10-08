@@ -79,9 +79,13 @@ PR rather than letting it land ungated.
    chunks instead of the shared `patterns-*.js` chunk every flipped page loads
    (see *Bundle budget* below). `FormPage`
    covers text, number, multiline, toggle, select, write-only secret
-   (stored / not stored, or pinned read-only by an environment variable) and
-   read-only fields, per-section badges and intro, and a "Test connection"
-   action; `/admin/datasource-credentials` is the reference consumer.
+   (stored / not stored, or pinned read-only by an environment variable),
+   single-file upload (accepted types, size cap, current file) and read-only
+   fields; a length limit with a live counter and a format pattern on text
+   fields, `visibleWhen` to show a field only for some values of another,
+   help and read-only values computed from the current form values,
+   per-section badges and intro, and a "Test connection" action;
+   `/admin/datasource-credentials` is the reference consumer.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
@@ -452,6 +456,21 @@ its document therefore cannot use the pattern; that is a pattern decision, not
 a reason to add a second sanitizer. Headings get their ids from the ATX lines
 of the source (`patterns/prose.ts`, the same slugging as the server's
 `app/documentation.py`), and callouts rely on the `> [!NOTE]` convention.
+
+**`ProseBlock` — the same renderer without the page (2026-10-08, #3131).** A
+Markdown block that is one part of a page rather than the whole of it (a
+plugin README in a `DetailPage` section, a description in a card) renders
+through `ProseBlock` from `patterns/ProseView`: the component `ProseView`
+renders its body with, so headings, callouts, steps, code blocks and the
+untrusted-Markdown guarantees above are identical, and there is still one
+sanitiser. It takes `source`, and optionally `layout` and `toc` (off by
+default); it draws no header, nav or footer. Inside a section card its first
+and last blocks lose their outer margin so the text lines up with the card
+header. Headings render exactly as in `ProseView`: a Markdown `#` becomes an
+`h2` (the page title is the only `h1`), `##`–`###` keep their level and
+`####`–`######` become `h4`. Ids come from the heading text, so two blocks on
+one page that share a heading text share its id; give each block distinct
+headings, or none.
 
 ## Spacing and frames
 

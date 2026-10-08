@@ -1057,6 +1057,19 @@ class ChatRepository:
         ).fetchall()
         return {r[0]: r[1] for r in rows}
 
+    def openable_session_ids(self, session_ids: list[str], user_email: str) -> set[str]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.openable_session_ids(session_ids, user_email)
+        if not session_ids:
+            return set()
+        rows = self._conn.execute(
+            "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(?) AND (s.user_email = ?"
+            " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
+            " AND p.user_email = ? AND p.left_at IS NULL))",
+            [list(session_ids), user_email, user_email],
+        ).fetchall()
+        return {r[0] for r in rows}
+
     def has_turn(self, session_id: str, turn_id: str) -> bool:
         """See ``ChatMessagePgRepository.has_turn``. ``turn_id`` has no
         DuckDB column (A3 freeze -- ``append_message`` drops it), so the
