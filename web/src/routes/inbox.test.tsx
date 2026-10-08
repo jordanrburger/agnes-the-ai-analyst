@@ -980,21 +980,46 @@ describe('Inbox', () => {
   })
 
   it('tells the server again when new work arrives while the page is open', async () => {
-    handlers.set('POST /api/notifications/seen', () => new Response(null, { status: 204 }))
     let fresh = 1
+    handlers.set('POST /api/notifications/seen', () => {
+      fresh = 0
+      return new Response(null, { status: 204 })
+    })
     countOverride = () => ({ count: 0, needs_you: 1, needs_you_new: fresh, updates_unread: 0 })
     mount([queue('q1', '3 submissions need review', { read_at: null })], [[]], { admin: true })
     await screen.findByText('3 submissions need review')
     await waitFor(() => expect(posts().filter((p) => p.endsWith('/seen'))).toHaveLength(1))
     const countCalls = () => calls.filter((c) => c.path === COUNT).length
     const before = countCalls()
-    fresh = 0
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => expect(countCalls()).toBeGreaterThan(before))
     await new Promise((resolve) => setTimeout(resolve, 50))
     fresh = 2
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => expect(posts().filter((p) => p.endsWith('/seen'))).toHaveLength(2))
+  })
+
+  it('does not tell the server about Needs you while you are on Updates, but does once you open it', async () => {
+    handlers.set('POST /api/notifications/seen', () => new Response(null, { status: 204 }))
+    mount([request('r1', 'Lucie wants access')], [[item('m1', 'First', { read_at: read })]], {
+      at: `${PAGE}?tab=updates`,
+      needsYouNew: 1,
+    })
+    await screen.findByText('First')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(posts()).toEqual([])
+    await userEvent.click(tab(/Needs you/))
+    await waitFor(() => expect(posts()).toContain('/api/notifications/seen'))
+  })
+
+  it('posts once more when something arrived in between, and then stops', async () => {
+    handlers.set('POST /api/notifications/seen', () => new Response(null, { status: 204 }))
+    countOverride = () => ({ count: 0, needs_you: 1, needs_you_new: 1, updates_unread: 0 })
+    mount([request('r1', 'Lucie wants access')], [[]])
+    await screen.findByText('Lucie wants access')
+    await waitFor(() => expect(posts().filter((p) => p.endsWith('/seen'))).toHaveLength(2))
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(posts().filter((p) => p.endsWith('/seen'))).toHaveLength(2)
   })
 
   it('re-syncs the bell when the tab becomes visible again', async () => {
@@ -1330,27 +1355,18 @@ describe('Inbox catches up after you act', () => {
 })
 
 describe('Inbox when the page is no longer available', () => {
-  it('shows a friendly summary instead of the page’s own failure, with no Open page button', async () => {
+  const supportReply = (url: string) =>
+    item('s1', 'Support replied', { kind: 'issue_support_reply', url, read_at: read })
+
+  it('does not treat a 403 from a query inside a page that still renders as lost access', async () => {
     handlers.set('GET /api/issues/mine', () => json({ detail: 'Wallet grant required' }, 403))
-    mount(
-      [],
-      [
-        [
-          item('s1', 'Support replied', {
-            kind: 'issue_support_reply',
-            url: '/me/issues',
-            read_at: read,
-          }),
-        ],
-      ],
-      { at: `${PAGE}?tab=updates&item=s1` },
-    )
+    mount([], [[supportReply('/me/issues')]], { at: `${PAGE}?tab=updates&item=s1` })
     const region = await screen.findByRole('region', { name: 'Support replied' })
-    await waitFor(() => expect(region.querySelector('[data-pane-unavailable]')).not.toBeNull())
-    expect(region).toHaveTextContent(
-      'You can’t open this page any more. You may have lost access, or it was deleted.',
-    )
-    expect(within(region).queryByRole('link', { name: /Open page|Open full page/ })).toBeNull()
+    await waitFor(() => expect(region.querySelector('.index-page')).not.toBeNull())
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/issues/mine')).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(region.querySelector('[data-pane-unavailable]')).toBeNull()
+    expect(within(region).getByRole('link', { name: /Open full page/ })).toBeInTheDocument()
   })
 })
 
@@ -1395,6 +1411,39 @@ describe('Inbox requests on load', () => {
     expect(lists.filter((section) => section === 'needs_you')).toHaveLength(1)
     expect(lists.filter((section) => section === 'updates')).toHaveLength(1)
     expect(calls.filter((c) => c.path === COUNT)).toHaveLength(1)
+  })
+})
+
+describe('Inbox refreshes after changes', () => {
+  const listCalls = () => calls.filter((c) => c.path === LIST).length
+
+  it('coalesces a burst of mutations into one refresh', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const before = listCalls()
+    await act(async () => {
+      for (let i = 0; i < 5; i += 1)
+        await new MutationObserver(lastClient!, { mutationFn: async () => i }).mutate()
+    })
+    expect(listCalls()).toBe(before)
+    await waitFor(() => expect(listCalls()).toBe(before + 2))
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(listCalls()).toBe(before + 2)
+  })
+
+  it('stops refreshing once the Inbox is gone', async () => {
+    mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
+    await screen.findByText('Lucie wants access')
+    const client = lastClient!
+    await act(async () => {
+      await new MutationObserver(client, { mutationFn: async () => 1 }).mutate()
+    })
+    cleanup()
+    const before = listCalls()
+    await new MutationObserver(client, { mutationFn: async () => 2 }).mutate()
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(listCalls()).toBe(before)
   })
 })
 

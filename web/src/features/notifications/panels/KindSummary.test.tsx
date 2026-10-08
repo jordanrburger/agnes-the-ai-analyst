@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { KindSummary } from './KindSummary'
 import { NOW, Providers, notification } from './testSupport'
 
-function renderSummary(overrides: Parameters<typeof notification>[0], unavailable = false) {
+function renderSummary(overrides: Parameters<typeof notification>[0]) {
   const onOpenPage = vi.fn()
   render(
     <Providers>
@@ -13,7 +13,6 @@ function renderSummary(overrides: Parameters<typeof notification>[0], unavailabl
         now={NOW}
         onOpenPage={onOpenPage}
         onMarkRead={vi.fn()}
-        unavailable={unavailable}
       />
     </Providers>,
   )
@@ -61,18 +60,5 @@ describe('KindSummary', () => {
       resolution: 'Expiry date changed',
     })
     expect(screen.getByText('Handled: Expiry date changed')).toBeInTheDocument()
-  })
-
-  it('says the page is gone and offers no action when it is unavailable', () => {
-    renderSummary(
-      { kind: 'agent_share_decision', title: 'Sales helper', url: '/agents?open=ag_1' },
-      true,
-    )
-    expect(
-      screen.getByText(
-        'You can’t open this page any more. You may have lost access, or it was deleted.',
-      ),
-    ).toBeInTheDocument()
-    expect(screen.queryByRole('link')).toBeNull()
   })
 })

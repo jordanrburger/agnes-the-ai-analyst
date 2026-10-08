@@ -87,6 +87,27 @@ class ArtifactAccessRequestsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def with_open_notice(
+        self, *, artifact_id: str | None = None, requester_user_id: str | None = None, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM artifact_access_requests r "
+                        "JOIN notifications n ON n.event_key = 'access_request:' || r.id || CAST(:suffix AS text) "
+                        "AND n.resolved_at IS NULL "
+                        "WHERE (CAST(:aid AS text) IS NULL OR r.artifact_id = :aid) "
+                        "AND (CAST(:uid AS text) IS NULL OR r.requester_user_id = :uid) "
+                        "GROUP BY r.id ORDER BY r.created_at, r.id LIMIT :limit"
+                    ),
+                    {"aid": artifact_id, "uid": requester_user_id, "limit": limit, "suffix": ":created"},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def latest_for(
         self,
         artifact_id: str,
