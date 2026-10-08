@@ -65,7 +65,9 @@ class State(StrEnum):
     CI_PENDING = "ci-pending"
     BRIDGE_STALLED = "bridge-stalled"
     AWAITING_APPROVAL = "awaiting-approval"
+    STACKED_ARMED = "stacked-armed"
     STACKED = "stacked"
+    BASE_WITHOUT_PARENT = "base-without-parent"
     AUTO_MERGE_OFF = "auto-merge-off"
     IN_QUEUE = "in-queue"
     AWAITING_QUEUE = "awaiting-queue"
@@ -275,6 +277,13 @@ RULES: tuple[Rule, ...] = (
         "Conflicts with main: git fetch origin && git merge origin/main, resolve, push.",
     ),
     Rule(
+        State.STACKED_ARMED,
+        Verdict.ACT,
+        lambda s, now: s.parent_pr is not None and (s.auto_merge_since is not None or s.queued_since is not None),
+        "Stacked on {parent} with auto-merge armed: it would merge into {base}, not {default}. "
+        "Disarm it: gh pr merge {n} --disable-auto",
+    ),
+    Rule(
         State.CI_FAILED,
         Verdict.ACT,
         lambda s, now: bool(s.failed_checks),
@@ -390,6 +399,22 @@ RULES: tuple[Rule, ...] = (
         "fix and push, or ask a teammate on the PR to review and approve.",
     ),
     Rule(
+        State.STACKED,
+        Verdict.WAIT,
+        lambda s, now: s.parent_pr is not None,
+        "Stacked on {parent} ({base}). CI does not run on a PR whose base is not {default}; verify with the "
+        "impacted lane locally. Follow {parent} with this command: its verdict is this PR's deadline. When it "
+        "merges, GitHub retargets this PR to {default} and CI runs; then run this command again.",
+    ),
+    Rule(
+        State.BASE_WITHOUT_PARENT,
+        Verdict.ESCALATE,
+        lambda s, now: s.base_ref != s.default_branch,
+        "Targets {base}, and no open PR has {base} as its head, so nothing will retarget it. "
+        + TELL
+        + "'PR #{n} targets {base}; should it land there or be retargeted to {default}?'",
+    ),
+    Rule(
         State.CI_PENDING,
         Verdict.WAIT,
         lambda s, now: bool(s.required_pending),
@@ -418,14 +443,6 @@ RULES: tuple[Rule, ...] = (
         + BRIDGE_WORKFLOW
         + " --limit 1, then gh run view <run-id> --log | grep '#{n}:'. A bot's or outside collaborator's PR "
         "needs a human approval: ask a teammate.",
-    ),
-    Rule(
-        State.STACKED,
-        Verdict.WAIT,
-        lambda s, now: s.base_ref != s.default_branch and s.queued_since is None,
-        "Stacked on {base} ({parent}). Do not arm auto-merge: it would merge into {base}, not {default}. Keep this "
-        "PR's own CI and threads green, and follow the parent with this command. When the parent merges, GitHub "
-        "retargets this PR to {default}; then run this command again.",
     ),
     Rule(
         State.AUTO_MERGE_OFF,
@@ -467,7 +484,7 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
         "n": s.number,
         "base": s.base_ref,
         "default": s.default_branch,
-        "parent": f"PR #{s.parent_pr}" if s.parent_pr else "no open PR has that branch as its head",
+        "parent": f"PR #{s.parent_pr}" if s.parent_pr else "",
         "head": s.head_sha[:9],
         "failed": ", ".join(s.failed_checks),
         "pending": ", ".join(s.required_pending),

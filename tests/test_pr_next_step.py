@@ -148,7 +148,9 @@ def test_a_devin_success_from_before_the_last_push_does_not_count():
 
 
 STATE_CASES = [
-    ({"base_ref": "feature-parent", "parent_pr": 7}, 30, State.STACKED, Verdict.WAIT),
+    ({"base_ref": "feature-parent", "parent_pr": 7, "auto_merge_since": _at(21)}, 30, State.STACKED_ARMED, Verdict.ACT),
+    ({"base_ref": "integration"}, 30, State.BASE_WITHOUT_PARENT, Verdict.ESCALATE),
+    ({"base_ref": "feature-parent", "parent_pr": 7, "checks": ()}, 90, State.STACKED, Verdict.WAIT),
     (
         {"base_ref": "feature-parent", "threads": (_devin_thread(resolved=False),)},
         30,
