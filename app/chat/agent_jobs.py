@@ -66,6 +66,21 @@ def create_job(payload: dict, **kwargs: Any) -> dict[str, Any] | None:
     return protocol().create(DURABLE_AGENT_JOB_KIND, payload, max_attempts=DEFAULT_JOB_MAX_ATTEMPTS, **kwargs)
 
 
+LEGACY_AGENT_JOB_KIND = "agent_response"
+
+
+def create_legacy_job(payload: dict, **kwargs: Any) -> dict[str, Any] | None:
+    from app.worker.registry import job_max_attempts
+
+    return protocol().create(
+        LEGACY_AGENT_JOB_KIND,
+        payload,
+        max_attempts=job_max_attempts(LEGACY_AGENT_JOB_KIND, payload),
+        bind=False,
+        **kwargs,
+    )
+
+
 def deliveries_for(job: Mapping[str, Any], status: str) -> list[dict[str, Any]]:
     worker_status = _WORKER_STATUS.get(status)
     if worker_status is None:

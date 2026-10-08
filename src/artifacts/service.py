@@ -1982,7 +1982,6 @@ class ArtifactsService:
                 "invalid_origin", 422, f"origin must be one of {', '.join(COMMENT_ORIGINS)}, got {origin!r}"
             )
         artifact = self._require(artifact_id)
-        self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
         user_id = self._user_id(actor, required=False)
@@ -2056,7 +2055,7 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
         open_for_you = (
-            bool(user_id) and may_comment(level, artifact) and artifact.get("status") not in ("final", "trashed")
+            bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         )
         if may_see_all_comments(level, artifact):
             rows = self.comments.list_threads(
@@ -2099,7 +2098,6 @@ class ArtifactsService:
     ) -> dict:
         """Append to a thread, under the per-thread reply and byte caps."""
         artifact = self._require(artifact_id)
-        self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
         user_id = self._user_id(actor, required=False)
@@ -3348,7 +3346,7 @@ class ArtifactsService:
     def _refuse_if_finalized(artifact: dict) -> None:
         if artifact["status"] == "final":
             raise Finalized(
-                "this artifact is final: versions, comments and content are frozen",
+                "this artifact is final: versions and content are frozen",
                 hint="set status back to draft to reopen it",
             )
 

@@ -868,6 +868,73 @@ class TestSourceConnectionsTest:
         # proxy that echoes the token into the body would otherwise leak it.
         assert "Test Project" not in caplog.text
 
+    def test_test_endpoint_upstream_body_redacts_token(self, seeded_app, monkeypatch):
+        c = seeded_app["client"]
+        admin_token = seeded_app["admin_token"]
+        created = c.post(
+            BASE,
+            json={
+                "name": "test-keboola-testconn-body-token",
+                "source_type": "keboola",
+                "config": {"stack_url": "https://connection.example.com"},
+                "token_env": "KEBOOLA_STORAGE_TOKEN",
+            },
+            headers=_auth(admin_token),
+        )
+        conn_id = created.json()["id"]
+        response = MagicMock()
+        response.status_code = 500
+        response.text = "upstream echoed fake-token"
+        response.json.side_effect = ValueError("not json")
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.get = AsyncMock(return_value=response)
+
+        with (
+            patch("app.api.admin_source_connections.httpx.AsyncClient", return_value=client),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+            patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+        ):
+            result = c.post(f"{BASE}/{conn_id}/test", headers=_auth(admin_token))
+
+        assert result.status_code == 200
+        assert result.json()["error"].startswith("HTTP 500:")
+        assert "fake-token" not in result.text
+        assert "<redacted-storage-token>" in result.json()["error"]
+
+    def test_test_endpoint_transport_error_redacts_token(self, seeded_app):
+        import httpx
+
+        c = seeded_app["client"]
+        admin_token = seeded_app["admin_token"]
+        created = c.post(
+            BASE,
+            json={
+                "name": "test-keboola-testconn-transport-token",
+                "source_type": "keboola",
+                "config": {"stack_url": "https://connection.example.com"},
+                "token_env": "KEBOOLA_STORAGE_TOKEN",
+            },
+            headers=_auth(admin_token),
+        )
+        conn_id = created.json()["id"]
+        client = MagicMock()
+        client.__aenter__ = AsyncMock(return_value=client)
+        client.__aexit__ = AsyncMock(return_value=False)
+        client.get = AsyncMock(side_effect=httpx.ConnectError("connect failed; fake-token"))
+
+        with (
+            patch("app.api.admin_source_connections.httpx.AsyncClient", return_value=client),
+            patch("app.api.admin._validate_url_not_private", return_value=None),
+            patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+        ):
+            result = c.post(f"{BASE}/{conn_id}/test", headers=_auth(admin_token))
+
+        assert result.status_code == 200
+        assert "fake-token" not in result.text
+        assert "<redacted-storage-token>" in result.json()["error"]
+
     def test_test_endpoint_exception_log_redacts_token(self, seeded_app, caplog):
         # The generic-exception outcome line must scrub the resolved token —
         # httpx exception reprs don't include headers today, but the log line
@@ -1176,7 +1243,7 @@ class TestSourceConnectionsTables:
         assert bucket["name"] == "main"
         assert bucket["tables"] == [{"id": "in.c-main.orders", "name": "orders", "rows": 42, "size_bytes": 1024}]
 
-    def test_tables_endpoint_scoped_fallback_survives_bucket_detail_failure(self, seeded_app):
+    def test_tables_endpoint_scoped_fallback_survives_bucket_detail_failure(self, seeded_app, caplog):
         """get_bucket failing must not drop the bucket's tables — the bucket
         renders from its id instead."""
         c = seeded_app["client"]
@@ -1200,10 +1267,11 @@ class TestSourceConnectionsTables:
             ),
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.get_bucket",
-                side_effect=StorageApiError("accessDenied", status=403),
+                side_effect=StorageApiError("accessDenied fake-token", status=403),
             ),
             patch("app.api.admin._validate_url_not_private", return_value=None),
             patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+            caplog.at_level("WARNING", logger="app.api.admin_source_connections"),
         ):
             resp = c.get(f"{BASE}/{conn_id}/tables", headers=_auth(token))
 
@@ -1211,10 +1279,12 @@ class TestSourceConnectionsTables:
         data = resp.json()
         assert data["scope"] == "token_buckets"
         assert data["buckets"][0]["id"] == "in.c-main"
-        assert data["buckets"][0]["name"] == "c-main"  # synthesized from the id
+        assert data["buckets"][0]["name"] == "c-main"
         assert len(data["buckets"][0]["tables"]) == 1
+        assert "fake-token" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
 
-    def test_tables_endpoint_no_bucket_permissions_surfaces_original_error(self, seeded_app):
+    def test_tables_endpoint_no_bucket_permissions_surfaces_original_error(self, seeded_app, caplog):
         """Token with no bucketPermissions (e.g. component token): nothing to
         fall back to — the original project-wide failure is the story."""
         c = seeded_app["client"]
@@ -1226,7 +1296,7 @@ class TestSourceConnectionsTables:
         with (
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.list_buckets",
-                side_effect=StorageApiError("accessDenied original", status=403),
+                side_effect=StorageApiError("accessDenied original fake-token", status=403),
             ),
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.verify_token",
@@ -1239,6 +1309,10 @@ class TestSourceConnectionsTables:
 
         assert resp.status_code == 502
         assert "accessDenied original" in resp.json()["detail"]
+        assert "fake-token" not in resp.text
+        assert "<redacted-storage-token>" in resp.json()["detail"]
+        assert "fake-token" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
 
     def test_tables_endpoint_network_error_maps_to_502(self, seeded_app):
         """requests-level failures (DNS, refused, TLS) must surface as the
@@ -1267,7 +1341,7 @@ class TestSourceConnectionsTables:
         assert resp.status_code == 502
         assert resp.json()["detail"].startswith("keboola_storage_api_error:")
 
-    def test_tables_endpoint_every_scoped_bucket_failing_returns_502(self, seeded_app):
+    def test_tables_endpoint_every_scoped_bucket_failing_returns_502(self, seeded_app, caplog):
         """Permissions exist but every per-bucket listing fails → a real 502,
         not a silently empty picker."""
         c = seeded_app["client"]
@@ -1287,15 +1361,20 @@ class TestSourceConnectionsTables:
             ),
             patch(
                 "app.api.admin_source_connections.KeboolaStorageClient.list_tables",
-                side_effect=StorageApiError("bucket listing broke", status=500),
+                side_effect=StorageApiError("bucket listing fake-token", status=500),
             ),
             patch("app.api.admin._validate_url_not_private", return_value=None),
             patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),
+            caplog.at_level("WARNING", logger="app.api.admin_source_connections"),
         ):
             resp = c.get(f"{BASE}/{conn_id}/tables", headers=_auth(token))
 
         assert resp.status_code == 502
-        assert "bucket listing broke" in resp.json()["detail"]
+        assert "bucket listing" in resp.json()["detail"]
+        assert "fake-token" not in resp.text
+        assert "<redacted-storage-token>" in resp.json()["detail"]
+        assert "fake-token" not in caplog.text
+        assert "<redacted-storage-token>" in caplog.text
 
     def test_tables_endpoint_success_logs_counts(self, seeded_app, caplog):
         # Operator-facing trail of what the wizard loads: one INFO line with

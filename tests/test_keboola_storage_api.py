@@ -33,7 +33,6 @@ from connectors.keboola.storage_api import (
     warn_if_scratch_survived,
 )
 
-
 # ---- ExportFilter ----------------------------------------------------------
 
 
@@ -243,6 +242,9 @@ class TestStorageClient:
         kwargs = sess.post.call_args.kwargs
         assert kwargs["headers"]["X-StorageApi-Token"] == "abc"
 
+    def test_redact_storage_token_replaces_before_capping(self):
+        assert sapi.redact_storage_token("x" * 198 + "secret-token", "secret-token", 200) == "x" * 198 + "<r"
+
     def test_post_4xx_redacts_token_in_error_message(self):
         # If the API echoes the token (or a proxy injects it), we must not
         # leak it into raised exceptions.
@@ -306,6 +308,31 @@ class TestListBucketsAndTables:
         url = sess.get.call_args.args[0]
         assert url == "https://kbc/v2/storage/tables"
 
+    def test_get_bucket_encodes_id_as_one_path_segment(self):
+        sess = MagicMock()
+        sess.get.return_value = _mock_response(200, {"id": "../x"})
+        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
+
+        c.get_bucket("../x")
+
+        assert sess.get.call_args.args[0] == "https://kbc/v2/storage/buckets/..%2Fx"
+
+    def test_job_and_file_ids_remain_plain_path_segments(self):
+        sess = MagicMock()
+        sess.get.side_effect = [
+            _mock_response(200, {"id": 42, "status": "success"}),
+            _mock_response(200, {"id": 99, "url": "https://signed/file"}),
+        ]
+        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
+
+        c.wait_for_job(42, timeout=1, poll_interval=0.01)
+        c.file_detail(99)
+
+        assert [call.args[0] for call in sess.get.call_args_list] == [
+            "https://kbc/v2/storage/jobs/42",
+            "https://kbc/v2/storage/files/99",
+        ]
+
     def test_list_tables_scoped_to_bucket(self):
         sess = MagicMock()
         sess.get.return_value = _mock_response(200, [])
@@ -331,6 +358,31 @@ class TestListBucketsAndTables:
 
         with pytest.raises(StorageApiError, match="non-list"):
             c.list_tables()
+
+    def test_non_json_response_redacts_token_in_error_message(self):
+        sess = MagicMock()
+        response = _mock_response(200, {})
+        response.json.side_effect = ValueError("not json")
+        response.text = "proxy echoed secret-token"
+        sess.get.return_value = response
+        c = KeboolaStorageClient(url="https://kbc", token="secret-token", session=sess)
+
+        with pytest.raises(StorageApiError) as exc_info:
+            c.list_buckets()
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)
+
+    def test_non_list_response_redacts_token_in_error_message(self):
+        sess = MagicMock()
+        sess.get.return_value = _mock_response(200, {"unexpected": "secret-token"})
+        c = KeboolaStorageClient(url="https://kbc", token="secret-token", session=sess)
+
+        with pytest.raises(StorageApiError) as exc_info:
+            c.list_tables()
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)
 
 
 # ---- wait_for_job ----------------------------------------------------------
@@ -366,6 +418,20 @@ class TestWaitForJob:
 
         with pytest.raises(StorageApiError, match="reported error"):
             c.wait_for_job(1, timeout=5, poll_interval=0.01)
+
+    def test_raises_with_redacted_token_in_job_error(self):
+        sess = MagicMock()
+        sess.get.return_value = _mock_response(
+            200,
+            {"id": 1, "status": "error", "error": "secret-token"},
+        )
+        c = KeboolaStorageClient(url="https://kbc", token="secret-token", session=sess)
+
+        with pytest.raises(StorageApiError) as exc_info:
+            c.wait_for_job(1, timeout=5, poll_interval=0.01)
+
+        assert "secret-token" not in str(exc_info.value)
+        assert "<redacted-storage-token>" in str(exc_info.value)
 
     def test_polls_until_terminal(self):
         # First two responses 'waiting', third 'success'. The client must
@@ -1892,3 +1958,27 @@ class TestFilteredEmptySlicedExport:
         dest = _run_csv_site_filtered(c, tmp_path, "in.c-forms.answers", ExportFilter(columns=["status", "id"]))
 
         assert dest.read_text(encoding="utf-8") == "status,id\n"
+
+
+@pytest.mark.parametrize("identifier", ["", ".", ".."])
+def test_storage_path_segment_refuses_dot_segments(identifier):
+    from connectors.keboola.storage_api import storage_path_segment
+
+    with pytest.raises(ValueError):
+        storage_path_segment(identifier)
+
+
+@pytest.mark.parametrize("identifier", ["in.c-main.orders", "order_id", "net-amount", "12345"])
+def test_storage_ids_are_unchanged(identifier):
+    from connectors.keboola.storage_api import storage_path_segment, validate_storage_id
+
+    assert validate_storage_id(identifier) == identifier
+    assert storage_path_segment(identifier) == identifier
+
+
+@pytest.mark.parametrize("identifier", ["..", "a/b", "a?b", "a#b", "a%2Fb", "a\\b", "a\nb"])
+def test_validate_storage_id_refuses_unsafe_ids(identifier):
+    from connectors.keboola.storage_api import validate_storage_id
+
+    with pytest.raises(ValueError):
+        validate_storage_id(identifier)

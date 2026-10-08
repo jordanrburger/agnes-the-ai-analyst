@@ -620,6 +620,9 @@ class TestACommentWaitsForItsUploads:
                     raise RuntimeError("database is unreachable")
                 return landed
 
+            def latest_upload_at(self, comment_id):
+                return None
+
             def oldest_pending_comment_id(self, issue_id):
                 return None
 

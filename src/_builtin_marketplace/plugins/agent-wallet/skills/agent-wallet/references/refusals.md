@@ -34,6 +34,7 @@ call; fix the cause, pick another path or ask the person. Who fixes a wallet, al
 | `intent_check_unavailable` | The purchase check could not run, so it fails closed | Retry later |
 | `mandate_task_not_actionable` | The mandate's task authorizes nothing (a label or a question) | Ask the person to rewrite the task |
 | `mandate_changed` | The mandate was edited while this purchase was being checked | Nothing was paid; read `wallet_status` again and repeat the purchase |
+| `run_cancelled` | The run you are working in was stopped (its session was deleted, or someone cancelled it) | Nothing was paid; stop buying and finish without the purchase |
 | `discovery_unavailable` | The service catalog is not synced yet | Use a URL you already know, or try later |
 | `use_buy_access` | The URL is sold as prepaid access | Use `wallet_buy_access` (`access.md`) |
 

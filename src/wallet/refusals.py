@@ -48,6 +48,7 @@ class Refusal(StrEnum):
     invalid_sharing = "invalid_sharing"
     nothing_to_reprovision = "nothing_to_reprovision"
     access_tool_not_testable = "access_tool_not_testable"
+    run_cancelled = "run_cancelled"
 
 
 class WalletRefused(Exception):
