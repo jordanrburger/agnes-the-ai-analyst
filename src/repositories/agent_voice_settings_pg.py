@@ -85,3 +85,8 @@ class AgentVoiceSettingsPgRepository:
                 sa.text(f"SELECT {_COLUMNS} FROM agent_voice_settings WHERE twilio_number = :n"), {"n": e164}
             ).first()
         return None if row is None else dict(row._mapping)
+
+    def enabled_agent_ids(self) -> set[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text("SELECT agent_id FROM agent_voice_settings WHERE enabled")).all()
+        return {str(r[0]) for r in rows}

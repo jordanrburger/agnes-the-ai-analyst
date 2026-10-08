@@ -277,6 +277,30 @@ def _all_artifact_bindings() -> dict[str, str]:
         return {}
 
 
+def _voice_enabled_agent_ids() -> set[str]:
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+
+    try:
+        return agent_voice_settings_repo().enabled_agent_ids()
+    except RequiresPostgresBackend:
+        return set()
+    except Exception:
+        logger.warning("agents: could not read which agents take calls", exc_info=True)
+        return set()
+
+
+def _voice_enabled(agent_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+
+    try:
+        return bool(agent_voice_settings_repo().get(agent_id).get("enabled"))
+    except RequiresPostgresBackend:
+        return False
+    except Exception:
+        logger.warning("agents: could not read voice settings for %s", agent_id, exc_info=True)
+        return False
+
+
 def _instructions_artifact(row: dict[str, Any], uid: str) -> dict[str, Any]:
     from src.voice.instructions import instruction_artifact_status
 
@@ -365,6 +389,7 @@ def _serialize(
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
+    voice_enabled_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -400,6 +425,10 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    if voice_enabled_ids is not None:
+        out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
+    else:
+        out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     # The card's "· N schedules". The list endpoint hands in one batched
@@ -836,6 +865,7 @@ async def list_agents(
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
     bindings_by_agent = _all_prompt_bindings() if rows else {}
     artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
+    voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
     # ONE schedule count for the whole page, same reason.
     schedules_by_agent = _schedule_counts(uid) if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
@@ -863,6 +893,7 @@ async def list_agents(
                 auth=auth,
                 schedule_counts=schedules_by_agent,
                 sign_in_modes=modes_by_agent,
+                voice_enabled_ids=voice_enabled_ids,
             )
             for r in rows
         ],
