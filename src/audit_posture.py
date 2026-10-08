@@ -504,6 +504,7 @@ POSTURE: dict[str, str] = {
     "POST /api/collections/{collection_id}/files": "collection.file_add",
     "POST /api/collections/{collection_id}/files/{file_id}/move": "collection.file_move",
     "POST /api/collections/{collection_id}/files/{file_id}/reingest": "collection.file_reingest",
+    "POST /api/collections/{collection_id}/folder-reindex": "collection.folder_reindex_requested",
     # -- app.api.cowork_bundle -------------------------------------------------
     "DELETE /api/user/setup-tokens/{token_id}": "setup_token.revoke",
     "POST /api/auth/exchange-setup-token": "setup_token.exchange",
@@ -1543,6 +1544,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/collections/search": "collection.search",
     "GET /api/collections/{collection_id}": "exempt:ui_support",
     "GET /api/collections/{collection_id}/files": "exempt:ui_support",
+    "GET /api/collections/{collection_id}/folder-reindex/{job_id}": "exempt:ui_support",
     "GET /api/collections/{collection_id}/files/{file_id}/preview": "collection.file_preview",
     "GET /api/collections/{collection_id}/files/{file_id}/raw": "collection.file_download",
     # -- app.api.config_surface --
@@ -2508,6 +2510,7 @@ JOB_POSTURE: dict[str, str] = {
     # writes its own `issue.external_filed` per successful send.
     "support-sync": "job.run",
     "sharepoint-subtree-sweep": "job.run",
+    "sharepoint-folder-reindex": "job.run",
     "sharepoint-facts-extraction": "job.run",
     # Conditionally registered (only on a process hosting a live ChatManager
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
@@ -2565,6 +2568,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_update": "collection.update",
     "collections_search": "collection.search",
     "collection_file_read": "collection.file_preview",
+    "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",

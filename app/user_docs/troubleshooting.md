@@ -140,6 +140,16 @@ and check again. From then on the CLI upgrades itself.
   the server side. Tell an admin which table is affected and when you expected
   it to update.
 
+## A file I just added to SharePoint is not in {{ brand }} yet
+
+Files from SharePoint arrive with a background sync, which can lag behind or
+get stuck. You can bring one folder up to date yourself: open its collection
+in the [Library](/library), search for the folder's path, check **Files up to
+date as of**, and click **Reindex folder**. The steps are in
+[Bringing a SharePoint folder up to date](/documentation/finding-data#bringing-a-sharepoint-folder-up-to-date).
+If the date stays old for every folder, tell an admin: the background sync
+itself has stopped.
+
 ## The CLI says the server is upgrading
 
 {{ brand }} is restarting, usually for an upgrade, and is back within a minute

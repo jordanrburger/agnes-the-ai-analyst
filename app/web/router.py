@@ -5253,12 +5253,15 @@ def library_detail(
         "facts_page": facts_page_clamped,
     }
 
+    from app.api.collection_folder_reindex import folder_reindex_panel
+
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_admin,
         collection=col,
+        folder_reindex=folder_reindex_panel(col["id"], q_norm),
         files=files,
         files_total=files_total,
         files_total_all=files_total_all,
