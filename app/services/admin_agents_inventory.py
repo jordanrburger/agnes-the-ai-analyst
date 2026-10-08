@@ -80,6 +80,15 @@ class AdminAgentPendingShare(BaseModel):
     #: People the approval would reach: the group's members, or every person
     #: on the instance for Everyone. ``None`` when it could not be counted.
     member_count: int | None = None
+    #: Items the group does not hold yet; ``None`` when that cannot be told
+    #: (Everyone, or nothing could be checked, or the summary was skipped).
+    new_count: int | None = None
+    #: Every item the agent would give the group; ``None`` when not summarised.
+    total_count: int | None = None
+    #: A connection would act with the owner's login / can change data;
+    #: ``None`` when not summarised.
+    acts_as_owner: bool | None = None
+    can_change_data: bool | None = None
     created_at: str | None = None
 
 
@@ -206,19 +215,32 @@ def _plugin_label(item_id: str) -> str:
     return item_id.split("/", 1)[1] if "/" in item_id else item_id
 
 
-def _attach_member_counts(pending_by_agent: Dict[str, List[Dict[str, Any]]]) -> None:
+def _attach_member_counts(
+    pending_by_agent: Dict[str, List[Dict[str, Any]]],
+    owner_by_agent: Dict[str, Any] | None = None,
+) -> None:
     """Fill ``member_count`` on every pending share: ONE grouped query for all
-    requested groups, plus the people total for the Everyone carrier. A failed
-    count leaves ``None`` (the page then omits the number) — it never hides the
-    request itself."""
+    requested groups, plus the people total for the Everyone carrier. A group's
+    count is its ACTIVE members, without the agent's owner (who already has the
+    agent). A failed count leaves ``None`` (the page then omits the number) — it
+    never hides the request itself."""
     requests = [req for reqs in pending_by_agent.values() for req in reqs]
     for req in requests:
         req.setdefault("member_count", None)
+    owners = owner_by_agent or {}
+    owner_of_request = {
+        id(req): str(owners.get(agent_id) or "") for agent_id, reqs in pending_by_agent.items() for req in reqs
+    }
     try:
         from src.repositories import user_group_members_repo, users_repo
 
         group_ids = [str(r["group_id"]) for r in requests if r.get("group_id") and not r.get("is_everyone")]
-        counts = user_group_members_repo().count_members_by_group(group_ids) if group_ids else {}
+        active = user_group_members_repo().list_active_member_ids_by_group(group_ids) if group_ids else {}
+        counts = {
+            id(r): len([u for u in active.get(str(r["group_id"]), []) if u != owner_of_request[id(r)]])
+            for r in requests
+            if r.get("group_id") and not r.get("is_everyone")
+        }
         people = users_repo().count_people() if any(r.get("is_everyone") for r in requests) else None
     except Exception:  # noqa: BLE001
         logger.exception("admin agents: group sizes unavailable; requests will show without a head count")
@@ -227,7 +249,40 @@ def _attach_member_counts(pending_by_agent: Dict[str, List[Dict[str, Any]]]) -> 
         if req.get("is_everyone"):
             req["member_count"] = people
         elif req.get("group_id"):
-            req["member_count"] = counts.get(str(req["group_id"]))
+            req["member_count"] = counts.get(id(req))
+
+
+def _attach_share_summaries(
+    pending_by_agent: Dict[str, List[Dict[str, Any]]],
+    agents_by_id: Dict[str, Dict[str, Any]],
+) -> None:
+    """Fill the list-chip facts (``new_count``, ``total_count``, ``acts_as_owner``,
+    ``can_change_data``) on the first ``SUMMARY_REQUEST_CAP`` pending shares by
+    reusing the share-preview projection. Pending requests are few and the list
+    is admin-only; a failed or skipped summary leaves the fields ``None`` and
+    never hides the request."""
+    from app.services.agent_share_preview import (
+        SUMMARY_REQUEST_CAP,
+        build_share_preview,
+        summarize_share_preview,
+    )
+
+    done = 0
+    for agent_id, reqs in pending_by_agent.items():
+        agent = agents_by_id.get(agent_id)
+        for req in reqs:
+            for key in ("new_count", "total_count", "acts_as_owner", "can_change_data"):
+                req.setdefault(key, None)
+            if agent is None or done >= SUMMARY_REQUEST_CAP or not req.get("group_id"):
+                continue
+            done += 1
+            try:
+                preview = build_share_preview(
+                    agent, str(req["group_id"]), str(req.get("group") or ""), bool(req.get("is_everyone"))
+                )
+                req.update(summarize_share_preview(preview))
+            except Exception:  # noqa: BLE001
+                logger.exception("admin agents: share summary failed for request %s", req.get("request_id"))
 
 
 def build_inventory() -> Dict[str, Any]:
@@ -327,7 +382,8 @@ def build_inventory() -> Dict[str, Any]:
                         "created_at": str(req["created_at"]) if req.get("created_at") is not None else None,
                     }
                 )
-            _attach_member_counts(pending_by_agent)
+            _attach_member_counts(pending_by_agent, owner_by_agent)
+            _attach_share_summaries(pending_by_agent, {str(r["id"]): r for r in raw_rows})
         except Exception:  # noqa: BLE001
             pending_total = None
             logger.exception("admin agents: share-request read failed; pending approvals will not show")

@@ -13,6 +13,8 @@ export interface SidePanelProps {
       own bottom hairline; without it the stock sheet header is used. */
   lead?: ReactNode
   size?: 'default' | 'wide'
+  /** A dialog stacked on the panel is open: Escape belongs to it, so the panel stays. */
+  lockEscape?: boolean
 }
 
 const PANEL_STYLE = {
@@ -33,6 +35,7 @@ export function SidePanel({
   footer,
   lead,
   size = 'default',
+  lockEscape = false,
 }: SidePanelProps) {
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(open)
@@ -48,6 +51,7 @@ export function SidePanel({
         side="right"
         container={spaPortalContainer()}
         style={PANEL_STYLE[size]}
+        onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           openerRef.current?.focus()
@@ -57,7 +61,9 @@ export function SidePanel({
           <div className="side-panel__lead">
             {lead}
             <div className="side-panel__lead-text">
-              <Sheet.Title className="side-panel__lead-title">{title}</Sheet.Title>
+              <Sheet.Title className="side-panel__lead-title" title={title}>
+                {title}
+              </Sheet.Title>
               {subtitle && <div className="side-panel__lead-sub">{subtitle}</div>}
             </div>
             <Sheet.Close asChild>

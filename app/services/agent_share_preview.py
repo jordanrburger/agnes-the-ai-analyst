@@ -39,8 +39,10 @@ _CATALOG_ICON_DIR = Path(__file__).resolve().parents[1] / "web" / "static" / "ic
 
 #: Rows listed per area when it opens up to everything the owner can reach.
 EVERYTHING_CAP = 50
-#: Table names spelled out in a data package's detail line.
-_TABLE_NAMES_SHOWN = 3
+#: Table names sent with a data package, for the row's hover list.
+_TABLE_NAMES_SENT = 40
+#: Items checked per request when the inventory summarises its waiting requests.
+SUMMARY_REQUEST_CAP = 25
 
 Area = Literal["data", "skills", "connections", "memory"]
 ItemType = Literal["data_package", "collection", "table", "memory_domain", "skill", "connection"]
@@ -102,8 +104,12 @@ class SharePreviewItem(BaseModel):
     area: Area
     id: str
     name: str
-    #: "3 tables · gl_entries, gl_accounts, fx_rates", "5 tools", or a short description.
+    #: "3 tables", "5 tools", or the item's description (full text).
     detail: str | None = None
+    #: Data packages only: the table names (at most ``_TABLE_NAMES_SENT``), in no set order.
+    tables: list[str] | None = None
+    #: Data packages only: how many tables it holds in all.
+    table_count: int | None = None
     #: The item's own page, when it has one.
     href: str | None = None
     #: Connections only: the group would act with the OWNER's login rather than their own.
@@ -121,6 +127,19 @@ class SharePreviewItem(BaseModel):
     has_icon: bool = False
 
 
+class AreaCounts(BaseModel):
+    """How an area splits for the group, over ALL its items (before the display cap)."""
+
+    total: int
+    #: The group does not hold it yet.
+    new: int
+    #: The group already holds it.
+    has: int
+    #: Cannot be checked (memory grants are not listed per group), or the
+    #: request is for Everyone.
+    unknown: int
+
+
 class SharePreview(BaseModel):
     agent_id: str
     group_id: str
@@ -131,6 +150,9 @@ class SharePreview(BaseModel):
     everything_areas: list[Area]
     #: ``{area: rows left out}`` for an everything area cut at the cap.
     truncated: dict[str, int] = {}
+    #: ``{area: {total, new, has, unknown}}`` for every area with items,
+    #: computed over everything reached, before the display cap.
+    area_counts: dict[str, AreaCounts] = {}
     #: Areas that could not be listed.
     unresolved_areas: list[Area] = []
     #: Other kinds of access the agent carries from its owner ("semantic models").
@@ -196,28 +218,32 @@ class _Lookups:
             self.sources = {str(r["id"]): r for r in rows}
 
 
-def _short(text: Any, limit: int = 90) -> str | None:
-    value = " ".join(str(text or "").split())
-    if not value:
-        return None
-    return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
+def _short(text: Any) -> str | None:
+    """The description on one line, whole: the client decides how much to show."""
+    return " ".join(str(text or "").split()) or None
 
 
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+def _package_tables(item_id: str, lk: _Lookups) -> tuple[list[str], int] | None:
+    """``(names sent, table count)`` of a package; ``None`` when unreadable."""
+    table_ids = lk.package_tables.get(item_id)
+    if table_ids is None:
+        return None
+    names = [str((lk.tables.get(t) or {}).get("name") or t) for t in table_ids]
+    return names[:_TABLE_NAMES_SENT], len(names)
+
+
 def _describe(item_type: str, item_id: str, lk: _Lookups) -> tuple[str, str | None, str | None]:
     """``(name, detail, href)`` for one item; falls back to the raw id."""
     if item_type == "data_package":
         row = lk.packages.get(item_id) or {}
-        table_ids = lk.package_tables.get(item_id)
+        tables = _package_tables(item_id, lk)
         detail = None
-        if table_ids is not None:
-            names = [str((lk.tables.get(t) or {}).get("name") or t) for t in table_ids]
-            shown = ", ".join(names[:_TABLE_NAMES_SHOWN])
-            more = len(names) - _TABLE_NAMES_SHOWN
-            detail = f"{_plural(len(names), 'table', 'tables')} · {shown}" + (f" and {more} more" if more > 0 else "")
+        if tables is not None:
+            detail = _plural(tables[1], "table", "tables")
         elif item_id in lk.packages:
             detail = "No tables yet"
         slug = row.get("slug")
@@ -302,7 +328,6 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
     except Exception:
         owner_read_ok = False
         logger.warning("share preview: owner read failed", exc_info=True)
-    owner_first = (str((owner or {}).get("name") or "").split() or ["the owner"])[0]
 
     # What the agent's scope names, per item type (selected areas).
     scope_ids: dict[str, list[str]] = {t: [] for t in _SCOPE_TYPE}
@@ -441,11 +466,21 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         _group_has(t, i) is False for t, ids in resolved.items() for i in ids if t not in ("memory_domain", "table")
     )
 
-    # Cap the open-ended areas, keep the attached ones whole.
+    # Cap the open-ended areas, keep the attached ones whole. The split into
+    # new / has / unknown is counted first, over everything the area reaches.
     truncated: dict[str, int] = {}
+    area_counts: dict[str, dict[str, int]] = {}
     shown: list[tuple[str, str]] = []
     for area in _AREA_ORDER:
         entries = [(t, i) for t in _TYPE_ORDER if _AREA_FOR_TYPE[t] == area for i in resolved.get(t, [])]
+        if entries:
+            states = [_group_has(t, i) for t, i in entries]
+            area_counts[area] = {
+                "total": len(entries),
+                "new": sum(1 for h in states if h is False),
+                "has": sum(1 for h in states if h is True),
+                "unknown": sum(1 for h in states if h is None),
+            }
         if modes[area] == "all" and len(entries) > EVERYTHING_CAP:
             truncated[area] = len(entries) - EVERYTHING_CAP
             entries = entries[:EVERYTHING_CAP]
@@ -457,16 +492,21 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         acts: bool | None = None
         change: bool | None = None
         catalog_slug: str | None = None
+        table_names: list[str] | None = None
+        table_count: int | None = None
+        if item_type == "data_package":
+            tables = _package_tables(item_id, lk)
+            if tables is not None:
+                table_names, table_count = tables
         if item_type == "connection":
             match = mcp_catalog.match_catalog_entry((lk.sources.get(item_id) or {}).get("url"))
             catalog_slug = match["slug"] if match else None
             count = len(tools_by_source.get(item_id, []))
             acts = _acts_as_owner(item_id)
             parts = [_plural(count, "tool", "tools") if count else "No tools you can use through it"]
-            if acts:
-                parts.append(f"uses {owner_first}’s own login")
-            elif acts is False and _personal(item_id):
-                parts.append("each person signs in with their own login")
+            # An item that acts as the owner carries its own tag; no need to say it twice.
+            if acts is False and _personal(item_id):
+                parts.append("each person signs in")
             detail = " · ".join(parts)
             change = item_id in mutating_sources if tools_known else None
         items.append(
@@ -476,6 +516,8 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
                 "id": item_id,
                 "name": name,
                 "detail": detail,
+                "tables": table_names,
+                "table_count": table_count,
                 "href": href,
                 "acts_as_owner": acts,
                 "can_change_data": change,
@@ -518,8 +560,26 @@ def build_share_preview(agent: dict[str, Any], group_id: str, group_name: str, i
         "items": items,
         "everything_areas": everything_areas,
         "truncated": truncated,
+        "area_counts": area_counts,
         "unresolved_areas": [a for a in _AREA_ORDER if a in unresolved],
         "other_access": other_access,
         "owner_only_connections": owner_only,
         "flags": flags,
+    }
+
+
+def summarize_share_preview(preview: dict[str, Any]) -> dict[str, Any]:
+    """The few facts the requests list shows per request, read off a built preview:
+    ``new_count`` (``None`` when the group says nothing about what it holds),
+    ``total_count`` (every item reached, uncapped), ``acts_as_owner`` and
+    ``can_change_data``."""
+    counts = list(preview.get("area_counts", {}).values())
+    new = sum(c["new"] for c in counts)
+    checkable = new + sum(c["has"] for c in counts)
+    flags = preview.get("flags", [])
+    return {
+        "new_count": new if checkable > 0 else None,
+        "total_count": sum(c["total"] for c in counts),
+        "acts_as_owner": "acts_as_owner" in flags,
+        "can_change_data": "can_change_data" in flags,
     }

@@ -1,4 +1,5 @@
 import { Badge, ButtonInline } from '@keboola/design'
+import { Check, KeyRound, PenLine } from '@keboola/design/icons'
 import { useMemo, useState } from 'react'
 import { FilterTabs, IndexBody, type Column } from '../../patterns'
 import { ownerLabel } from '../admin-agents/PendingBlock'
@@ -11,6 +12,7 @@ import {
   matchesFilter,
   peopleCount,
   requestChips,
+  riskIcon,
   summaryText,
   waitingMs,
   type RequestFilter,
@@ -30,16 +32,33 @@ function Chips({ item }: { item: ShareRequest }) {
   const chips = requestChips(item.row, item.request)
   return (
     <div className="tw:flex tw:flex-wrap tw:gap-1">
-      {chips.risk.map((c) => (
-        <Badge key={c} variant="pill" color="red">
-          {c}
-        </Badge>
-      ))}
+      {chips.risk.map((c) => {
+        const icon = riskIcon(c)
+        return (
+          <span key={c} className="rv-tag">
+            {icon === 'change' ? (
+              <PenLine aria-hidden />
+            ) : icon === 'acts' ? (
+              <KeyRound aria-hidden />
+            ) : null}
+            {c}
+          </span>
+        )
+      })}
       {chips.caution.map((c) => (
         <Badge key={c} variant="pill" color="amber-inverse">
           {c}
         </Badge>
       ))}
+      {chips.fresh && (
+        <Badge
+          variant="pill"
+          color={chips.fresh.none ? 'green-inverse' : 'blue-inverse'}
+          prefix={chips.fresh.none ? <Check /> : undefined}
+        >
+          {chips.fresh.label}
+        </Badge>
+      )}
       {chips.neutral.map((c) => (
         <Badge key={c} variant="pill" color="gray-inverse">
           {c}
@@ -56,7 +75,7 @@ function AgentName({ item, onOpen }: { item: ShareRequest; onOpen: (item: ShareR
       type="button"
       variant="custom"
       color="custom"
-      className="tw:block tw:text-foreground tw:no-underline tw:max-w-full tw:cursor-pointer tw:truncate tw:text-left tw:font-semibold"
+      className="rq-name tw:text-foreground tw:no-underline tw:max-w-full tw:cursor-pointer tw:text-left tw:font-semibold"
       title={row.name}
       aria-label={`Review “${row.name}” for ${audienceName(request)}`}
       onClick={() => onOpen(item)}

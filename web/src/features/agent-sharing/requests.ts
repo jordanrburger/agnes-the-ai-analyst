@@ -81,6 +81,8 @@ export interface RequestChips {
   risk: string[]
   /** Something is unfinished. */
   caution: string[]
+  /** How much of it is new for the group: “18 new”, or nothing new. `null` when unknown. */
+  fresh: { label: string; none: boolean } | null
 }
 
 /** “1 package”, “2 skills”: what was attached, by type. */
@@ -99,7 +101,12 @@ function typedCounts(reach: AdminAgentRow['reach']): string[] {
 export function requestChips(row: AdminAgentRow, request: AdminAgentPendingShare): RequestChips {
   const { reach } = row
   const owner = firstName(row.owner_name)
+  const total = request.total_count
   let neutral = typedCounts(reach)
+  // The summary counts what the group would really get; the per-type counts
+  // are what is left when it could not be worked out.
+  if (total !== null && total !== undefined && total > 0)
+    neutral = [`${total} ${total === 1 ? 'item' : 'items'}`]
   if (neutral.length === 0) {
     // An inventory without the typed counts: the mixed totals are all there is.
     if (reach.knowledge > 0) neutral.push(`${reach.knowledge} knowledge`)
@@ -111,13 +118,30 @@ export function requestChips(row: AdminAgentRow, request: AdminAgentPendingShare
   if (request.is_everyone) risk.push('Everyone')
   if (reach.tables_mode === 'all') risk.push(`All of ${owner}’s data`)
   if (reach.connections_mode === 'all') risk.push(`All of ${owner}’s connections`)
+  if (request.can_change_data) risk.push(CHANGES_DATA)
+  if (request.acts_as_owner) risk.push(`As ${owner}`)
   if (ownerIsGone(row)) risk.push('Owner deactivated')
   if (neutral.length === 0 && !risk.some((r) => r.startsWith('All of'))) {
     neutral.push('Nothing attached')
   }
   const caution: string[] = []
   if (row.status !== 'ready') caution.push('Draft')
-  return { neutral, risk, caution }
+  const newCount = request.new_count
+  const fresh =
+    newCount === null || newCount === undefined
+      ? null
+      : newCount > 0
+        ? { label: `${newCount} new`, none: false }
+        : { label: 'Nothing new', none: true }
+  return { neutral, risk, caution, fresh }
+}
+
+export const CHANGES_DATA = 'Changes data'
+
+/** Which mark a risk chip carries, so the list reads like the review's tags. */
+export function riskIcon(label: string): 'change' | 'acts' | null {
+  if (label === CHANGES_DATA) return 'change'
+  return label.startsWith('As ') ? 'acts' : null
 }
 
 export type RequestFilter = 'all' | 'risk' | 'everyone' | 'stale'

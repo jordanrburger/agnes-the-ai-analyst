@@ -1,35 +1,63 @@
-import { Avatar, Button, Collapsible, StatusDot, Tooltip, TooltipProvider } from '@keboola/design'
+import {
+  Avatar,
+  Button,
+  ButtonInline,
+  Collapsible,
+  StatusDot,
+  TextInput,
+  Tooltip,
+  TooltipProvider,
+} from '@keboola/design'
 import {
   ArrowUpRight,
+  Check,
   ChevronRight,
-  CirclePlus,
+  CircleMinus,
+  FileText,
   Globe,
   History as HistoryIcon,
   KeyRound,
   Maximize2,
   PenLine,
-  TriangleAlert,
-  UserRound,
+  Plug,
+  Search,
+  UserX,
 } from '@keboola/design/icons'
+import { useRouteContext } from '@tanstack/react-router'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { useId, type ReactNode } from 'react'
-import { KindTile, Note, SidePanel, StateView, type KindTileProps } from '../../patterns'
+import { useId, useMemo, useState, type ReactNode } from 'react'
+import { KindTile, SidePanel, StateView, type KindTileProps } from '../../patterns'
 import { McpIcon } from '../mcp-sources/McpIcon'
+import { adminAgentsApi } from '../admin-agents/api'
 import { History, ShareLine, reachSummary } from '../admin-agents/AgentPanel'
 import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
 import type { AgentShareHistory, SharePreview, SharePreviewItem } from '../admin-agents/types'
 import { formatDay } from '../admin-agents/format'
+import { useGroupMembers } from './api'
 import { STALE_CLASS } from './RequestList'
 import {
   AREA_LABEL,
+  MEMBER_PEEK,
+  SMALL_GROUP,
   agoText,
   areaBlocks,
+  areaSummary,
   attentionRows,
+  hiddenLabel,
+  initialFold,
+  memberView,
   metaParts,
-  newMeter,
+  newSummary,
   possessive,
+  tailLabel,
+  toggleFold,
+  visibleRows,
+  type AreaBlock,
   type AttentionIcon,
   type AttentionRow,
+  type Fold,
+  type Member,
+  type NewSummary,
 } from './reviewModel'
 import {
   ageText,
@@ -39,7 +67,6 @@ import {
   isStale,
   ownerIsGone,
   peopleCount,
-  peopleIn,
   waitingMs,
   type ShareRequest,
 } from './requests'
@@ -85,25 +112,30 @@ const OWNER_STATE_LABEL: Record<string, string> = {
 
 const ATTENTION_ICON: Record<AttentionIcon, ReactNode> = {
   key: <KeyRound aria-hidden />,
-  plus: <CirclePlus aria-hidden />,
   globe: <Globe aria-hidden />,
   grow: <Maximize2 aria-hidden />,
   pencil: <PenLine aria-hidden />,
-  person: <UserRound aria-hidden />,
-  draft: <TriangleAlert aria-hidden />,
+  userx: <UserX aria-hidden />,
+  draft: <FileText aria-hidden />,
+  empty: <CircleMinus aria-hidden />,
 }
 
-/** The things to weigh before deciding: a fact and what it means, one per row. */
+/** The tray of things to weigh: one row each, the subject first. */
 function Attention({ rows }: { rows: AttentionRow[] }) {
   if (rows.length === 0) return null
   return (
     <ul className="rv-attn" data-testid="review-flags">
       {rows.map((row) => (
         <li key={row.id} className="rv-attn__row" data-tone={row.tone}>
-          {ATTENTION_ICON[row.icon]}
-          <div>
-            <div>{row.title}</div>
-            {row.detail && <div className="rv-attn__detail">{row.detail}</div>}
+          <span className="rv-attn__ic" aria-hidden>
+            {ATTENTION_ICON[row.icon]}
+          </span>
+          <div className="rv-attn__text">
+            <div>
+              <b>{row.subject}</b>
+              {row.predicate && ` ${row.predicate}`}
+            </div>
+            {row.detail && <small>{row.detail}</small>}
           </div>
         </li>
       ))}
@@ -111,16 +143,84 @@ function Attention({ rows }: { rows: AttentionRow[] }) {
   )
 }
 
-function Mark({ item }: { item: SharePreviewItem }) {
-  if (item.type === 'connection')
+function NewMeter({ summary }: { summary: NewSummary }) {
+  const pct = (summary.fresh / summary.checked) * 100
+  return (
+    <Tooltip
+      tooltip="How many of the things listed below the group doesn’t have yet."
+      triggerAsChild
+    >
+      <span className="rv-meter" aria-hidden>
+        <span className="rv-meter__bar">
+          <i className="rv-meter__new" style={{ width: `${pct}%` }} />
+          <i className="rv-meter__rest" style={{ width: `${100 - pct}%` }} />
+        </span>
+      </span>
+    </Tooltip>
+  )
+}
+
+/** Under the list: how much of what it opens is new for the group. With nothing new
+    and nothing risky it is the whole answer, and says so as a calm green row. */
+function NewLine({
+  summary,
+  target,
+  alone,
+}: {
+  summary: NewSummary
+  target: string
+  alone: boolean
+}) {
+  if (alone && summary.fresh === 0)
     return (
-      <McpIcon
-        slug={item.catalog_slug}
-        name={item.name}
-        size={32}
-        hasIcon={item.has_icon ?? false}
-      />
+      <div className="rv-ok" data-testid="review-ok">
+        <span className="rv-attn__ic" data-tone="ok" aria-hidden>
+          <Check />
+        </span>
+        <div className="rv-attn__text">
+          <div>
+            <b>Nothing new for {target}</b>
+          </div>
+          <small>
+            They already have all {summary.checked} {summary.checked === 1 ? 'item' : 'items'}.
+            {summary.unchecked ? ` ${summary.unchecked}` : ''}
+          </small>
+        </div>
+      </div>
     )
+  return (
+    <div className="rv-sumline" data-alone={alone ? '' : undefined} data-testid="review-new">
+      <span>
+        {summary.fresh === 0 ? (
+          <>
+            <b>Nothing new</b> for {target}
+          </>
+        ) : (
+          <>
+            <b>
+              {summary.fresh} of {summary.checked}
+            </b>{' '}
+            {summary.fresh === 1 ? 'is' : 'are'} new for {target}
+          </>
+        )}
+        {summary.unchecked && <small className="rv-muted"> {summary.unchecked}</small>}
+      </span>
+      <NewMeter summary={summary} />
+    </div>
+  )
+}
+
+function Mark({ item }: { item: SharePreviewItem }) {
+  if (item.type === 'connection') {
+    // A logo only when the catalog has one; otherwise a neutral tile, not a guessed monogram.
+    if (item.catalog_slug && item.has_icon)
+      return <McpIcon slug={item.catalog_slug} name={item.name} size={32} hasIcon />
+    return (
+      <KindTile kind="group" size={32}>
+        <Plug aria-hidden />
+      </KindTile>
+    )
+  }
   return <KindTile kind={KIND_FOR_TYPE[item.type]} size={32} />
 }
 
@@ -141,6 +241,20 @@ function Status({ id, status }: { id: string; status: { label: string; fresh: bo
     <span id={id} className="rv-status" data-fresh={status.fresh ? '' : undefined}>
       <StatusDot status={status.fresh ? 'info' : 'neutral'} />
       {status.label}
+    </span>
+  )
+}
+
+/** A package's table names, for the hover list over its count. */
+function TableList({ names, more }: { names: string[]; more: number }) {
+  const SHOWN = 15
+  const rest = names.length - SHOWN + more
+  return (
+    <span className="rv-tables">
+      {names.slice(0, SHOWN).map((n) => (
+        <code key={n}>{n}</code>
+      ))}
+      {rest > 0 && <span>and {rest} more</span>}
     </span>
   )
 }
@@ -173,6 +287,18 @@ function ManifestRow({
     )
   const status = statusFor(item, everyone)
   const link = !!item.href
+  // Descriptions run long: two lines, the whole text on hover. Counts do not.
+  const described = item.type !== 'data_package' && item.type !== 'connection'
+  const lead =
+    meta.tables.length > 0 ? (
+      <Tooltip tooltip={<TableList names={meta.tables} more={meta.moreTables} />} triggerAsChild>
+        <span className="rv-it__count" tabIndex={0}>
+          {meta.lead}
+        </span>
+      </Tooltip>
+    ) : (
+      meta.lead
+    )
   const body = (
     <>
       <Mark item={item} />
@@ -181,25 +307,20 @@ function ManifestRow({
           <span>{item.name}</span>
           {link && <ArrowUpRight className="rv-it__go" aria-hidden />}
         </div>
-        {(meta.lead || meta.names.length > 0) && (
-          <div id={`${id}-m`} className="rv-it__meta">
-            {meta.lead}
-            {meta.names.length > 0 && ' · '}
-            {meta.names.map((n, i) => (
-              <span key={n}>
-                {i > 0 && ', '}
-                <code>{n}</code>
-              </span>
-            ))}
-            {meta.tail && ` ${meta.tail}`}
+        {(meta.lead || tags.length > 0) && (
+          <div
+            id={`${id}-m`}
+            className="rv-it__meta"
+            data-clamp={described ? '' : undefined}
+            title={described ? meta.lead : undefined}
+          >
+            {tags}
+            {meta.lead && <span className="rv-it__lead">{lead}</span>}
           </div>
         )}
       </div>
-      {(tags.length > 0 || status) && (
-        <div className="rv-it__aside">
-          {tags}
-          {status && <Status id={`${id}-s`} status={status} />}
-        </div>
+      {!everyone && (
+        <div className="rv-it__status">{status && <Status id={`${id}-s`} status={status} />}</div>
       )}
     </>
   )
@@ -208,6 +329,7 @@ function ManifestRow({
       {link ? (
         <a
           className="rv-it"
+          data-plain={everyone ? '' : undefined}
           href={item.href ?? undefined}
           aria-labelledby={`${id}-n`}
           aria-describedby={`${id}-m${status ? ` ${id}-s` : ''}`}
@@ -215,31 +337,94 @@ function ManifestRow({
           {body}
         </a>
       ) : (
-        <div className="rv-it">{body}</div>
+        <div className="rv-it" data-plain={everyone ? '' : undefined}>
+          {body}
+        </div>
       )}
     </li>
   )
 }
 
-function NewMeter({ items }: { items: readonly SharePreviewItem[] }) {
-  const meter = newMeter(items)
-  if (!meter) return null
-  const pct = meter.total > 0 ? (meter.fresh / meter.total) * 100 : 0
+/** One area: a header that says what is inside and folds it, then its rows, risky
+    and new first. */
+function AreaSection({
+  block,
+  owner,
+  everyone,
+}: {
+  block: AreaBlock
+  owner: string
+  everyone: boolean
+}) {
+  const { area, stats, open, unresolved } = block
+  const [fold, setFold] = useState<Fold>(() => initialFold(block, everyone))
+  const { shown, hidden } = visibleRows(block, fold)
+  const summary = areaSummary(block, owner, everyone)
+  const tail = fold === 'closed' ? null : tailLabel(block, everyone)
   return (
-    <Tooltip
-      tooltip="How many of the things listed below the group doesn’t have yet."
-      triggerAsChild
+    <Collapsible
+      className="rv-area"
+      data-testid={`area-${area}`}
+      open={fold !== 'closed'}
+      onOpenChange={(next) => setFold(next ? toggleFold(block, 'closed') : 'closed')}
     >
-      <span className="rv-meter">
-        <span aria-hidden className="rv-meter__bar">
-          <i className="rv-meter__new" style={{ width: `${pct}%` }} />
-          <i className="rv-meter__rest" style={{ width: `${100 - pct}%` }} />
-        </span>
-        <span>
-          {meter.fresh} new of {meter.total}
-        </span>
-      </span>
-    </Tooltip>
+      <h4 className="rv-grp">
+        <Collapsible.Trigger className="rv-grp__btn">
+          <ChevronRight className="rv-grp__chev" aria-hidden />
+          <span className="rv-grp__title">
+            {stats.total > 0 ? `${AREA_LABEL[area]} · ${stats.total}` : AREA_LABEL[area]}
+          </span>
+          <span className="rv-grp__sum">
+            {summary.risks.map((r) => (
+              <span key={r.kind} className="rv-tag">
+                {r.kind === 'change' ? <PenLine aria-hidden /> : <KeyRound aria-hidden />}
+                {r.label}
+              </span>
+            ))}
+            {summary.fresh && <span className="rv-grp__new">{summary.fresh}</span>}
+            {summary.rest && (
+              <span>
+                {summary.fresh ? '· ' : ''}
+                {summary.rest}
+              </span>
+            )}
+          </span>
+        </Collapsible.Trigger>
+      </h4>
+      <Collapsible.Content>
+        {open && (
+          <div className="rv-area__note">
+            Today’s list. It grows whenever {owner} gets more access.
+          </div>
+        )}
+        {unresolved && <div className="rv-area__note">The {area} couldn’t be listed.</div>}
+        {shown.length > 0 && (
+          <ul className="rv-items">
+            {shown.map((row) => (
+              <ManifestRow
+                key={`${row.type}:${row.id}`}
+                item={row}
+                owner={owner}
+                everyone={everyone}
+              />
+            ))}
+          </ul>
+        )}
+        {fold === 'partial' && hidden.length > 0 && (
+          <ButtonInline
+            type="button"
+            variant="custom"
+            color="custom"
+            className="rv-more"
+            onClick={() => setFold('all')}
+          >
+            <ChevronRight aria-hidden />
+            {hiddenLabel(hidden, everyone)}
+          </ButtonInline>
+        )}
+        {tail && <div className="rv-area__note">{tail}</div>}
+      </Collapsible.Content>
+    </Collapsible>
   )
 }
 
@@ -247,7 +432,6 @@ function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<Sh
   const owner = item.row.owner_name ? firstName(item.row.owner_name) : 'the owner'
   const everyone = item.request.is_everyone
   let body: ReactNode
-  let meter: ReactNode = null
   if (query.isPending) {
     body = <StateView state="loading" message="Loading what it can use…" />
   } else if (query.isError) {
@@ -263,7 +447,10 @@ function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<Sh
   } else {
     const preview = query.data
     const blocks = areaBlocks(preview)
-    meter = <NewMeter items={preview.items} />
+    // “Other agents” is on every request, so alone it says nothing.
+    const others = preview.other_access.filter(
+      (label) => !(label === 'other agents' && preview.other_access.length === 1),
+    )
     const notes = (
       <>
         {preview.owner_only_connections.length > 0 && (
@@ -272,10 +459,10 @@ function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<Sh
             {preview.owner_only_connections.length === 1 ? 'it isn’t' : 'they aren’t'} included.
           </small>
         )}
-        {preview.other_access.length > 0 && (
+        {others.length > 0 && (
           <div className="rv-also">
             Also uses {possessive(owner)} access to
-            {preview.other_access.map((label) => {
+            {others.map((label) => {
               const kind = KIND_FOR_ACCESS[label]
               return (
                 <span key={label} className="rv-chip" data-kind={kind}>
@@ -288,53 +475,21 @@ function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<Sh
         )}
       </>
     )
-    body =
-      blocks.length === 0 ? (
-        <div className="rv-body">
-          <div>Nothing attached, so it reaches nothing.</div>
-          {notes}
-        </div>
-      ) : (
-        <div className="rv-body">
+    // Nothing attached is said once, in the attention list; only the notes remain.
+    if (blocks.length === 0 && preview.owner_only_connections.length + others.length === 0)
+      return null
+    body = (
+      <div className="rv-body">
+        {blocks.length > 0 && (
           <div className="rv-man">
-            {blocks.map(({ area, rows, open, unresolved, more }) => (
-              <div key={area} className="rv-area" data-testid={`area-${area}`}>
-                <div className="rv-grp">
-                  <h4>
-                    {rows.length > 0 ? `${AREA_LABEL[area]} · ${rows.length}` : AREA_LABEL[area]}
-                  </h4>
-                  {open && (
-                    <Tooltip
-                      tooltip={`Today’s list. It grows whenever ${owner} gets more access.`}
-                      triggerAsChild
-                    >
-                      <span className="rv-grp__open">
-                        <Maximize2 aria-hidden />
-                        All of {possessive(owner)} {area}
-                      </span>
-                    </Tooltip>
-                  )}
-                </div>
-                {unresolved && <div className="rv-area__note">The {area} couldn’t be listed.</div>}
-                {rows.length > 0 && (
-                  <ul className="rv-items">
-                    {rows.map((row) => (
-                      <ManifestRow
-                        key={`${row.type}:${row.id}`}
-                        item={row}
-                        owner={owner}
-                        everyone={everyone}
-                      />
-                    ))}
-                  </ul>
-                )}
-                {more > 0 && <div className="rv-area__note">and {more} more</div>}
-              </div>
+            {blocks.map((block) => (
+              <AreaSection key={block.area} block={block} owner={owner} everyone={everyone} />
             ))}
           </div>
-          {notes}
-        </div>
-      )
+        )}
+        {notes}
+      </div>
+    )
   }
   return (
     <section className="rv-section">
@@ -343,7 +498,6 @@ function Preview({ item, query }: { item: ShareRequest; query: UseQueryResult<Sh
           What they’d get{' '}
           <span>through {item.row.owner_name ? `${owner}’s` : 'the owner’s'} access</span>
         </h3>
-        {meter}
       </div>
       {body}
     </section>
@@ -406,21 +560,123 @@ function OwnerLine({ row }: { row: ShareRequest['row'] }) {
   )
 }
 
-/** The audience strip: who would get it. */
+function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
+  const off = member.active === false
+  return (
+    <li className="rv-mem__p" data-off={off ? '' : undefined}>
+      <Avatar user={{ name: member.name ?? undefined, email: member.email }} size={22} />
+      <span className="rv-mem__who">
+        {member.name || member.email}
+        {member.name && <small>{member.email}</small>}
+      </span>
+      {(owner || off) && <span className="rv-mem__tag">{owner ? 'Owner' : 'Deactivated'}</span>}
+    </li>
+  )
+}
+
+/** The people in the requested group: the whole list for a small one, search and a
+    peek for a big one. Fetched only once the strip is opened. */
+function Members({ item }: { item: ShareRequest }) {
+  const { api } = useRouteContext({ from: '__root__' })
+  const client = useMemo(() => adminAgentsApi(api), [api])
+  const query = useGroupMembers(client, item.request.group_id, true)
+  const [search, setSearch] = useState('')
+  const [all, setAll] = useState(false)
+  if (query.isPending) return <div className="rv-mem__note">Loading people…</div>
+  if (query.isError)
+    return (
+      <div className="rv-mem__note">
+        The people couldn’t be loaded.{' '}
+        <ButtonInline type="button" onClick={() => void query.refetch()}>
+          Try again
+        </ButtonInline>
+      </div>
+    )
+  const view = memberView(query.data, item.row.owner_id ?? null)
+  if (view.ordered.length === 0) return <div className="rv-mem__note">No one is in this group.</div>
+  const big = view.ordered.length > SMALL_GROUP
+  const term = search.trim().toLowerCase()
+  const list = !big
+    ? view.ordered
+    : term
+      ? view.ordered.filter((m) => `${m.name ?? ''} ${m.email}`.toLowerCase().includes(term))
+      : all
+        ? view.ordered
+        : view.ordered.slice(0, MEMBER_PEEK)
+  return (
+    <div className="rv-mem">
+      {big && (
+        <TextInput
+          prefix={<Search aria-hidden />}
+          value={search}
+          onValueChange={setSearch}
+          placeholder={`Search ${view.counted} people`}
+          aria-label={`Search ${view.counted} people`}
+        />
+      )}
+      <ul className="rv-mem__list" data-scroll={big && (all || term) ? '' : undefined}>
+        {list.map((m) => (
+          <MemberRow key={m.user_id} member={m} owner={m.user_id === item.row.owner_id} />
+        ))}
+      </ul>
+      {big && list.length === 0 && <div className="rv-mem__note">No one matches.</div>}
+      {big && (
+        <div className="rv-mem__more">
+          {!all && !term ? (
+            <ButtonInline type="button" onClick={() => setAll(true)}>
+              Show all {view.counted}
+            </ButtonInline>
+          ) : (
+            <span />
+          )}
+          <a
+            className="rv-link"
+            href={`/admin/access?group=${encodeURIComponent(item.request.group_id ?? '')}`}
+          >
+            Open group in Access ›
+          </a>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The audience strip: who would get it. For a group it opens in place to show who is
+    in it; for Everyone it points to the People page instead of listing the instance. */
 function Audience({ item }: { item: ShareRequest }) {
   const { request } = item
-  return (
-    <div className="rv-aud">
-      <div className="rv-aud__who">
-        <KindTile kind="group">
-          {request.is_everyone ? <Globe className="rv-aud__globe" aria-hidden /> : undefined}
-        </KindTile>
-        {audienceName(request)}
+  const [open, setOpen] = useState(false)
+  const people = peopleCount(request)
+  const who = (
+    <span className="rv-aud__who">
+      <KindTile kind="group" size={32}>
+        {request.is_everyone ? <Globe className="rv-aud__globe" aria-hidden /> : undefined}
+      </KindTile>
+      <span className="rv-aud__name">{audienceName(request)}</span>
+    </span>
+  )
+  if (request.is_everyone)
+    return (
+      <div className="rv-aud">
+        <div className="rv-aud__top">
+          {who}
+          <a className="rv-aud__count rv-link" href="/admin/users">
+            {people ? `${people} · ` : ''}People ›
+          </a>
+        </div>
       </div>
-      <small className="rv-muted rv-small">
-        {request.is_everyone ? peopleIn(request) : peopleCount(request)}
-      </small>
-    </div>
+    )
+  return (
+    <Collapsible className="rv-aud" open={open} onOpenChange={setOpen}>
+      <Collapsible.Trigger className="rv-aud__top">
+        {who}
+        <span className="rv-aud__count">
+          {people && <span>{people}</span>}
+          <ChevronRight className="rv-aud__chev" aria-hidden />
+        </span>
+      </Collapsible.Trigger>
+      <Collapsible.Content>{request.group_id && <Members item={item} />}</Collapsible.Content>
+    </Collapsible>
   )
 }
 
@@ -441,6 +697,8 @@ export function RequestReview({
   const owner = item ? firstName(item.row.owner_name) : ''
   const who = item?.row.owner_name ? owner : 'The owner'
   const gone = item ? ownerIsGone(item.row) : false
+  const rows = item ? attentionRows(item, preview.data) : []
+  const summary = preview.data ? newSummary(preview.data) : null
   const askedMs = item ? waitingMs(item.request, now) : 0
   const sharedWith = item?.row.shares ?? []
   const events = history.data?.events.length
@@ -448,7 +706,12 @@ export function RequestReview({
     <SidePanel
       open={item !== null}
       onOpenChange={(open) => !open && onClose()}
-      lead={<KindTile kind="agent" size={44} />}
+      lockEscape={Boolean(dialogs)}
+      lead={
+        <span className="rv-lead">
+          <KindTile kind="agent" size={44} />
+        </span>
+      }
       title={
         item ? `Let ${item.request.is_everyone ? 'everyone' : target} use ${item.row.name}?` : ''
       }
@@ -474,31 +737,46 @@ export function RequestReview({
       }
       footer={
         item && (
-          <div className="rv-footer">
-            <small className="rv-muted">
-              {gone
-                ? 'Decline it, or leave it waiting until someone takes over the agent.'
-                : `${who} gets a notification either way.`}
-            </small>
-            <div className="rv-footer__buttons">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={actions.busy}
-                onClick={() => actions.onDecline(item.row, item.request)}
-              >
-                Decline…
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                disabled={actions.busy || gone}
-                onClick={() => actions.onApprove(item.row, item.request, preview.data)}
-              >
-                Approve…
-              </Button>
+          <TooltipProvider>
+            <div className="rv-footer">
+              {!gone && (
+                <small className="rv-muted rv-footer__hint">
+                  {who} gets a notification either way.
+                </small>
+              )}
+              <div className="rv-footer__buttons">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={actions.busy}
+                  onClick={() => actions.onDecline(item.row, item.request)}
+                >
+                  Decline…
+                </Button>
+                {gone ? (
+                  <Tooltip
+                    tooltip="The owner is deactivated, so the agent can’t answer anyone."
+                    triggerAsChild
+                  >
+                    <span className="rv-tip" tabIndex={0}>
+                      <Button type="button" variant="primary" disabled>
+                        Approve…
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={actions.busy}
+                    onClick={() => actions.onApprove(item.row, item.request, preview.data)}
+                  >
+                    Approve…
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
+          </TooltipProvider>
         )
       }
     >
@@ -507,18 +785,17 @@ export function RequestReview({
           <div className="rv">
             <Audience item={item} />
             <div className="rv-section">
-              <Attention rows={attentionRows(item, preview.data)} />
-              <PastDeclines history={history} />
-              {gone && (
-                <Note tone="warn">
-                  {item.row.owner_state === 'missing'
-                    ? 'The owner’s account no longer exists.'
-                    : `${ownerLabel(item.row)}’s account is deactivated.`}{' '}
-                  The agent can’t answer anyone until it has a new owner.
-                </Note>
+              <Attention rows={rows} />
+              {summary && (
+                <NewLine
+                  summary={summary}
+                  target={audienceName(item.request)}
+                  alone={rows.length === 0}
+                />
               )}
+              <PastDeclines history={history} />
             </div>
-            <Preview item={item} query={preview} />
+            <Preview key={item.request.request_id} item={item} query={preview} />
             <section className="rv-section">
               <h3 className="rv-heading">About the agent</h3>
               <dl className="rv-dl">

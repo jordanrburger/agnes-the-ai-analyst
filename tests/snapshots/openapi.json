@@ -1125,6 +1125,28 @@
       "AdminAgentPendingShare": {
         "description": "One owner request to share this agent with a group, waiting for an\nadmin (Track C6). Decided in place with ``PATCH\n/api/admin/share-requests/{request_id}``.",
         "properties": {
+          "acts_as_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acts As Owner"
+          },
+          "can_change_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Change Data"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -1167,6 +1189,17 @@
             ],
             "title": "Member Count"
           },
+          "new_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Count"
+          },
           "request_id": {
             "title": "Request Id",
             "type": "string"
@@ -1186,6 +1219,17 @@
             "default": false,
             "title": "Requested By Owner",
             "type": "boolean"
+          },
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count"
           }
         },
         "required": [
@@ -3246,6 +3290,35 @@
           "archived"
         ],
         "title": "ArchiveSessionBody",
+        "type": "object"
+      },
+      "AreaCounts": {
+        "description": "How an area splits for the group, over ALL its items (before the display cap).",
+        "properties": {
+          "has": {
+            "title": "Has",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "new",
+          "has",
+          "unknown"
+        ],
+        "title": "AreaCounts",
         "type": "object"
       },
       "ArtifactAudienceRequest": {
@@ -38397,6 +38470,14 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "area_counts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AreaCounts"
+            },
+            "default": {},
+            "title": "Area Counts",
+            "type": "object"
+          },
           "everything_areas": {
             "items": {
               "enum": [
@@ -38577,6 +38658,31 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "table_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Count"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
           },
           "type": {
             "enum": [

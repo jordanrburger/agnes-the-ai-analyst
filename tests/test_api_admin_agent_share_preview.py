@@ -92,12 +92,13 @@ def test_attached_items_are_typed_and_described(world):
     pkg = by_type["data_package"]
     assert pkg["name"] == "Finance"
     assert pkg["href"] == "/catalog/p/finance"
-    assert pkg["detail"].startswith("4 tables · ")
-    assert pkg["detail"].endswith("and 1 more")
+    assert pkg["detail"] == "4 tables"
+    assert pkg["table_count"] == 4
+    assert len(pkg["tables"]) == 4
     assert pkg["group_has"] is False
     conn = by_type["connection"]
     assert conn["name"] == "Tracker"
-    assert conn["detail"] == "2 tools · each person signs in with their own login"
+    assert conn["detail"] == "2 tools · each person signs in"
     assert conn["can_change_data"] is True
     assert conn["href"] == f"/connections/{world['source_id']}"
     assert {"new_for_group", "can_change_data"} <= set(body["flags"])
@@ -154,6 +155,7 @@ def test_connection_identity_follows_sign_in_mode(world, monkeypatch):
     body = _get(world, world["sales"]).json()
     conn = next(i for i in body["items"] if i["type"] == "connection")
     assert conn["acts_as_owner"] is True
+    assert conn["detail"] == "2 tools"  # the row's own tag says whose login it is
     assert "acts_as_owner" in body["flags"]
 
     monkeypatch.setattr(policy, "agent_sign_in_modes", lambda _a: {})
@@ -186,6 +188,11 @@ def test_everything_mode_is_capped(world, monkeypatch):
     body = _get(world, world["sales"]).json()
     assert len([i for i in body["items"] if i["area"] == "data"]) == 1
     assert body["truncated"] == {"data": 1}
+    # The split counts everything the area reaches, not just the rows shown.
+    counts = body["area_counts"]["data"]
+    assert counts["total"] == 2
+    assert counts["new"] + counts["has"] + counts["unknown"] == 2
+    assert counts["new"] == 2
 
 
 def test_everyone_target_has_no_group_has_and_flags_everyone(world):
@@ -299,3 +306,30 @@ def test_other_access_names_what_else_the_owner_carries(world):
     body = _get(world, world["sales"]).json()
     assert "recipes" in body["other_access"]
     assert "chats" not in body["other_access"]
+
+
+def test_area_counts_split_every_area_for_the_group(world):
+    body = _get(world, world["sales"]).json()
+    assert body["area_counts"]["data"] == {"total": 1, "new": 1, "has": 0, "unknown": 0}
+    assert body["area_counts"]["connections"]["total"] == 1
+    everyone = _get(world, "everyone").json()
+    assert everyone["area_counts"]["data"] == {"total": 1, "new": 0, "has": 0, "unknown": 1}
+
+
+def test_descriptions_are_sent_whole():
+    from app.services.agent_share_preview import _short
+
+    long = "word " * 60
+    assert _short(f"  {long}\n") == long.strip()
+    assert _short("") is None
+
+
+def test_summary_for_the_requests_list_reads_off_the_preview(world):
+    from app.services.agent_share_preview import summarize_share_preview
+
+    summary = summarize_share_preview(_get(world, world["sales"]).json())
+    assert summary["new_count"] == 2  # the package and the connection
+    assert summary["total_count"] == 2
+    assert summary["can_change_data"] is True
+    everyone = summarize_share_preview(_get(world, "everyone").json())
+    assert everyone["new_count"] is None  # Everyone says nothing about what a group holds

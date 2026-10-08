@@ -4,6 +4,7 @@ import type {
   AdminAgentsInventory,
   AdminAgentTokensRevoked,
   AgentShareHistory,
+  GroupMember,
   ShareDecision,
   SharePreview,
 } from './types'
@@ -29,6 +30,12 @@ export function adminAgentsApi(api: ApiClient) {
       unwrap(
         api.GET('/api/admin/agents/{agent_id}/share-preview', {
           params: { path: { agent_id }, query: { group_id } },
+        }),
+      ),
+    groupMembers: (group_id: string): Promise<GroupMember[]> =>
+      unwrap(
+        api.GET('/api/admin/groups/{group_id}/members', {
+          params: { path: { group_id } },
         }),
       ),
     decide: (request_id: string, decision: ShareDecision, note?: string): Promise<unknown> =>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ageText, isStale } from './requests'
+import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
+import { ageText, isStale, requestChips } from './requests'
 import { withRequestCount } from './api'
 
 const H = 3_600_000
@@ -30,5 +31,45 @@ describe('withRequestCount', () => {
   it('adds nothing at zero or when unknown', () => {
     expect(withRequestCount(tabs, 0)).toEqual(tabs)
     expect(withRequestCount(tabs, null)).toEqual(tabs)
+  })
+})
+
+describe('requestChips', () => {
+  const row = {
+    owner_name: 'Hugo Lindqvist',
+    owner_state: 'active',
+    status: 'ready',
+    reach: {
+      kind: 'narrowed',
+      knowledge: 0,
+      plugins: 0,
+      packages: 1,
+      skills: 2,
+      tables_mode: 'selected',
+      connections_mode: 'selected',
+    },
+  } as unknown as AdminAgentRow
+  const req = (extra: Partial<AdminAgentPendingShare> = {}) =>
+    ({ group: 'Finance', is_everyone: false, ...extra }) as AdminAgentPendingShare
+
+  it('flags what changes data and what acts as the owner, like the review', () => {
+    const chips = requestChips(row, req({ can_change_data: true, acts_as_owner: true }))
+    expect(chips.risk).toEqual(['Changes data', 'As Hugo'])
+  })
+
+  it('says how many are new, or that nothing is, with the total', () => {
+    const some = requestChips(row, req({ new_count: 18, total_count: 39 }))
+    expect(some.fresh).toEqual({ label: '18 new', none: false })
+    expect(some.neutral).toEqual(['39 items'])
+    expect(requestChips(row, req({ new_count: 0, total_count: 7 })).fresh).toEqual({
+      label: 'Nothing new',
+      none: true,
+    })
+  })
+
+  it('falls back to the typed counts without a summary', () => {
+    const chips = requestChips(row, req())
+    expect(chips.fresh).toBeNull()
+    expect(chips.neutral).toEqual(['1 package', '2 skills'])
   })
 })

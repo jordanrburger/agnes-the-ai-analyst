@@ -28853,6 +28853,10 @@ export interface components {
          *     /api/admin/share-requests/{request_id}``.
          */
         AdminAgentPendingShare: {
+            /** Acts As Owner */
+            acts_as_owner?: boolean | null;
+            /** Can Change Data */
+            can_change_data?: boolean | null;
             /** Created At */
             created_at?: string | null;
             /** Group */
@@ -28866,6 +28870,8 @@ export interface components {
             is_everyone: boolean;
             /** Member Count */
             member_count?: number | null;
+            /** New Count */
+            new_count?: number | null;
             /** Request Id */
             request_id: string;
             /** Requested By Email */
@@ -28875,6 +28881,8 @@ export interface components {
              * @default false
              */
             requested_by_owner: boolean;
+            /** Total Count */
+            total_count?: number | null;
         };
         /** AdminAgentReach */
         AdminAgentReach: {
@@ -29585,6 +29593,20 @@ export interface components {
         ArchiveSessionBody: {
             /** Archived */
             archived: boolean;
+        };
+        /**
+         * AreaCounts
+         * @description How an area splits for the group, over ALL its items (before the display cap).
+         */
+        AreaCounts: {
+            /** Has */
+            has: number;
+            /** New */
+            new: number;
+            /** Total */
+            total: number;
+            /** Unknown */
+            unknown: number;
         };
         /**
          * ArtifactAudienceRequest
@@ -41569,6 +41591,13 @@ export interface components {
         SharePreview: {
             /** Agent Id */
             agent_id: string;
+            /**
+             * Area Counts
+             * @default {}
+             */
+            area_counts: {
+                [key: string]: components["schemas"]["AreaCounts"];
+            };
             /** Everything Areas */
             everything_areas: ("data" | "skills" | "connections" | "memory")[];
             /** Flags */
@@ -41632,6 +41661,10 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Table Count */
+            table_count?: number | null;
+            /** Tables */
+            tables?: string[] | null;
             /**
              * Type
              * @enum {string}

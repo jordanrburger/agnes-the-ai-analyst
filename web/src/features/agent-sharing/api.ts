@@ -46,6 +46,20 @@ export function useSharePreview(
   })
 }
 
+/** The people in the requested group; idle until the strip is opened. */
+export function useGroupMembers(
+  client: Client,
+  groupId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [...SHARE_QUERY_KEY, 'members', groupId],
+    queryFn: () => client.groupMembers(groupId ?? ''),
+    enabled: enabled && !!groupId,
+    retry: false,
+  })
+}
+
 /** Waiting requests, oldest first, narrowed by *filter*. */
 export function useShareRequests(
   rows: readonly AdminAgentRow[] | undefined,

@@ -838,8 +838,13 @@ def test_admin_agents_inventory_lists_pending_share_and_approves_in_place(tmp_pa
     assert inventory["pending_total"] == 1
     row = next(r for r in inventory["rows"] if r["id"] == agent_id)
     assert [(p["group"], p["requested_by_email"]) for p in row["pending_shares"]] == [("c6-group", "owner@test.com")]
-    # Group size rides along so the Requests page can say how many people a yes reaches.
-    assert [p["member_count"] for p in row["pending_shares"]] == [2]
+    # Group size rides along so the Requests page can say how many people a yes
+    # reaches: active members, without the owner who already has the agent.
+    assert [p["member_count"] for p in row["pending_shares"]] == [1]
+    # The list's chips: nothing attached yet, so nothing new and nothing risky.
+    pending = row["pending_shares"][0]
+    assert (pending["new_count"], pending["total_count"]) == (None, 0)
+    assert (pending["acts_as_owner"], pending["can_change_data"]) == (False, False)
 
     from app.web.admin_signals import _resolve_agent_share_requests
 
