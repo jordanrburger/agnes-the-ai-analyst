@@ -2058,13 +2058,6 @@ class TestSupportSecretParity:
 
 
 class TestKaiE2bKeyParity:
-    """``PUT/DELETE /api/admin/kai/e2b-key`` and ``PUT /api/admin/kai/e2b-domain`` ↔
-    ``agnes admin kai e2b-key set|clear`` and ``agnes admin kai e2b-domain set``.
-
-    The key write is Postgres-only, so on this suite's DuckDB backend both
-    paths must refuse it alike and store nothing.
-    """
-
     VALUE = "e2b_parity" + "x" * 20
 
     @pytest.fixture(autouse=True)

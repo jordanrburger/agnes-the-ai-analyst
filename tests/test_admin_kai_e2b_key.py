@@ -257,3 +257,36 @@ def test_cli_domain_reads_a_valid_overlay(seeded_app, overlay_dir, capsys):
     capsys.readouterr()
     assert cli.main(["domain"]) == 0
     assert capsys.readouterr().out == "e2b.dev"
+
+
+@pytest.fixture
+def static_dir(tmp_path, monkeypatch):
+    import config.loader as loader
+
+    directory = tmp_path / "static-config"
+    directory.mkdir()
+    monkeypatch.setattr(loader, "CONFIG_DIR", directory)
+    return directory
+
+
+def test_cli_domain_reads_a_static_only_domain(seeded_app, overlay_dir, static_dir, capsys):
+    (static_dir / "instance.yaml").write_text("kai:\n  e2b_domain: e2b-juliett.dev\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 0
+    assert capsys.readouterr().out == "e2b-juliett.dev"
+
+
+def test_cli_domain_overlay_overrides_static(seeded_app, overlay_dir, static_dir, capsys):
+    (static_dir / "instance.yaml").write_text("kai:\n  e2b_domain: e2b-juliett.dev\n")
+    (overlay_dir / "instance.yaml").write_text("kai:\n  e2b_domain: e2b.dev\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 0
+    assert capsys.readouterr().out == "e2b.dev"
+
+
+def test_cli_domain_fails_on_a_corrupt_static_config(seeded_app, overlay_dir, static_dir, capsys):
+    (static_dir / "instance.yaml").write_text("kai: [unclosed\n")
+    (overlay_dir / "instance.yaml").write_text("kai:\n  e2b_domain: e2b.dev\n")
+    capsys.readouterr()
+    assert cli.main(["domain"]) == 1
+    assert capsys.readouterr().out == ""
