@@ -181,6 +181,14 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.voice import (
+    AgentInstructionArtifact,
+    AgentVoiceSettings,
+    PhoneEnrolmentChallenge,
+    UserPhoneNumber,
+    VoiceCall,
+    VoiceCallTranscriptChunk,
+)
 from src.models.vault import SystemSecret
 from src.models.wallet import (
     Merchant,
@@ -397,4 +405,10 @@ __all__ = [
     "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
+    "AgentInstructionArtifact",
+    "AgentVoiceSettings",
+    "PhoneEnrolmentChallenge",
+    "UserPhoneNumber",
+    "VoiceCall",
+    "VoiceCallTranscriptChunk",
 ]
