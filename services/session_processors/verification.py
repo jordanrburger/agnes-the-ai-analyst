@@ -160,8 +160,10 @@ class VerificationProcessor:
 
         loop_start = time.monotonic()
         items_stored_unchecked = 0
+        verifications_after_budget = 0
         for v in verifications:
             over_budget = time.monotonic() - loop_start > _TIME_BUDGET_SECONDS
+            verifications_after_budget += over_budget
             item_id = _generate_id(v["title"], v["content"])
             existing = repo.get_by_id(item_id)
             if existing:
@@ -340,10 +342,11 @@ class VerificationProcessor:
             items_created,
         )
         budget_note = None
-        if items_stored_unchecked:
+        if verifications_after_budget:
             budget_note = (
-                f"time budget exceeded on {session_key}: {items_stored_unchecked}/{items_created} "
-                "created items stored without duplicate or contradiction checks"
+                f"time budget exceeded on {session_key}: {verifications_after_budget}/{len(verifications)} "
+                f"verifications handled after the deadline, {items_stored_unchecked} stored without "
+                "duplicate or contradiction checks"
             )
             logger.warning(budget_note)
         record_detection_run(

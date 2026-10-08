@@ -1706,7 +1706,8 @@ class TestVerificationProcessorTimeBudget:
         assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 3
         assert checked == ["Node 0 reworded 0"]
         assert runs[-1]["error"] == (
-            "time budget exceeded on alice/s.jsonl: 2/3 created items stored without duplicate or contradiction checks"
+            "time budget exceeded on alice/s.jsonl: 2/3 verifications handled after the deadline, "
+            "2 stored without duplicate or contradiction checks"
         )
         conn.close()
 
@@ -1739,6 +1740,30 @@ class TestVerificationProcessorTimeBudget:
         assert second["processed"] == 0
         assert len(calls) == 1
         assert len(KnowledgeRepository(conn).list_items(source_type="user_verification")) == 4
+        conn.close()
+
+    def test_overrun_is_reported_when_every_late_fact_already_exists(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        import services.session_processors.verification as verification_module
+
+        runs = []
+        monkeypatch.setattr(verification_module.contradiction_module, "detect_and_record", lambda *a, **k: [])
+        monkeypatch.setattr(verification_module, "record_detection_run", lambda **kw: runs.append(kw))
+        extractor = MagicMock()
+        extractor.extract_json.return_value = self._response(2)
+        session_dir = tmp_path / "user_sessions" / "alice"
+        session_dir.mkdir(parents=True)
+        session_path = session_dir / "s.jsonl"
+        session_path.write_text(json.dumps({"role": "user", "content": "quote 0"}) + "\n")
+        processor = verification_module.VerificationProcessor(extractor)
+        processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
+
+        self._clock(monkeypatch, verification_module, [0.0, verification_module._TIME_BUDGET_SECONDS + 1])
+        assert processor.process_session(session_path, "bob", "bob/s.jsonl", conn).items_count == 0
+        assert runs[-1]["error"] == (
+            "time budget exceeded on bob/s.jsonl: 2/2 verifications handled after the deadline, "
+            "0 stored without duplicate or contradiction checks"
+        )
         conn.close()
 
     def test_reprocessing_a_session_does_not_duplicate_evidence(self, tmp_path, monkeypatch):
