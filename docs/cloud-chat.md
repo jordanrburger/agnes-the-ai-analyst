@@ -1390,7 +1390,7 @@ Kubernetes chart runs the same script as a pre-upgrade hook. On a hand-run
 compose deployment, run it in the engine container whenever its image changes.
 
 **The E2B key lives in the Agnes vault, not in Secret Manager.** An admin
-enters it in Server config under **Kai sandboxes — E2B API key**; Agnes stores
+enters it in Server config under **Chat sandboxes — E2B API key**; Agnes stores
 it in its secrets vault (`kai/e2b_api_key`) and never returns it. Every boot of
 a `customer-instance` VM reads it from the vault with
 `agnes-kai-e2b-key-sync.sh boot` and writes it into the engine's env before the

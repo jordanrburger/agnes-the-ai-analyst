@@ -692,12 +692,6 @@ resource "google_secret_manager_secret_iam_member" "vm_dispatcher" {
   member    = "serviceAccount:${google_service_account.vm.email}"
 }
 
-# kai-agent engine secret (the shared JWT secret) — read-only, and only
-# when some instance actually enables the engine. The secret must already
-# exist (created out-of-band, like the dispatcher's above). A secret also
-# mapped in runtime_secret_env is deliberately absent from this for_each (see
-# the setsubtract in locals) — the grant already exists there, and declaring
-# it twice errors the apply.
 resource "google_secret_manager_secret_iam_member" "vm_kai_agent" {
   for_each  = local.kai_agent_secrets
   project   = var.gcp_project_id

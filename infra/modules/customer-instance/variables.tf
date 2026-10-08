@@ -1399,7 +1399,7 @@ variable "kai_agent_e2b_key_secret" {
   default     = ""
   validation {
     condition     = var.kai_agent_e2b_key_secret == ""
-    error_message = "kai_agent_e2b_key_secret is retired: enter the E2B key in Agnes server config (Kai E2B key) and stop passing this input."
+    error_message = "kai_agent_e2b_key_secret is retired: enter the E2B key in Agnes server config (Chat sandbox E2B key) and stop passing this input."
   }
 }
 

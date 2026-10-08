@@ -1,5 +1,4 @@
 #!/bin/bash
-# Writes the vault's kai/e2b_api_key into the kai-agent engine env (boot) and applies it on an operator's command (apply).
 set -euo pipefail
 
 MODE="${1:-}"

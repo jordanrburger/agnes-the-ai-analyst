@@ -31,7 +31,7 @@
   - `python3 scripts/verify_syncmap.py`, which must be clean.
 - Before the Agnes PR, run `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`.
 - Fleet worktree setup: `git fetch origin && git worktree add ../fleet-e2b-vault -b docs/kai-e2b-key-in-vault origin/main`, then `make verify` before each push.
-- No code comments. Rationale goes in the commit/PR body. Shell scripts may keep the one-line header that every `scripts/ops/*.sh` has.
+- No code comments. Rationale goes in the commit/PR body.
 - No new env var for the secret: it is a vault row (CONTRIBUTING.md:269).
 - Vault secret name: `kai/e2b_api_key`.
 - Accepted key format: `^e2b_[A-Za-z0-9]+$`. This also guarantees that no newline or `=` can reach the env file.
@@ -537,7 +537,7 @@ The order matters. The module change must not reach an instance before its key i
 1. The Agnes PR is merged and released, and the release is promoted to every kai instance (images only; the fleet module pin still points at the old module). The app now offers the panel and the CLI. The host still boots from Secret Manager.
 2. For each instance with `kai_agent = true`, copy the key into the vault. The key goes from Secret Manager through a pipe to stdin and never reaches the terminal.
    - `set` exits 2 for the placeholder `placeholder-not-in-use`. Such an instance had no real key; nothing to migrate.
-   - The instances are csu-demo, kaide, l1-support, najlos-02, pentest-01, qa-baseline, rc-qa, deloitte, katz, p3, vilgain and hackathon-2026.
+   - The instances are every instance with the engine on, from the private fleet inventory.
 
 ```bash
 gcloud secrets versions access latest --secret="<slug>-kai-e2b-key" --project="<instance project>" | gcloud compute ssh "<vm>" --project="<instance project>" --zone="<zone>" --tunnel-through-iap --command 'cd /opt/agnes && sudo docker compose exec -T app python -m scripts.kai_e2b_key set'
@@ -549,7 +549,7 @@ gcloud secrets versions access latest --secret="<slug>-kai-e2b-key" --project="<
    - `sudo grep -c '^E2B_API_KEY=e2b_' /opt/agnes/kai-agent/.env` prints `1`;
    - the engine log shows `backend: "e2b"`;
    - the serial console shows the template build.
-6. Live test on one dev instance with the sandbox gateway and on hackathon-2026, which has no gateway:
+6. Live test on one dev instance with the sandbox gateway and on one dev instance without the sandbox gateway:
    - Clear the key in the panel and run `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply`. The engine is recreated with the placeholder `E2B_API_KEY=not-configured` and stays up (`docker ps` shows `kai-agent` Up a minute later), chat answers, and an E2B sandbox turn fails.
    - Re-enter the key and run `apply` again. A chat runs a sandbox turn.
    - `docker ps` shows that the `app` container's uptime did not change during either step.

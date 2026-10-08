@@ -3,22 +3,12 @@ Terraform → startup plumbing.
 
 Mirrors ``test_startup_data_apps_toggle.py`` (the per-VM toggle contract) and
 ``test_startup_dispatcher_pg_password.py`` (the executable pg-password block).
-Pins the three-part infra contract so a rename or dropped template argument
+Pins the infra contract so a rename or dropped template argument
 can't silently break durable enablement:
 
-* ``variables.tf`` carries ``kai_agent_enabled`` as a PER-VM field
-  (``optional(bool, false)``) on both prod_instance and dev_instances — like
-  ``dispatcher_enabled``, so enabling it targets one VM, never all of them —
-  plus the instance-wide ``kai_agent_image`` / ``kai_agent_jwt_secret`` /
-  ``kai_agent_env`` variables;
 * ``main.tf`` forwards ``each.value.kai_agent_enabled`` (per-VM) + the
   module-wide config into ``templatefile(...)``, and grants secretAccessor
   only when some instance enables the engine;
-* ``startup-script.sh.tpl`` — ONLY when ``kai_agent_enabled`` — fetches the
-  shared JWT secret (loudly), mints/persists the engine Postgres
-  password, writes the engine env + compose overlay, and emits
-  ``KAI_HOST_JWT_SECRET`` (the app-side half of the shared-secret pair) into
-  the app ``.env``. Disabled instances render a byte-identical ``.env``.
 """
 
 import re
@@ -92,8 +82,6 @@ def test_tpl_env_block_guarded_by_toggle():
         "KAI_AGENT_PG_PASSWORD=$KAI_AGENT_PG_PASSWORD",
     ):
         assert key in body, key
-    # The secret fetch fails LOUDLY (no ||-fallback) — an enabled engine without
-    # it cannot serve a turn, so a visible boot failure beats a silent one.
     assert "KAI_HOST_JWT_SECRET=$(gcloud secrets versions access latest --secret=${kai_agent_jwt_secret})" in body
     assert "gcloud secrets versions access latest --secret=${kai_agent_e2b_key_secret}" not in body
     # The engine Postgres data dir must be excluded from the blanket data-disk

@@ -1783,8 +1783,6 @@ COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.extraction.yml"
 KAI_DIR="$APP_DIR/kai-agent"
 mkdir -p "$KAI_DIR"
 
-# The fetch fails LOUDLY (same posture as the dispatcher's): an enabled
-# engine without the shared JWT secret cannot authenticate a single session.
 KAI_HOST_JWT_SECRET=$(gcloud secrets versions access latest --secret=${kai_agent_jwt_secret})
 
 # Engine Postgres password — same durability dance as the dispatcher ledger's:

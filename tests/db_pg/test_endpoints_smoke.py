@@ -169,9 +169,6 @@ class TestSourceCredentialsSmoke:
 
 
 class TestKaiE2bKeySmoke:
-    """The Kai engine's E2B key, a ``system_secrets`` vault row, so the round
-    trip works on both backends. Behaviour is in tests/test_admin_kai_e2b_key.py."""
-
     COVERED_ROUTES = {
         "GET /api/admin/kai/e2b-key",
         "PUT /api/admin/kai/e2b-key",
