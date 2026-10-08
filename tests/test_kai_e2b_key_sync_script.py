@@ -1,0 +1,143 @@
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path("scripts/ops/agnes-kai-e2b-key-sync.sh").resolve()
+SEED = "HOST_MODULE=jwt\nSANDBOX_BACKEND_DEFAULT=keboola\n"
+FAKE_DOCKER = """#!/bin/bash
+echo "$*" >> "$FAKE_CALLS"
+case "$*" in
+  *"exec -T app python -m scripts.kai_e2b_key get"*)
+    printf '%s' "$FAKE_KEY"
+    exit "${FAKE_GET_RC:-0}"
+    ;;
+esac
+exit "${FAKE_DC_RC:-0}"
+"""
+
+
+@pytest.fixture
+def host(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    docker = bindir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    agnes = tmp_path / "agnes"
+    (agnes / "kai-agent").mkdir(parents=True)
+    (agnes / ".env").write_text(
+        "COMPOSE_FILE=docker-compose.yml:docker-compose.kai-agent.yml\nKAI_SANDBOX_BACKEND=e2b\n"
+    )
+    env_file = agnes / "kai-agent" / ".env"
+    env_file.write_text(SEED)
+    env_file.chmod(0o600)
+    calls = tmp_path / "calls.log"
+    calls.touch()
+
+    def run(mode, key="e2b_abc", get_rc=0, **extra):
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}:{os.environ['PATH']}",
+            "AGNES_DIR": str(agnes),
+            "FAKE_CALLS": str(calls),
+            "FAKE_KEY": key,
+            "FAKE_GET_RC": str(get_rc),
+        }
+        env.pop("COMPOSE_FILE", None)
+        env.pop("KAI_SANDBOX_BACKEND", None)
+        env.update(extra)
+        return subprocess.run(["bash", str(SCRIPT), mode], env=env, capture_output=True, text=True, check=False)
+
+    run.env_file = env_file
+    run.calls = lambda: calls.read_text().splitlines()
+    run.agnes = agnes
+    return run
+
+
+def _mutating(calls):
+    return [c for c in calls if " run " in f" {c} " or " up " in f" {c} "]
+
+
+def test_apply_with_key_writes_block_builds_then_recreates(host):
+    r = host("apply")
+    assert r.returncode == 0
+    text = host.env_file.read_text()
+    assert text.startswith(SEED)
+    assert text.endswith("# BEGIN agnes-vault-e2b-key\nE2B_API_KEY=e2b_abc\n# END agnes-vault-e2b-key\n")
+    calls = host.calls()
+    build = next(
+        i
+        for i, c in enumerate(calls)
+        if "run --rm --no-deps -T -w /app/apps/kai-agent kai-agent npm run e2b:build:prod" in c
+    )
+    up = next(i for i, c in enumerate(calls) if "up -d --no-deps --force-recreate kai-agent" in c)
+    assert build < up
+    assert r.stdout == ""
+    assert "e2b_abc" not in r.stderr
+
+
+def test_apply_read_error_changes_nothing(host):
+    before = host.env_file.read_bytes()
+    r = host("apply", key="", get_rc=1)
+    assert r.returncode == 1
+    assert host.env_file.read_bytes() == before
+    assert _mutating(host.calls()) == []
+
+
+def test_apply_without_key_writes_default_block_and_recreates(host):
+    r = host("apply", key="", get_rc=3)
+    assert r.returncode == 0
+    text = host.env_file.read_text()
+    assert "# BEGIN agnes-vault-e2b-key\nSANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
+    assert "E2B_API_KEY" not in text
+    calls = host.calls()
+    assert not any(" run " in f" {c} " for c in calls)
+    assert any("up -d --no-deps --force-recreate kai-agent" in c for c in calls)
+
+
+def test_apply_malformed_key_is_rejected(host):
+    before = host.env_file.read_bytes()
+    r = host("apply", key="e2b_a\nFOO=1")
+    assert r.returncode == 1
+    assert host.env_file.read_bytes() == before
+    assert "FOO=" not in host.env_file.read_text()
+    assert _mutating(host.calls()) == []
+
+
+def test_apply_skips_build_when_backend_is_not_e2b(host):
+    (host.agnes / ".env").write_text("COMPOSE_FILE=docker-compose.yml\nKAI_SANDBOX_BACKEND=docker\n")
+    r = host("apply")
+    assert r.returncode == 0
+    calls = host.calls()
+    assert not any(" run " in f" {c} " for c in calls)
+    assert any("up -d --no-deps --force-recreate kai-agent" in c for c in calls)
+
+
+def test_boot_writes_block_without_build_or_recreate(host):
+    r = host("boot")
+    assert r.returncode == 0
+    assert "E2B_API_KEY=e2b_abc" in host.env_file.read_text()
+    assert _mutating(host.calls()) == []
+    assert r.stdout == ""
+    assert "e2b_abc" not in r.stderr
+
+
+def test_boot_read_error_writes_default_block(host):
+    r = host("boot", key="", get_rc=1)
+    assert r.returncode == 0
+    text = host.env_file.read_text()
+    assert "SANDBOX_BACKEND_DEFAULT=keboola\n# END agnes-vault-e2b-key\n" in text
+    assert "E2B_API_KEY" not in text
+    assert _mutating(host.calls()) == []
+
+
+def test_running_twice_replaces_the_block_and_keeps_mode(host):
+    host("boot")
+    host("boot")
+    text = host.env_file.read_text()
+    assert text.count("# BEGIN agnes-vault-e2b-key") == 1
+    assert text.startswith(SEED)
+    assert stat.S_IMODE(host.env_file.stat().st_mode) == 0o600

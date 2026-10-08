@@ -1,0 +1,80 @@
+#!/bin/bash
+# Writes the vault's kai/e2b_api_key into the kai-agent engine env (boot) and applies it on an operator's command (apply).
+set -euo pipefail
+
+MODE="${1:-}"
+shift || true
+AGNES_DIR="${AGNES_DIR:-/opt/agnes}"
+KAI_ENV_FILE="${KAI_ENV_FILE:-$AGNES_DIR/kai-agent/.env}"
+BEGIN_MARK="# BEGIN agnes-vault-e2b-key"
+END_MARK="# END agnes-vault-e2b-key"
+
+say() { echo "agnes-kai-e2b-key-sync: $*" >&2; }
+env_get() { grep -m1 -E "^$1=" "$AGNES_DIR/.env" 2>/dev/null | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true; }
+
+cd "$AGNES_DIR"
+COMPOSE_FILE="${COMPOSE_FILE:-$(env_get COMPOSE_FILE)}"
+KAI_SANDBOX_BACKEND="${KAI_SANDBOX_BACKEND:-$(env_get KAI_SANDBOX_BACKEND)}"
+export COMPOSE_FILE
+dc() { docker compose "$@"; }
+
+read_key() {
+    local out rc=0
+    out=$(dc "$@" exec -T app python -m scripts.kai_e2b_key get 2>/dev/null) || rc=$?
+    if [ "$rc" -eq 3 ]; then KEY=""; return 0; fi
+    if [ "$rc" -ne 0 ]; then return 1; fi
+    if ! [[ "$out" =~ ^e2b_[A-Za-z0-9]+$ ]]; then
+        say "the vault holds a malformed E2B key; ignoring it"
+        return 1
+    fi
+    KEY="$out"
+}
+
+write_block() {
+    local tmp
+    tmp=$(mktemp "$KAI_ENV_FILE.XXXXXX")
+    chmod 600 "$tmp"
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{s=1;next} $0==e{s=0;next} !s' "$KAI_ENV_FILE" > "$tmp"
+    {
+        printf '%s\n' "$BEGIN_MARK"
+        if [ -n "$KEY" ]; then
+            printf 'E2B_API_KEY=%s\n' "$KEY"
+        else
+            printf 'SANDBOX_BACKEND_DEFAULT=keboola\n'
+        fi
+        printf '%s\n' "$END_MARK"
+    } >> "$tmp"
+    mv "$tmp" "$KAI_ENV_FILE"
+}
+
+build_template() {
+    [ "$KAI_SANDBOX_BACKEND" = "e2b" ] && [ -n "$KEY" ] || return 0
+    say "building the E2B sandbox template (takes a few minutes)"
+    dc "$@" run --rm --no-deps -T -w /app/apps/kai-agent kai-agent npm run e2b:build:prod >/dev/null 2>&1 \
+        || say "WARN: the E2B sandbox template build failed; a sandbox turn answers 404 template not found until it succeeds"
+}
+
+KEY=""
+case "$MODE" in
+    boot)
+        if ! read_key "$@"; then
+            KEY=""
+            say "WARN: could not read the E2B key from the vault; the engine starts without E2B"
+        fi
+        write_block
+        ;;
+    apply)
+        if ! read_key "$@"; then
+            say "could not read the E2B key from the vault; nothing changed"
+            exit 1
+        fi
+        write_block
+        build_template "$@"
+        dc "$@" up -d --no-deps --force-recreate kai-agent >/dev/null 2>&1 || { say "kai-agent failed to recreate"; exit 1; }
+        if [ -n "$KEY" ]; then say "applied: the engine runs with the vault's E2B key"; else say "applied: no E2B key, new chats default to the keboola backend"; fi
+        ;;
+    *)
+        say "usage: agnes-kai-e2b-key-sync.sh boot|apply [compose-arg ...]"
+        exit 64
+        ;;
+esac
