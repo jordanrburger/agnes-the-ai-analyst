@@ -695,6 +695,10 @@ async function pfSaveName() {
       };
       let html = `<ul class="pf-list" role="list">`;
       for (const it of items) {
+        // An agent row opens its page (the read-only About view for agents
+        // shared in). Set here from the id so the API need not carry a link.
+        const href = it.href || (it.resource_type === "agent" && !it.unresolved && it.resource_id
+          ? "/agents?open=" + encodeURIComponent(it.resource_id) : null);
         const via = it.via_groups
           .map(g => `<span class="pf-via-g">${escapeHtml(g.group_name)}</span>`)
           .join("");
@@ -703,8 +707,8 @@ async function pfSaveName() {
         html += `<li class="pf-row">
           <span class="${kindCls}">${escapeHtml(String(it.resource_type).replace(/_/g, " "))}</span>
           <span class="pf-row-body"><span class="pf-row-name${it.unresolved ? " pf-mono" : ""}">${
-            it.href
-              ? `<a href="${escapeHtml(it.href)}">${escapeHtml(it.name || it.resource_id)}</a>`
+            href
+              ? `<a href="${escapeHtml(href)}">${escapeHtml(it.name || it.resource_id)}</a>`
               : escapeHtml(it.name || it.resource_id)
           }</span>${
             it.unresolved
