@@ -162,7 +162,7 @@ class Env:
         from src.repositories import authoring_suggestions_repo
 
         sid = authoring_suggestions_repo().create(
-            domain="marketplace", payload={"name": "Finance pack"}, created_by="analyst@test.com"
+            domain="data-package", payload={"name": "Finance pack"}, created_by="analyst@test.com"
         )
         if old:
             self.age("authoring_suggestions", sid)
@@ -251,7 +251,7 @@ def test_a_new_item_gives_every_admin_one_unread_row_that_opens_it(env):
         (
             "studio_suggestions",
             lambda e: e.suggestion(),
-            "Suggested marketplace: Finance pack",
+            "Suggested data package: Finance pack",
             "by analyst@test.com",
             lambda i: f"/admin/studio/suggestions?suggestion={i}",
         ),

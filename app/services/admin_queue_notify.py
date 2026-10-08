@@ -89,10 +89,14 @@ def _memory_card(row: dict) -> dict:
     }
 
 
+def _humanize(slug: Any) -> str:
+    return " ".join(str(slug or "").replace("-", " ").replace("_", " ").split())
+
+
 def _studio_card(row: dict) -> dict:
     author = row.get("created_by")
     return {
-        "title": f"Suggested {row.get('domain') or 'item'}: {row.get('payload_name') or 'untitled'}",
+        "title": f"Suggested {_humanize(row.get('domain')) or 'item'}: {row.get('payload_name') or 'untitled'}",
         "body": f"by {author}" if author else None,
         "url": f"/admin/studio/suggestions?suggestion={quote(str(row['id']), safe='')}",
     }
