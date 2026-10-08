@@ -103,6 +103,24 @@
   line-height: 1.65;
 }
 
+.prose-view__body--cards {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.prose-view__section > div > :first-child {
+  margin-top: 0;
+}
+
+.prose-view__section > div > :last-child {
+  margin-bottom: 0;
+}
+
+.prose-view__copy {
+  margin: 12px 0;
+}
+
 .prose-view__body pre {
   overflow-x: visible;
   white-space: pre-wrap;

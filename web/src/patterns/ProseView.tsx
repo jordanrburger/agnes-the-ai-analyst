@@ -1,10 +1,17 @@
-import { Markdown, TooltipProvider } from '@keboola/design'
-import { useEffect, useMemo, type ComponentProps, type ReactNode } from 'react'
+import { Card, CopyField, DIAGRAM_LANGUAGES, Markdown, TooltipProvider } from '@keboola/design'
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useMemo,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import type { QueryLike } from './IndexPage'
-import { outlineOf, proseRemarkPlugin, type ProseHeading } from './prose'
+import { outlineOf, proseRemarkPlugin, sectionsRemarkPlugin, type ProseHeading } from './prose'
 import './patterns.css'
 import './ProseView.css'
 
@@ -26,11 +33,14 @@ export interface ProseNav {
   groups: ProseNavGroup[]
 }
 
+export type ProseLayout = 'article' | 'cards'
+
 export interface ProseViewProps<T> {
   query: QueryLike<T>
   header: (entity: T) => PageHeaderProps
   source: (entity: T) => string
   toc?: boolean
+  layout?: ProseLayout
   nav?: (entity: T) => ProseNav
   notes?: (entity: T) => ReactNode
   footer?: (entity: T) => ReactNode
@@ -84,6 +94,58 @@ const COMPONENTS: MarkdownComponents = {
   h6: heading('h4'),
   blockquote: Callout,
   ol: Steps,
+}
+
+function Section({ children }: { children?: ReactNode }) {
+  return (
+    <Card bordered padding="none" className="prose-view__section">
+      <Card.Content padded>{children}</Card.Content>
+    </Card>
+  )
+}
+
+interface CodeProps {
+  className?: string
+  children?: ReactNode
+}
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (isValidElement<CodeProps>(node)) return textOf(node.props.children)
+  return ''
+}
+
+function codeBlock(children: ReactNode): { code: string; language: string } {
+  const [first] = Children.toArray(children)
+  const className = isValidElement<CodeProps>(first) ? (first.props.className ?? '') : ''
+  return {
+    code: textOf(children).replace(/\n$/, ''),
+    language: /language-([\w-]+)/.exec(className)?.[1] ?? '',
+  }
+}
+
+const COPY_MAX_LINES = 40
+
+function CopyBlock({ children }: { children?: ReactNode }) {
+  const { code, language } = codeBlock(children)
+  if (DIAGRAM_LANGUAGES.includes(language)) {
+    return <Markdown>{`\`\`\`${language}\n${code}\n\`\`\``}</Markdown>
+  }
+  return (
+    <CopyField.Root value={code} mono maxLines={COPY_MAX_LINES} className="prose-view__copy">
+      <CopyField.Box>
+        <CopyField.Children>{code}</CopyField.Children>
+        <CopyField.Button />
+      </CopyField.Box>
+    </CopyField.Root>
+  )
+}
+
+const CARD_COMPONENTS: MarkdownComponents = {
+  ...COMPONENTS,
+  section: Section,
+  pre: CopyBlock,
 }
 
 function Toc({ outline }: { outline: ProseHeading[] }) {
@@ -140,17 +202,26 @@ function ScrollToHash({ source }: { source: string }) {
 
 const MIN_TOC_ENTRIES = 2
 
-function Prose({ source, toc }: { source: string; toc: boolean }) {
+function Prose({ source, toc, layout }: { source: string; toc: boolean; layout: ProseLayout }) {
   const outline = useMemo(() => outlineOf(source), [source])
-  const plugins = useMemo(() => [proseRemarkPlugin(outline)], [outline])
+  const plugins = useMemo(
+    () =>
+      layout === 'cards'
+        ? [proseRemarkPlugin(outline), sectionsRemarkPlugin()]
+        : [proseRemarkPlugin(outline)],
+    [outline, layout],
+  )
   const tocEntries = outline.filter(
     (entry) => (entry.level === 2 || entry.level === 3) && entry.text !== '',
   )
   return (
     <TooltipProvider>
       {toc && tocEntries.length >= MIN_TOC_ENTRIES && <Toc outline={tocEntries} />}
-      <div className="prose-view__body">
-        <Markdown remarkPlugins={plugins} components={COMPONENTS}>
+      <div className={`prose-view__body prose-view__body--${layout}`}>
+        <Markdown
+          remarkPlugins={plugins}
+          components={layout === 'cards' ? CARD_COMPONENTS : COMPONENTS}
+        >
           {source}
         </Markdown>
       </div>
@@ -164,6 +235,7 @@ export function ProseView<T>({
   header,
   source,
   toc = false,
+  layout = 'article',
   nav,
   notes,
   footer,
@@ -184,7 +256,7 @@ export function ProseView<T>({
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
         {notes?.(entity)}
-        <Prose source={source(entity)} toc={toc} />
+        <Prose source={source(entity)} toc={toc} layout={layout} />
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
     </div>

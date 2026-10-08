@@ -29,6 +29,7 @@ function SetupAdvancedRoute() {
       })}
       source={(doc) => doc.markdown}
       toc
+      layout="cards"
       footer={() => (
         <>
           Just getting started? The <a href="/setup">setup guide</a> covers the first hour.
