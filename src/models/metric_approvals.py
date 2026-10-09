@@ -1,0 +1,47 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.db_pg import Base
+
+
+class MetricOwner(Base):
+    __tablename__ = "metric_owners"
+
+    metric_id: Mapped[str] = mapped_column(String, primary_key=True)
+    owner_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    assigned_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (Index("ix_metric_owners_owner_user_id", "owner_user_id"),)
+
+
+class MetricApproval(Base):
+    __tablename__ = "metric_approvals"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    metric_id: Mapped[str] = mapped_column(String, nullable=False)
+    definition_hash: Mapped[str] = mapped_column(String, nullable=False)
+    definition: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    contract: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    owner_user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    approved_by: Mapped[str] = mapped_column(String, nullable=False)
+    approved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    admin_override: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
+    max_age_s: Mapped[int] = mapped_column(Integer, nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    revoke_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("max_age_s >= 60", name="ck_metric_approvals_max_age_s"),
+        Index("ix_metric_approvals_metric_id_approved_at", "metric_id", "approved_at"),
+    )

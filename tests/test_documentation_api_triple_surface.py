@@ -1201,6 +1201,22 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/metrics/{metric_id}/owner": (
+        "admin assignment of a metric's owner, reached by `agnes admin metrics owner`; governance "
+        "writes are never agent-callable, so there is no MCP tool"
+    ),
+    "/api/metrics/{metric_id}/approval": (
+        "approving a metric is an owner/admin governance decision, reached by `agnes admin metrics approve`; "
+        "an agent reads the result in the `approval` block of `metric_get` and cannot approve, so there is no MCP tool"
+    ),
+    "/api/metrics/{metric_id}/approval/preview": (
+        "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
+        "needs is the `approval` block of `metric_get`, so there is no MCP tool"
+    ),
+    "/api/metrics/{metric_id}/approval/revoke": (
+        "revoking a metric approval is an owner/admin governance decision, reached by "
+        "`agnes admin metrics revoke`; it is never agent-callable, so there is no MCP tool"
+    ),
     "/api/notifications/seen": (
         "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
         "so there is no CLI command or MCP tool"

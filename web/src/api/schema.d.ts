@@ -4896,6 +4896,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/metrics/{metric_id}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Assign Metric Owner
+         * @description Assign (or replace) the owner of a metric (admin only).
+         */
+        put: operations["assign_metric_owner_api_admin_metrics__metric_id__owner_put"];
+        post?: never;
+        /**
+         * Remove Metric Owner
+         * @description Remove the owner of a metric (admin only). Existing approvals are kept.
+         */
+        delete: operations["remove_metric_owner_api_admin_metrics__metric_id__owner_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/news/current": {
         parameters: {
             query?: never;
@@ -20669,6 +20693,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metrics/{metric_id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Approve Metric
+         * @description Approve a metric under an explicit contract (owner or admin).
+         *
+         *     Creates a new immutable approval. Answers 409 ``definition_changed`` when
+         *     ``expected_definition_hash`` matches neither the hash of the live metric with
+         *     this contract nor the hash of the live metric alone, and 422 when the contract
+         *     is invalid or does not compile against the metric's registered table.
+         */
+        put: operations["approve_metric_api_metrics__metric_id__approval_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metrics/{metric_id}/approval/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Metric Approval
+         * @description Prefill an approval contract from the metric row so the approver can review and edit it.
+         *
+         *     ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
+         *     covers the metric row alone and is accepted as ``expected_definition_hash`` when the
+         *     contract is edited before approving. Prefilled predicates come from the metric's
+         *     ``filters`` and must be compared with ``canonical_sql`` before approving.
+         */
+        get: operations["preview_metric_approval_api_metrics__metric_id__approval_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metrics/{metric_id}/approval/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Metric Approval
+         * @description Revoke the metric's current approval (owner or admin).
+         */
+        post: operations["revoke_metric_approval_api_metrics__metric_id__approval_revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/my-stack": {
         parameters: {
             query?: never;
@@ -30741,6 +30835,41 @@ export interface components {
             /** Template Sha */
             template_sha?: string | null;
         };
+        /** ApprovalBlock */
+        ApprovalBlock: {
+            /** Admin Override */
+            admin_override?: boolean | null;
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Approved At */
+            approved_at?: string | null;
+            /** Approved By */
+            approved_by?: string | null;
+            /** Contract */
+            contract?: {
+                [key: string]: unknown;
+            } | null;
+            /** Definition Hash */
+            definition_hash?: string | null;
+            /** Max Age S */
+            max_age_s?: number | null;
+            owner?: components["schemas"]["OwnerRef"] | null;
+            /** Reason */
+            reason?: string | null;
+            /** State */
+            state: string;
+        };
+        /** ApprovalBody */
+        ApprovalBody: {
+            /** Contract */
+            contract: {
+                [key: string]: unknown;
+            };
+            /** Expected Definition Hash */
+            expected_definition_hash: string;
+            /** Max Age S */
+            max_age_s: number;
+        };
         /**
          * ApprovalDecisionBody
          * @description `POST /api/v1/sessions/{id}/approvals/{request_id}`.
@@ -30764,6 +30893,37 @@ export interface components {
              * @example deny
              */
             decision?: string | null;
+        };
+        /** ApprovalFinding */
+        ApprovalFinding: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Path */
+            path: string;
+        };
+        /** ApprovalPreview */
+        ApprovalPreview: {
+            /** Canonical Sql */
+            canonical_sql?: string | null;
+            /** Contract */
+            contract: {
+                [key: string]: unknown;
+            };
+            /** Definition Hash */
+            definition_hash: string;
+            /** Eligible */
+            eligible: boolean;
+            /** Findings */
+            findings: components["schemas"]["ApprovalFinding"][];
+            /** Metric Definition Hash */
+            metric_definition_hash: string;
+            /** Metric Id */
+            metric_id: string;
+            owner?: components["schemas"]["OwnerRef"] | null;
+            /** Warnings */
+            warnings: string[];
         };
         /** ArchiveSessionBody */
         ArchiveSessionBody: {
@@ -41152,12 +41312,37 @@ export interface components {
             /** Word */
             word: string;
         };
+        /** OwnerAssignment */
+        OwnerAssignment: {
+            /**
+             * Assigned At
+             * Format: date-time
+             */
+            assigned_at: string;
+            /** Assigned By */
+            assigned_by?: string | null;
+            /** Metric Id */
+            metric_id: string;
+            owner: components["schemas"]["OwnerRef"];
+        };
+        /** OwnerBody */
+        OwnerBody: {
+            /** Owner */
+            owner: string;
+        };
         /** OwnerOption */
         OwnerOption: {
             /** Display Name */
             display_name: string;
             /** Entity Count */
             entity_count: number;
+            /** User Id */
+            user_id: string;
+        };
+        /** OwnerRef */
+        OwnerRef: {
+            /** Email */
+            email?: string | null;
             /** User Id */
             user_id: string;
         };
@@ -42893,6 +43078,11 @@ export interface components {
             reason?: string | null;
             /** Wallet Id */
             wallet_id?: string | null;
+        };
+        /** RevokeBody */
+        RevokeBody: {
+            /** Reason */
+            reason: string;
         };
         /** RotateSecretRequest */
         RotateSecretRequest: {
@@ -57718,6 +57908,102 @@ export interface operations {
         };
     };
     delete_metric_api_admin_metrics__metric_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_metric_owner_api_admin_metrics__metric_id__owner_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerAssignment"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_metric_owner_api_admin_metrics__metric_id__owner_delete: {
         parameters: {
             query?: never;
             header?: {
@@ -87117,6 +87403,155 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_metric_api_metrics__metric_id__approval_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_metric_approval_api_metrics__metric_id__approval_preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_metric_approval_api_metrics__metric_id__approval_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
                 };
             };
             /** @description Not authenticated */

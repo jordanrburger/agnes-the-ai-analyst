@@ -1545,6 +1545,18 @@ CATALOG: dict[str, AuditEvent] = {
     "table_metadata.push": AuditEvent(
         "table_metadata.push", "mutation", "A table's metadata was pushed back to its upstream source system."
     ),
+    "metric.owner_assign": AuditEvent(
+        "metric.owner_assign", "mutation", "An admin assigned or replaced the owner of a business metric."
+    ),
+    "metric.owner_remove": AuditEvent(
+        "metric.owner_remove", "mutation", "An admin removed the owner of a business metric."
+    ),
+    "metric.approve": AuditEvent(
+        "metric.approve", "mutation", "A metric owner or admin approved a business metric under an explicit contract."
+    ),
+    "metric.revoke": AuditEvent(
+        "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
+    ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
     ),

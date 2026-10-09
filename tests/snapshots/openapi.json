@@ -3906,6 +3906,146 @@
         "title": "AppliedRequest",
         "type": "object"
       },
+      "ApprovalBlock": {
+        "properties": {
+          "admin_override": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Override"
+          },
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id"
+          },
+          "approved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "contract": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "max_age_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age S"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ApprovalBlock",
+        "type": "object"
+      },
+      "ApprovalBody": {
+        "properties": {
+          "contract": {
+            "additionalProperties": true,
+            "title": "Contract",
+            "type": "object"
+          },
+          "expected_definition_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Definition Hash",
+            "type": "string"
+          },
+          "max_age_s": {
+            "maximum": 157680000.0,
+            "minimum": 60.0,
+            "title": "Max Age S",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contract",
+          "max_age_s",
+          "expected_definition_hash"
+        ],
+        "title": "ApprovalBody",
+        "type": "object"
+      },
       "ApprovalDecisionBody": {
         "description": "`POST /api/v1/sessions/{id}/approvals/{request_id}`.\n\n`decision` is deliberately an unvalidated `str | None` here rather than\na `Literal`/enum type: an unknown value and a missing one are the SAME\ncaller mistake, and the route answers both with one `400\ninvalid_decision` instead of splitting them across `400` and pydantic's\nown `422` (which is what a `Literal` field would introduce, reversing\nthat decision). The OpenAPI schema still names the accepted values via\n`description`/`examples` (final review, deferred item) so a generated\nclient or a reader of the spec sees them, without pydantic validating\nagainst them.",
         "properties": {
@@ -3928,6 +4068,100 @@
           }
         },
         "title": "ApprovalDecisionBody",
+        "type": "object"
+      },
+      "ApprovalFinding": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "code",
+          "message"
+        ],
+        "title": "ApprovalFinding",
+        "type": "object"
+      },
+      "ApprovalPreview": {
+        "properties": {
+          "canonical_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Sql"
+          },
+          "contract": {
+            "additionalProperties": true,
+            "title": "Contract",
+            "type": "object"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "metric_definition_hash": {
+            "title": "Metric Definition Hash",
+            "type": "string"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "metric_id",
+          "contract",
+          "definition_hash",
+          "metric_definition_hash",
+          "eligible",
+          "findings",
+          "warnings"
+        ],
+        "title": "ApprovalPreview",
         "type": "object"
       },
       "ArchiveSessionBody": {
@@ -34936,6 +35170,55 @@
         "title": "OverviewTableMode",
         "type": "object"
       },
+      "OwnerAssignment": {
+        "properties": {
+          "assigned_at": {
+            "format": "date-time",
+            "title": "Assigned At",
+            "type": "string"
+          },
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/OwnerRef"
+          }
+        },
+        "required": [
+          "metric_id",
+          "owner",
+          "assigned_at"
+        ],
+        "title": "OwnerAssignment",
+        "type": "object"
+      },
+      "OwnerBody": {
+        "properties": {
+          "owner": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "OwnerBody",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -34957,6 +35240,30 @@
           "entity_count"
         ],
         "title": "OwnerOption",
+        "type": "object"
+      },
+      "OwnerRef": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "OwnerRef",
         "type": "object"
       },
       "OwnerSchedulesOut": {
@@ -39558,6 +39865,21 @@
           }
         },
         "title": "ResumeScanBody",
+        "type": "object"
+      },
+      "RevokeBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RevokeBody",
         "type": "object"
       },
       "RotateSecretRequest": {
@@ -68790,6 +69112,137 @@
           }
         },
         "summary": "Delete Metric",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/admin/metrics/{metric_id}/owner": {
+      "delete": {
+        "description": "Remove the owner of a metric (admin only). Existing approvals are kept.",
+        "operationId": "remove_metric_owner_api_admin_metrics__metric_id__owner_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Metric Owner",
+        "tags": [
+          "metrics"
+        ]
+      },
+      "put": {
+        "description": "Assign (or replace) the owner of a metric (admin only).",
+        "operationId": "assign_metric_owner_api_admin_metrics__metric_id__owner_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerAssignment"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign Metric Owner",
         "tags": [
           "metrics"
         ]
@@ -112342,6 +112795,221 @@
           }
         },
         "summary": "Get Metric",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/metrics/{metric_id}/approval": {
+      "put": {
+        "description": "Approve a metric under an explicit contract (owner or admin).\n\nCreates a new immutable approval. Answers 409 ``definition_changed`` when\n``expected_definition_hash`` matches neither the hash of the live metric with\nthis contract nor the hash of the live metric alone, and 422 when the contract\nis invalid or does not compile against the metric's registered table.",
+        "operationId": "approve_metric_api_metrics__metric_id__approval_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Metric",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/metrics/{metric_id}/approval/preview": {
+      "get": {
+        "description": "Prefill an approval contract from the metric row so the approver can review and edit it.\n\n``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``\ncovers the metric row alone and is accepted as ``expected_definition_hash`` when the\ncontract is edited before approving. Prefilled predicates come from the metric's\n``filters`` and must be compared with ``canonical_sql`` before approving.",
+        "operationId": "preview_metric_approval_api_metrics__metric_id__approval_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Metric Approval",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/metrics/{metric_id}/approval/revoke": {
+      "post": {
+        "description": "Revoke the metric's current approval (owner or admin).",
+        "operationId": "revoke_metric_approval_api_metrics__metric_id__approval_revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Metric Approval",
         "tags": [
           "metrics"
         ]

@@ -23,6 +23,7 @@ from src.repositories import (
     metric_repo,
     table_registry_repo,
 )
+from src.semantic.metric_approval import approval_block
 
 router = APIRouter(tags=["metrics"])
 
@@ -157,7 +158,7 @@ async def get_metric(
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
-    return with_description_text(metric)
+    return {**with_description_text(metric), "approval": approval_block(metric)}
 
 
 @router.post("/api/admin/metrics", status_code=201)
