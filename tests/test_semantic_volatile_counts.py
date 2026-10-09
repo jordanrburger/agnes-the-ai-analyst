@@ -4,7 +4,7 @@ import pytest
 
 from src.semantic.volatile_counts import find_volatile_counts, nouns_from_document
 
-NOUNS = ["instance", "opportunity", "glossary term", "orders"]
+NOUNS = ["instance", "opportunity", "glossary term", "orders", *nouns_from_document({})]
 
 
 @pytest.mark.parametrize(
@@ -14,6 +14,10 @@ NOUNS = ["instance", "opportunity", "glossary term", "orders"]
         ("The pipeline holds 62 current opportunities.", "62"),
         ("We track 16 glossary terms.", "16"),
         ("About 1,250 orders a day.", "1,250"),
+        pytest.param("There are 12 datasets.", "12", id="generic-dataset"),
+        pytest.param("The table holds 40 rows.", "40", id="generic-row"),
+        pytest.param("Orders has 8 columns.", "8", id="generic-column"),
+        pytest.param("We keep 3 glossary entries.", "3", id="generic-entry"),
     ],
 )
 def test_counts_next_to_a_known_noun_are_found(text, number):
@@ -33,6 +37,10 @@ def test_counts_next_to_a_known_noun_are_found(text, number):
         "Duration is 5 hours per opportunity.",
         "Version v2 instances are retired.",
         "Rows with status 0 are placeholders.",
+        "Tables archived in 2019 rows were dropped.",
+        "Use the 3rd column.",
+        "1 row is the sentinel.",
+        "The value '40 rows' is a label, not a count.",
     ],
 )
 def test_allowed_numbers_pass(text):

@@ -155,6 +155,23 @@ def test_edit_then_approve_uses_the_edited_text(tmp_path, monkeypatch, pg_engine
     assert result["proposal"]["payload"]["new_text"] == "Edited caveat."
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_paragraphs_survive_submit_approve_and_read(tmp_path, monkeypatch, pg_engine, newline):
+    from src.repositories import semantic_model_repo
+    from src.semantic.effective import caveats_of, effective_row
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    text = f"  First paragraph.{newline}{newline}Second paragraph.{newline}"
+    proposal = _submit(new_text=text)
+    assert proposal["payload"]["new_text"] == "First paragraph.\n\nSecond paragraph."
+    result = _decide(proposal["id"], decision="approve", note="checked")
+    assert result["annotation"]["text"] == "First paragraph.\n\nSecond paragraph."
+    row = effective_row(semantic_model_repo().get(MODEL_ID))
+    assert caveats_of(row["document_json"]["semantic_model"][0]["datasets"][0], row["annotation_ids"]) == [
+        "First paragraph.\n\nSecond paragraph."
+    ]
+
+
 def test_memory_fields_cannot_edit_a_semantic_proposal(tmp_path, monkeypatch, pg_engine):
     from src.corporate_memory.review import ReviewError
 

@@ -68,8 +68,12 @@ def _source_owned_model(model_repo, model_id: str) -> dict:
     return row
 
 
+def _normalised_text(text: Any) -> str:
+    return str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
 def _checked_text(op: str, text: Any, document_json: dict) -> str:
-    cleaned = " ".join(str(text or "").split())
+    cleaned = _normalised_text(text)
     if not cleaned:
         raise AnnotationReviewError("empty_text", 422)
     if len(cleaned) > _MAX_TEXT[op]:
@@ -85,7 +89,7 @@ def volatile_counts_for(payload: dict[str, Any], text: Any) -> list[dict]:
 
     row = semantic_model_repo().get(str(payload.get("model_id") or "")) or {}
     document = row.get("document_json")
-    cleaned = " ".join(str(text or "").split())
+    cleaned = _normalised_text(text)
     nouns = nouns_from_document(document if isinstance(document, dict) else {})
     return [c.to_dict() for c in find_volatile_counts(cleaned, nouns)]
 
@@ -217,12 +221,16 @@ def _locked_live(annotations, conn: Connection, annotation_id: str | None) -> di
 def _validate_effective(document_json: dict, live: list[dict], address: Address, op: str, text: str) -> None:
     from src.semantic.document_validation import validate_document
 
-    document = apply_annotations(document_json, live)[0]
-    try:
-        write_text(document, address, op, text)
-    except AddressError as exc:
-        raise AnnotationReviewError(exc.code, 422) from exc
-    if not validate_document(yaml.safe_dump(document, sort_keys=False, allow_unicode=True)).ok:
+    _dry_run(document_json, address, op, text)
+    candidate = {
+        "id": "",
+        "address": str(address),
+        "op": op,
+        "text": text,
+        "base_hash": text_hash(read_text(document_json, address)),
+    }
+    document, applied = apply_annotations(document_json, [*live, candidate])
+    if "" not in applied or not validate_document(yaml.safe_dump(document, sort_keys=False, allow_unicode=True)).ok:
         raise AnnotationReviewError("effective_document_invalid", 422)
 
 

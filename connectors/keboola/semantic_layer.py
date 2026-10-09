@@ -693,15 +693,11 @@ def _enumerate_master_sources() -> list[dict]:
 
 
 def _store_ossie_documents(documents: list[str], *, source: str, source_ref: str | None) -> list[tuple[str, dict]]:
-    """Validate and store composed Ossie documents into ``semantic_models``.
-
+    """
     The full-fidelity document is the canon: it is stored whole (validate,
     hash, upsert-if-changed, prune-scoped-to-this-source) and queryable via the
-    semantic-model REST/CLI/MCP surfaces. The returned parsed documents are
-    what the caller then projects into the flat query tables
-    (``metric_definitions`` / ``glossary_terms`` / ``column_metadata``) via
-    ``src.semantic.projection.project_document`` — the SINGLE writer of those
-    tables since the flat-table cutover. (Before the cutover this function
+    semantic-model REST/CLI/MCP surfaces.
+    (Before the cutover this function
     deliberately stored but did not project, because a legacy flat composer in
     ``_sync_one_source`` still owned those tables and two writers raced for one
     metric name; that composer is gone and the projector now owns them

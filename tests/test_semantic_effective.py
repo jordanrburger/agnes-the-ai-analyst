@@ -1,6 +1,7 @@
 import copy
 import json
 
+import pytest
 import yaml
 
 from src.semantic import effective
@@ -143,6 +144,20 @@ def test_two_caveats_on_one_attribute_both_apply():
     second = _ann("c2", "dataset:orders/ai_context", "append_caveat", "Two.")
     out, applied = effective.apply_annotations(DOC, [first, second])
     assert effective.caveats_of(out["semantic_model"][0]["datasets"][0], applied) == ["One.", "Two."]
+
+
+@pytest.mark.parametrize("replace_first", [True, False])
+def test_a_replacement_and_its_caveats_compose_whatever_their_creation_order(replace_first):
+    replacement = _ann("r1", "dataset:orders/ai_context", "replace_text", "Use for revenue.")
+    first = _ann("c1", "dataset:orders/ai_context", "append_caveat", "Excludes refunds.")
+    second = _ann("c2", "dataset:orders/ai_context", "append_caveat", "Excludes tests.")
+    ordered = [replacement, first, second] if replace_first else [first, replacement, second]
+    out, applied = effective.apply_annotations(DOC, ordered)
+    dataset = out["semantic_model"][0]["datasets"][0]
+    assert dataset["ai_context"] == "Use for revenue.\nExcludes refunds.\nExcludes tests."
+    assert sorted(applied) == ["c1", "c2", "r1"]
+    assert effective.caveats_of(dataset, applied) == ["Excludes refunds.", "Excludes tests."]
+    assert validate_document(yaml.safe_dump(out, sort_keys=False, allow_unicode=True)).ok
 
 
 def _skipped_and_applied(monkeypatch):

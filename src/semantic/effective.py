@@ -77,12 +77,22 @@ def _strip_marks(node: Any) -> None:
         _strip_marks(value)
 
 
+def _application_order(annotations: Sequence[dict]) -> list[dict]:
+    first_seen: dict[str, int] = {}
+    ranked = [
+        (first_seen.setdefault(str(a.get("address") or "").casefold(), len(first_seen)), a.get("op") != "replace_text")
+        for a in annotations
+    ]
+    order = sorted(range(len(ranked)), key=ranked.__getitem__)
+    return [annotations[i] for i in order]
+
+
 def apply_annotations(document_json: dict, annotations: Sequence[dict]) -> tuple[dict, list[str]]:
     document = copy.deepcopy(document_json)
     _strip_marks(document)
     marks: dict[int, tuple[dict, list[dict]]] = {}
     applied: list[str] = []
-    for annotation in annotations:
+    for annotation in _application_order(annotations):
         try:
             address = parse_address(annotation["address"])
             if text_hash(read_text(document_json, address)) != annotation.get("base_hash"):

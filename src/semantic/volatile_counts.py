@@ -7,6 +7,23 @@ from dataclasses import asdict, dataclass
 from src.semantic.addresses import glossary_entries
 
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|`[^`]*`")
+_GENERIC_NOUNS = frozenset(
+    {
+        "dataset",
+        "table",
+        "row",
+        "record",
+        "column",
+        "field",
+        "metric",
+        "measure",
+        "dimension",
+        "relationship",
+        "model",
+        "view",
+        "entry",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -71,7 +88,7 @@ def find_volatile_counts(text: str, nouns: Sequence[str]) -> list[VolatileCount]
 
 
 def nouns_from_document(document_json: dict) -> list[str]:
-    nouns: set[str] = set()
+    nouns: set[str] = set(_GENERIC_NOUNS)
     for model in (document_json or {}).get("semantic_model") or []:
         if not isinstance(model, dict):
             continue
