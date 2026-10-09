@@ -135,7 +135,7 @@ async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> 
         await send_ephemeral_to_user(channel, slack_user_id, msg)
 
 
-_inflight_message_ids: set[str] = set()
+_inflight_message_ids: dict[str, asyncio.Event] = {}
 
 
 async def dispatch_event(app, event: dict[str, Any]) -> None:
@@ -143,11 +143,11 @@ async def dispatch_event(app, event: dict[str, Any]) -> None:
     if etype not in ("message", "app_mention"):
         return
     message_id = _slack_client_msg_id(event) if event.get("channel") and event.get("ts") else None
+    done = None
     if message_id is not None:
-        if message_id in _inflight_message_ids:
-            logger.info("slack redelivery dropped: %s is still being handled in this process", message_id)
-            return
-        _inflight_message_ids.add(message_id)
+        while message_id in _inflight_message_ids:
+            await _inflight_message_ids[message_id].wait()
+        done = _inflight_message_ids[message_id] = asyncio.Event()
     try:
         if etype == "message":
             await _handle_dm(app, event)
@@ -155,7 +155,8 @@ async def dispatch_event(app, event: dict[str, Any]) -> None:
             await _handle_mention(app, event)
     finally:
         if message_id is not None:
-            _inflight_message_ids.discard(message_id)
+            del _inflight_message_ids[message_id]
+            done.set()
 
 
 def _strip_bot_mention(text: str, bot_user_id: str | None) -> str:

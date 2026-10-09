@@ -1840,17 +1840,20 @@ def test_mention_redelivery_while_first_is_in_flight_is_dropped(monkeypatch):
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"}))
 
 
-def test_concurrent_redelivery_is_handled_once_and_released_after(monkeypatch):
+def test_overlapping_redelivery_waits_for_the_first_handler(monkeypatch):
     import asyncio
 
     import services.slack_bot.events as ev
 
-    handled = []
+    running = []
+    peak = []
     gate = asyncio.Event()
 
     async def _slow_mention(app, event):
-        handled.append(event["ts"])
+        running.append(event["ts"])
+        peak.append(len(running))
         await gate.wait()
+        running.pop()
 
     monkeypatch.setattr(ev, "_handle_mention", _slow_mention)
     event = {"type": "app_mention", "channel": "C_OK", "ts": "9.34", "user": "U_OK", "text": "hi"}
@@ -1858,35 +1861,50 @@ def test_concurrent_redelivery_is_handled_once_and_released_after(monkeypatch):
     async def _run():
         first = asyncio.create_task(ev.dispatch_event(None, event))
         await asyncio.sleep(0)
-        await ev.dispatch_event(None, dict(event))
-        assert handled == ["9.34"]
+        second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
+        await asyncio.sleep(0.01)
+        assert peak == [1]
         gate.set()
-        await first
-        await ev.dispatch_event(None, dict(event))
+        await asyncio.gather(first, second)
 
     asyncio.run(_run())
-    assert handled == ["9.34", "9.34"]
+    assert peak == [1, 1]
+    assert ev._inflight_message_ids == {}
 
 
-def test_failed_first_delivery_does_not_block_the_retry(monkeypatch):
+def test_overlapping_redelivery_is_handled_when_the_first_handler_fails(monkeypatch):
     import asyncio
+
+    import pytest
 
     import services.slack_bot.events as ev
 
     calls = []
+    gate = asyncio.Event()
 
-    async def _boom(app, event):
+    async def _flaky_mention(app, event):
         calls.append(event["ts"])
-        raise RuntimeError("boom")
+        if len(calls) == 1:
+            await gate.wait()
+            raise RuntimeError("boom")
 
-    monkeypatch.setattr(ev, "_handle_mention", _boom)
+    monkeypatch.setattr(ev, "_handle_mention", _flaky_mention)
     event = {"type": "app_mention", "channel": "C_OK", "ts": "9.35", "user": "U_OK", "text": "hi"}
-    for _ in range(2):
-        try:
-            asyncio.run(ev.dispatch_event(None, event))
-        except RuntimeError:
-            pass
+
+    async def _run():
+        first = asyncio.create_task(ev.dispatch_event(None, event))
+        await asyncio.sleep(0)
+        second = asyncio.create_task(ev.dispatch_event(None, dict(event)))
+        await asyncio.sleep(0.01)
+        assert calls == ["9.35"]
+        gate.set()
+        with pytest.raises(RuntimeError):
+            await first
+        await second
+
+    asyncio.run(_run())
     assert calls == ["9.35", "9.35"]
+    assert ev._inflight_message_ids == {}
 
 
 def test_mention_thin_producer_forwards_client_msg_id(monkeypatch):
