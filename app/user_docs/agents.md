@@ -222,14 +222,25 @@ person signs in with their own login offers three choices under
   changes as you.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
-Someone the agent is shared with sees, on the agent's card and under each
-connection, which of its tools are **not available to you** and why — the
-owner kept the connection to themselves, or your groups have no grant on the
-tool. A tool or connection your groups may not see at all is counted, not
-named. `agnes agent show <id>` prints the same warning, `agnes agent ask`
-prints it before the answer, and the agent itself is told at the start of a
-conversation, so it says so in its first reply instead of promising a step it
-cannot take.
+Whoever runs an agent, its owner included, is warned about the passthrough
+tools that are missing or limited for them, with the reason. The warning is
+labelled **Passthrough tools, checked at run start**: it is one snapshot taken
+when the run starts and then reused everywhere — the banner at the top of a new
+chat, the agent's card and the connection rows on [Agents](/agents),
+`agnes agent show <id>`, the result of `agnes agent ask` (printed before the
+answer), a scheduled or triggered run's result, and the agent's own
+instructions, so it says so in its first reply instead of promising a step it
+cannot take. It is not refreshed during the run and it does not cover built-in
+tools. A tool or connection your groups may not see at all is counted, not
+named. If the check itself fails, every one of those places says so; that is
+never the same as "everything is available".
+
+On an unattended run (the API, a schedule or a trigger) nobody can approve a
+tool that changes data, so such a tool shows as **limited** until the agent's
+owner has approved it in advance. On a chat, whether someone can approve it
+depends on who is connected when the tool is called, so no approval state is
+shown. Instances that run agents on the Docker engine do not get this check
+yet; they keep the earlier warning for people who do not own the agent.
 
 **Runs of a shared agent.** Everyone who may use a shared agent sees its
 list of runs, but what a run was asked and answered is shown only to the

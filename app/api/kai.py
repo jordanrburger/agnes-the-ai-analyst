@@ -1329,6 +1329,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     surface = session.surface
     try:
         from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_session
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
@@ -1341,6 +1342,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             surface=surface,
             advertise_memory_write=False,
             user_email=getattr(session, "user_email", None),
+            toolset=snapshot_for_session(session, agent),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")

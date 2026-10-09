@@ -105,6 +105,7 @@ from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.session_files import OUTPUTS_PREFIX
 from app.chat.session_files import list_session_files as list_session_files_for_chat
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
+from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
@@ -131,7 +132,7 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
-from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset, tools_unavailable_to_caller
+from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -1083,9 +1084,10 @@ async def _create_agent_response_impl(
                     }
                     if response_format is not None:
                         result_body["parsed"] = parsed
-                    unavailable = tools_unavailable_to_caller(agent, user["id"])
-                    if unavailable:
-                        result_body["tools_unavailable"] = unavailable
+                    result_body.update(
+                        await asyncio.to_thread(snapshot_for_chat, run_result["chat_id"], agent, user["id"], "api")
+                        or {}
+                    )
 
                 # A SYNC turn that finished here is never seen by the worker, so
                 # this is the only place its run can be closed. A 422 closes the
@@ -1231,8 +1233,7 @@ def _durable_sync_response(
         }
         if response_format is not None:
             body["parsed"] = result.get("parsed")
-        if result.get("tools_unavailable"):
-            body["tools_unavailable"] = result["tools_unavailable"]
+        body.update({key: result[key] for key in SNAPSHOT_KEYS if key in result})
         return 200, body
     error = str(job.get("error") or "")
     cancelled = agent_outcome.parse_cancelled_error(error)

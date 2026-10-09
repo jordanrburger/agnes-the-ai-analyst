@@ -672,20 +672,23 @@ def _facts_rails_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
-def _unavailable_tools_section(agent_row: dict, user_email: str | None) -> str:
-    if not user_email:
-        return ""
-    from src.agent_tool_preflight import tools_unavailable_to_caller, unavailable_tools_section
-    from src.repositories import users_repo
+def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
+    from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
 
-    try:
-        caller = users_repo().get_by_email(user_email)
-    except Exception:
-        logger.warning("persona: could not resolve %s to a user; no tool-availability note", user_email, exc_info=True)
-        return ""
-    if not caller:
-        return ""
-    return unavailable_tools_section(tools_unavailable_to_caller(agent_row, str(caller["id"])))
+    if toolset is None:
+        if not user_email:
+            return ""
+        from src.repositories import users_repo
+
+        try:
+            caller = users_repo().get_by_email(user_email)
+        except Exception:
+            logger.warning("persona: could not resolve %s to a user; no tool note", user_email, exc_info=True)
+            return ""
+        if not caller:
+            return ""
+        toolset = run_start_toolset(agent_row, str(caller["id"]))
+    return toolset_prompt_section(toolset)
 
 
 def _semantic_layer_section(user_email: str | None) -> str:
@@ -897,6 +900,7 @@ def build_profile(
     surface: Surface | str,
     advertise_memory_write: bool = True,
     user_email: str | None = None,
+    toolset: dict | None = None,
 ) -> ChatProfile | None:
     """Build a dynamic ``ChatProfile`` from an ``agents`` row.
 
@@ -965,7 +969,7 @@ def build_profile(
     claude_md += FILE_DELIVERY_RAILS
     claude_md += PROVENANCE_RAILS
     claude_md += _semantic_layer_section(user_email)
-    claude_md += _unavailable_tools_section(agent_row, user_email)
+    claude_md += _toolset_section(agent_row, user_email, toolset)
     return ChatProfile(
         slug=f"agent-{slug}",
         claude_md=claude_md,
