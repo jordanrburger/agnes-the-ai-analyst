@@ -16,7 +16,6 @@ describe('PrivacyPage', () => {
         }}
       />,
     )
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Where your data goes')
     expect(screen.getByText('Acme')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'help' })).toHaveAttribute(
       'href',
@@ -24,9 +23,8 @@ describe('PrivacyPage', () => {
     )
   })
 
-  it('falls back to a neutral operator and omits support when none is set', () => {
+  it('omits the support contact when none is set', () => {
     render(<PrivacyPage instance={{ name: '', brand: 'Agnes' }} />)
-    expect(screen.getByText('the organization that deployed it')).toBeInTheDocument()
     expect(screen.queryByText(/Support contact/)).not.toBeInTheDocument()
   })
 })

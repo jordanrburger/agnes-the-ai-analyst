@@ -1444,3 +1444,17 @@ def test_support_parts_keep_only_safe_links(monkeypatch: pytest.MonkeyPatch) -> 
         {"text": "Call x", "href": None},
         {"text": "h", "href": "https://h.example"},
     ]
+
+
+def test_support_parts_separate_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_support", lambda: "<p>Email a@example.com</p><p>Hours 9-5</p>")
+    assert spa.support_parts() == [{"text": "Email a@example.com Hours 9-5", "href": None}]
+
+
+@pytest.mark.parametrize(
+    "href",
+    ["https://", "https:///evil", "https://a b.example", "https://a.example\\@evil", "http:evil.example", "ftp://a.example"],
+)
+def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, href: str) -> None:
+    monkeypatch.setattr(spa, "get_instance_support", lambda: f'<a href="{href}">x</a>')
+    assert spa.support_parts() == [{"text": "x", "href": None}]

@@ -30,6 +30,7 @@ import logging
 import os
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -130,7 +131,8 @@ _SHELL_TEMPLATES: Final = {
     "app": "spa_shell.html",
     "bare": "spa_shell_bare.html",
 }
-_SUPPORT_LINK_SCHEMES: Final = ("http://", "https://", "mailto:")
+_SUPPORT_LINK_SCHEMES: Final = frozenset({"http", "https", "mailto"})
+_SUPPORT_BLOCK_TAGS: Final = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "h1", "h2", "h3", "h4"})
 
 # A dev-server value that is a plain http(s) origin (+ optional path), host
 # either a name/IPv4 or a bracketed IPv6 literal (Vite on ``::1``). Nothing in
@@ -777,6 +779,21 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
     return entry
 
 
+def _safe_support_link(href: str | None) -> str | None:
+    value = (href or "").strip()
+    if not value or any(ch <= " " or ch == "\\" for ch in value):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in _SUPPORT_LINK_SCHEMES:
+        return None
+    if parts.scheme.lower() != "mailto" and not parts.hostname:
+        return None
+    return value
+
+
 class _SupportParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -788,9 +805,8 @@ class _SupportParser(HTMLParser):
         if tag in ("script", "style"):
             self._skipping += 1
         elif tag == "a":
-            href = (dict(attrs).get("href") or "").strip()
-            self._href = href if href.lower().startswith(_SUPPORT_LINK_SCHEMES) else None
-        elif tag == "br":
+            self._href = _safe_support_link(dict(attrs).get("href"))
+        elif tag in _SUPPORT_BLOCK_TAGS:
             self.handle_data(" ")
 
     def handle_endtag(self, tag: str) -> None:
@@ -798,6 +814,8 @@ class _SupportParser(HTMLParser):
             self._skipping = max(0, self._skipping - 1)
         elif tag == "a":
             self._href = None
+        elif tag in _SUPPORT_BLOCK_TAGS:
+            self.handle_data(" ")
 
     def handle_data(self, data: str) -> None:
         if self._skipping:
@@ -812,7 +830,11 @@ def support_parts() -> list[dict[str, str | None]]:
     parser = _SupportParser()
     parser.feed(get_instance_support() or "")
     parser.close()
-    return [part for part in parser.parts if part["text"]]
+    parts = [{"text": re.sub(r"\s+", " ", part["text"] or ""), "href": part["href"]} for part in parser.parts]
+    if parts:
+        parts[0]["text"] = (parts[0]["text"] or "").lstrip()
+        parts[-1]["text"] = (parts[-1]["text"] or "").rstrip()
+    return [part for part in parts if part["text"]]
 
 
 def build_bootstrap(
