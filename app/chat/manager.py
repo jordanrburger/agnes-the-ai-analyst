@@ -9059,7 +9059,7 @@ class ChatManager:
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
-            await self._append_assistant(
+            stored = await self._append_assistant(
                 live,
                 interrupted_reason=reason,
                 content=content,
@@ -9085,7 +9085,7 @@ class ChatManager:
             # sandbox destroy / lease release, or the still-live frame pump).
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
-        return True
+        return stored
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:
         executing = _executing_turn_id(live)
@@ -9093,7 +9093,7 @@ class ChatManager:
 
     async def _append_assistant(
         self, live: LiveSession, *, interrupted_reason: str | None = None, **message: Any
-    ) -> None:
+    ) -> bool:
         turn_id = message.get("turn_id")
         if self._durable.tracks(live, turn_id):
             payload = {key: message.get(key) for key in _ASSISTANT_MESSAGE_FIELDS}
@@ -9106,13 +9106,14 @@ class ChatManager:
                 payload,
             )
             if result.status in (FINALIZE_APPLIED, FINALIZE_ALREADY):
-                return
+                return True
             if result.status in (FINALIZE_FENCED, FINALIZE_FAILED):
                 logger.warning(
                     "session %s: dropped a write for turn %s (%s)", live.chat_id, turn_id, result.status
                 )
-                return
+                return False
         self._repo.append_message(session_id=live.chat_id, role="assistant", **message)
+        return True
 
     def _partial_snapshot(self, live: LiveSession, reason: str) -> dict[str, dict[str, Any]] | None:
         if not live.turn_in_flight and not live.turn_buffer:

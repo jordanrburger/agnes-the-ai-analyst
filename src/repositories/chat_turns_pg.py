@@ -40,6 +40,7 @@ _OWNED = (
 
 def _bound(conn: sa.engine.Connection, milliseconds: int = 2000) -> None:
     conn.execute(sa.text(f"SET LOCAL statement_timeout = {int(milliseconds)}"))
+    conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(milliseconds)}"))
 
 
 def _hold(conn: sa.engine.Connection, chat_id: str, owner: str, generation: int) -> bool:
@@ -569,6 +570,21 @@ class ChatTurnsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def fail_unanswered(self, chat_id: str, turn_id: str, owner: str, generation: int, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            _bound(conn)
+            if not _hold(conn, chat_id, owner, generation):
+                return False
+            result = conn.execute(
+                sa.text(
+                    "UPDATE chat_turns SET outcome = 'failed', outcome_reason = :reason, outcome_at = now() "
+                    "WHERE chat_id = :chat_id AND turn_id = :turn_id AND generation = :generation "
+                    "AND outcome IS NULL"
+                ),
+                {"chat_id": chat_id, "turn_id": turn_id, "generation": generation, "reason": reason},
+            )
+        return result.rowcount == 1
 
     def clear_session_refs(self, chat_id: str, owner: str, generation: int) -> bool:
         with self._engine.begin() as conn:

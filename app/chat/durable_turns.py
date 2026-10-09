@@ -148,6 +148,7 @@ class DurableTurns:
         self._recovering: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
         self._last_purge = 0.0
+        self._finalizing: dict[tuple[str, str], asyncio.Future] = {}
 
     @staticmethod
     def _repo() -> Any:
@@ -375,6 +376,12 @@ class DurableTurns:
         if not self.tracks(live, turn_id):
             return
         verified = completion_verified(completion)
+        failure = live.turn_error_kind or live.last_turn_outcome or "no_answer"
+        pending = self._finalizing.get((live.chat_id, turn_id))
+        deferred = False
+        if pending is not None and not pending.done():
+            await asyncio.wait({pending}, timeout=OPERATION_TIMEOUT_SECONDS)
+            deferred = not pending.done()
         try:
             await asyncio.wait_for(
                 asyncio.to_thread(
@@ -385,13 +392,15 @@ class DurableTurns:
                     live.owner_generation,
                     evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
                     evidence_source=completion if verified else "done_unverified",
-                    failure_reason=live.turn_error_kind or live.last_turn_outcome or "no_answer",
+                    failure_reason=None if deferred else failure,
                 ),
                 timeout=OPERATION_TIMEOUT_SECONDS,
             )
         except Exception:
             logger.warning("recording the end of turn %s in %s failed", turn_id, live.chat_id, exc_info=True)
             return
+        if deferred and pending is not None:
+            pending.add_done_callback(lambda _f: self._schedule_fail_unanswered(live, turn_id, failure))
         live.durable_turns.discard(turn_id)
         self._announce_turn(live, turn_id, exec_state="ended", evidence="verified" if verified else "unverified")
 
@@ -403,26 +412,56 @@ class DurableTurns:
         reason: str | None,
         message: dict[str, Any] | None,
     ) -> Finalized:
-        try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(
-                    self._repo().finalize_outcome,
-                    live.chat_id,
-                    turn_id,
-                    _gateway(),
-                    live.owner_generation,
-                    outcome=outcome,
-                    reason=reason,
-                    message=message,
-                ),
-                timeout=OPERATION_TIMEOUT_SECONDS,
+        key = (live.chat_id, turn_id)
+        future = asyncio.ensure_future(
+            asyncio.to_thread(
+                self._repo().finalize_outcome,
+                live.chat_id,
+                turn_id,
+                _gateway(),
+                live.owner_generation,
+                outcome=outcome,
+                reason=reason,
+                message=message,
             )
+        )
+        self._finalizing[key] = future
+
+        def settled(done: asyncio.Future) -> None:
+            if self._finalizing.get(key) is done:
+                del self._finalizing[key]
+            if not done.cancelled():
+                done.exception()
+
+        future.add_done_callback(settled)
+        try:
+            result = await asyncio.wait_for(asyncio.shield(future), timeout=OPERATION_TIMEOUT_SECONDS)
         except Exception:
             logger.exception("recording the outcome of turn %s in %s failed", turn_id, live.chat_id)
             return Finalized(FINALIZE_FAILED)
         if result.status == FINALIZE_APPLIED:
             self._announce_turn(live, turn_id, outcome=outcome)
         return result
+
+    def _schedule_fail_unanswered(self, live: LiveSession, turn_id: str, reason: str) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._fail_unanswered(live, turn_id, reason))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _fail_unanswered(self, live: LiveSession, turn_id: str, reason: str) -> None:
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._repo().fail_unanswered, live.chat_id, turn_id, _gateway(), live.owner_generation, reason
+                ),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("failing the unanswered turn %s of %s failed", turn_id, live.chat_id, exc_info=True)
 
     def _announce_turn(self, live: LiveSession, turn_id: str, **fields: Any) -> None:
         try:

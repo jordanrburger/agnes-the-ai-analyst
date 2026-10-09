@@ -17,6 +17,7 @@ import {
   assistantIdFromFingerprint,
   createTurnStatusWatcher,
   quiesceRetryDelay,
+  turnStateReconcileAction,
 } from "./chat_turn_status.js";
 import {
   chatErrorCopy,
@@ -7141,9 +7142,28 @@ function _ticketPath(chatId) {
 function applyTurnStateFrame(frame) {
   const copy = TURN_OUTCOME_COPY[frame.outcome];
   if (copy && currentChatId) setStatus(copy, "info");
-  if (frame.outcome && frame.outcome !== "completed" && currentChatId) {
-    Promise.resolve(reconcileHistory(currentChatId)).catch(() => {});
-  }
+  const action = turnStateReconcileAction({
+    outcome: frame.outcome,
+    turnInFlight: _turnInFlight,
+    submitPending: _localSubmitPending,
+  });
+  if (!currentChatId) return;
+  if (action === "defer") _deferredTurnReconcile = currentChatId;
+  if (action === "now") runTurnReconcile(currentChatId);
+}
+
+let _deferredTurnReconcile = null;
+
+function runTurnReconcile(chatId) {
+  const gen = _openGeneration;
+  Promise.resolve(reconcileHistory(chatId)).catch(() => {});
+  if (gen !== _openGeneration) _deferredTurnReconcile = null;
+}
+
+function runDeferredTurnReconcile() {
+  const chatId = _deferredTurnReconcile;
+  _deferredTurnReconcile = null;
+  if (chatId && chatId === currentChatId && !_turnInFlight && !_localSubmitPending) runTurnReconcile(chatId);
 }
 
 function _stopTurnWatcher() {
@@ -9548,6 +9568,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
   if (!_turnInFlight) clearActivityHint();
+  if (!_turnInFlight && _deferredTurnReconcile) setTimeout(runDeferredTurnReconcile, 0);
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to

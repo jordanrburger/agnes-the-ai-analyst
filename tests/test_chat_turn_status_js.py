@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, quiesceRetryDelay } from "./chat_turn_status.js";
+import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, quiesceRetryDelay, turnStateReconcileAction } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -605,3 +605,25 @@ console.log(JSON.stringify({ carried, asked, order, other: h.watcher.trackedIds(
     assert out["asked"] == ["t1"]
     assert out["order"][-2:] == ["state:idle", "outcome:interrupted"]
     assert out["other"] == []
+
+
+def test_turn_state_reconciliation_is_skipped_deferred_or_run_now() -> None:
+    out = _run(
+        """
+const act = (o) => turnStateReconcileAction(o);
+console.log(JSON.stringify({
+  completed: act({ outcome: "completed", turnInFlight: false, submitPending: false }),
+  none: act({ outcome: undefined, turnInFlight: false, submitPending: false }),
+  streaming: act({ outcome: "interrupted", turnInFlight: true, submitPending: false }),
+  submitting: act({ outcome: "not_answered", turnInFlight: false, submitPending: true }),
+  idle: act({ outcome: "interrupted", turnInFlight: false, submitPending: false }),
+}));
+"""
+    )
+    assert out == {
+        "completed": "skip",
+        "none": "skip",
+        "streaming": "defer",
+        "submitting": "defer",
+        "idle": "now",
+    }

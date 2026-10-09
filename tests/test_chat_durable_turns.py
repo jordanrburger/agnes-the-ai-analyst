@@ -997,3 +997,89 @@ def test_a_crash_whose_old_sandbox_cannot_be_verified_stops_before_spawning_or_r
         "fake-sbx-0",
     )
     assert refs == "fake-sbx-0"
+
+
+def test_a_finalizer_delayed_past_the_deadline_still_wins_over_a_done_that_arrives_meanwhile(
+    tmp_path, durable, monkeypatch
+):
+    import time
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+    real = fake.finalize_outcome
+
+    def slow(*args, **kwargs):
+        time.sleep(0.3)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "finalize_outcome", slow)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a late answer"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] is not None)
+        await asyncio.sleep(0.1)
+        turn = dict(fake.turn(session.id, "t1"))
+        await _stop(mgr, provider)
+        return turn
+
+    turn = asyncio.run(run())
+    assert (turn["outcome"], turn["exec_state"]) == ("completed", "ended")
+    assert [m["content"] for m in fake.messages] == ["a late answer"]
+
+
+def test_a_finalizer_that_fails_after_done_leaves_the_turn_failed_not_pending(tmp_path, durable, monkeypatch):
+    import time
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+
+    def slow_failure(*args, **kwargs):
+        time.sleep(0.3)
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(fake, "finalize_outcome", slow_failure)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "an answer"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] is not None)
+        turn = dict(fake.turn(session.id, "t1"))
+        await _stop(mgr, provider)
+        return turn
+
+    turn = asyncio.run(run())
+    assert (turn["outcome"], turn["exec_state"]) == ("failed", "ended")
+    assert fake.messages == []
+
+
+def test_a_dropped_interrupted_write_is_reported_as_not_persisted(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        working = fake.finalize_outcome
+
+        def down(*args, **kwargs):
+            raise RuntimeError("down")
+
+        fake.finalize_outcome = down
+        dropped = await mgr._persist_interrupted_message(live, reason="stop", content="half")
+        fake.finalize_outcome = working
+        durable_turns_ok = await mgr._persist_interrupted_message(live, reason="stop", content="half")
+        await _stop(mgr, provider)
+        return dropped, durable_turns_ok
+
+    assert asyncio.run(run()) == (False, True)

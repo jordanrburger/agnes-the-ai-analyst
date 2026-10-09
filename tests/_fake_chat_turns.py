@@ -280,6 +280,15 @@ class FakeTurnsRepo:
                     self.sessions.clear_sandbox_ref(chat_id)
             return recovered
 
+    def fail_unanswered(self, chat_id, turn_id, owner, generation, reason):
+        self.calls.append("fail_unanswered")
+        with self.lock:
+            turn = self._live_turn(chat_id, turn_id, owner, generation)
+            if turn is None or turn["outcome"] is not None:
+                return False
+            turn.update(outcome="failed", outcome_reason=reason)
+            return True
+
     def clear_session_refs(self, chat_id, owner, generation):
         self.calls.append("clear_session_refs")
         with self.lock:

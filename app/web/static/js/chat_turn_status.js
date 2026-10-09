@@ -18,6 +18,11 @@ const QUIESCE_FIRST_DELAY_MS = 2000;
 const QUIESCE_MAX_DELAY_MS = 10000;
 const MAX_TRACKED_TURNS = 20;
 
+export function turnStateReconcileAction({ outcome, turnInFlight, submitPending }) {
+  if (!outcome || outcome === "completed") return "skip";
+  return turnInFlight || submitPending ? "defer" : "now";
+}
+
 export function quiesceRetryDelay(startedAt, now, attempt) {
   if (now - startedAt >= QUIESCE_DEADLINE_MS) return null;
   return Math.min(QUIESCE_MAX_DELAY_MS, QUIESCE_FIRST_DELAY_MS * 2 ** attempt);
