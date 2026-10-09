@@ -54,7 +54,13 @@ def test_a_row_without_a_slug_says_so_explicitly():
     assert card["slug"] is None
 
 
-_SHARED_EXTRAS = {"kind": "shared", "owner_active": True, "via_groups": [], "via_everyone": False}
+_SHARED_EXTRAS = {
+    "kind": "shared",
+    "owner_active": True,
+    "via_groups": [],
+    "via_everyone": False,
+    "via_everyone_added_by": None,
+}
 
 
 def test_ownership_kinds():
@@ -208,6 +214,7 @@ def test_a_shared_card_carries_the_groups_it_came_through():
         "kind": "shared",
         "owner_name": "Dana",
         "owner_active": False,
-        "via_groups": [{"id": "g1", "name": "Sales Ops"}],
+        "via_groups": [{"id": "g1", "name": "Sales Ops", "added_by": None}],
         "via_everyone": True,
+        "via_everyone_added_by": None,
     }

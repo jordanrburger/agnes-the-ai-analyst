@@ -217,8 +217,9 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 - **How it's instructed**, collapsed, in the owner's own words.
 
 **Preview** on that page runs the saved agent, and **Chat** starts a
-conversation. If the owner's account is deactivated the page warns that the
-agent may stop answering; ask an admin who should look after it.
+conversation. If the owner's account is deactivated the agent is paused: it
+starts no new chats, turns or calls until an admin reassigns or removes it, and
+its About page and past conversations stay readable.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
 the sharing status on the card, or from the builder header. Tick the groups
@@ -229,9 +230,10 @@ everyone.
   approval step, a tick takes effect right away. Otherwise a group you add
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
-- **You are told.** When an admin approves or declines, the decision lands in
-  your notifications (and by email or chat where your instance has those set
-  up).
+- **You are told.** An approval lands in your Inbox under Updates. A decline
+  waits in **Needs you**, one item per agent with the admin's reason, until you
+  ask again or dismiss it. Email or chat follow where your instance has those
+  set up.
 - **Withdraw by unticking.** Unticking a waiting group cancels the request;
   unticking a group that has the agent removes its access immediately.
 - **Declined shares say why.** A declined group shows the admin's reason in

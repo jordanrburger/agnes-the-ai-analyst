@@ -55,6 +55,7 @@ _REASONS: dict[str, str] = {
     "issue_support_reply": "You reported this issue",
     "admin_queue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
+    "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
     "agent_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
@@ -64,6 +65,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "admin_queue",
         "artifact_access_request",
         "agent_schedule_attention",
+        "agent_share_declined",
         "artifact_expiry",
         "artifact_code_review",
     }

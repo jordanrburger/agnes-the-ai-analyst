@@ -14,6 +14,7 @@ import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as McpConnectRouteImport } from './routes/mcp-connect'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as SetupAdvancedRouteImport } from './routes/setup-advanced'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminContributeSkillRouteImport } from './routes/admin/contribute-skill'
@@ -96,6 +97,11 @@ const InboxRoute = InboxRouteImport.update({
 const McpConnectRoute = McpConnectRouteImport.update({
   id: '/mcp-connect',
   path: '/mcp-connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SetupAdvancedRoute = SetupAdvancedRouteImport.update({
@@ -404,6 +410,7 @@ export interface FileRoutesByFullPath {
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
+  '/privacy': typeof PrivacyRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/contribute-skill': typeof AdminContributeSkillRoute
@@ -469,6 +476,7 @@ export interface FileRoutesByTo {
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
+  '/privacy': typeof PrivacyRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/contribute-skill': typeof AdminContributeSkillRoute
@@ -535,6 +543,7 @@ export interface FileRoutesById {
   '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
+  '/privacy': typeof PrivacyRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/contribute-skill': typeof AdminContributeSkillRoute
@@ -602,6 +611,7 @@ export interface FileRouteTypes {
     | '/artifacts-preview'
     | '/inbox'
     | '/mcp-connect'
+    | '/privacy'
     | '/setup-advanced'
     | '/admin/chat'
     | '/admin/contribute-skill'
@@ -667,6 +677,7 @@ export interface FileRouteTypes {
     | '/artifacts-preview'
     | '/inbox'
     | '/mcp-connect'
+    | '/privacy'
     | '/setup-advanced'
     | '/admin/chat'
     | '/admin/contribute-skill'
@@ -732,6 +743,7 @@ export interface FileRouteTypes {
     | '/artifacts-preview'
     | '/inbox'
     | '/mcp-connect'
+    | '/privacy'
     | '/setup-advanced'
     | '/admin/chat'
     | '/admin/contribute-skill'
@@ -798,6 +810,7 @@ export interface RootRouteChildren {
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   InboxRoute: typeof InboxRoute
   McpConnectRoute: typeof McpConnectRoute
+  PrivacyRoute: typeof PrivacyRoute
   SetupAdvancedRoute: typeof SetupAdvancedRoute
   AdminChatRoute: typeof AdminChatRoute
   AdminContributeSkillRoute: typeof AdminContributeSkillRoute
@@ -893,6 +906,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp-connect'
       fullPath: '/mcp-connect'
       preLoaderRoute: typeof McpConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/setup-advanced': {
@@ -1310,6 +1330,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   InboxRoute: InboxRoute,
   McpConnectRoute: McpConnectRoute,
+  PrivacyRoute: PrivacyRoute,
   SetupAdvancedRoute: SetupAdvancedRoute,
   AdminChatRoute: AdminChatRoute,
   AdminContributeSkillRoute: AdminContributeSkillRoute,

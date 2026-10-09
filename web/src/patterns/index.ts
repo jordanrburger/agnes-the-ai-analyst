@@ -65,6 +65,7 @@ export { IndexSection, type IndexSectionProps, type ServerSearch } from './Index
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { KindTile, type KindTileProps } from './KindTile'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export { Note, type NoteProps } from './Note'
 export { PageHeader, type PageHeaderMedia, type PageHeaderProps } from './PageHeader'
 export { PanelSteps, type PanelStepsProps } from './PanelSteps'

@@ -235,10 +235,10 @@ DESKTOP = {"width": 1440, "height": 900}
 
 _CHAT_TABLE_ANSWER = """Documents that cover sponsor diligence:
 
-| Document | What it covers | Status |
-|---|---|---|
-| Sponsor diligence checklist 2026 | Every question we ask a sponsor before an LOI, grouped by workstream | Approved by the IC |
-| Technology due diligence template | The scoring rubric for tech DD, with weights per area and the red flags | Draft, under review |
+| Document | What it covers | Status | Owner | Last reviewed |
+|---|---|---|---|---|
+| Sponsor diligence checklist 2026 | Every question we ask a sponsor before an LOI, grouped by workstream | Approved by the IC | Deal team | 2026-03-14 |
+| Technology due diligence template | The scoring rubric for tech DD, with weights per area and the red flags | Draft, under review | Tech DD lead | 2026-04-02 |
 """
 
 _CHAT_GEOMETRY = """() => {

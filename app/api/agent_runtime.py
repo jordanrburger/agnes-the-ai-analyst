@@ -314,6 +314,13 @@ def require_agent_runtime_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
+def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent, caller_id):
+        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+
+
 def _is_agent_not_found(exc: HTTPException) -> bool:
     return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
 
@@ -325,7 +332,9 @@ def require_agent_creation_principal(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentRuntimePrincipal:
     try:
-        return require_agent_runtime_principal(slug, request, user, conn)
+        principal = require_agent_runtime_principal(slug, request, user, conn)
+        refuse_paused_agent(principal.agent, (principal.user or {}).get("id"))
+        return principal
     except HTTPException as exc:
         if (
             _is_agent_not_found(exc)
