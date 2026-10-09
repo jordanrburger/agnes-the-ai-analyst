@@ -25,7 +25,7 @@ PROFILE = (ROOT / "app" / "web" / "templates" / "profile.html").read_text(encodi
 DOCS = (ROOT / "app" / "user_docs" / "agents.md").read_text(encoding="utf-8")
 
 FNS = [
-    "cardOf", "mayEdit", "isRecipient", "ownerLabel", "ownerFirstName", "viaGroupsText", "viaEveryone", "viaCardText",
+    "cardOf", "mayEdit", "isRecipient", "isPaused", "ownerLabel", "ownerFirstName", "viaGroupsText", "viaEveryone", "viaCardText",
     "sharedMetaHtml", "canChatWith", "callButtonHtml", "statusPill", "possessive", "aboutCallout", "aboutStateCallout",
     "aboutViaLineHtml", "aboutToolsHtml", "reachAreaHtml", "reachInnerHtml", "aboutActionsHtml",
     "withheldCardLine", "metaLineHtml", "trailingControlHtml", "agentName", "agentMarkHtml", "attentionLineHtml",
@@ -246,7 +246,7 @@ def test_reach_rows_hidden_phrase_open_ended_and_acts_as_owner():
     }
     prelude = f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};"
     html = _out("reachInnerHtml(a)", prelude=prelude)
-    assert "It answers with Dana’s access, limited to" in html
+    assert "It answers with Dana’s access<" in html
     assert "Sales pipeline · Churn · <span" in html and "1 collection you can&#39;t see" in html
     assert "Everything Dana can reach" in html and "2 items you can’t see" in html
     assert html.index("Data</div>") < html.index("Skills</div>") < html.index("Memory</div>")
@@ -271,7 +271,8 @@ def test_open_ended_agent_gets_a_callout_and_connections_merge_into_one_warning(
 def test_reach_empty_copy_depends_on_ready_or_draft():
     prelude = "aboutReach = { id: 'a1', state: 'ok', data: { areas: [], acts_as_owner: [] } };"
     ready = _out("reachInnerHtml(a)", prelude=prelude)
-    assert "No data, skills or connections are attached. It answers from its instructions." in ready
+    assert "Nothing is attached yet, so it can’t read data." in ready
+    assert "limited to" not in ready
     draft = _row()
     draft["card"]["status"] = "draft"
     assert "Nothing is attached to this agent yet." in _out("reachInnerHtml(a)", draft, prelude)
@@ -362,3 +363,19 @@ def test_profile_agent_rows_link_to_the_about_page():
 
 def test_user_docs_describe_what_recipients_see():
     assert "Shared with you" in DOCS and "About" in DOCS and "Draft · may still change" in DOCS
+
+
+def test_open_ended_heading_drops_limited_to():
+    data = {"areas": [{"area": "data", "open_ended": True, "items": [], "hidden_count": 0}], "acts_as_owner": []}
+    html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
+    assert "It answers with Dana’s access</h3>" in html and "limited to" not in html
+
+
+def test_paused_agent_pill_card_and_about_chat():
+    dead = _row(ownership={"owner_active": False})
+    assert "Paused" in _out("statusPill(a)", dead) and "Ready" not in _out("statusPill(a)", dead)
+    card = _out("agentCard(a)", dead)
+    assert "Paused" in card and "/chat?agent=" not in card
+    about = _out("aboutActionsHtml(a)", dead)
+    assert "href=" not in about and about.count("disabled") == 2
+    assert "Dana Novak (deactivated)" in _out("sharedMetaHtml(a)", dead)

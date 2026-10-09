@@ -63,3 +63,10 @@
 ### Internal
 
 - `get_info_by_ids` returns `active` on both backends.
+- **A paused agent no longer looks usable.** When the owner's account is
+  deactivated, the About page shows a "Paused" pill with Chat disabled, the
+  card shows a muted "Paused" label instead of Chat, and the chat composer and
+  Send button are disabled with the paused line as the reason.
+- **Clearer reach wording.** An open-ended agent's heading no longer says
+  "limited to" above the open-ended note, and an agent with nothing attached
+  says "Nothing is attached yet, so it can't read data" on About and in chat.
