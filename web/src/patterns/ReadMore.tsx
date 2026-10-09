@@ -33,7 +33,6 @@ export function ReadMore({ lines = 4, children }: ReadMoreProps) {
         className="read-more__body"
         data-open={open ? 'true' : 'false'}
         data-clamped={clamped ? 'true' : 'false'}
-        inert={clamped}
         style={{ '--read-more-lines': lines } as CSSProperties}
       >
         {children}
