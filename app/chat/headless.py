@@ -378,6 +378,7 @@ async def _kill_abandoned(manager, chat_id: str, reason: str, *, archive: bool =
         await manager.kill(chat_id, reason=reason, revoke_preview_tokens=False)
     except Exception:
         logger.exception("headless: kill of an abandoned one-shot session failed for %s", chat_id)
+        return
     if archive:
         try:
             manager.archive_abandoned_session(chat_id)

@@ -617,6 +617,7 @@ class _OneShotManager:
         self.attach_error = attach_error
         self.killed: list[tuple] = []
         self.archived: list[str] = []
+        self.kill_error = None
         self.sink = None
         self.expected: list[tuple] = []
         self.detached = 0
@@ -647,6 +648,8 @@ class _OneShotManager:
     async def kill(self, chat_id, *, reason, revoke_preview_tokens=True):
         self.killed.append((chat_id, reason))
         self.revoked_previews = revoke_preview_tokens
+        if self.kill_error is not None:
+            raise self.kill_error
 
     def archive_abandoned_session(self, chat_id):
         self.archived.append(chat_id)
@@ -713,6 +716,15 @@ def test_a_one_shot_whose_attach_fails_kills_the_session():
         _run_one_shot(mgr)
     assert mgr.killed == [("chat_1", "one_shot_attach_failed")]
     assert mgr.archived == ["chat_1"]
+
+
+def test_a_failed_kill_leaves_the_session_unarchived_for_the_orphan_reaper():
+    mgr = _OneShotManager(attach_error=RuntimeError("spawn failed"))
+    mgr.kill_error = RuntimeError("teardown failed")
+    with pytest.raises(RuntimeError, match="spawn failed"):
+        _run_one_shot(mgr)
+    assert mgr.killed == [("chat_1", "one_shot_attach_failed")]
+    assert mgr.archived == []
 
 
 def test_a_one_shot_refused_by_the_start_guard_after_create_kills_the_session():
