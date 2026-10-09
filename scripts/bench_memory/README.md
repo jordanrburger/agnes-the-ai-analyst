@@ -122,8 +122,8 @@ workloads on the same machine. Instance-side figures are the per-user `llm_calls
 | `b1` ingest | 19 LoCoMo + 44 LongMemEval relayed sessions | mean 19 s (LoCoMo) / 61 s (LongMemEval), p90 131 s | $10.83 ($0.14–0.19 per turn) |
 | `b1i` ingest | the same 63 sessions | mean 65 s, p90 175 s | $11.65 (about $0.18 per turn) |
 | `b1e2e` | 25 LoCoMo + 26 LongMemEval questions (63 attempts with retries) | — | $7.45 (about $0.12 per attempt) |
-| answers, judges, diagnosis | 229 questions × 6 arms | 8 parallel calls | about $22, of which `a1` on LoCoMo is about $12.40 |
-| **Whole tier** | | **about 1.5–2 h of wall time** | **about $52** |
+| answers, judges, diagnosis | 229 questions × 6 arms | 8 parallel calls | about $30 (measured on the clean-shell run), of which `a1` on LoCoMo is about $12.40 |
+| **Whole tier** | | **about 1.5–2 h of wall time** | **about $60** |
 
 `stack.sh up` takes about 5 minutes once `kai-sandbox:bench` and the pnpm store are cached; the first time on a
 machine it builds the sandbox image, about 15–20 minutes. Keep the machine awake for the whole run: a run that spans
