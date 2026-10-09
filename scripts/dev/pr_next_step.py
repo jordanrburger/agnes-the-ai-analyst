@@ -28,8 +28,8 @@ DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 WATCH_INTERVAL = timedelta(seconds=60)
 WATCH_LIMIT = timedelta(minutes=60)
 WATCH_FAILURES = 3
-HOOK_ATTEMPTS = 8
-HOOK_RETRY_SECONDS = 5.0
+HOOK_ATTEMPTS = 6
+HOOK_RETRY_SECONDS = 4.0
 READY_CREATE_RE = re.compile(r"\bgh\s+pr\s+create\b(?![^;&|]*\s(?:--draft|-d)\b)")
 OPENED_READY_NOTE = (
     "You opened this PR ready, not as a draft: Devin, the approval and the merge queue can now land it with no "
