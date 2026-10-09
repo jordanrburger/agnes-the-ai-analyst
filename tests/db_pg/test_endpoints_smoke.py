@@ -176,11 +176,6 @@ class TestPhoneNumbersSmoke:
 
 
 class TestPreferredLanguageSmoke:
-    COVERED_ROUTES = {
-        "GET /api/me/preferences/language",
-        "PUT /api/me/preferences/language",
-    }
-
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
         read = c.get("/api/me/preferences/language", headers=h)
