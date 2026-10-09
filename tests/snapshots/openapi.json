@@ -46102,6 +46102,37 @@
         "title": "TriggerWithSecretOut",
         "type": "object"
       },
+      "TurnStatusResponse": {
+        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript.",
+        "properties": {
+          "last_assistant_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Assistant Message Id"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "possibly_running",
+              "uncertain",
+              "idle"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "TurnStatusResponse",
+        "type": "object"
+      },
       "UiPreviewFeedbackRow": {
         "properties": {
           "comment": {
@@ -93165,6 +93196,71 @@
           }
         },
         "summary": "Prepare Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/status": {
+      "get": {
+        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.",
+        "operationId": "get_turn_status_api_chat_sessions__chat_id__status_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Turn Status",
         "tags": [
           "chat"
         ]
