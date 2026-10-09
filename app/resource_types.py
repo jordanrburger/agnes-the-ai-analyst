@@ -839,10 +839,7 @@ def _agent_blocks() -> list[Block]:
 
     Agents are assistants a user composes in the Agent builder (v103). One
     synthetic block ``"Agents"`` holds all live (non-soft-deleted) agents; the
-    ``resource_id`` is ``agents.id``. Unlike most resource types, agent grants
-    are usually written by the OWNER through the Library's Share action rather
-    than by an admin here — this projection exists so an admin can still see
-    and correct them.
+    ``resource_id`` is ``agents.id``.
     """
     from src.repositories import agents_repo
 
@@ -1430,8 +1427,9 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Agents",
         description=(
             "An assistant composed in the Agent builder. Grant a group access "
-            "so its members can use the agent. Owners normally write these "
-            "grants themselves via the Library's Share action."
+            "so its members can use the agent, on its owner's access. Owners "
+            "share their own agents from the Agents page; each new group waits "
+            "for an admin's approval on Content → Agents."
         ),
         id_format="<agent_id>",
         list_blocks=_agent_blocks,
