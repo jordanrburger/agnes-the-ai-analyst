@@ -49,7 +49,7 @@
       "title": "MCP source",
       "chrome": "admin",
       "admin": true,
-      "entity": "mcp_source"
+      "entity": "admin_mcp_source"
     },
     {
       "path": "/admin/mcp-tools/{tool_id}/grants",
