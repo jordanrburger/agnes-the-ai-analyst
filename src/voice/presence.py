@@ -28,6 +28,7 @@ def presence_payload(call: dict, agent: dict) -> dict[str, Any]:
         "state": call.get("state"),
         "connected_at": _iso(call.get("connected_at")),
         "end_reason": call.get("end_reason"),
+        "chat_session_id": call.get("chat_session_id"),
         "at": datetime.now(UTC).isoformat(),
     }
 

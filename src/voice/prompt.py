@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.voice.provider import END_CALL_TOOL
+
 _DISCLOSURE = {
     "cs": "Dobrý den, tady {agent}, asistent s umělou inteligencí. Jak vám mohu pomoci?",
     "en": "Hi, this is {agent}, an AI assistant. How can I help?",
@@ -17,13 +19,8 @@ def _lang(language: str) -> str:
     return language if language in _DISCLOSURE else "en"
 
 
-def _person(agent_name: str, person_name: str | None) -> str:
-    return person_name.strip() if person_name and person_name.strip() else agent_name
-
-
-def compose_voice_instruction(*, resolved_text: str, agent_name: str, person_name: str | None, language: str) -> str:
+def compose_voice_instruction(*, resolved_text: str, agent_name: str, language: str) -> str:
     lang = _lang(language)
-    person = _person(agent_name, person_name)
     disclosure = _DISCLOSURE[lang].format(agent=agent_name)
     appendix = [
         "",
@@ -34,8 +31,15 @@ def compose_voice_instruction(*, resolved_text: str, agent_name: str, person_nam
         ),
         f'Open the call with this AI disclosure, in substance: "{disclosure}"',
         (
-            f"You are an AI assistant, not {person}. Never claim to be {person} and never promise a decision, "
-            f'approval or commitment on their behalf; say "that is a question for {person}" instead.'
+            "Play the role your instructions above describe, as a sparring partner. Give substantive answers: "
+            "what that person would most likely say, ask or push back on, and why, grounded in your instructions. "
+            "Do not deflect questions to anyone else."
+        ),
+        (
+            "You are an AI, not the real person. Never claim to be them and never make a binding decision, "
+            "approval or commitment on their behalf. Only when the caller asks you to decide or approve "
+            "something, say once and briefly that the real decision is theirs, then still give your best read "
+            "of what they would most likely decide."
         ),
         (
             "Give short spoken answers, one question at a time. Never use lists, headings, markdown or symbols "
@@ -44,6 +48,11 @@ def compose_voice_instruction(*, resolved_text: str, agent_name: str, person_nam
         (
             "This voice mode cannot look up data or take actions. If the caller asks for data or an action, "
             "say so and suggest they continue in the text chat with this agent."
+        ),
+        (
+            f"When the caller ends the conversation or says goodbye, say a short goodbye, then hang up by invoking "
+            f"the {END_CALL_TOOL} function as a tool call. Never say the function's name out loud. Never invoke it "
+            "while the caller still wants to talk."
         ),
     ]
     return resolved_text.rstrip() + "\n" + "\n".join(appendix)

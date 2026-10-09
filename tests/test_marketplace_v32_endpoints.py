@@ -560,6 +560,23 @@ def test_curated_doc_endpoint_sets_attachment_disposition(seeded_app):
     assert "attachment" not in r.headers.get("content-disposition", "").lower()
 
 
+def test_curated_doc_endpoint_serves_cjk_filename(seeded_app):
+    data_dir = _seed_marketplace_with_doc(seeded_app)
+    (data_dir / "marketplaces" / "dl-mp" / "docs" / "报告.md").write_text("# Report\n", encoding="utf-8")
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+    r = client.get(
+        "/api/marketplace/curated/dl-mp/demo/doc/docs/报告.md",
+        headers=headers,
+    )
+
+    assert r.status_code == 200
+    disposition = r.headers.get("content-disposition", "")
+    assert "attachment" in disposition.lower()
+    assert "filename*=utf-8''" in disposition
+
+
 def test_curated_doc_endpoint_rejects_non_allowlist_extension(seeded_app):
     """The /doc endpoint refuses to serve a file whose extension isn't in
     the allowlist (PDF / Markdown / plain text). Defense-in-depth even when

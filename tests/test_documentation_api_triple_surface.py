@@ -79,6 +79,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
+    "/api/v1/sessions/{session_id}/files": ("agent files", "agent_session_files"),
+    "/api/v1/sessions/{session_id}/files/download": ("agent file", "agent_session_file_download"),
+    "/api/v1/sessions/{session_id}/files/link": ("agent file", "agent_session_file_download"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -329,6 +332,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    "/api/v1/agents/{slug}/tools": ("agent tools", "agent_tools"),
     # Agent run history (agent-operations-surface design, wave 1).
     "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
     # `agnes agent run` became a group (show | outcome) with §G; the bare
@@ -868,6 +872,13 @@ _AGENT_JOB_FILES_REASON = (
     "inlined base64 under a small size cap, else a `download_url` + "
     "metadata pointing back at it) — a JSON-shaped tool result, never the "
     "raw byte-stream the REST route itself serves."
+)
+_AGENT_SHARED_FILE_REASON = (
+    "unauthenticated signed-link download of an agent-produced file — the URL "
+    "is minted by `POST /api/v1/sessions/{session_id}/files/link` (CLI: `agnes "
+    "agent file --link`, MCP: the signed `download_url` of "
+    "`agent_session_file_download`) and is meant to be opened in a browser, so "
+    "it has no CLI verb or tool of its own"
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -1424,6 +1435,11 @@ _EXEMPT: dict[str, str] = {
         "scriptable analyst task, so no CLI verb; and an agent must not hold a "
         "lever that deletes other people's agents, so no MCP tool"
     ),
+    "/api/admin/agents/{agent_id}/tools": (
+        "admin diagnostic of another person's effective tools on an agent, read-only "
+        "with no execution path (CLI: `agnes admin mcp effective-tools`). An agent must "
+        "not inspect other people's access, same posture as /api/admin/agents, so no MCP tool"
+    ),
     "/api/admin/agents/{agent_id}/revoke-tokens": (
         "admin-console governance write behind /admin/agents: revoking every "
         "live agent PAT of another person's agent when offboarding them. Same "
@@ -1850,6 +1866,15 @@ _EXEMPT: dict[str, str] = {
         "Twilio status callback that closes a phone call when the caller hangs "
         "up - Twilio is the only caller, signed; no human or agent surface"
     ),
+    "/api/voice/twilio/extension": (
+        "Twilio Gather callback that routes a switchboard call by agent extension - "
+        "Twilio is the only caller, signed; a phone call is audio that neither the "
+        "CLI nor an MCP client can carry"
+    ),
+    "/api/voice/twilio/pin": (
+        "Twilio Gather callback that checks the caller's phone PIN for a PIN-protected "
+        "agent - Twilio is the only caller, signed; no human or agent surface"
+    ),
     "/api/admin/voice-secrets": (
         "voice-call secrets presence (never a value) - CLI-reachable via "
         "`agnes admin voice-secret status`, deliberately never MCP-exposed per "
@@ -1879,6 +1904,11 @@ _EXEMPT: dict[str, str] = {
         "removing one of the caller's phone numbers - profile page only; "
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
+    ),
+    "/api/me/phone-pin": (
+        "caller's own personal phone PIN (status, set or change, remove) - profile "
+        "page only; the PIN is the second factor the phone channel asks for on a "
+        "PIN-protected agent, so setting it is session-only and never an agent's action"
     ),
     "/api/me/phone-calls": (
         "caller's own recent phone calls, the spoofing mitigation of the voice "
@@ -2252,6 +2282,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
     "/api/v1/jobs/{job_id}/files": _AGENT_JOB_FILES_REASON,
     "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
+    "/api/v1/files/shared/{token}": _AGENT_SHARED_FILE_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
@@ -3580,6 +3611,12 @@ _EXEMPT: dict[str, str] = {
     # terminal client holds a status socket, so there is no CLI verb, and an
     # agent's view of "what are my conversations doing" is already the
     # `status` field on GET /api/chat/sessions, so no MCP tool either.
+    "/api/chat/sessions/{chat_id}/status": (
+        "polled by the web page that reloaded mid-answer and has no live socket yet, "
+        "to keep its running indicator honest; a terminal client holds a stream or "
+        "reads the transcript, and an agent sees the same fact as `status` on "
+        "GET /api/chat/sessions, so no CLI verb or MCP tool"
+    ),
     "/api/chat/status/ticket": (
         "one-shot 60 s ticket that only opens the browser's per-user status "
         "WebSocket (WS /api/chat/status/stream); same kind of route as the "

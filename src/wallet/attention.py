@@ -1,9 +1,12 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from src.wallet.units import atomic_to_usd
+
+if TYPE_CHECKING:
+    from src.wallet.shortfall import BalanceObservation
 
 LiveKind = Literal[
     "low_balance",
@@ -11,12 +14,18 @@ LiveKind = Literal[
     "reconciliation_stale",
     "unexplained_outflow",
     "overdue_settlement",
+    "balance_shortfall",
 ]
 LiveSeverity = Literal["urgent", "warning"]
 NoticeSeverity = Literal["urgent", "warning", "info"]
 ReconciliationStatus = Literal["current", "delayed", "halted"]
 ScanFailure = Literal[
-    "provider_refused_range", "provider_capacity_insufficient", "provider_unavailable", "not_configured", "other"
+    "provider_refused_range",
+    "provider_capacity_insufficient",
+    "provider_unavailable",
+    "provider_rate_limited",
+    "not_configured",
+    "other",
 ]
 
 NoticeWorkflow = Literal["condition", "investigation", "activity"]
@@ -31,6 +40,7 @@ class NoticeClass:
 NOTICE_CLASSES: dict[str, NoticeClass] = {
     "purchase.unresolved": NoticeClass("urgent", "condition"),
     "wallet.low_balance": NoticeClass("urgent", "condition"),
+    "wallet.balance_shortfall": NoticeClass("urgent", "condition"),
     "wallet.scan_halted": NoticeClass("urgent", "condition"),
     "wallet.rpc_mismatch": NoticeClass("urgent", "condition"),
     "access.delivery_unrecoverable": NoticeClass("urgent", "condition"),
@@ -74,6 +84,7 @@ _NOTICE_COMPOUND_KEYS = {
 _KIND_ORDER: tuple[LiveKind, ...] = (
     "reconciliation_halted",
     "reconciliation_stale",
+    "balance_shortfall",
     "unexplained_outflow",
     "overdue_settlement",
     "low_balance",
@@ -134,6 +145,35 @@ def _condition(
     )
 
 
+def balance_shortfall_incident_key(network: Any, address: Any) -> str | None:
+    parts = (_key_part(network), _key_part(address))
+    if None in parts:
+        return None
+    return f"balance_shortfall:balance:{parts[0]}:{str(parts[1]).lower()}"
+
+
+def _shortfall_condition(shortfall: "BalanceObservation") -> LiveCondition:
+    key = str(balance_shortfall_incident_key(shortfall.network, shortfall.address))
+    return LiveCondition(
+        key=key,
+        incident_key=key,
+        kind="balance_shortfall",
+        severity="urgent",
+        entity_type="wallet",
+        entity_id=shortfall.wallet_id,
+        title=f"{atomic_to_usd(shortfall.shortfall_atomic)} USD below the amount Agnes can account for",
+        detail=(
+            f"Ledger {atomic_to_usd(shortfall.ledger_balance or 0)} USD, signed Wallet Purchases"
+            f" {atomic_to_usd(shortfall.signed_pending or 0)} USD, observed chain balance"
+            f" {atomic_to_usd(shortfall.chain_balance or 0)} USD at block {shortfall.block_number}."
+            " This is a lower bound, not a proven loss."
+        ),
+        action_label="Open reconciliation",
+        action_href="/wallet/reconciliation",
+        since=None,
+    )
+
+
 def reconciliation_status(
     halted_reason: str | None,
     scan_checked_at: datetime | None,
@@ -157,6 +197,7 @@ class ScanView:
     checked_through: datetime | None
     failure: str | None
     started_at: datetime
+    failure_detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +213,9 @@ _FAILURE_CAUSES = {
         "The blockchain data provider accepts queries too small for Agnes to catch up with the chain."
     ),
     "provider_unavailable": "The blockchain data provider is not answering Agnes's requests.",
+    "provider_rate_limited": (
+        "The blockchain data provider is limiting Agnes's requests. Agnes will retry automatically."
+    ),
     "not_configured": "No blockchain data provider is configured for this network.",
     "other": "The reconciliation job failed with an internal error.",
 }
@@ -227,6 +271,8 @@ def _stalled(
     behind_since = scan.checked_through or scan.started_at
     urgent = now - behind_since > settings.urgent_after or overdue_before_stall > 0
     has_signed = int(awaiting.get("count") or 0) > 0
+    restore = () if scan.failure == "provider_rate_limited" else ("An Agnes administrator must restore checking.",)
+    answer = (f"Provider answer: {scan.failure_detail}",) if scan.failure and scan.failure_detail else ()
     return _condition(
         "reconciliation_stale",
         "urgent" if urgent else "warning",
@@ -236,7 +282,8 @@ def _stalled(
             (
                 _unconfirmed(awaiting, now),
                 f"Cause: {_cause(scan, settings, now)}",
-                "An Agnes administrator must restore checking.",
+                *answer,
+                *restore,
             )
         ),
         action_label="Review signed purchases" if has_signed else "Open reconciliation",
@@ -257,6 +304,7 @@ def live_conditions(
     overdue_before_stall: int,
     unexplained: dict[str, Any],
     now: datetime,
+    shortfall: "BalanceObservation | None" = None,
 ) -> list[LiveCondition]:
     found: list[LiveCondition] = []
     status = reconciliation_status(scan.halted_reason, scan.checked_at, settings.stale_after, now, scan.checked_through)
@@ -278,6 +326,8 @@ def live_conditions(
         )
     elif status == "delayed":
         found.append(_stalled(wallet_id, scan, settings, awaiting, overdue_before_stall, now))
+    if shortfall is not None and shortfall.status == "shortfall":
+        found.append(_shortfall_condition(shortfall))
     if int(unexplained.get("count") or 0) > 0:
         found.append(
             _condition(
@@ -338,6 +388,8 @@ def notice_workflow(kind: str) -> NoticeWorkflow:
 
 def notice_incident_key(kind: str, payload: dict[str, Any], *, wallet_id: str | None = None) -> str | None:
     payload = payload if isinstance(payload, dict) else {}
+    if kind == "wallet.balance_shortfall":
+        return balance_shortfall_incident_key(payload.get("network"), payload.get("address"))
     live = _NOTICE_TO_LIVE.get(kind)
     if live is not None:
         target = payload.get("wallet_id") or wallet_id

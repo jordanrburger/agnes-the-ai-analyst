@@ -9,10 +9,10 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0234_admin_queue_backlog"
-_RESOLVED_BY = "0235_notifications_resolved_by"
-_SEEN = "0236_notification_inbox_seen"
-_REWRITE = "0237_rewrite_inbox_row_wording"
+_PREV = "0242_admin_queue_backlog"
+_RESOLVED_BY = "0243_notifications_resolved_by"
+_SEEN = "0244_notification_inbox_seen"
+_REWRITE = "0245_rewrite_inbox_row_wording"
 _O, _C = "“", "”"
 
 

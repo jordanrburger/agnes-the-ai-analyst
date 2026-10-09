@@ -153,6 +153,35 @@ def test_listing_skips_the_workspace_template(data_dir: Path, monkeypatch: pytes
     assert "scaffolds" not in requested and "snapshots" not in requested
 
 
+def test_listing_skips_the_synthesized_semantic_tree(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict
+) -> None:
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.params.get("path") or "")
+        if request.url.params.get("path") == "outputs":
+            return _entries({"name": "report.docx", "path": "outputs/report.docx", "type": "file", "size": 10})
+        if request.url.params.get("path") == "semantic":
+            raise AssertionError("walked into the synthesized semantic tree")
+        return _entries(
+            {"name": "outputs", "path": "outputs", "type": "dir"},
+            {"name": "semantic", "path": "semantic", "type": "dir"},
+        )
+
+    client = _make_client(data_dir, monkeypatch, handler)
+    body = client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()
+    assert [f["path"] for f in body["files"]] == ["outputs/report.docx"]
+    assert "semantic" not in requested
+
+
+def test_semantic_toplevel_matches_the_archive_prefix() -> None:
+    from app.api import kai
+    from app.chat.kai_engine_files import SEMANTIC_TOPLEVEL
+
+    assert kai._SEMANTIC_ARC_PREFIX == f"{SEMANTIC_TOPLEVEL}/"
+
+
 def test_listing_skips_an_operators_own_template_tree(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict, tmp_path: Path
 ) -> None:

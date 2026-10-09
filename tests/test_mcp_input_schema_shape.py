@@ -81,8 +81,8 @@ def test_admin_api_refuses_a_malformed_schema_on_update(seeded_app):
 
 
 class _Sources:
-    def get(self, source_id):
-        return {"id": source_id, "name": "up", "enabled": True}
+    def list_all(self, *, enabled_only=False):
+        return [{"id": "src-up", "name": "up", "enabled": True}]
 
 
 class _Tools:
@@ -107,35 +107,29 @@ def _row(name, schema):
 
 def test_one_stored_bad_schema_does_not_stop_the_other_tools(monkeypatch):
     pytest.importorskip("mcp", reason="mcp SDK not installed")
-    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp import tools_generator as tg
 
     rows = [_row("first_ok", GOOD), _row("broken", {"required": 5}), _row("last_ok", GOOD)]
     monkeypatch.setattr(tg, "mcp_sources_repo", lambda: _Sources())
     monkeypatch.setattr(tg, "tool_registry_repo", lambda: _Tools(rows))
-    monkeypatch.setattr("src.wallet.access_classify.without_purchased", lambda rows, key: rows)
+    monkeypatch.setattr("src.wallet.access_classify.purchased_source_ids", lambda: frozenset())
 
-    registered = tg.register_passthrough_tools(MCPServer("t"), caller_id_fn=lambda: None)
+    catalog = tg.passthrough_catalog()
 
-    assert registered == ["first_ok", "last_ok"]
+    assert sorted(catalog.serveable) == ["first_ok", "last_ok"]
+    assert catalog.skipped == {"t-broken": "schema_invalid"}
 
 
-def test_a_dunder_argument_does_not_shadow_the_forwarding_helper(monkeypatch):
+def test_a_dunder_property_makes_the_tool_unservable(monkeypatch):
     from app.api.mcp import tools_generator as tg
 
-    seen = {}
+    rows = [_row("dunder", {"type": "object", "properties": {"__forward": {"type": "string"}}})]
+    monkeypatch.setattr(tg, "mcp_sources_repo", lambda: _Sources())
+    monkeypatch.setattr(tg, "tool_registry_repo", lambda: _Tools(rows))
+    monkeypatch.setattr("src.wallet.access_classify.purchased_source_ids", lambda: frozenset())
 
-    async def fake_forward(**kwargs):
-        seen.update(kwargs)
-        return "ok"
+    catalog = tg.passthrough_catalog()
 
-    monkeypatch.setattr(tg, "_forward_with_gates", fake_forward)
-    fn = tg._make_passthrough_callable(
-        {"id": "s", "name": "up"},
-        "tool",
-        {"type": "object", "properties": {"__forward": {"type": "string"}, "q": {"type": "string"}}},
-    )
-
-    assert asyncio.run(fn(__forward="x", q="y")) == "ok"
-    assert seen["arguments"] == {"__forward": "x", "q": "y"}
+    assert catalog.serveable == {}
+    assert catalog.skipped == {"t-dunder": "schema_invalid"}
