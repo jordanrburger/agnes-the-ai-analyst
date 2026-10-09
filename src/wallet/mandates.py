@@ -11,6 +11,8 @@ from src.wallet.settings import authorization_ceiling_view
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 PERIODS = frozenset({"none", "monthly"})
+MAX_SPENDERS = 50
+SPENDER_TYPES = frozenset({"user", "group"})
 MAX_USD = Decimal(1_000_000)
 MAX_TASK_LENGTH = 2000
 TASK_EXAMPLE = "Buy hourly weather data for Prague from weather.example to feed the flood-risk dashboard"
@@ -92,15 +94,77 @@ def _aware(value: datetime) -> datetime:
 
 
 def _check_agent_runnable(funding_user: dict, agent_id: str) -> None:
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
+    from src.wallet import runnable
+
+    if not runnable.agent_runnable(funding_user["id"], agent_id):
+        raise MandateRefused("agent_not_runnable", 403)
+    if not runnable.chat_allowed(funding_user["id"]):
+        raise MandateRefused("chat_access_denied", 403)
+
+
+def _agent_owner_id(agent_id: str) -> str | None:
     from src.repositories import agents_repo
 
-    agent = agents_repo().get_runnable_by_slug(funding_user["id"], agent_id)
-    if agent is None or agent.get("deleted_at") is not None or agent["id"] != agent_id:
-        raise MandateRefused("agent_not_runnable", 403)
-    if not can_access(funding_user["id"], ResourceType.CHAT.value, "chat"):
-        raise MandateRefused("chat_access_denied", 403)
+    agent = agents_repo().get_by_id(agent_id)
+    if agent is None or agent.get("deleted_at") is not None:
+        return None
+    return agent["owner_user_id"]
+
+
+def _resolve_spender_user(ref: str) -> dict:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    found = users.get_by_email_ci(ref) if "@" in ref else users.get_by_id(ref)
+    if found is None:
+        raise MandateRefused("spender_not_found", 422, "no person matches a spender entry")
+    return found
+
+
+def validate_spenders(
+    funding_user: dict,
+    agent_id: str,
+    session_id: str | None,
+    refs: list[tuple[str, str]],
+    held: frozenset[tuple[str, str]] = frozenset(),
+) -> list[tuple[str, str]]:
+    from src.repositories import user_groups_repo
+    from src.wallet.runnable import can_run_agent
+
+    if not refs:
+        return []
+    if session_id is not None or _agent_owner_id(agent_id) != funding_user["id"]:
+        raise MandateRefused(
+            "spenders_owner_only",
+            422,
+            "only the agent owner can share the agent's standing Spending Mandate",
+        )
+    if len(refs) > MAX_SPENDERS:
+        raise MandateRefused("too_many_spenders", 422, f"at most {MAX_SPENDERS} allowed spenders")
+    resolved: set[tuple[str, str]] = set()
+    for kind, ident in refs:
+        if kind not in SPENDER_TYPES:
+            raise MandateRefused("invalid_spender", 422, "a spender is a user or a group")
+        if (kind, ident) in held:
+            resolved.add((kind, ident))
+            continue
+        if kind == "group":
+            if user_groups_repo().get(ident) is None:
+                raise MandateRefused("spender_group_not_found", 422, "no group matches a spender entry")
+            resolved.add(("group", ident))
+            continue
+        person = _resolve_spender_user(ident)
+        if ("user", person["id"]) in held:
+            resolved.add(("user", person["id"]))
+            continue
+        if person["id"] == funding_user["id"]:
+            raise MandateRefused("spender_is_owner", 422, "the owner already spends from their own budget")
+        if person.get("kind", "human") != "human":
+            raise MandateRefused("spender_not_a_person", 422, "a spender must be a person")
+        if not bool(person.get("active", True)) or not can_run_agent(person["id"], agent_id):
+            raise MandateRefused("spender_cannot_run_agent", 422, "a spender must be able to run the agent")
+        resolved.add(("user", person["id"]))
+    return sorted(resolved)
 
 
 def _check_session(funding_user: dict, agent_id: str, session_id: str) -> None:
@@ -158,6 +222,7 @@ def create_mandate_for(
     period: str = "none",
     expires_at: datetime,
     mandate_id: str | None = None,
+    spenders: list[tuple[str, str]] | None = None,
 ) -> dict:
     from src.repositories import wallet_repo
     from src.repositories.wallet_pg import (
@@ -176,11 +241,13 @@ def create_mandate_for(
     _check_authority(funding_user, agent_id)
     if session_id is not None:
         _check_session(funding_user, agent_id, session_id)
+    resolved_spenders = validate_spenders(funding_user, agent_id, session_id, spenders or [])
     wallet = _active_wallet()
     try:
         return wallet_repo().create_mandate_exclusive(
             now,
             mandate_id=mandate_id,
+            spenders=resolved_spenders,
             wallet_id=wallet["id"],
             funding_user_id=funding_user["id"],
             agent_id=agent_id,
@@ -245,12 +312,19 @@ def _raise_if_revision_moved(repo, mandate_id: str, expected_revision: int) -> N
         raise _revision_conflict(fresh)
 
 
-def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: int, changes: dict[str, Any]) -> dict:
+def update_mandate_for(
+    funding_user: dict,
+    mandate_id: str,
+    expected_revision: int,
+    changes: dict[str, Any],
+    spenders: list[tuple[str, str]] | None = None,
+) -> dict:
     from src.repositories import wallet_repo
     from src.repositories.wallet_pg import (
         AllowanceFrozen,
         AllowanceMissing,
         AmountBelowUsage,
+        MandateNoChange,
         MandateNotEditable,
         MandatePurchaseInFlight,
         MandateRevisionConflict,
@@ -263,6 +337,8 @@ def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: i
     if current is None:
         raise MandateRefused("mandate_not_found", 404)
     if current["funding_user_id"] != funding_user["id"]:
+        if spenders is not None:
+            raise MandateRefused("mandate_not_found", 404)
         raise MandateRefused("not_mandate_owner", 403)
     if current["revision"] != expected_revision:
         raise _revision_conflict(current)
@@ -270,16 +346,25 @@ def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: i
     if status != "active":
         raise MandateRefused("mandate_not_active", 409, f"the mandate is {status}")
     now = datetime.now(UTC)
+    held = frozenset((row["principal_type"], row["principal_id"]) for row in repo.spenders_of(mandate_id))
     try:
+        resolved_spenders = (
+            None
+            if spenders is None
+            else validate_spenders(funding_user, current["agent_id"], current["session_id"], spenders, held)
+        )
         values = _edited_values(current, changes, now)
-        if not values:
+        if not values and resolved_spenders is None:
             raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate")
     except MandateRefused as exc:
         if exc.status == 422:
             _raise_if_revision_moved(repo, mandate_id, expected_revision)
         raise
     widening = _is_widening(current, values)
-    if widening:
+    adds_spender = False
+    if resolved_spenders is not None:
+        adds_spender = bool(set(resolved_spenders) - held)
+    if widening or adds_spender:
         _check_authority(funding_user, current["agent_id"])
     try:
         updated = repo.update_mandate(
@@ -289,8 +374,11 @@ def update_mandate_for(funding_user: dict, mandate_id: str, expected_revision: i
             values=values,
             now=now,
             widening=widening,
+            spenders=resolved_spenders,
             audit=ControlAudit(funding_user["id"], "wallet.mandate.updated", "mandate_terms", None, f"mandate:{mandate_id}"),
         )
+    except MandateNoChange:
+        raise MandateRefused("no_changes", 422, "nothing in the request differs from the mandate") from None
     except MandateRevisionConflict as exc:
         fresh = repo.get_mandate(mandate_id)
         if fresh is None:

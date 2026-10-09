@@ -390,6 +390,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_reconciliation",
         "wallet_spend_trend",
         "wallet_my_purchases",
+        "wallet_funding",
         "wallet_status",
         "wallet_top_spend",
         "whoami",
@@ -2608,6 +2609,7 @@ def _wallet_body_for_model(raw: str | None) -> dict:
 def present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
         return {**wallet_error(status, data), "idempotency_key": idempotency_key}
+    funding = {"funding": data["funding"]} if data.get("funding") else {}
     if data.get("quoted"):
         return {
             "quoted": True,
@@ -2619,6 +2621,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
             "asset": data.get("asset"),
             "resource": data.get("resource"),
             "idempotency_key": idempotency_key,
+            **funding,
         }
     delivered = bool(data.get("delivered"))
     out = {
@@ -2632,6 +2635,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
         "headers": data.get("headers") or {},
         "truncated": bool(data.get("truncated")),
         "idempotency_key": idempotency_key,
+        **funding,
         **_wallet_body_for_model(data.get("body_base64")),
     }
     refusal = data.get("refusal")

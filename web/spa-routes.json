@@ -44,6 +44,14 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
+      "path": "/admin/mcp-sources/{source_id}",
+      "spa": false,
+      "title": "MCP source",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "admin_mcp_source"
+    },
+    {
       "path": "/admin/mcp-tools/{tool_id}/grants",
       "spa": true,
       "title": "Tool grants",
@@ -221,6 +229,15 @@
       "chrome": "app",
       "admin": false,
       "legacy": false,
+      "private": true
+    },
+    {
+      "path": "/cli/auth/start",
+      "spa": true,
+      "legacy": false,
+      "title": "Authorize CLI",
+      "chrome": "app",
+      "admin": false,
       "private": true
     },
     {

@@ -158,6 +158,9 @@
   .pf-phone-add input { flex: 1; min-width: 160px; max-width: 240px; font: inherit; font-size: 14px; padding: 0 12px; height: 38px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary); }
   .pf-phone-add input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
   .pf-phone-empty { padding: 10px 0; font-size: 13px; color: var(--ds-text-muted); }
+  .pf-lang-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 12px; margin-bottom: 4px; border-bottom: 1px solid var(--ds-border); flex-wrap: wrap; }
+  .pf-lang-text { display: flex; flex-direction: column; gap: 2px; }
+  .pf-lang-sub { font-size: 13px; color: var(--ds-text-muted); }
   .pf-phone-sub { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--ds-border); font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); }
   .pf-notif-note { margin: 14px 0 0; padding-top: 12px; font-size: 12.5px; border-top: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 
@@ -462,6 +465,26 @@
         </div>
       </summary>
       <div class="dsec-body">
+        <div class="pf-lang-row">
+          <div class="pf-lang-text">
+            <span class="pf-notif-name" id="pf-lang-label">Language</span>
+            <span class="pf-lang-sub">The language of the verification call and of voice calls with agents.</span>
+          </div>
+          <select id="pf-lang" aria-labelledby="pf-lang-label" class="ds-dropdown-native">
+            <option value=""{% if not preferred_language %} selected{% endif %}>Not set</option>
+            <option value="cs"{% if preferred_language == 'cs' %} selected{% endif %}>Czech</option>
+            <option value="en"{% if preferred_language == 'en' %} selected{% endif %}>English</option>
+          </select>
+          {{ ds.dropdown(
+            id='pf-lang-dd', target='pf-lang',
+            aria_label='Language', selected=preferred_language or '',
+            options=[
+              {'value': '', 'label': 'Not set'},
+              {'value': 'cs', 'label': 'Czech'},
+              {'value': 'en', 'label': 'English'},
+            ]
+          ) }}
+        </div>
         <ul class="pf-notif-list" role="list" id="pf-phone-list"></ul>
         <div class="pf-phone-add">
           <input type="tel" id="pf-phone-input" placeholder="+420 600 000 000" autocomplete="tel" aria-label="Phone number">
@@ -469,7 +492,7 @@
         </div>
         <div id="pf-phone-verify" class="pf-notif-verify">
           <ol>
-            <li>Answer the call; it reads a six-digit code twice.</li>
+            <li>Answer the call; it reads a six-digit code three times.</li>
             <li>Enter the code within 10 minutes.</li>
           </ol>
           <div class="pf-notif-verify-row">
@@ -972,6 +995,56 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("pf-phone-input").value = "";
     document.getElementById("pf-phone-code").value = "";
     loadNumbers();
+  });
+  const langEl = document.getElementById("pf-lang");
+  const langBtn = document.getElementById("pf-lang-dd-btn");
+  function showLanguage(value) {
+    langEl.value = value;
+    document.querySelectorAll('#pf-lang-dd-menu [role="menuitemradio"]').forEach(function (item) {
+      const selected = item.getAttribute("data-value") === value;
+      item.classList.toggle("is-selected", selected);
+      item.setAttribute("aria-checked", selected ? "true" : "false");
+      if (selected) document.getElementById("pf-lang-dd-btn-label").textContent = item.textContent.trim();
+    });
+  }
+  function lockLanguage(locked) {
+    langEl.disabled = locked;
+    if (langBtn) langBtn.disabled = locked;
+  }
+  let langStored = langEl.value;
+  let langWanted = langEl.value;
+  let langSaving = false;
+  async function saveLanguage() {
+    langSaving = true;
+    lockLanguage(true);
+    while (langWanted !== langStored) {
+      const sending = langWanted;
+      let resp = null;
+      try {
+        resp = await fetch("/api/me/preferences/language", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: sending || null }),
+        });
+      } catch (err) {
+        resp = null;
+      }
+      if (!resp || !resp.ok) {
+        showError(resp ? await resp.json().catch(() => ({})) : {});
+        langWanted = langStored;
+        break;
+      }
+      const data = await resp.json().catch(() => ({}));
+      langStored = "language" in data ? data.language || "" : sending;
+    }
+    showLanguage(langStored);
+    lockLanguage(false);
+    langSaving = false;
+  }
+  langEl.addEventListener("change", function () {
+    clearError();
+    langWanted = langEl.value;
+    if (!langSaving) saveLanguage();
   });
   const pinState = document.getElementById("pf-pin-state");
   const pinInput = document.getElementById("pf-pin-input");
