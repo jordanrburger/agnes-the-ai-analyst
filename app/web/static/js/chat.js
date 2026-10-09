@@ -8316,7 +8316,7 @@ function renderMessage(m) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
-    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles));
+    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
     if (grounded) {
       const quote = document.createElement("span");
       quote.className = "msg-selection-quote";
@@ -13324,7 +13324,7 @@ const _sentConversions =
       })
     : null;
 
-function _uploadChipsNode(files) {
+function _uploadChipsNode(files, createdAt) {
   const chips = document.createElement("div");
   chips.className = "msg-artifact-chips msg-upload-chips";
   for (const file of files) {
@@ -13335,7 +13335,7 @@ function _uploadChipsNode(files) {
     label.textContent = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
-    if (_sentConversions) _sentConversions.track(chip, file.name);
+    if (_sentConversions) _sentConversions.track(chip, file.name, createdAt);
   }
   return chips;
 }

@@ -41,11 +41,18 @@
     return best ? best.conversion || null : null;
   }
 
-  function sentTracker({ fetchList, getChatId, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  const FRESH_MESSAGE_MS = 300000;
+  const EMPTY_POLLS = 12;
+  const FAILURE_RETRIES = 3;
+  const TERMINAL = new Set(["ready", "failed", "refused", "unavailable"]);
+
+  function sentTracker({ fetchList, getChatId, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
     const tracked = new Map();
     let pollTimer = null;
     let kickTimer = null;
     let polls = 0;
+    let failures = 0;
+    let sequence = 0;
     let running = false;
 
     function forget() {
@@ -55,8 +62,20 @@
       }
     }
 
+    function newestWithName(entry) {
+      for (const other of tracked.values()) {
+        if (other.name !== entry.name) continue;
+        if (other.createdAt > entry.createdAt || (other.createdAt === entry.createdAt && other.order > entry.order)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     function show(chip, entry, status) {
       entry.fetched = true;
+      if (!newestWithName(entry)) status = null;
+      if (status === null) entry.emptyPolls += 1;
       if (entry.status === status) return;
       entry.status = status;
       if (entry.badge) entry.badge.remove();
@@ -64,13 +83,20 @@
       if (entry.badge) chip.appendChild(entry.badge);
     }
 
-    function wantsAnother() {
-      return [...tracked.values()].some((entry) => !entry.fetched);
+    function waiting(entry) {
+      if (entry.status === "pending") return true;
+      return entry.status === null && entry.fresh && entry.emptyPolls < EMPTY_POLLS;
+    }
+
+    function release() {
+      for (const [chip, entry] of tracked) {
+        if (entry.fetched && !waiting(entry)) tracked.delete(chip);
+      }
     }
 
     function schedulePoll() {
       if (pollTimer !== null) return;
-      if (![...tracked.values()].some((entry) => entry.status === "pending")) return;
+      if (![...tracked.values()].some(waiting)) return;
       pollTimer = setTimer(() => {
         pollTimer = null;
         polls += 1;
@@ -91,11 +117,24 @@
       }
       running = false;
       if (Array.isArray(listed)) {
+        failures = 0;
         const chatId = getChatId();
         for (const [chip, entry] of tracked) show(chip, entry, pickConversion(listed, entry.name, chatId));
+        release();
+        schedulePoll();
+        return;
       }
-      if (wantsAnother()) kick();
-      else schedulePoll();
+      failures += 1;
+      if (failures >= FAILURE_RETRIES) {
+        tracked.clear();
+        return;
+      }
+      if (pollTimer === null) {
+        pollTimer = setTimer(() => {
+          pollTimer = null;
+          refresh();
+        }, SLOW_DELAY_MS);
+      }
     }
 
     function kick() {
@@ -106,10 +145,25 @@
       }, 0);
     }
 
-    function track(chip, name) {
+    function track(chip, name, createdAt) {
       if (!isConvertible(name)) return;
-      tracked.set(chip, { name, status: null, badge: null, fetched: false, seen: false });
+      forget();
+      const created = createdAt ? Date.parse(createdAt) : NaN;
+      const fresh = Number.isNaN(created) || now() - created < FRESH_MESSAGE_MS;
+      sequence += 1;
+      tracked.set(chip, {
+        name,
+        status: null,
+        badge: null,
+        fetched: false,
+        seen: false,
+        fresh,
+        emptyPolls: 0,
+        order: sequence,
+        createdAt: Number.isNaN(created) ? Infinity : created,
+      });
       polls = 0;
+      failures = 0;
       if (pollTimer !== null) {
         clearTimer(pollTimer);
         pollTimer = null;

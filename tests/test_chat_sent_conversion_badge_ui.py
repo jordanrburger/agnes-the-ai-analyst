@@ -50,9 +50,10 @@ function attachedRoot() { const root = makeEl("div"); root.isConnected = true; r
 function upload(over) {
   return Object.assign({ id: "cup_1", filename: "report.docx", owner_chat_id: "chat-1", visible_chat_ids: ["chat-1"], created_at: "2026-10-09T10:00:00Z", conversion: null }, over);
 }
+const NOW = Date.parse("2026-10-09T12:00:00Z");
 function tracker(listFn, chatId = "chat-1") {
   let calls = 0;
-  const t = Badge.sentTracker({ fetchList: async () => { calls += 1; return listFn(calls); }, getChatId: () => chatId, setTimer: fakeSetTimer, clearTimer: fakeClearTimer });
+  const t = Badge.sentTracker({ fetchList: async () => { calls += 1; return listFn(calls); }, getChatId: () => chatId, setTimer: fakeSetTimer, clearTimer: fakeClearTimer, now: () => NOW });
   return { t, calls: () => calls };
 }
 """
@@ -172,22 +173,101 @@ console.log(JSON.stringify({ size: t.size(), calls: calls(), live: timers.filter
     assert result == {"size": 0, "calls": 1, "live": 0}
 
 
-def test_a_failed_lookup_leaves_the_chip_unmarked_and_stops():
+def test_a_failing_lookup_is_retried_slowly_and_then_given_up():
     result = _node_run(
         """
 const root = attachedRoot();
 const chip = chipIn(root);
-const t = Badge.sentTracker({ fetchList: async () => { throw new Error("offline"); }, getChatId: () => "chat-1", setTimer: fakeSetTimer, clearTimer: fakeClearTimer });
+let calls = 0;
+const t = Badge.sentTracker({ fetchList: async () => { calls += 1; throw new Error("offline"); }, getChatId: () => "chat-1", setTimer: fakeSetTimer, clearTimer: fakeClearTimer, now: () => NOW });
 t.track(chip, "report.docx");
-await fire(3);
-console.log(JSON.stringify({ badges: badges(chip) }));
+await fire(1);
+const afterFirst = { calls, delays: timers.filter((x) => x.live).map((x) => x.delay) };
+await fire(10);
+console.log(JSON.stringify({ afterFirst, calls, badges: badges(chip), size: t.size(), live: timers.filter((x) => x.live).length }));
 """
     )
-    assert result == {"badges": []}
+    assert result == {"afterFirst": {"calls": 1, "delays": [60000]}, "calls": 3, "badges": [], "size": 0, "live": 0}
+
+
+def test_a_conversion_that_starts_after_the_first_lookup_still_shows():
+    result = _node_run(
+        """
+const root = attachedRoot();
+const chip = chipIn(root);
+const { t, calls } = tracker((n) => [upload({ conversion: n === 1 ? null : n === 2 ? "pending" : "ready" })]);
+t.track(chip, "report.docx", "2026-10-09T11:59:30Z");
+await fire(1);
+const first = badges(chip);
+await fire(1);
+const second = badges(chip);
+await fire(1);
+console.log(JSON.stringify({ first, second, third: badges(chip), calls: calls() }));
+"""
+    )
+    assert result == {"first": [], "second": ["pending"], "third": ["ready"], "calls": 3}
+
+
+def test_an_old_message_without_a_conversion_is_looked_up_once():
+    result = _node_run(
+        """
+const root = attachedRoot();
+const chip = chipIn(root);
+const { t, calls } = tracker(() => [upload({ conversion: null })]);
+t.track(chip, "report.docx", "2026-10-01T09:00:00Z");
+await fire(5);
+console.log(JSON.stringify({ calls: calls(), size: t.size(), live: timers.filter((x) => x.live).length }));
+"""
+    )
+    assert result == {"calls": 1, "size": 0, "live": 0}
+
+
+def test_a_fresh_message_stops_waiting_after_a_bounded_number_of_lookups():
+    result = _node_run(
+        """
+const root = attachedRoot();
+const chip = chipIn(root);
+const { t, calls } = tracker(() => [upload({ conversion: null })]);
+t.track(chip, "report.docx", "2026-10-09T11:59:30Z");
+await fire(40);
+console.log(JSON.stringify({ calls: calls(), size: t.size() }));
+"""
+    )
+    assert result == {"calls": 12, "size": 0}
+
+
+def test_only_the_newest_chip_of_a_replaced_file_takes_the_status():
+    result = _node_run(
+        """
+const root = attachedRoot();
+const older = chipIn(root);
+const newer = chipIn(root);
+const { t } = tracker(() => [upload({ conversion: "pending" })]);
+t.track(older, "report.docx", "2026-10-09T11:00:00Z");
+t.track(newer, "report.docx", "2026-10-09T11:59:00Z");
+await fire(1);
+console.log(JSON.stringify({ older: badges(older), newer: badges(newer) }));
+"""
+    )
+    assert result == {"older": [], "newer": ["pending"]}
+
+
+def test_a_chip_with_a_final_status_is_not_kept_after_its_lookup():
+    result = _node_run(
+        """
+const root = attachedRoot();
+const chip = chipIn(root);
+const { t } = tracker(() => [upload({ conversion: "ready" })]);
+t.track(chip, "report.docx");
+await fire(1);
+console.log(JSON.stringify({ badges: badges(chip), size: t.size() }));
+"""
+    )
+    assert result == {"badges": ["ready"], "size": 0}
 
 
 def test_the_sent_message_chips_are_watched_for_conversion():
     source = CHAT_JS.read_text(encoding="utf-8")
-    start = source.index("function _uploadChipsNode(files) {")
+    start = source.index("function _uploadChipsNode(files, createdAt) {")
     body = source[start : source.index("function _decorateArtifactChips", start)]
-    assert "_sentConversions.track(chip, file.name)" in body
+    assert "_sentConversions.track(chip, file.name, createdAt)" in body
