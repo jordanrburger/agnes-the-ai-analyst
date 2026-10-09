@@ -1027,3 +1027,32 @@ def test_an_unverified_completion_keeps_the_dispatch_identity(tmp_path, evidence
 
     chat_id, kept = asyncio.run(run())
     assert kept == {(chat_id, "t1"): ("run_1", "sbx")}
+
+
+def test_a_destroy_hanging_past_the_deadline_releases_the_claim_and_leaves_the_run_requested(
+    tmp_path, evidence, monkeypatch
+):
+    _, sessions = evidence
+    released: list[bool] = []
+
+    class _Held:
+        def release(self) -> None:
+            released.append(True)
+
+    monkeypatch.setattr(agent_run_cancel, "hold_unresolved_cancel", lambda run_id, session_id, turn_id: _Held())
+    monkeypatch.setattr(agent_run_cancel, "TEARDOWN_DEADLINE_S", 0.05)
+
+    class HangingProvider(VerifyingProvider):
+        async def destroy(self, *, sandbox_id) -> None:
+            await asyncio.sleep(30)
+
+    provider = HangingProvider()
+    mgr = _manager(tmp_path, provider)
+    session = _sandboxed_session(mgr, "sbx-hang")
+    mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-hang")
+
+    result = asyncio.run(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1"))
+    assert result is False
+    assert released == [True]
+    assert sessions == []
+    assert mgr._repo.get_session(session.id).sandbox_id == "sbx-hang"

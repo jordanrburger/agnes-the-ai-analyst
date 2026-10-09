@@ -799,3 +799,18 @@ def test_a_held_unresolved_cancel_matches_only_its_identity_and_blocks_a_confirm
     worker.join(timeout=10)
     assert confirmed == [True]
     assert env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_1") is None
+
+
+def test_a_confirmation_that_cannot_get_the_row_in_time_fails_and_the_run_stays_requested(env, monkeypatch):
+    from src.repositories import agent_runs_pg
+
+    _dispatched_legacy(env)
+    env.runs.request_cancel("run_1", "u_owner")
+    claim = env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_1")
+    assert claim is not None
+    monkeypatch.setattr(agent_runs_pg, "CANCEL_LOCK_TIMEOUT_MS", 200)
+    with pytest.raises(sa.exc.OperationalError):
+        env.runs.confirm_cancel("run_1")
+    claim.release()
+    assert env.runs.get("run_1")["cancel_confirmed_at"] is None
+    assert env.runs.confirm_cancel("run_1") is True

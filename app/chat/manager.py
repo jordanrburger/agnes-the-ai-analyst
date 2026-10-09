@@ -2148,6 +2148,15 @@ class ChatManager:
             return None
         return verified if isinstance(verified, bool) else None
 
+    async def _terminate_within_deadline(self, sandbox_id: str | None) -> bool | None:
+        try:
+            return await asyncio.wait_for(
+                self._terminate_sandbox_verified(sandbox_id), timeout=agent_run_cancel.TEARDOWN_DEADLINE_S
+            )
+        except TimeoutError:
+            logger.warning("cancel teardown: terminating sandbox %s exceeded its deadline", sandbox_id)
+            return None
+
     async def _cancelled_run_for_session(self, chat_id: str) -> str | None:
         try:
             return await asyncio.to_thread(agent_run_cancel.cancelled_run_for_session, chat_id)
@@ -2251,7 +2260,7 @@ class ChatManager:
                             await live.handle.kill()
                         except Exception:
                             logger.warning("cancel teardown: stopping the runner of %s failed", chat_id, exc_info=True)
-                verified = await self._terminate_sandbox_verified(sandbox_id)
+                verified = await self._terminate_within_deadline(sandbox_id)
             if verified is not True:
                 reason = "termination_not_verified"
                 return False
@@ -2282,7 +2291,7 @@ class ChatManager:
                     if sandbox_id is None:
                         logger.info("unowned cancel teardown of %s refused: %s", chat_id, reason)
                         return False
-                    verified = await self._terminate_sandbox_verified(sandbox_id)
+                    verified = await self._terminate_within_deadline(sandbox_id)
             except Exception:
                 logger.warning("cancel teardown: revalidating %s failed", chat_id, exc_info=True)
                 return False

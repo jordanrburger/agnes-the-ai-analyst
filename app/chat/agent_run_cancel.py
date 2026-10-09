@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 SWEEP_BATCH = 50
 TARGETED_SIGNAL_ATTEMPTS = 3
 SIGNAL_TIMEOUT_S = 30
+TEARDOWN_DEADLINE_S = 20
 
 SIGNAL_DELIVERED = "delivered"
 SIGNAL_FORWARDED = "forwarded"

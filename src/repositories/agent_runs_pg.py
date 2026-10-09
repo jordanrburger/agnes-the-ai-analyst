@@ -84,6 +84,7 @@ LEGACY_AGENT_JOB_KIND = "agent_response"
 CHAT_TRIGGER_KIND = "chat"
 
 CANCEL_RETRY_BASE_S = 30
+CANCEL_LOCK_TIMEOUT_MS = 5000
 CANCEL_RETRY_MAX_S = 600
 _CANCEL_LOCK_ATTEMPTS = 3
 _CANCELLED_RUN_FIELDS = (
@@ -1198,12 +1199,14 @@ class AgentRunsPgRepository:
 
     def confirm_cancel(self, run_id: str) -> bool:
         with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(CANCEL_LOCK_TIMEOUT_MS)}"))
             return confirm_cancel_on(conn, run_id, datetime.now(UTC))
 
     def confirm_cancels_for_session(self, session_id: str) -> int:
         if not session_id:
             return 0
         with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(CANCEL_LOCK_TIMEOUT_MS)}"))
             res = conn.execute(
                 sa.text(
                     "UPDATE agent_runs SET cancel_confirmed_at = :now WHERE session_id = :s "
@@ -1217,6 +1220,7 @@ class AgentRunsPgRepository:
         conn = self._engine.connect()
         try:
             trans = conn.begin()
+            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(CANCEL_LOCK_TIMEOUT_MS)}"))
             found = conn.execute(
                 sa.text(
                     "SELECT 1 FROM agent_runs WHERE id = :id AND session_id = :s AND turn_id = :t "
