@@ -6242,14 +6242,15 @@ function _paintTrustLine(host, agent) {
     return;
   }
   const reach = _agentReach.get(agent.id);
-  if ((!reach || reach.gen !== _agentReachGen) && !_agentReachPending.has(agent.id)) {
+  const retryUnresolved = !!reach && reach.unresolved && Date.now() - reach.at > 60000;
+  if ((!reach || reach.gen !== _agentReachGen || retryUnresolved) && !_agentReachPending.has(agent.id)) {
     _agentReachPending.add(agent.id);
     const gen = _agentReachGen;
     fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d) => {
         const summary = _summarizeReach(d);
-        _agentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen });
+        _agentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen, at: Date.now() });
       })
       .catch(() => {})
       .finally(() => {

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -95,8 +96,14 @@ def _shared(id_: str, name: str, owner: str = "Dana Novak", ownership=None, **ex
         "tools_unavailable": [],
         "card": {
             "status": "ready",
-            "ownership": {"kind": "shared", "owner_name": owner, "owner_active": True,
-                          "via_groups": [], "via_everyone": False, **(ownership or {})},
+            "ownership": {
+                "kind": "shared",
+                "owner_name": owner,
+                "owner_active": True,
+                "via_groups": [],
+                "via_everyone": False,
+                **(ownership or {}),
+            },
         },
         **extra,
     }
@@ -309,11 +316,13 @@ class TestDraftIdentity:
         src = _src()
         draft = _shared("d1", "Half built")
         draft["status"] = "draft"
-        script = "\n".join([
-            "let _agentsCache = [], _runnableAgents = [], _knownAgents = %s;" % json.dumps([draft]),
-            _slice(src, "function _agentById(id) {"),
-            "console.log(JSON.stringify({found: (_agentById('d1') || {}).name, none: _agentById('zz')}));",
-        ])
+        script = "\n".join(
+            [
+                "let _agentsCache = [], _runnableAgents = [], _knownAgents = %s;" % json.dumps([draft]),
+                _slice(src, "function _agentById(id) {"),
+                "console.log(JSON.stringify({found: (_agentById('d1') || {}).name, none: _agentById('zz')}));",
+            ]
+        )
         assert _run(script) == {"found": "Half built", "none": None}
 
     def test_refresh_keeps_drafts_in_the_lookup_list_only(self):
@@ -326,7 +335,7 @@ class TestDraftIdentity:
 class TestWiring:
     def test_warn_chip_uses_tokens_that_exist(self):
         css = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
-        block = css[css.index(".cloud-chat-shared-line-warn {"):]
+        block = css[css.index(".cloud-chat-shared-line-warn {") :]
         block = block[: block.index("}")]
         for tok in ("--ds-accent-warn-bg", "--ds-accent-warn-ink", "--ds-accent-warn-line"):
             assert tok in block
@@ -382,11 +391,11 @@ class TestRealApiRows:
         assert secondary["Partner deal-desk"] == "Maximilian van den Berg-Oppenheimer"
 
 
-def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False, unresolved=False) -> dict:
+def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False, unresolved=0) -> dict:
     src = _src()
     known = ""
     if unresolved:
-        known = "_agentReach.set('s1', %s);" % json.dumps({"unresolved": True, "gen": 0})
+        known = "_agentReach.set('s1', %s);" % json.dumps({"unresolved": True, "gen": 0, "at": unresolved})
     elif open_ended is not None:
         reach = {"dataOpen": open_ended, "otherOpen": other_open, "nothing": empty, "gen": 0}
         known = "_agentReach.set('s1', %s);" % json.dumps(reach)
@@ -402,7 +411,7 @@ def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False
             _slice(src, "function _paintTrustLine(host, agent) {"),
             "const host = mkEl('p'); host.hidden = true;",
             "_paintTrustLine(host, %s);" % json.dumps(agent),
-            "console.log(JSON.stringify({hidden: host.hidden, text: text(host)}));",
+            "console.log(JSON.stringify({hidden: host.hidden, text: text(host), refetching: _agentReachPending.has('s1')}));",
         ]
     )
     return _run(script)
@@ -411,7 +420,10 @@ def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False
 class TestTrustLine:
     def test_narrowed_agent_names_the_owner_and_the_limit(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=False)
-        assert got == {"hidden": False, "text": "Answers with Dana Novak's access, limited to what they attached."}
+        assert (got["hidden"], got["text"]) == (
+            False,
+            "Answers with Dana Novak's access, limited to what they attached.",
+        )
 
     def test_narrowed_agent_with_nothing_attached_says_so(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, empty=True)
@@ -431,7 +443,12 @@ class TestTrustLine:
         assert _trust(_own("a1", "Mine"), open_ended=False)["hidden"] is True
 
     def test_an_unresolved_check_hides_the_line_instead_of_an_old_claim(self):
-        assert _trust(_shared("s1", "Pipeline digest"), unresolved=True)["hidden"] is True
+        got = _trust(_shared("s1", "Pipeline digest"), unresolved=int(time.time() * 1000))
+        assert got["hidden"] is True and got["refetching"] is False
+
+    def test_an_old_unresolved_check_is_retried_on_a_later_render(self):
+        got = _trust(_shared("s1", "Pipeline digest"), unresolved=int(time.time() * 1000) - 120000)
+        assert got["hidden"] is True and got["refetching"] is True
 
     def test_deactivated_owner_says_paused(self):
         agent = _shared("s1", "Pipeline digest", ownership={"owner_active": False})
