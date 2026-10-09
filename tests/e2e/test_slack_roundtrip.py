@@ -140,7 +140,7 @@ def _build_app(
             }
         )
 
-    async def send_user_message(chat_id, text):
+    async def send_user_message(chat_id, text, **kw):
         state.sent.append((chat_id, text))
 
     async def wait_until_live(chat_id, *, timeout=30.0):

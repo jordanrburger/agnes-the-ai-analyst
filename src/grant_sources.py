@@ -137,10 +137,10 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
     "share_request": GrantSource(
         key="share_request",
         label="Approved share request",
-        surface="Submissions",
-        href="/admin/store-submissions",
+        surface="Agents",
+        href="/admin/agents",
         revocable=True,
-        reason="Created when an admin approved a share request. Revoking here is final.",
+        reason="Created when an admin approved the owner's request to share this agent. Revoking here is final.",
     ),
     "library_share": GrantSource(
         key="library_share",

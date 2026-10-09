@@ -437,6 +437,113 @@ class TestSetupConfirm:
 
         PasswordHasher().verify(u["password_hash"], "new-password-x")
 
+    @staticmethod
+    def _hold_both_past_validation(monkeypatch):
+        import threading
+
+        from app.auth.providers import password as password_module
+
+        gate = threading.Barrier(2, timeout=30)
+        original = password_module._row_holding_setup_token
+
+        def gated(repo, email, token):
+            found = original(repo, email, token)
+            gate.wait()
+            return found
+
+        monkeypatch.setattr(password_module, "_row_holding_setup_token", gated)
+
+    def test_concurrent_setup_confirm_only_one_wins(self, app_client, fresh_db, monkeypatch):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._hold_both_past_validation(monkeypatch)
+        _seed_user(
+            "setuprace@test.com",
+            setup_token="race-stok",
+            setup_token_created=datetime.now(timezone.utc),
+        )
+        results: list[tuple[int, str]] = []
+        accepted: list[str] = []
+        barrier = threading.Barrier(2, timeout=30)
+
+        def confirm(password: str):
+            barrier.wait()
+            resp = app_client.post(
+                "/auth/password/setup/confirm",
+                data={
+                    "email": "setuprace@test.com",
+                    "token": "race-stok",
+                    "password": password,
+                    "confirm_password": password,
+                },
+            )
+            results.append((resp.status_code, resp.text))
+            if resp.status_code == 302:
+                accepted.append(password)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(confirm, "winner-password"), pool.submit(confirm, "loser-password")]
+            for f in futures:
+                f.result()
+
+        redirects = [r for r in results if r[0] == 302]
+        rejects = [r for r in results if r[0] == 200]
+        assert len(redirects) == 1, results
+        assert len(rejects) == 1, results
+        assert "Invalid or expired" in rejects[0][1]
+        user = _get_user("setuprace@test.com")
+        assert user["setup_token"] is None
+        from argon2 import PasswordHasher
+
+        PasswordHasher().verify(user["password_hash"], accepted[0])
+
+    def test_concurrent_json_setup_only_one_wins(self, app_client, fresh_db, monkeypatch):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._hold_both_past_validation(monkeypatch)
+        _seed_user(
+            "setupjson@test.com",
+            setup_token="race-jtok",
+            setup_token_created=datetime.now(timezone.utc),
+        )
+        statuses: list[int] = []
+        barrier = threading.Barrier(2, timeout=30)
+
+        def setup(password: str):
+            barrier.wait()
+            resp = app_client.post(
+                "/auth/password/setup",
+                json={"email": "setupjson@test.com", "token": "race-jtok", "password": password},
+            )
+            statuses.append(resp.status_code)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(setup, "winner-password"), pool.submit(setup, "loser-password")]
+            for f in futures:
+                f.result()
+
+        assert sorted(statuses) == [200, 400], statuses
+        assert _get_user("setupjson@test.com")["setup_token"] is None
+
+    def test_consumed_setup_link_cannot_be_replayed(self, app_client, fresh_db):
+        _seed_user(
+            "replay@test.com",
+            setup_token="replay-tok",
+            setup_token_created=datetime.now(timezone.utc),
+        )
+        payload = {
+            "email": "replay@test.com",
+            "token": "replay-tok",
+            "password": "first-password-x",
+            "confirm_password": "first-password-x",
+        }
+        assert app_client.post("/auth/password/setup/confirm", data=payload).status_code == 302
+        second = app_client.post("/auth/password/setup/confirm", data=payload)
+        assert second.status_code == 200
+        assert "Invalid or expired" in second.text
+
     def test_expired_setup_token(self, app_client, fresh_db):
         _seed_user(
             "s2@test.com", setup_token="stok", setup_token_created=datetime.now(timezone.utc) - timedelta(days=10)

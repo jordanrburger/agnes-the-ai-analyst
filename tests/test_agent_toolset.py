@@ -122,22 +122,31 @@ def test_the_owner_has_a_granted_read_only_tool_available(seeded_app):
     assert out.hidden_unavailable == 0
 
 
-def test_a_docker_engine_is_not_checked_and_never_reads_as_an_empty_list(seeded_app):
+def test_an_engine_nobody_checks_is_not_checked_and_never_reads_as_an_empty_list(seeded_app):
     seed = _seed()
     out = resolve_agent_toolset(
-        seed["agent"], evaluated_user_id=seed["owner_id"], surface="api", viewer="owner", engine="docker"
+        seed["agent"], evaluated_user_id=seed["owner_id"], surface="api", viewer="owner", engine="other"
     )
     assert out.check == "not_supported" and out.code == "not_supported"
-    assert out.engine == "docker"
     assert out.tools == [] and out.sources == []
     assert "not available for this engine" in out.message
+
+
+def test_the_docker_engine_lists_the_owners_real_tool(seeded_app):
+    seed = _seed()
+    out = resolve_agent_toolset(
+        seed["agent"], evaluated_user_id=seed["owner_id"], surface="interactive", viewer="owner", engine="docker"
+    )
+    assert out.check == "ok" and out.engine == "docker"
+    (tool,) = out.tools
+    assert tool.tool_id == seed["tool_id"] and tool.status == "available" and tool.asks_approval is True
 
 
 def test_the_engine_comes_from_the_chat_provider_when_not_given(seeded_app, monkeypatch):
     seed = _seed()
     monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
     out = resolve_agent_toolset(seed["agent"], evaluated_user_id=seed["owner_id"], surface="api", viewer="owner")
-    assert out.check == "not_supported"
+    assert out.check == "ok" and out.engine == "docker"
 
 
 def test_a_failure_in_the_check_is_failed_not_empty(seeded_app, monkeypatch):

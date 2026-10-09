@@ -1,0 +1,15 @@
+{
+  "path": "/wallet/merchants/{merchant_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Wallet merchant",
+    "chrome": "app",
+    "access": "wallet",
+    "admin": false,
+    "entity": "wallet_merchant",
+    "legacy": false
+  }
+}

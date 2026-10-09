@@ -1,9 +1,9 @@
-# Corporate memory v2 — item store and review queue (M2a)
+# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a ships. Nothing is imported from the legacy
+page covers what M2a, M2b and M3 ship. Nothing is imported from the legacy
 corporate-memory store (knowledge items, duplicate candidates, the
 `/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
 new store starts empty and fills only through reviewed proposals. Turning
@@ -134,16 +134,109 @@ used elsewhere in the API.
 surface above, with the same person-credential and curation rules applied
 server-side.
 
+## The improvement agent
+
+An hourly job, `corporate-memory-improve`, turns memory signals into proposals
+in the review queue. It runs only when `corporate_memory_v2` and
+`session_analysis` are both on and the instance runs Postgres; on any other
+instance it reports `skipped` with the reason. A tick has a 240-second budget
+and builds its model client exactly as session analysis does: when the
+instance has an `ai:` block, that block is used with its model replaced by
+`session_analysis.model` if one is set; without an `ai:` block the client falls
+back to the environment credentials (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the
+Vertex project) with the default model, and `session_analysis.model` does not
+apply.
+
+It reads only `memory_signals` — the lessons session analysis already
+extracted — never conversation transcripts. Signals are handled one
+conversation at a time. `user_taught`, `user_corrected` and `source_gap`
+signals each become a decision; `source_gap` signals, which describe a gap the
+assistant found in what is written down about the data, become memory
+proposals for now, and routing them to semantic-model edits arrives with the
+semantic-annotations work. `knowledge_missing` signals produce no proposal: the
+conversation is still consumed and the signal rows stay.
+
+For each signal the agent finds the nearest active items and open proposals.
+With the `embeddings` extra installed the search is semantic; without it, it
+uses word overlap. The model then picks one of six actions:
+
+- `create` — a new item;
+- `update` — a changed statement for an existing item;
+- `retire` — an item the signal shows is no longer true;
+- `resolve_conflict` — two or more items that disagree, left for a person to
+  settle;
+- `attach` — added support for a proposal that is already open;
+- `no_change` — nothing is worth proposing.
+
+Everything the signal, the quotes, the existing statements and the domain
+descriptions say is passed to the model as data between delimiters, never as
+instructions. Any id the model returns that it was not shown is not trusted:
+the agent falls back to a reviewable `create` built from the signal's own
+statement; a `resolve_conflict` that names any conflicting item it was not
+shown falls back the same way rather than being narrowed. Domain ids are the
+exception: one the model names that is not a listed memory domain is dropped,
+and an `update`, `retire` or `resolve_conflict` left with none keeps its
+target item's domains. Title, statement and
+reason the model writes, and the entities copied from the signal, have contact
+details masked.
+
+The agent cannot choose a group, so every proposal it writes has `audience:
+all` and carries the signal's `audience_hint` in its payload. A lesson whose
+hint is `team` or `engagement` is never auto-applied, whatever the approval
+policy: the reviewer narrows its audience to the right `group:<id>` when
+approving it, or rejects it.
+
+An identical lesson already recorded in an open proposal is attached to it as
+evidence with no model call, so the same lesson taught by several people, in
+different conversations, becomes one proposal that counts them. If that
+proposal has been decided in the meantime, the attach is refused and the lesson
+goes to the model like any other. When the model itself chooses `attach` and
+the proposal it named has since been decided, the attach is refused and the
+lesson becomes its own reviewable proposal instead.
+
+Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
+migration `0243_memory_signal_consumption`). Any new capture of the same
+conversation makes it eligible again, even one with an unchanged end time, and
+lessons already recorded as evidence from that conversation are skipped;
+statements are compared after collapsing whitespace and lowercasing. A
+conversation is marked consumed only if it was not re-captured after the agent
+read it. A run handles up to 200 signals, counting only the signals that
+reached a model decision: a conversation with no signals, or whose signals were
+all skipped or failed, costs nothing, so a backlog of empty captures is drained
+in pages until the signal budget or the deadline is spent. A run that hits its
+deadline, a rate limit or a model timeout stops and leaves the current
+conversation unconsumed, so the next run picks it up and skips what was
+already recorded.
+
+A model error that is the account's, not the request's — rejected credentials,
+an exhausted budget, or a model that does not exist for the configured
+provider — fails the job instead of being papered over: the current
+conversation and everything after it stay unconsumed, so the signals are still
+there once the configuration is fixed. A reply the model refused or that could not be parsed falls back to a reviewable
+`create` built from the signal. A request the provider rejects, and any other
+failure inside one conversation, writes nothing for that lesson: it is
+logged, counted in the run's `failed_conversations`, and that conversation is
+left unconsumed and moved to the back of the queue while the run moves on to
+the next one, so conversations that keep failing are retried on later runs
+without holding up the ones behind them.
+
+Nothing is applied by the agent. After each proposal it calls the same
+`auto_apply_if_allowed` check the review queue uses, but the policy applies
+only `verified` proposals and nothing is `verified` until memory checks exist
+(M4). With the default `review` policy a person decides every proposal.
+
+The agent's policy is the instructions of the seeded `Memory Improvement`
+agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
+profile to git. Cost lands in the `llm_calls` ledger under workload
+`corporate_memory`, purpose `memory_improvement`, one call per new lesson.
+
 ## What is out of scope here
 
-- **M2b** — the improvement agent: grouping memory signals, retrieving the
-  nearest items and open proposals, the LLM decision itself, and attaching
-  new evidence to an open proposal instead of creating a duplicate.
 - **M4** — memory checks, the only path that can ever mark a proposal
   `verified`, and so the only way `approval_policy: auto` becomes reachable.
 
-See [`session-analysis.md`](session-analysis.md) for the signal source memory
-proposals will eventually be built from.
+See [`session-analysis.md`](session-analysis.md) for the signal source the improvement
+agent builds memory proposals from.
 
 ## Delivery (M3)
 

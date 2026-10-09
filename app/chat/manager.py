@@ -22,7 +22,16 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_job_turns, agent_profile, agent_run_cancel, approval_preview, inbound, routing, runner
+from app.chat import (
+    agent_job_turns,
+    agent_profile,
+    agent_run_cancel,
+    approval_actions,
+    approval_preview,
+    inbound,
+    routing,
+    runner,
+)
 from app.chat.agent_run_chat import (
     ChatRun,
     chat_run_outcome,
@@ -3226,27 +3235,20 @@ class ChatManager:
         # directly, so neither attach()'s nor send_user_message()'s gate sees
         # it. Left running it would un-pause a session this drain has just
         # parked, seconds before the databases close. Stop it first.
-        if live.inbound_task is not None and not live.inbound_task.done():
-            live.inbound_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await live.inbound_task
-        if live.state == SessionState.PAUSED and self._config.on_detach == "pause":
-            # Already parked exactly as this drain would park it: sandbox
-            # paused, refs persisted, resumable by the successor. Falling
-            # through to kill() would destroy the state a pause-mode restart
-            # exists to preserve — the linger task pauses on WS disconnect,
-            # so on a busy instance most sessions are in this state when a
-            # deploy lands.
-            return
-        if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
-            try:
-                # kill_on_failure=False: a failed pause must come back HERE so
-                # the in-flight turn gets its notice before anything kills the
-                # session (_pause_live's own fallback would kill it silently).
-                await self._pause_live(live, kill_on_failure=False)
-                return
-            except Exception:
-                logger.exception("shutdown pause failed for %s — killing instead", chat_id)
+        await self._stop_inbound_consumer(live)
+        if self._config.on_detach == "pause":
+            async with self._get_session_lock(chat_id):
+                await self._stop_inbound_consumer(live)
+                if live.state == SessionState.PAUSED:
+                    await self._release_routing_lease_on_shutdown(chat_id)
+                    return
+                if live.state == SessionState.ACTIVE:
+                    try:
+                        await self._pause_live(live, kill_on_failure=False)
+                        await self._release_routing_lease_on_shutdown(chat_id)
+                        return
+                    except Exception:
+                        logger.exception("shutdown pause failed for %s — killing instead", chat_id)
         if live.turn_in_flight:
             try:
                 await self._broadcast(
@@ -3264,6 +3266,18 @@ class ChatManager:
             await self.kill(chat_id, reason="server_shutdown")
         except Exception:
             logger.exception("error killing session %s on shutdown", chat_id)
+
+    async def _stop_inbound_consumer(self, live: LiveSession) -> None:
+        if live.inbound_task is not None and not live.inbound_task.done():
+            live.inbound_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await live.inbound_task
+
+    async def _release_routing_lease_on_shutdown(self, chat_id: str) -> None:
+        try:
+            await self._release_routing_lease(chat_id)
+        except Exception:
+            logger.warning("shutdown: routing lease release failed for %s", chat_id, exc_info=True)
 
     # --- attach + runtime methods (Task 5.2 / Task 8) -----------------------
 
@@ -5569,6 +5583,19 @@ class ChatManager:
             # are preferred; see _audit_tool_call_finished).
             arrived = time.perf_counter()
             live.last_activity = datetime.now(UTC)
+            if frame.get("type") in ("tool_call", "approval_request"):
+                # A secret argument (a link password) is blanked on EVERY
+                # frame that carries the call's arguments, before anything
+                # fans out or is persisted: the tool row, the approval card,
+                # the pending replay, AG-UI and the Slack nudge (TEAG-374).
+                # A pure name lookup — no I/O on the loop.
+                approval_actions.mask_secret_arguments(
+                    frame,
+                    approval_preview.bare_tool_name(
+                        frame.get("tool"),
+                        engine=getattr(self._provider, "provides_own_credentials", False) is True,
+                    ),
+                )
             if frame.get("type") in ("approval_request", "question_request"):
                 # Stamped BEFORE the fan-out so every sink sees the same
                 # envelope (frame_seq contract) and a push-only sink can tell
@@ -5607,7 +5634,7 @@ class ChatManager:
                 # runner `agnes` — told apart the way `_maybe_auto_allow`
                 # tells them apart for session grants.
                 engine = getattr(self._provider, "provides_own_credentials", False) is True
-                if approval_preview.artifact_write_kind(frame.get("tool"), engine=engine) is None:
+                if not approval_preview.previewable_name(frame.get("tool"), engine=engine):
                     # Not a previewed write: no identity lookups at all (two
                     # thread hops before the card is even registered — pure
                     # cost on every Bash approval, and enough under CI load
@@ -8463,7 +8490,10 @@ class ChatManager:
         # before it can spawn a sandbox. The authoritative check is the atomic
         # claim at the persist below — this one is a check-then-act and cannot
         # be relied on alone.
-        if client_msg_id and self._already_accepted(chat_id, client_msg_id):
+        if client_msg_id and (
+            self._already_accepted(chat_id, client_msg_id)
+            or self._repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None
+        ):
             logger.info(
                 "dropping duplicate user_msg for %s (client_msg_id=%s already accepted)",
                 chat_id,
@@ -8928,6 +8958,9 @@ class ChatManager:
         """Whether THIS process holds ``chat_id``'s runner — the one case a
         release from here frees the session's concurrency slot."""
         return chat_id in self._live
+
+    def archive_abandoned_session(self, chat_id: str) -> None:
+        self._repo.archive_session(chat_id)
 
     async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
@@ -10575,6 +10608,13 @@ async def produce_inbound_user_message(
     session = repo.get_session(chat_id)
     if session is None:
         raise SessionNotFound(chat_id)
+    if client_msg_id and repo.get_message_by_client_msg_id(chat_id, client_msg_id) is not None:
+        logger.info(
+            "dropping duplicate inbound user_msg for %s (client_msg_id=%s already persisted)",
+            chat_id,
+            client_msg_id,
+        )
+        return
     sender = sender_email or session.user_email
     await enforce_sender_limits(repo, config, sender, chat_id)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):

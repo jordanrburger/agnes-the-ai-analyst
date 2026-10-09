@@ -1,0 +1,18 @@
+{
+  "path": "/admin/agents/requests",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Agent share requests",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

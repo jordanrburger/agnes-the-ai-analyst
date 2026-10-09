@@ -1,0 +1,9 @@
+{
+  "path": "/catalog/semantics",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Permanent (308) alias for /semantic-layer?tab=all_metrics; no page of its own. /semantic-layer is gated directly.",
+    "redirectOnly": true
+  }
+}
