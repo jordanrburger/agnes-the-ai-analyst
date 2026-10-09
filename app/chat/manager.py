@@ -1948,6 +1948,8 @@ class ChatManager:
         whatever ``turn_error_kind`` made it, because none of these is an
         error the turn itself reported.
         """
+        if live.turn_id:
+            self._run_dispatch.pop((live.chat_id, str(live.turn_id)), None)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -2175,6 +2177,7 @@ class ChatManager:
             live.state = SessionState.DEAD
             if self._live.get(chat_id) is live:
                 self._live.pop(chat_id, None)
+                self._drop_run_dispatch(chat_id)
             if live.turn_in_flight:
                 self._close_turn(live, {"type": "done"}, reason="runner_gone")
                 live.turn_in_flight = False
@@ -2186,6 +2189,10 @@ class ChatManager:
         await self._release_routing_lease(chat_id)
         logger.info("session %s: not resumed, its agent run %s was cancelled", chat_id, run_id)
         return run_id
+
+    def _drop_run_dispatch(self, chat_id: str) -> None:
+        for key in [k for k in self._run_dispatch if k[0] == chat_id]:
+            del self._run_dispatch[key]
 
     async def _proven_cancel_target(
         self, chat_id: str, turn_id: str | None, run_id: str | None
@@ -3393,6 +3400,7 @@ class ChatManager:
             # Drop it and fall through to decide afresh below rather
             # than seating a sink on a session with no usable handle.
             self._live.pop(chat_id, None)
+            self._drop_run_dispatch(chat_id)
         # wave-2F task 5: no LiveSession here. Before touching the repo row's
         # sandbox refs (which _resume_from_row would try to *reconnect* via
         # provider.resume() — unsafe for a runner this process never itself
@@ -3879,6 +3887,7 @@ class ChatManager:
             return live
         except Exception:
             self._live.pop(chat_id, None)
+            self._drop_run_dispatch(chat_id)
             try:
                 await handle.kill(grace_sec=1.0)
             except Exception:
@@ -4847,6 +4856,7 @@ class ChatManager:
         to forward them to the new owner), and forget the LiveSession.
         """
         self._live.pop(chat_id, None)
+        self._drop_run_dispatch(chat_id)
         live.state = SessionState.DEAD
         self._interrupt_bound_turns(live, "gateway_handover")
         # This process is about to forget the LiveSession, and with it the
@@ -9065,6 +9075,7 @@ class ChatManager:
         except Exception:
             logger.warning("preview-token revocation failed for %s on kill (non-fatal)", chat_id)
         live = self._live.pop(chat_id, None)
+        self._drop_run_dispatch(chat_id)
         # The session is gone from `_live`, so nothing can schedule another
         # turn-end harvest for it; the `quiesce_harvests` flag has done its
         # job and is dropped rather than accumulating one entry per deleted
@@ -9584,6 +9595,7 @@ class ChatManager:
             logger.exception("capacity reclaim: clearing sandbox ref failed for %s", session.id)
             return False
         self._live.pop(session.id, None)
+        self._drop_run_dispatch(session.id)
         try:
             await self._release_routing_lease(session.id)
         except Exception:
@@ -9850,6 +9862,7 @@ class ChatManager:
                         self._repo.clear_sandbox_ref(session.id)
                         # Drop any in-memory entry
                         self._live.pop(session.id, None)
+                        self._drop_run_dispatch(session.id)
                         # This sweep destroys the sandbox directly rather than
                         # going through kill() (the usual _release_routing_lease
                         # call site), so without an explicit release here the

@@ -972,3 +972,21 @@ def test_the_shutdown_drain_finalizes_a_legacy_run_through_the_cancel_core(monke
             {"error": "turn_failed: {}", "answer": "half", "completion": "unverified", "retry_in_seconds": None},
         ),
     ]
+
+
+def test_a_killed_session_leaves_no_dispatch_entry_behind(tmp_path, evidence):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+
+    async def run():
+        session, _ws, _live = await _live_session(mgr)
+        mgr.expect_run(session.id, "t1", "run_1")
+        before = dict(mgr._run_dispatch)
+        await mgr.kill(session.id, reason="test_done")
+        for handle in provider.spawned:
+            handle.emit_eof()
+        return before, dict(mgr._run_dispatch)
+
+    before, after = asyncio.run(run())
+    assert len(before) == 1
+    assert after == {}
