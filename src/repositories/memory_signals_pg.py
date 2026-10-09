@@ -73,6 +73,7 @@ class MemorySignalsPgRepository:
         status: str,
         attempts: int,
         knowledge_signals: list[dict[str, Any]] | None,
+        reset_consumed: bool = False,
     ) -> None:
         values = {
             "conversation_end": conversation_end,
@@ -81,6 +82,8 @@ class MemorySignalsPgRepository:
             "knowledge_signals": knowledge_signals,
             "updated_at": sa.func.now(),
         }
+        if reset_consumed:
+            values["consumed_end"] = None
         stmt = pg_insert(self._captures).values(
             source=source, thread_id=thread_id, prompt_version=prompt_version, **values
         )
@@ -133,6 +136,7 @@ class MemorySignalsPgRepository:
                 status=CAPTURE_COMPLETE,
                 attempts=0,
                 knowledge_signals=None,
+                reset_consumed=True,
             )
         return True
 
@@ -196,6 +200,63 @@ class MemorySignalsPgRepository:
                             refs = []
                     found[row.thread_id] = (row.conversation_end, refs if isinstance(refs, list) else [])
         return found
+
+    def unconsumed_conversations(self, *, prompt_version: int, limit: int) -> list[dict[str, Any]]:
+        captures = self._captures
+        stmt = (
+            sa.select(captures.c.source, captures.c.thread_id, captures.c.conversation_end, captures.c.updated_at)
+            .where(
+                captures.c.prompt_version == prompt_version,
+                captures.c.status == CAPTURE_COMPLETE,
+                sa.or_(
+                    captures.c.consumed_end.is_(None),
+                    captures.c.consumed_end < captures.c.conversation_end,
+                ),
+            )
+            .order_by(captures.c.updated_at, captures.c.source, captures.c.thread_id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def signals_for_conversation(self, *, source: str, thread_id: str, prompt_version: int) -> list[dict[str, Any]]:
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(table.c.source == source, table.c.thread_id == thread_id, table.c.prompt_version == prompt_version)
+            .order_by(table.c.signal_ordinal)
+        )
+        with self._engine.connect() as conn:
+            return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def mark_consumed(self, *, source: str, thread_id: str, prompt_version: int, updated_at: datetime) -> bool:
+        captures = self._captures
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(captures)
+                .where(
+                    captures.c.source == source,
+                    captures.c.thread_id == thread_id,
+                    captures.c.prompt_version == prompt_version,
+                    captures.c.status == CAPTURE_COMPLETE,
+                    captures.c.updated_at == updated_at,
+                )
+                .values(consumed_end=sa.func.coalesce(captures.c.conversation_end, sa.func.now()))
+            )
+            return bool(result.rowcount)
+
+    def defer(self, *, source: str, thread_id: str, prompt_version: int) -> None:
+        captures = self._captures
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(captures)
+                .where(
+                    captures.c.source == source,
+                    captures.c.thread_id == thread_id,
+                    captures.c.prompt_version == prompt_version,
+                )
+                .values(updated_at=sa.func.now())
+            )
 
     def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
