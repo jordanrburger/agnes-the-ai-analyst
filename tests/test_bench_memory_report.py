@@ -145,3 +145,25 @@ def test_a_stale_row_written_after_the_current_one_does_not_hide_it(tmp_path: Pa
     headline = report.build(settings, [item], None)["arms"]["b1"]["locomo"]["headline"]
     assert headline["n"] == 1
     assert headline["j"] == 100.0
+
+
+def test_a_stale_diagnosis_written_after_the_matching_one_does_not_hide_it(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    item = Item(
+        dataset="locomo",
+        item_id="conv-x",
+        sessions=(),
+        questions=(Question("q1", "What did Ana adopt?", "a cat", "single-hop", "today"),),
+        owner="Ana",
+        partner="Ben",
+    )
+    row = _row("q1", "single-hop", False)
+    _write(settings.run_dir / "b1" / "judged.jsonl", [row])
+    _write(
+        settings.run_dir / "b1" / "diagnosis.jsonl",
+        [
+            {"question_id": "q1", "outcome": "never written", "verdict_key": verdict_key(row)},
+            {"question_id": "q1", "outcome": "written, not used", "verdict_key": "an older verdict"},
+        ],
+    )
+    assert report.build(settings, [item], None)["arms"]["b1"]["locomo"]["outcomes"] == {"never written": 1}

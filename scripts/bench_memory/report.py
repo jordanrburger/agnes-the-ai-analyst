@@ -138,7 +138,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         keys = {r["question_id"]: verdict_key(r) for r in judged}
         diagnosis = {
             r["question_id"]: r["outcome"]
-            for r in latest(read_jsonl(settings.run_dir / arm / "diagnosis.jsonl"))
+            for r in read_jsonl(settings.run_dir / arm / "diagnosis.jsonl")
             if r.get("verdict_key") == keys.get(r["question_id"])
         }
         arm_result: dict[str, Any] = {}
