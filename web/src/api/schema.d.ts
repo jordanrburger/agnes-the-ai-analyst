@@ -36154,6 +36154,11 @@ export interface components {
             allowed_egress_hosts: string[];
             /** Allowed Templates */
             allowed_templates: string[];
+            /**
+             * Egress Warnings
+             * @default []
+             */
+            egress_warnings: string[];
             /** Max Turns Ceiling */
             max_turns_ceiling: number;
             /** Run Budget Usd Ceiling */
