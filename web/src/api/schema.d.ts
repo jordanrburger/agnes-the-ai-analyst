@@ -39952,6 +39952,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -39995,6 +39997,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */

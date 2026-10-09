@@ -7023,8 +7023,12 @@ sees the proposals that touch a domain they curate. A curator rejects only a
 proposal whose domains are all domains they curate, and approves only when they
 also curate every domain an edit sets, every current domain of the item an
 `update` or `retire` changes, and every current domain of each item a
-`resolve_conflict` retires; a proposal or item with no domain is the admins'. A
-reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
+`resolve_conflict` retires; a proposal or item with no domain is the admins'.
+Each proposal carries `audience_hint`, the scope the improvement agent's
+signal suggested (`org-wide`, `team` or `engagement`; `null` when the proposal
+did not come from the agent): a `team` or `engagement` proposal arrives with
+audience `all` and is never auto-applied, so the reviewer sets the
+`group:<id>` audience when approving it. A reject ignores edits. PATCH takes `{"decision": "approve" | "reject", "note"?,
 "title"?, "statement"?, "entities"?, "audience"?, "domain_ids"?}` and returns
 `{proposal, item}`; an approval applies the proposal in one transaction, and a
 decided proposal answers `409 proposal_not_open`. An unknown body field is a

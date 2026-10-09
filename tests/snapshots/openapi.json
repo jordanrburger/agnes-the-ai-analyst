@@ -31377,6 +31377,17 @@
             "title": "Audience",
             "type": "string"
           },
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -31534,6 +31545,17 @@
           "audience": {
             "title": "Audience",
             "type": "string"
+          },
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
           },
           "conflict_item_ids": {
             "items": {

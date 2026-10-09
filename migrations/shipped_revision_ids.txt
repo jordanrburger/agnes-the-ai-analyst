@@ -304,3 +304,4 @@
 0240_user_preferences
 0241_wallet_mandate_spenders
 0242_share_requests_owner_seen
+0243_memory_signal_consumption
