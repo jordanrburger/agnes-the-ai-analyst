@@ -430,24 +430,6 @@ def test_spoken_end_call_with_a_space_hangs_up_despite_a_late_caller_transcript(
     assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Thanks, goodbye"]
 
 
-def test_caller_continuing_after_the_spoken_end_call_keeps_the_call(env, fake_provider):
-    fake_provider.script = [
-        AudioOut(b"\x04\x00" * 240),
-        OutputTranscript("Thanks, goodbye, end call."),
-        TurnComplete(),
-        InputTranscript("wait, one more question about the pilot"),
-        _hold,
-    ]
-    t = _ticket(env)
-    with _socket(env, t) as ws:
-        _until(ws, _is_audio)
-        ws.send_json({"type": "ack", "mark": 0})
-        time.sleep(0.5)
-        ws.send_json({"type": "hangup"})
-        _until_closed(ws)
-    assert _call(t["call_id"])["end_reason"] == "hangup"
-
-
 def test_agent_mentioning_end_call_mid_answer_keeps_the_call(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),

@@ -83,7 +83,6 @@ def make_provider() -> VoiceProvider:
     return GeminiLiveProvider(connect_timeout_s=timeout)
 
 
-SPOKEN_HANGUP_GRACE_S = 2.5
 SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
 
 
@@ -155,7 +154,6 @@ class VoiceSession:
         self._connected_at: float | None = None
         self._ended = False
         self._saying_goodbye = False
-        self._spoken_hangup: asyncio.Task | None = None
         self._writes: set[asyncio.Future[None]] = set()
 
     @property
@@ -188,8 +186,6 @@ class VoiceSession:
         try:
             return await self._converse(tasks)
         finally:
-            if self._spoken_hangup is not None:
-                tasks.append(self._spoken_hangup)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -343,9 +339,6 @@ class VoiceSession:
             await self.transport.play(event.pcm24k, mark)
         elif isinstance(event, InputTranscript):
             self._turn.add("caller", event.text)
-            if self._spoken_hangup is not None and not self._spoken_hangup.done():
-                self._spoken_hangup.cancel()
-                self._spoken_hangup = None
         elif isinstance(event, OutputTranscript):
             self._turn.add("agent", event.text)
         elif isinstance(event, TurnComplete):
@@ -354,7 +347,8 @@ class VoiceSession:
             await self._persist(self._write_turn(interrupted=False))
             self._turn_completed.set()
             if spoken_hangup:
-                self._spoken_hangup = asyncio.create_task(self._hang_up_unless_caller_speaks())
+                await self._wait_played(self.PLAYBACK_DRAIN_S)
+                self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
         elif isinstance(event, Interrupted):
             await self.transport.flush()
             await self._persist(self._settle_interrupted())
@@ -366,11 +360,6 @@ class VoiceSession:
                 self._usage[key] = self._usage.get(key, 0) + int(value)
         elif isinstance(event, ToolCall):
             await self._on_tool_call(event)
-
-    async def _hang_up_unless_caller_speaks(self) -> None:
-        await asyncio.sleep(SPOKEN_HANGUP_GRACE_S)
-        await self._wait_played(self.PLAYBACK_DRAIN_S)
-        self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
 
     async def _on_tool_call(self, event: ToolCall) -> None:
         hang_up = False
