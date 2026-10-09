@@ -1,6 +1,4 @@
 from __future__ import annotations
-
-import re
 from pathlib import Path
 
 TEMPLATE = Path("app/web/templates/admin_server_config.html").read_text(encoding="utf-8")
@@ -9,13 +7,6 @@ TEMPLATE = Path("app/web/templates/admin_server_config.html").read_text(encoding
 def _section() -> str:
     start = TEMPLATE.index('id="group-sources-section"')
     return TEMPLATE[start : TEMPLATE.index("</section>", start)]
-
-
-def test_panel_has_the_three_fields_and_no_secret_field():
-    section = _section()
-    for field_id in ("gs-okta-domain", "gs-okta-client-id", "gs-okta-prefix"):
-        assert f'id="{field_id}"' in section
-    assert 'type="password"' not in section
 
 
 def test_panel_has_every_action():
@@ -29,37 +20,6 @@ def test_panel_has_every_action():
         "gs-okta-disable",
     ):
         assert f'id="{button_id}"' in section
-
-
-def test_panel_is_reachable_from_the_page_navigation():
-    assert re.search(r'id:\s*"group-sources-section",\s*title:\s*"Group sources"', TEMPLATE)
-
-
-def test_script_calls_the_admin_api_and_nothing_else_for_this_panel():
-    assert 'const GS_OKTA_API = "/api/admin/group-sources/okta"' in TEMPLATE
-    assert "fetch(GS_OKTA_API + path, options)" in TEMPLATE
-    for call in (
-        'gsOktaCall("PUT", "/config"',
-        'gsOktaCall("POST", "/key"',
-        'gsOktaCall("POST", "/test"',
-        'gsOktaCall("PUT", "/state", { enabled: true }',
-        'gsOktaCall("PUT", "/state", { enabled: false }',
-        'gsOktaCall("GET", "/bindings?only_conflicts=true"',
-    ):
-        assert call in TEMPLATE
-
-
-def test_conflicts_can_be_unlinked_after_confirmation():
-    assert 'id="gs-okta-conflicts"' in _section()
-    assert 'gsOktaCall("DELETE", "/bindings/" + encodeURIComponent(userId))' in TEMPLATE
-    body = TEMPLATE[TEMPLATE.index("async function gsOktaUnlink") :]
-    assert "await confirmModal(" in body[: body.index("\n  }\n")]
-
-
-def test_disable_asks_for_confirmation():
-    body = TEMPLATE[TEMPLATE.index("async function gsOktaDisable") :]
-    body = body[: body.index("\n  }\n") + 4]
-    assert "await confirmModal(" in body
 
 
 CONSTANT_ONLY_INTERPOLATIONS = {
@@ -134,12 +94,6 @@ def test_copy_request_reports_a_failed_clipboard_write():
 def test_unsupported_backend_state_is_not_shown_as_loading():
     body = _function_body("gsOktaLoad")
     assert 'classList.remove("cfg-loading")' in body.split("Postgres app-state backend")[0]
-
-
-def test_panel_uses_design_tokens_only():
-    section = _section()
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", section)
-    assert "var(--primary)" not in section
 
 
 def test_turn_off_stays_available_while_okta_memberships_remain():

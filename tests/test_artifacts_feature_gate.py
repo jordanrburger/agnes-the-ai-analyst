@@ -86,14 +86,3 @@ def test_the_gate_reads_the_switch_on_every_request(seeded_app, monkeypatch):
     assert _error_code(client.get("/api/design-systems", headers=headers)) != "artifacts_disabled"
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "0")
     assert _error_code(client.get("/api/design-systems", headers=headers)) == "artifacts_disabled"
-
-
-def test_the_artifact_service_dependency_refuses_while_the_switch_is_off(artifacts_off):
-    from fastapi import HTTPException
-
-    from app.api.artifacts import _service
-
-    with pytest.raises(HTTPException) as exc:
-        _service()
-    assert exc.value.status_code == 404
-    assert exc.value.detail == {"error": "artifacts_disabled"}

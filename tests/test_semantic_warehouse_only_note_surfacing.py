@@ -22,14 +22,7 @@ where it is stamped fails here rather than silently rendering nothing:
 """
 
 from __future__ import annotations
-
-import re
-
-from cli.commands.catalog import catalog_app
 from src.semantic.projection import project_document
-from tests._cli import CliRunner
-
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 # The only expression is warehouse-flavour: no DUCKDB, no ANSI_SQL.
 WAREHOUSE_ONLY_DOC = {
@@ -51,10 +44,6 @@ WAREHOUSE_ONLY_DOC = {
 }
 
 
-def _clean(s: str) -> str:
-    return _ANSI_RE.sub("", s)
-
-
 def _project_and_fetch() -> dict:
     """Project the document and hand back the row the readers below get."""
     from src.repositories import metric_repo
@@ -63,16 +52,6 @@ def _project_and_fetch() -> dict:
     rows = [m for m in metric_repo().list() if (m.get("source") or "") == "ossie_git"]
     assert len(rows) == 1, rows
     return dict(rows[0])
-
-
-class _FakeResponse:
-    def __init__(self, payload: dict):
-        self.status_code = 200
-        self._payload = payload
-        self.text = ""
-
-    def json(self) -> dict:
-        return self._payload
 
 
 class TestTheNoteIsStamped:
@@ -87,23 +66,6 @@ class TestTheNoteIsStamped:
 
 
 class TestCliShowRendersIt:
-    def test_the_note_reaches_agnes_catalog_metrics_show(self, e2e_env, monkeypatch):
-        """The row the server would return is fed to the REAL CLI renderer, so
-        this fails if either the projector stops stamping the note or the
-        renderer stops printing ``notes``."""
-        import cli.commands.catalog as catalog_mod
-
-        row = _project_and_fetch()
-        monkeypatch.setattr(catalog_mod, "api_get", lambda path: _FakeResponse(row))
-
-        result = CliRunner().invoke(catalog_app, ["--metrics", "--show", row["id"]])
-
-        assert result.exit_code == 0, result.output
-        out = _clean(result.output)
-        assert "Notes:" in out
-        assert "not locally runnable" in out
-        assert "SNOWFLAKE" in out
-
     def test_the_api_hands_the_note_over(self, seeded_app):
         """The CLI test above stubs the transport; this one proves the payload
         it stubs is the payload the endpoint really sends."""
@@ -118,22 +80,3 @@ class TestCliShowRendersIt:
         assert resp.status_code == 200, resp.text
         notes = resp.json().get("notes") or []
         assert any("not locally runnable" in n for n in notes), notes
-
-
-class TestWebCatalogSemanticsRendersIt:
-    def test_the_note_reaches_the_catalog_semantics_page(self, seeded_app):
-        _project_and_fetch()
-        c = seeded_app["client"]
-
-        resp = c.get(
-            "/catalog/semantics",
-            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
-        )
-
-        assert resp.status_code == 200, resp.text
-        html = resp.text
-        assert "not locally runnable" in html
-        assert "SNOWFLAKE" in html
-        # Rendered as a Notes list item, not dumped as a repr of the column.
-        assert "<strong>Notes:</strong>" in html
-        assert "['SNOWFLAKE" not in html

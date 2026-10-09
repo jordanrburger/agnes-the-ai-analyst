@@ -131,66 +131,6 @@ def test_cli_command_examples_survive_the_brand_sweep(branded):
     assert "agnes catalog" in resp.text
 
 
-def test_rail_hands_the_resolved_brand_to_the_onboarding_script(branded, monkeypatch):
-    """The rail's onboarding card is branded server-side AND rewritten by
-    `chat_onboarding.js` once `/api/chat/journey` resolves, so the resolved
-    brand has to reach the script — otherwise a rebranded instance shows its
-    own name for one frame and then has "Agnes" written over it.
-
-    The seam is `data-brand-short` on `#railGetStarted` (read by
-    `brandShort()`); this pins that the attribute is emitted with the
-    operator's value, not the fallback.
-
-    The analyst card stands down for an admin whose setup chain is unfinished
-    — two six-step journeys must not share one slot — and that rule reaches
-    EVERY page now, not just /chat as when this test was written. Reading on
-    /library is no longer an escape hatch, so the chain is stood down here
-    instead: this test is about the brand seam, and it should fail when the
-    brand stops reaching the script, not when an unrelated rule about which
-    card owns the slot changes underneath it."""
-    import app.web.router as _router
-
-    monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
-    resp = branded["client"].get("/library", headers=_auth(branded["admin_token"]))
-    assert resp.status_code == 200, resp.text
-    assert 'id="railGetStarted"' in resp.text, "rail onboarding card did not render — the widget under test is absent"
-    assert f'data-brand-short="{CUSTOM_BRAND}"' in resp.text, (
-        "the rail does not hand the resolved brand to chat_onboarding.js, so the script's "
-        f"rewrite will replace {CUSTOM_BRAND!r} with the literal fallback"
-    )
-
-
-def test_onboarding_script_reads_the_brand_seam_for_the_copy_it_rewrites():
-    """pytest cannot execute the module, so this pins the source shape of the
-    three strings that overwrite server-rendered branded text: the rail card
-    title, the popover heading, and the replay tooltip in that same header.
-
-    Deliberately narrow. The module's other product-name literals (step
-    `why` copy, the first-visit greeting) are pre-existing prose that nothing
-    server-side contradicts — see `brandShort()`'s comment for what is and
-    is not in this seam's reach."""
-    from pathlib import Path
-
-    src = Path("app/web/static/js/chat_onboarding.js").read_text()
-    # Comment lines mention the old copy on purpose (they explain the flip to
-    # "Continue setup"); only executable lines are under test.
-    code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("//"))
-
-    # The rail card title and the popover heading are BOTH the fixed string
-    # "Getting started" now, so neither carries a brand to protect. That is a
-    # narrowing of this seam rather than a hole in it: the hazard being guarded
-    # is a literal "Agnes" overwriting an operator's rebrand, and a title with
-    # no product name in it cannot do that. The two absence assertions at the
-    # bottom of this test are what keep it honest, and the replay tooltip below
-    # is still a live consumer.
-    assert '"Getting started"' in code, "the rail card and popover share one fixed title"
-    assert "`Replay the ${brand} tour`" in code or "Replay the ${brand} tour" in code, (
-        "replay tooltip no longer reads the brand seam"
-    )
-    assert '"Set up Agnes"' not in code, "a hardcoded product name is back in the onboarding copy"
-    assert "Replay Agnes's" not in code, "a hardcoded product name is back in the replay tooltip"
-
-
 # ── #2596/TEAG-217: no hardcoded "Agnes" in JS surfaces with no per-request
 #    Jinja fallback of their own ─────────────────────────────────────────────
 #

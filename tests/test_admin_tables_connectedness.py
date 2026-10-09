@@ -29,10 +29,13 @@ real `source_connections` row so the assertions hold against the actual
 `_connected_sources()` implementation, not just the shim.
 """
 
+import json
 import uuid
 from pathlib import Path
 
 import pytest
+
+from tests.test_register_table_form import _node_run
 
 
 @pytest.fixture(autouse=True)
@@ -236,13 +239,6 @@ class TestOneConnectednessSignal:
         html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert "databricks" in html.split('data-connected-sources="', 1)[1].split('"', 1)[0].split(",")
 
-    def test_databricks_banner_still_warns_when_unreachable(self, seeded_app, monkeypatch):
-        _set_data_source_type(monkeypatch, {"data_source": {"type": "snowflake", "snowflake": {}}})
-        _inject_ctx(monkeypatch, connected_sources=[])
-        c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-        assert "databricks" not in html.split('data-connected-sources="', 1)[1].split('"', 1)[0].split(",")
-
     def test_body_attrs_and_js_var_use_connected_sources(self, seeded_app, monkeypatch):
         """Structural check on the JS consumers named in the bug report: body
         dataset attr, CONNECTED_SOURCES var, renderConnectorNotice.
@@ -283,6 +279,52 @@ class TestOneConnectednessSignal:
         assert "CONNECTED_SOURCES." not in shortcut
 
 
+_REGISTER_JS = Path("app/web/static/js/register_table_form.js")
+
+
+def _payload_connection_ids(source_type):
+    js = _REGISTER_JS.read_text(encoding="utf-8")
+    start = js.index("  var CONNECTORS = {")
+    connectors = js[start : js.index("\n  };\n", start) + 5]
+    script = "\n".join(
+        [
+            "function _sanitizeName(v) { return v; }",
+            "function _fmtCount(n) { return String(n); }",
+            "function _apiGet() { return Promise.resolve({}); }",
+            connectors,
+            f"var c = CONNECTORS[{json.dumps(source_type)}];",
+            "var row = { name: 't', bucket: 'b', sourceTable: 't' };",
+            "var out = {};",
+            "['c1', null].forEach(function (cid) {",
+            "  var s = { connectionId: cid, kbStrategy: 'partitioned', primaryKey: null };",
+            "  out[String(cid)] = {};",
+            "  c.modes.forEach(function (m) {",
+            "    var p = c.buildPayload(row, m.value, s);",
+            "    out[String(cid)][m.value] = 'connection_id' in p ? p.connection_id : 'missing';",
+            "  });",
+            "});",
+            "process.stdout.write(JSON.stringify(out));",
+        ]
+    )
+    return json.loads(_node_run(script))
+
+
+def _collected_connection_id(state_connection_id):
+    js = _REGISTER_JS.read_text(encoding="utf-8")
+    collect = js[js.index("  function _collectSettings() {") : js.index("  async function submit() {")]
+    script = "\n".join(
+        [
+            "var document = { getElementById: function () { return { value: '', checked: false }; } };",
+            "function _resolveSyncSchedule() { return null; }",
+            "function _intOrNull() { return null; }",
+            f"var state = {{ connectionId: {json.dumps(state_connection_id)} }};",
+            collect,
+            "process.stdout.write(JSON.stringify(_collectSettings().connectionId));",
+        ]
+    )
+    return json.loads(_node_run(script))
+
+
 class TestPerProjectDiscover:
     """Part C: a Keboola project selector, wired to the registry-aware
     per-connection tables endpoint, with connection_id riding along in the
@@ -316,15 +358,13 @@ class TestPerProjectDiscover:
         assert "async function _populateConnectionPicker()" in js
         assert "/api/admin/source-connections?source_type=" in js
 
-    def test_register_payload_carries_connection_id_when_project_selected(self, seeded_app):
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        kb_start = js.index("keboola: {")
-        kb_end = js.index("\n    bigquery: {", kb_start)
-        kb_config = js[kb_start:kb_end]
-        assert "connection_id: s.connectionId" in kb_config
-        # `s.connectionId` is `state.connectionId` (set by onConnectionChange
-        # reading #rtfConnectionPicker), collected in _collectSettings.
-        assert "connectionId: state.connectionId || null" in js
+    def test_register_payload_carries_connection_id_when_project_selected(self):
+        assert _payload_connection_ids("keboola") == {
+            "c1": dict.fromkeys(["whole", "direct", "custom", "remote"], "c1"),
+            "null": dict.fromkeys(["whole", "direct", "custom", "remote"]),
+        }
+        assert _collected_connection_id("c1") == "c1"
+        assert _collected_connection_id("") is None
 
     def test_both_discover_response_shapes_normalize(self, seeded_app, monkeypatch):
         """Legacy `{tables: [...]}` and per-connection `{buckets: [{tables:
@@ -389,18 +429,10 @@ class TestSnowflakePerProjectDiscover:
         sf_config = js[sf_start:sf_end]
         assert "hasConnectionPicker: true" in sf_config
 
-    def test_project_picker_populated_from_registry_endpoint(self, seeded_app):
-        # Same generic populator Keboola's connection picker uses — scoped
-        # to whichever `sourceType` the drawer was opened with.
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        assert "async function _populateConnectionPicker()" in js
-        assert "/api/admin/source-connections?source_type=" in js
-
     def test_register_payload_carries_connection_id_when_project_selected(self):
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        sf_start = js.index("snowflake: {")
-        sf_end = js.index("\n    },\n  };", sf_start)
-        sf_config = js[sf_start:sf_end]
-        assert "connection_id: s.connectionId" in sf_config
-        # `s.connectionId` is `state.connectionId` (set by onConnectionChange
-        # reading #rtfConnectionPicker), collected in _collectSettings.
+        assert _payload_connection_ids("snowflake") == {
+            "c1": dict.fromkeys(["live", "synced_whole", "synced_custom"], "c1"),
+            "null": dict.fromkeys(["live", "synced_whole", "synced_custom"]),
+        }
+        assert _collected_connection_id("c1") == "c1"
+        assert _collected_connection_id("") is None

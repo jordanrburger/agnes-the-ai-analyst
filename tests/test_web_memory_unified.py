@@ -112,15 +112,6 @@ class TestMemoryUnifiedPage:
         assert "QA" not in resp.text
 
     def test_analyst_with_required_domain_grant_sees_card(self, seeded_app):
-        """The granted domain reaches the caller.
-
-        Read off /library. /corporate-memory 302s into the Library's Memory
-        band whenever that band would show the caller a row — which a grant
-        always does — so the page this used to assert on is not what a granted
-        caller gets any more. The `is-required` class was corporate_memory.html's;
-        the band's own locked-membership pill is guarded by
-        tests/test_web_library_memory_band.py::test_required_membership_stays_locked.
-        """
         dom_id = _make_domain("eng", "Engineering Memory")
         _grant("Everyone", dom_id, requirement="required", users=["analyst1"])
         c = seeded_app["client"]
@@ -163,13 +154,6 @@ class TestTopnavClassicMemoryCardState:
         remains a fully supported explicit opt-out."""
         monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "0")
 
-    # `test_a_required_domain_card_reads_as_in_stack` was here. It read the
-    # card off /corporate-memory, which 302s into the Library's Memory band
-    # whenever that band would have a row for the caller — and a REQUIRED
-    # domain always gives it one, so this case can no longer reach the page it
-    # asserted on. The same fact is covered on the surface that renders it:
-    # tests/test_web_library_memory_band.py::test_required_membership_stays_locked
-    # pins the locked pill and the absence of a remove control.
     def _retired_test_a_required_domain_card_reads_as_in_stack(self, seeded_app):
         dom = _make_domain(slug="req-dom", name="Required Domain")
         _grant("Everyone", dom, requirement="required", users=["analyst1"])

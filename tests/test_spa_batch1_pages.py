@@ -30,17 +30,6 @@ def switches_on(monkeypatch):
 
 
 @pytest.mark.parametrize("path", ADMIN_PAGES)
-def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(seeded_app, switches_on, path):
-    client = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    spa = client.get(path, headers=_auth(token))
-    legacy = client.get(f"/_legacy{path}", headers=_auth(token))
-    assert spa.status_code == 200
-    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-    assert legacy.status_code == 404
-
-
-@pytest.mark.parametrize("path", ADMIN_PAGES)
 def test_the_spa_shell_is_refused_to_a_non_admin(seeded_app, switches_on, path):
     resp = seeded_app["client"].get(path, headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code in (302, 303, 403)

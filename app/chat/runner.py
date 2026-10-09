@@ -995,21 +995,6 @@ class _ApprovalCopy:
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
-    """Copy for a class that gates an ACTION — a command, an MCP tool, an
-    unclassified builtin.
-
-    The three share every string but the closing advice, which is the only
-    thing that differs between "run this command yourself" and "do this in
-    a session you can answer from". Reproduced byte-for-byte from the four
-    outcome branches these templates replaced, and pinned there by
-    ``tests/test_chat_approval_gate.py::test_action_copy_is_unchanged``.
-
-    The timeout wording says "stop", not "carry on", deliberately: the
-    request was never seen, so the tool did not run and nothing downstream
-    of it can be assumed. Without it the model read a bare "timed out" as
-    a transient failure and either retried the same call on its next cycle
-    or proceeded as though the action had happened.
-    """
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
         timeout=(

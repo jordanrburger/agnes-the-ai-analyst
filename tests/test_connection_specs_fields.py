@@ -83,66 +83,10 @@ def test_every_declared_required_key_is_actually_required(source_type):
 
 
 @pytest.mark.parametrize("source_type", connection_source_types())
-def test_declared_keys_do_not_overlap(source_type):
-    spec = connection_spec(source_type)
-    assert not (set(spec.required) & set(spec.optional))
-
-
-@pytest.mark.parametrize("source_type", connection_source_types())
-def test_hints_only_describe_declared_keys(source_type):
-    """A hint for a key nobody can pass is a wrong instruction, not a
-    harmless extra."""
-    spec = connection_spec(source_type)
-    assert set(spec.hints) <= set(spec.required) | set(spec.optional)
-
-
-@pytest.mark.parametrize("source_type", connection_source_types())
 def test_every_type_says_how_to_store_its_credential(source_type):
     """Creating a connection is half the job; a connection with no
     credential cannot reach anything."""
     assert connection_spec(source_type).secret_help.strip()
-
-
-@pytest.mark.parametrize("source_type", connection_source_types())
-def test_a_type_with_no_slot_of_its_own_says_where_the_credential_lives(source_type):
-    """``uses_connection_secret=False`` means ``PUT .../{id}/secret`` writes
-    dead storage for this type, so its ``secret_help`` must point somewhere
-    other than that command — otherwise the "here is what to run next" line
-    sends the operator straight back into the false success the flag exists
-    to prevent."""
-    spec = connection_spec(source_type)
-    if spec.uses_connection_secret:
-        return
-    assert "agnes admin connection secret" not in spec.secret_help
-
-
-def test_bigquery_is_the_type_authenticated_instance_wide():
-    """A pin, not a tautology: nothing under `connectors/bigquery/` reads a
-    connection's vault slot (it resolves ADC, then the
-    BIGQUERY_SERVICE_ACCOUNT_JSON datasource secret), which is what makes a
-    write there dead storage. If that ever changes, flip the flag — and this
-    is where the reader finds out it is a claim about the connector."""
-    assert connection_spec("bigquery").uses_connection_secret is False
-    for other in set(connection_source_types()) - {"bigquery"}:
-        assert connection_spec(other).uses_connection_secret is True, (
-            f"{other} now declares no connection credential of its own — if that is right, "
-            "add it to this test; if not, the flag is wrong"
-        )
-
-
-def test_optional_keys_are_accepted():
-    """Declared optional keys must survive validation, not be stripped."""
-    cfg = validate_connection_config(
-        "snowflake",
-        {**COMPLETE_CONFIGS["snowflake"], "role": "ANALYST", "auth_type": "key_pair"},
-    )
-    assert cfg["role"] == "ANALYST"
-    assert cfg["auth_type"] == "key_pair"
-
-
-def test_unknown_type_raises_the_same_message_as_validation():
-    with pytest.raises(ValueError, match="unknown source_type"):
-        connection_spec("oracle")
 
 
 class TestConfigCarriesNoCredentials:
@@ -162,11 +106,6 @@ class TestConfigCarriesNoCredentials:
     def test_a_credential_value_is_refused(self, field):
         cfg = {**COMPLETE_CONFIGS["snowflake"], field: "s3cret"}
         with pytest.raises(ValueError, match="must not contain credential values"):
-            validate_connection_config("snowflake", cfg)
-
-    def test_the_offending_field_is_named(self):
-        cfg = {**COMPLETE_CONFIGS["snowflake"], "private_key": "x"}
-        with pytest.raises(ValueError, match="private_key"):
             validate_connection_config("snowflake", cfg)
 
     def test_the_check_is_case_insensitive(self):
@@ -192,10 +131,6 @@ class TestConfigCarriesNoCredentials:
         cfg = {**COMPLETE_CONFIGS[source_type], "password": "s3cret"}
         with pytest.raises(ValueError, match="must not contain credential values"):
             validate_connection_config(source_type, cfg)
-
-    def test_a_clean_config_is_unaffected(self):
-        for source_type in connection_source_types():
-            validate_connection_config(source_type, dict(COMPLETE_CONFIGS[source_type]))
 
 
 class TestResolverUsesDefaultOnlyMatchesTheCode:

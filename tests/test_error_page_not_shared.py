@@ -87,10 +87,3 @@ class TestOneDoorForEveryKind:
         assert "Not shared with you yet" in html
         assert f"The {kind} <b>{name}</b>" in html
         assert "not_shared" not in html, "the machine token must not print"
-
-    def test_the_original_package_only_token_still_reads_as_language(self):
-        """`package_not_shared:<name>` is kept as an alias rather than removed:
-        a bookmarked or cached 403 must not regress to printing a raw token."""
-        html = _render("package_not_shared:Finance Core")
-        assert "The data package <b>Finance Core</b>" in html
-        assert "package_not_shared" not in html

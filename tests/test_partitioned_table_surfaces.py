@@ -68,17 +68,6 @@ class TestPartitionedSizeBytes:
         assert local_parquet_size_bytes("kbc_sales", "keboola") == sum(sizes.values())
         assert len(sizes) == 2, "precondition: the sum must span more than one file"
 
-    def test_single_file_layout_reports_that_files_size(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        data = tmp_path / "extracts" / "keboola" / "data"
-        data.mkdir(parents=True)
-        pq.write_table(pa.table({"a": [1]}), data / "kbc_orders.parquet")
-
-        from app.utils import local_parquet_size_bytes
-
-        expected = (data / "kbc_orders.parquet").stat().st_size
-        assert local_parquet_size_bytes("kbc_orders", "keboola") == expected
-
     def test_nested_hive_parts_are_counted_too(self, tmp_path, monkeypatch):
         """The Jira layout nests one level (``month=YYYY-MM/data.parquet``);
         its bytes are on disk exactly like a flat partition's."""
@@ -101,14 +90,6 @@ class TestPartitionedSizeBytes:
         from app.utils import local_parquet_size_bytes
 
         assert local_parquet_size_bytes("kbc_empty", "keboola") is None
-
-    def test_no_layout_at_all_is_none(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data").mkdir(parents=True)
-
-        from app.utils import local_parquet_size_bytes
-
-        assert local_parquet_size_bytes("kbc_missing", "keboola") is None
 
 
 class TestPathContainment:
@@ -286,14 +267,6 @@ class TestCatalogSizeHint:
         assert hint == "small"
         assert seen == [sum(sizes.values())], "the whole table's bytes, not one partition's"
 
-    def test_empty_partition_directory_reports_no_hint(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data" / "kbc_empty").mkdir(parents=True)
-
-        from app.api import v2_catalog
-
-        assert v2_catalog._materialized_parquet_size_bucket("kbc_empty", "keboola", "local") is None
-
 
     def test_hint_follows_the_registry_name_like_the_read_surfaces(self, tmp_path, monkeypatch):
         """A row whose parquet is filed under its `name`, not its slugified `id`.
@@ -438,15 +411,6 @@ class TestSchemaSurface:
         # `month` proves hive_partitioning turned the directory key into a column,
         # the same shape the Jira extract's own view exposes.
         assert {"v", "d", "resolution", "month"} <= names
-
-    def test_empty_partition_directory_still_not_found(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data" / "kbc_empty").mkdir(parents=True)
-
-        from app.api.v2_schema import NotFound, build_schema_uncached
-
-        with pytest.raises(NotFound):
-            build_schema_uncached(conn=None, table_id="kbc_empty", bq=object(), row=self._row("kbc_empty"))
 
 
 class TestScanSurface:

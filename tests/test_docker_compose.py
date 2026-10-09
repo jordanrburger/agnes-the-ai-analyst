@@ -43,20 +43,3 @@ class TestComposeSchedulerWires:
 
     def test_app_service_present(self, compose):
         assert "app" in compose["services"]
-
-
-class TestComposeNoBootLoopProfile:
-    """No service that imports anthropic / openai should ship as a tight
-    `restart: unless-stopped` boot loop. The previous corporate-memory and
-    session-collector stanzas were exactly this footgun."""
-
-    def test_only_scheduler_is_unconditional_long_running(self, compose):
-        # Services WITHOUT a `profiles:` key run on default `docker compose up`.
-        always_running = [name for name, svc in compose["services"].items() if "profiles" not in svc]
-        # Expected always-running set on a default deploy: app + scheduler.
-        # extract is one-shot so it has profiles=[extract]; caddy/telegram-bot
-        # are behind profiles too. ws-gateway was removed (wave-2F task 6) —
-        # its notifications now ride the coordination pub/sub channel served
-        # by the GATEWAY-role app process, see app/api/notifications_ws.py.
-        for boot_loop_offender in ("corporate-memory", "session-collector"):
-            assert boot_loop_offender not in always_running

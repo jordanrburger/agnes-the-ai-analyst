@@ -895,8 +895,6 @@ class TestTheOwnerWideListing:
             memory_mode="selected",
         )
         minted = owner_client.post(f"/api/v1/agents/{env['agent_id']}/tokens", json={"name": "t"})
-        if minted.status_code == 404:
-            pytest.skip("agent PAT issuance is not available in this environment")
         assert minted.status_code in (200, 201), minted.text
         token = minted.json().get("token") or minted.json().get("pat")
         assert token, f"no token in {minted.json()}"

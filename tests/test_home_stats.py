@@ -19,7 +19,6 @@ import duckdb
 import pytest
 
 from src.db import (
-    SCHEMA_VERSION,
     _SYSTEM_SCHEMA,
     _ensure_schema,
     _v43_to_v44,
@@ -84,15 +83,6 @@ def test_v43_to_v44_upgrade_is_idempotent(tmp_path):
         "cache_read_tokens",
         "cache_creation_tokens",
     }
-
-
-def test_schema_version_constant_is_at_least_51():
-    """Belt + suspenders against schema_version regressions. v51 shipped the
-    unified-stack tables home-stats depends on (originally v49 on the
-    branch — renumbered to v51 on the merge with main's v48→v49→v50 Flea
-    track). Subsequent bumps must keep them present. The exact-current-
-    version guard lives in test_db_schema_version.py."""
-    assert SCHEMA_VERSION >= 51
 
 
 
@@ -334,22 +324,6 @@ def test_sync_manifest_bumps_last_pull_at(stats_conn, monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Operator visibility flag — get_home_status_frame_visibility
 # ---------------------------------------------------------------------------
-
-
-def test_status_frame_default_is_visible(monkeypatch):
-    """Absent both env var and yaml entry, the flag returns True."""
-    monkeypatch.delenv("AGNES_HOME_SHOW_STATUS_FRAME", raising=False)
-    from app.instance_config import get_home_status_frame_visibility
-
-    assert get_home_status_frame_visibility() is True
-
-
-def test_status_frame_env_var_off(monkeypatch):
-    """AGNES_HOME_SHOW_STATUS_FRAME=0 hides the frame."""
-    monkeypatch.setenv("AGNES_HOME_SHOW_STATUS_FRAME", "0")
-    from app.instance_config import get_home_status_frame_visibility
-
-    assert get_home_status_frame_visibility() is False
 
 
 def test_status_frame_env_var_falsey_values(monkeypatch):

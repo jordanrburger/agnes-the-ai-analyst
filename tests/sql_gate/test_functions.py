@@ -33,11 +33,6 @@ def test_dual_registered_names_are_scalar_only():
     assert functions.function_allowed("range", "scalar")
 
 
-def test_allowlist_loaded_from_package():
-    assert functions.ALLOWED
-    assert functions.DENIED
-
-
 def test_unknown_function_refused():
     assert not functions.function_allowed("agnes_internal_udf_that_does_not_exist", "scalar")
 

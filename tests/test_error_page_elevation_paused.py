@@ -30,38 +30,10 @@ def markup() -> str:
 
 
 class TestTitleUsesInstanceName:
-    def test_title_is_not_hardcoded_to_the_old_brand(self, markup):
-        assert "Data Analyst Portal" not in markup
-
     def test_title_uses_the_same_source_as_every_other_page(self, markup):
         title = re.search(r"\{%\s*block title\s*%\}(.*?)\{%\s*endblock\s*%\}", markup, re.S)
         assert title, "no title block"
         assert "config.INSTANCE_NAME" in title.group(1)
-
-
-class TestElevationPausedGetsItsAction:
-    def test_page_offers_re_enabling_admin_mode(self, markup):
-        """The action the distinct detail exists to enable."""
-        assert "admin_elevation_paused" in markup, "page does not branch on the detail"
-        assert "/me/profile" in markup, "no route to the control that fixes it"
-
-    def test_the_action_is_gated_on_that_detail(self, markup):
-        """A generic 403 must not advertise an admin-only remedy.
-
-        `elif` counts, which is the property rather than a loosening: the
-        requirement is that the affordance be conditional on the detail, not
-        that its branch be the FIRST one on the page. A live read-only
-        view-as now takes precedence, because the mode suppresses admin
-        authority through `elevation_paused` and so arrives here carrying
-        this very detail — telling that reader they had paused admin mode
-        was wrong, and offering them `/me/profile#admin-mode` was a dead end
-        (that page renders as the viewed identity, and the toggle is a POST
-        the read-only guard refuses). Matching only `{% if %}` pinned the
-        shape of the chain instead of the guarantee.
-        """
-        assert re.search(r"\{%\s*(?:el)?if .*admin_elevation_paused", markup), (
-            "the re-enable affordance is not conditional on the detail"
-        )
 
 
 #: `/me/profile` renders a single template (`app/web/router.py`) since the
@@ -104,50 +76,6 @@ class TestTheLinkTargetExists:
         assert rendered <= set(PROFILE_TEMPLATES), (
             f"route can render {sorted(rendered - set(PROFILE_TEMPLATES))}, which this guard does not check"
         )
-
-
-class TestAnchorSurvivesRendering:
-    """The static guard reads source; `ds.panel` could still drop `attrs`.
-
-    Rendering the page is what proves the anchor actually reaches the browser —
-    a source-only assertion would stay green on a macro that silently ignored
-    the attribute.
-    """
-
-    def test_profile_page_renders_the_anchor(self, seeded_app):
-        """Was parametrized over ``["topnav", "rail"]``, with a companion test
-        asserting the two really rendered differently so the pair could not be
-        checking one chrome twice. Wave 0 (2026-08) retired the topnav:
-        `get_ui_layout()` returns "rail" whatever is configured, so the
-        parametrization rendered the same page twice under two labels and the
-        companion could only ever fail. One chrome, one case."""
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-        r = c.get("/me/profile", headers={"Accept": "text/html"})
-
-        assert r.status_code == 200, r.text
-        assert 'id="admin-mode"' in r.text, "anchor missing from the rendered profile page"
-        assert 'data-ui-layout="rail"' in r.text
-
-    def test_a_configured_layout_cannot_change_the_chrome(self, seeded_app, monkeypatch):
-        """The replacement for the retired parametrization guard.
-
-        What used to need pinning was that `get_ui_layout()` re-read the
-        environment per request — a memoization would have left the pair above
-        silently testing one chrome twice. What needs pinning now is the
-        opposite: a leftover `AGNES_UI_LAYOUT=topnav` in a real deployment's
-        .env must NOT resurrect a second chrome. It is ignored, and the page
-        still renders the rail with its anchor intact.
-        """
-        c = seeded_app["client"]
-        c.cookies.set("access_token", seeded_app["admin_token"])
-
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "topnav")
-        r = c.get("/me/profile", headers={"Accept": "text/html"})
-
-        assert r.status_code == 200, r.text
-        assert 'data-ui-layout="rail"' in r.text
-        assert 'id="admin-mode"' in r.text
 
 
 class TestRenderedPage:

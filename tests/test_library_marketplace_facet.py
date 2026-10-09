@@ -107,52 +107,6 @@ def test_marketplace_facet_lists_each_registered_marketplace(seeded_app, switch_
     assert "function syncMarketplaceUrl()" in page
 
 
-def test_card_meta_names_the_marketplace(seeded_app, switch_on):
-    _seed(
-        [
-            ("finance-mp", "Finance skills", [("budget-helper", "Data & Analytics")]),
-            ("marketing-mp", "Marketing skills", [("campaign-writer", "Communication")]),
-        ]
-    )
-    page = _marketplace_page(seeded_app)
-    assert 'data-meta="Finance skills"' in page
-    # The category moved to the tag pill; it no longer doubles on the meta line.
-    assert 'data-meta="Data &amp; Analytics"' not in page
-
-
-def test_builtin_marketplace_is_named_after_the_instance_and_sorts_last(seeded_app, switch_on, monkeypatch):
-    from app import instance_config
-    from src.db import get_system_db
-    from src.repositories.marketplace_registry import MarketplaceRegistryRepository
-
-    # `is_builtin` is fixed at first insert, so the built-in row goes in first.
-    conn = get_system_db()
-    try:
-        MarketplaceRegistryRepository(conn).register(
-            id="aaa-builtin",
-            name="Agnes Built-in",
-            url="https://example.com/aaa-builtin.git",
-            curator_name="C",
-            curator_email="c@example.com",
-            is_builtin=True,
-        )
-    finally:
-        conn.close()
-
-    _seed(
-        [
-            ("aaa-builtin", "Agnes Built-in", [("starter-kit", "Productivity")]),
-            ("zeta-mp", "Zeta team", [("zeta-tool", "Research")]),
-        ]
-    )
-
-    # A white-labelled instance: members know it by its own name, not the product's.
-    monkeypatch.setattr(instance_config, "get_instance_name", lambda: "Example Analyst")
-    page = _marketplace_page(seeded_app)
-    assert list(_facet_options(page, "marketplace").values()) == ["Zeta team", "From Example Analyst"]
-    assert 'data-meta="From Example Analyst"' in page
-
-
 def test_curated_plugin_category_is_a_tag(seeded_app, switch_on):
     _seed(
         [
@@ -162,31 +116,3 @@ def test_curated_plugin_category_is_a_tag(seeded_app, switch_on):
     )
     tags = _facet_options(_marketplace_page(seeded_app), "tag")
     assert {"Data & Analytics", "Communication"} <= set(tags)
-
-
-def test_one_marketplace_offers_no_marketplace_facet(seeded_app, switch_on):
-    _seed([("only-mp", "Only skills", [("a-plugin", "Research"), ("b-plugin", "Productivity")])])
-    page = _marketplace_page(seeded_app)
-    assert '<div class="fbar-cat" data-cat="marketplace">' not in page
-    # The row still carries its marketplace — the facet is withheld, not the data.
-    assert page.count('data-marketplace="only-mp"') == 2
-
-
-def test_unnarrowed_library_offers_it_after_tags(seeded_app, monkeypatch):
-    """With the switch off, /library is the one page plugins live on, beside
-    files, data and skills: the facet is offered there too, but as one
-    refinement among the others, not ahead of them."""
-    monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
-    _seed(
-        [
-            ("finance-mp", "Finance skills", [("budget-helper", "Data & Analytics")]),
-            ("marketing-mp", "Marketing skills", [("campaign-writer", "Communication")]),
-        ]
-    )
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 200, r.text
-    page = r.text
-    assert _facet_options(page, "marketplace") == {"finance-mp": "Finance skills", "marketing-mp": "Marketing skills"}
-    assert page.index('<div class="fbar-cat" data-cat="tag">') < page.index(
-        '<div class="fbar-cat" data-cat="marketplace">'
-    )

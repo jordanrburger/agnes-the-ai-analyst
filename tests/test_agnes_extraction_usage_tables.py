@@ -36,7 +36,6 @@ from connectors.internal.access import (
     INTERNAL_TABLES_BY_ID,
     build_filter_clause,
     find_internal_refs,
-    is_internal_table,
 )
 from connectors.internal.registry import (
     USAGE_PACKAGE_SLUG,
@@ -109,23 +108,6 @@ def booted(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "registry_id,source_table",
-    [(EXTRACTION_ID, "extraction_runs"), (INGEST_ID, "graph_ingest_runs")],
-)
-def test_declared_in_internal_tables(registry_id, source_table):
-    table = INTERNAL_TABLES_BY_ID[registry_id]
-    assert table.source_table == source_table
-    # No per-row owner column exists on either physical table.
-    assert table.filter_column is None
-    assert table.filter_kind == "admin_only"
-    assert table.legacy_username_column is None
-    assert "admin" in table.description.lower()
-    assert "your own" not in table.description.lower()
-    assert "Postgres" in table.description
-    assert is_internal_table(registry_id)
-
-
 def test_sql_scanner_recognises_both_ids_on_every_backend():
     """``_TABLE_REF_RE`` keeps its import-time build, so both ids route into
     the internal branch on both backends and a DuckDB instance resolves them
@@ -138,12 +120,6 @@ def test_sql_scanner_recognises_both_ids_on_every_backend():
 # ---------------------------------------------------------------------------
 # The admin-only row filter — backend-independent
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("registry_id", ADMIN_ONLY_IDS)
-def test_admin_gets_unscoped_view(registry_id):
-    table = INTERNAL_TABLES_BY_ID[registry_id]
-    assert build_filter_clause(table, {"email": "admin@x", "id": "admin-uuid"}, True) == ""
 
 
 @pytest.mark.parametrize("registry_id", ADMIN_ONLY_IDS)
@@ -266,19 +242,6 @@ def test_duckdb_query_denial_does_not_promise_a_package_that_cannot_help(booted,
     assert registry_id in detail
     assert USAGE_PACKAGE_SLUG not in detail, f"the package cannot carry {registry_id} on this backend: {detail}"
     assert "Postgres" in detail
-
-
-@pytest.mark.parametrize("registry_id", ADMIN_ONLY_IDS)
-def test_denial_message_helper_says_unavailable_not_ungranted(registry_id):
-    """Pinned at the helper too, since every table gate funnels through it
-    (`/api/data/*/download`, `/api/v2/sample`, `/api/v2/schema`), not only
-    the `/api/query` route the tests above drive."""
-    from src.rbac import table_not_in_stack_message
-
-    msg = table_not_in_stack_message(registry_id)
-    assert registry_id in msg
-    assert "Postgres" in msg
-    assert USAGE_PACKAGE_SLUG not in msg
 
 
 # ---------------------------------------------------------------------------

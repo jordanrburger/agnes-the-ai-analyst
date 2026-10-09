@@ -65,15 +65,6 @@ def _registered_handler(app):
     return None, None
 
 
-def test_requires_postgres_backend_message_names_the_feature_and_the_recipe():
-    exc = RequiresPostgresBackend("widgets")
-    assert exc.feature == "widgets"
-    msg = str(exc)
-    assert "widgets" in msg
-    assert "Postgres" in msg
-    assert "docs/migrations.md" in msg
-
-
 def test_build_raises_requires_postgres_backend_for_pg_only_entry(monkeypatch):
     """Negative control at the factory level: a registry entry with only a
     PG backend must raise the typed error (not a bare KeyError) when

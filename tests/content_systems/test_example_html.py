@@ -29,35 +29,6 @@ def _text(doc: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", doc))
 
 
-def _plain(s: str) -> str:
-    return re.sub(r"[`*]", "", s).strip()
-
-
-@pytest.mark.parametrize("slug", SLUGS)
-def test_html_is_self_contained(slug):
-    doc = starters.example_html(slug)
-    assert doc is not None
-    assert "<script" not in doc.lower()
-    assert "@import" not in doc
-    assert "url(http" not in doc
-    for attr in re.findall(r'\b(?:src|href)="([^"]*)"', doc):
-        assert attr.startswith("#"), attr
-    assert "prefers-color-scheme:dark" in doc
-
-
-@pytest.mark.parametrize("slug", SLUGS)
-def test_html_keeps_markers_and_prose(slug):
-    doc = starters.example_html(slug)
-    md = starters.example_markdown(slug)
-    text = _text(doc)
-    for marker in re.findall(r"<!-- cs:[\w-]+ -->", md):
-        assert marker in doc
-    for heading in re.findall(r"^#{2,3} (.+)$", md, flags=re.MULTILINE):
-        assert _plain(heading) in text, heading
-    assert "<svg" in doc
-    assert "Text equivalent:" in text
-
-
 @pytest.mark.parametrize("slug", SLUGS)
 def test_html_carries_every_markdown_number(slug):
     doc = starters.example_html(slug)

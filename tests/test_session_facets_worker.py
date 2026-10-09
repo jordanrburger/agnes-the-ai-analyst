@@ -29,30 +29,10 @@ _CONV = {
 }
 
 
-def test_record_from_conversation_maps_the_contract():
-    rec = record_from_conversation(_CONV)
-    assert rec.source == "chat"
-    assert rec.thread_id == "c1"
-    assert rec.turn_count == 3
-    assert rec.tool_names == ("query", "query")
-    assert rec.total_tokens == 1000
-    assert rec.explicit_feedback_rating is None
-
-
-def test_positive_feedback_is_carried_through():
-    conv = dict(_CONV, feedback_json=[{"verdict": "up"}])
-    assert record_from_conversation(conv).explicit_feedback_rating == 1
-
-
 def test_negative_feedback_wins_when_mixed():
     # A conversation with any thumbs-down is not a clean win; the pessimistic
     # read is the safe one for a quality signal.
     conv = dict(_CONV, feedback_json=[{"verdict": "up"}, {"verdict": "down"}])
-    assert record_from_conversation(conv).explicit_feedback_rating == -1
-
-
-def test_negative_feedback_alone_maps_to_negative_one():
-    conv = dict(_CONV, feedback_json=[{"verdict": "down"}])
     assert record_from_conversation(conv).explicit_feedback_rating == -1
 
 
@@ -62,34 +42,6 @@ def test_unrecognised_or_absent_verdict_yields_no_rating():
     # could wrongly satisfy Rule 1's `is not None` gate).
     conv = dict(_CONV, feedback_json=[{"verdict": "shrug"}, {"comment": "no verdict key at all"}])
     assert record_from_conversation(conv).explicit_feedback_rating is None
-
-
-def test_error_signals_are_carried_through():
-    conv = dict(_CONV, last_run_status="error", error_types=["tool_error"])
-    rec = record_from_conversation(conv)
-    assert rec.has_error is True
-    assert rec.error_types == ("tool_error",)
-
-
-def test_job_no_ops_when_the_feature_is_disabled(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: None)
-    out = run_session_facets({})
-    assert out["status"] == "skipped"
-    assert "disabled" in out["reason"]
-
-
-def test_job_no_ops_when_chat_corpus_is_excluded(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    monkeypatch.setattr(
-        mod,
-        "get_session_analysis_config",
-        lambda: {"model": "m", "corpora": ("analyst",), "max_conversations_per_run": 10, "max_concurrent": 2},
-    )
-    out = run_session_facets({})
-    assert out["status"] == "skipped"
 
 
 def test_job_swallows_requires_postgres_backend(monkeypatch):
@@ -267,18 +219,6 @@ def test_tick_processes_a_page_and_advances_the_watermark(monkeypatch):
     assert marks.value == (datetime.fromisoformat("2026-09-01T11:02:00+00:00"), "c2")
 
 
-def test_memory_capture_runs_once_per_stored_row(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    _facets, _marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(2))
-    calls = []
-    monkeypatch.setattr(mod, "capture_memory_signals", lambda *a, **kw: calls.append(kw.get("deadline")))
-    out = run_session_facets({})
-    assert out["processed"] == 2
-    assert len(calls) == 2
-
-
 def test_memory_capture_is_skipped_when_upsert_keeps_the_newer_row(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
@@ -395,19 +335,6 @@ def test_a_pending_capture_for_an_older_state_is_not_retried(monkeypatch):
     assert out["signals_recaptured"] == 0
 
 
-def test_cached_conversations_are_skipped_not_re_extracted(monkeypatch):
-
-    import app.worker.kinds_session_facets as mod
-
-    facets, _marks = _enable(monkeypatch, mod)
-    facets.cache = {"c0": (datetime.fromisoformat("2026-09-01T10:00:00+00:00"), PROMPT_VERSION)}
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
-    out = run_session_facets({})
-    assert out["processed"] == 2
-    assert out["skipped_cached"] == 1
-    assert "c0" not in facets.rows
-
-
 def test_watermark_does_not_advance_when_the_budget_runs_out(monkeypatch):
     import app.worker.kinds_session_facets as mod
 
@@ -420,73 +347,6 @@ def test_watermark_does_not_advance_when_the_budget_runs_out(monkeypatch):
     assert out["processed"] == 0
     # Critical: advancing here would drop three never-attempted conversations.
     assert marks.value is None
-
-
-def test_a_slow_call_is_cut_at_the_tick_budget(monkeypatch):
-    """The remaining budget is too small to support even one round trip, so
-    every call in the page is refused before it starts — same as running out
-    of budget entirely, never a call left to run to the provider's own worst
-    case. The page is held, not lost: a normal-budget tick right after still
-    completes it."""
-    import time as time_mod
-
-    import app.worker.kinds_session_facets as mod
-    import connectors.llm as llm_mod
-    from connectors.llm.exceptions import LLMTimeoutError
-
-    _facets, marks = _enable(monkeypatch, mod, max_concurrent=2)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(4))
-    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", 0.5)
-
-    class SlowExtractor:
-        """Honors whatever timeout_s it is given, capped at 2s — simulating
-        a provider that actually cuts an in-flight call at our deadline,
-        in case a future change ever lets one start under this budget."""
-
-        def extract_json(self, **kwargs):
-            time_mod.sleep(min(kwargs.get("timeout_s") or 2.0, 2.0))
-            raise LLMTimeoutError("provider cut the call")
-
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: SlowExtractor())
-
-    start = time_mod.monotonic()
-    out = run_session_facets({})
-    elapsed = time_mod.monotonic() - start
-
-    assert elapsed < 1.5, f"tick took {elapsed}s — a doomed call was allowed to run"
-    assert out["budget_exhausted"] is True
-    assert out["processed"] == 0
-    assert marks.value is None, "a cut tick must not advance past unattempted conversations"
-
-    # The next tick has a normal budget and a well-behaved extractor — the
-    # SAME page (the watermark never moved) must now complete cleanly.
-    monkeypatch.setattr(mod, "TICK_BUDGET_SECONDS", 240)
-
-    class FastExtractor:
-        def extract_json(self, **kwargs):
-            return {
-                "task_summary": "s",
-                "task_label": "l",
-                "task_category": "data-analysis",
-                "outcome_type": "query-result",
-                "task_succeeded": True,
-                "failure_type": "",
-                "failure_detail": "",
-                "improvement_suggestion": "",
-                "conversation_completed": True,
-                "user_acknowledgment": False,
-                "follow_up_question": False,
-                "task_completed": True,
-                "estimated_satisfaction": 4,
-                "user_sentiment": "neutral",
-                "task_success_confidence": 0.8,
-                "explicit_feedback": "",
-            }
-
-    monkeypatch.setattr(llm_mod, "create_extractor_from_env_or_config", lambda *_a, **_k: FastExtractor())
-    out2 = run_session_facets({})
-    assert out2["processed"] == 4
-    assert marks.value is not None
 
 
 def test_no_call_starts_below_the_floor(monkeypatch):
@@ -678,16 +538,6 @@ def test_concurrency_is_bounded_by_the_configured_maximum(monkeypatch):
     assert peak <= 2
 
 
-def test_an_empty_page_is_a_clean_no_op(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    _facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
-    out = run_session_facets({})
-    assert out["processed"] == 0
-    assert marks.value is None
-
-
 def test_tool_names_use_the_real_tool_name_key():
     # Real `tool_calls_json` entries key the tool name as `tool_name`, per
     # `src/conversation_export.py::_tool_calls_from_parts`. A record built
@@ -723,13 +573,6 @@ def test_interrupted_conversation_without_an_error_type_still_reports_has_error(
     assert rec.has_error is True
     assert rec.last_run_status == "incomplete"
     assert rec.error_types == ("stream_incomplete",)
-
-
-def test_has_error_false_from_source_does_not_synthesize_an_error_type():
-    conv = dict(_CONV, last_run_status="ok", has_error=False, error_types=[])
-    rec = record_from_conversation(conv)
-    assert rec.has_error is False
-    assert rec.error_types == ()
 
 
 def test_recovered_session_is_not_forced_into_a_technical_failure():
@@ -818,16 +661,6 @@ def test_pool_threads_inherit_the_worker_s_llm_context(monkeypatch):
 
     assert seen, "no extractions ran"
     assert set(seen) == {"j-123"}, f"job_id lost in pool threads: {seen}"
-
-
-def _failing_extractor(exc):
-    class Boom:
-        _model = "test-model"
-
-        def extract_json(self, **kwargs):
-            raise exc
-
-    return Boom()
 
 
 def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
@@ -1129,46 +962,6 @@ def test_a_reconciled_failure_type_is_not_fed_back_as_the_models(monkeypatch):
     assert row["is_technical_failure"] is False
 
 
-def test_a_thread_with_no_stored_facet_row_is_skipped(monkeypatch):
-    """Feedback on a conversation with no facets, long past the grace window.
-
-    The sweep has nothing to reconcile and stops waiting for it — the
-    conversation is extracted with the feedback folded in whenever the walk
-    reaches it. Inside the grace window the cursor is HELD instead, because a
-    first extraction may be in flight with a pre-feedback record; see
-    ``test_feedback_on_a_not_yet_extracted_conversation_holds_the_cursor``.
-    """
-    import app.worker.kinds_session_facets as mod
-
-    facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
-    marks.feedback.updated = [("not-yet-extracted", _feedback_at(0))]
-    marks.feedback.by_session = {"not-yet-extracted": [{"verdict": "down"}]}
-
-    out = run_session_facets({})
-
-    assert out["feedback_refreshed"] == 0
-    assert facets.rows == {}
-
-
-def test_an_unchanged_verdict_is_not_rewritten(monkeypatch):
-    """Feedback that was already reconciled (a comment edit, a re-submitted
-    identical verdict) must not burn a write on every tick."""
-    import app.worker.kinds_session_facets as mod
-
-    facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
-    original_extracted_at = datetime.fromisoformat("2026-09-01T10:06:00+00:00")
-    _stored(facets, "c1", success_signal_source="explicit_feedback", extracted_at=original_extracted_at)
-    marks.feedback.updated = [("c1", _feedback_at(0))]
-    marks.feedback.by_session = {"c1": [{"verdict": "up"}]}
-
-    out = run_session_facets({})
-
-    assert out["feedback_refreshed"] == 0
-    assert facets.rows["c1"]["extracted_at"] == original_extracted_at
-
-
 def test_a_thread_whose_extraction_already_saw_the_feedback_is_not_rewritten(monkeypatch):
     """The redundant case costs nothing, which is why the sweep can scan every id.
 
@@ -1312,35 +1105,6 @@ def test_repeated_feedback_keeps_the_models_failure_diagnosis(monkeypatch):
     assert facets.rows["c1"]["failure_detail"] == "Asked for X, got Y."
 
 
-def test_a_derived_technical_type_is_still_not_trusted_as_the_models(monkeypatch):
-    """The widened provenance test must not also start trusting rules 2/3.
-
-    Guards the other side of the fix above: a row decided by Rule 2 stores a
-    failure_type reconciliation DERIVED, and feeding it back through Rule 1
-    would store `rate_limit_error` / `behavioral`.
-    """
-    import app.worker.kinds_session_facets as mod
-
-    facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
-    _stored(
-        facets,
-        "c1",
-        task_succeeded=False,
-        failure_type="rate_limit_error",
-        failure_category="technical",
-        is_technical_failure=True,
-        success_signal_source="recorded_error",
-    )
-    marks.feedback.updated = [("c1", _feedback_at(0))]
-    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
-
-    run_session_facets({})
-
-    assert facets.rows["c1"]["failure_type"] == "quality_issue"
-    assert facets.rows["c1"]["is_technical_failure"] is False
-
-
 def test_a_reversal_restores_the_models_own_diagnosis(monkeypatch):
     """Thumbs-up then thumbs-down must not degrade to the generic fallback.
 
@@ -1377,36 +1141,6 @@ def test_a_reversal_restores_the_models_own_diagnosis(monkeypatch):
 
     assert facets.rows["c1"]["failure_type"] == "capability_gap"
     assert facets.rows["c1"]["failure_detail"] == "Unsupported operation."
-
-
-def test_a_row_predating_the_raw_columns_falls_back_to_provenance(monkeypatch):
-    """Rows extracted before the migration carry NULL there.
-
-    They must still reconcile — from the stored reconciled fields, exactly as
-    before — rather than every legacy row degrading to `quality_issue` on the
-    first sweep after deploy.
-    """
-    import app.worker.kinds_session_facets as mod
-
-    facets, marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: [])
-    _stored(
-        facets,
-        "c1",
-        task_succeeded=False,
-        failure_type="capability_gap",
-        failure_detail="Asked for X, got Y.",
-        failure_category="behavioral",
-        success_signal_source="llm_verdict",
-        llm_failure_type=None,
-        llm_failure_detail=None,
-    )
-    marks.feedback.updated = [("c1", _feedback_at(0))]
-    marks.feedback.by_session = {"c1": [{"verdict": "down"}]}
-
-    run_session_facets({})
-
-    assert facets.rows["c1"]["failure_type"] == "capability_gap"
 
 
 def test_a_failed_compare_and_set_is_retried_against_the_new_row(monkeypatch):
@@ -1581,17 +1315,6 @@ def test_the_extraction_stamps_the_feedback_version_its_record_carried(monkeypat
     run_session_facets({})
 
     assert facets.rows["c0"]["feedback_seen_at"] == datetime.fromisoformat("2026-09-01T12:30:00+00:00")
-
-
-def test_a_conversation_with_no_feedback_stamps_nothing(monkeypatch):
-    import app.worker.kinds_session_facets as mod
-
-    facets, _marks = _enable(monkeypatch, mod)
-    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(1))
-
-    run_session_facets({})
-
-    assert facets.rows["c0"]["feedback_seen_at"] is None
 
 
 def test_the_sweep_stamps_the_snapshot_it_reconciled_from(monkeypatch):

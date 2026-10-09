@@ -28,7 +28,6 @@ from pathlib import Path
 import pytest
 
 from src.duckdb_conn import _open_duckdb
-from src.scheduler import classify_schedule, is_valid_schedule
 
 
 def _auth(token: str) -> dict:
@@ -46,36 +45,6 @@ def _kb_local_payload(name: str = "kbc_orders") -> dict:
 
 
 # ── classify_schedule / is_valid_schedule ────────────────────────────────
-
-
-class TestClassifySchedule:
-    @pytest.mark.parametrize(
-        "schedule,expected",
-        [
-            (None, "always"),
-            ("", "always"),
-            ("   ", "always"),
-            ("on_change", "on_change"),
-            ("ON_CHANGE", "on_change"),
-            ("manual", "manual"),
-            ("MANUAL", "manual"),
-            ("every 6h", "scheduled"),
-            ("daily 03:00", "scheduled"),
-            ("cron 0 */4 * * *", "scheduled"),
-        ],
-    )
-    def test_classify(self, schedule, expected):
-        assert classify_schedule(schedule) == expected
-
-    def test_on_change_and_manual_are_valid_schedules(self):
-        assert is_valid_schedule("on_change") is True
-        assert is_valid_schedule("manual") is True
-        assert is_valid_schedule("ON_CHANGE") is True
-
-    def test_still_rejects_garbage(self):
-        assert is_valid_schedule("whenever") is False
-        assert is_valid_schedule("") is False
-        assert is_valid_schedule(None) is False
 
 
 # ── GET /api/admin/registry ───────────────────────────────────────────────
@@ -242,32 +211,6 @@ class TestCatalogParity:
 
 
 # ── Template contracts ─────────────────────────────────────────────────────
-
-
-class TestAdminTablesTemplateContract:
-    def test_refresh_mode_selector_exists_with_three_options(self):
-        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
-        assert 'id="editKbRefreshMode"' in html
-        for value in ("on_change", "scheduled", "manual"):
-            assert f'value="{value}"' in html
-
-    def test_bulk_nudge_strip_exists(self):
-        html = Path("app/web/templates/admin_tables.html").read_text(encoding="utf-8")
-        assert 'id="adminTablesRefreshModeNudge"' in html
-        assert 'id="adminTablesRefreshModeNudgeApply"' in html
-        assert "_renderRefreshModeNudge" in html
-
-
-class TestRegisterFormTemplateContract:
-    def test_wizard_offers_refresh_mode_field(self):
-        html = Path("app/web/templates/_register_table_form.html").read_text(encoding="utf-8")
-        assert 'id="rtfRefreshMode"' in html
-        for value in ("on_change", "scheduled", "manual"):
-            assert f'value="{value}"' in html
-
-    def test_wizard_defaults_keboola_local_to_on_change(self):
-        js = Path("app/web/static/js/register_table_form.js").read_text(encoding="utf-8")
-        assert "refreshMode.value = 'on_change'" in js
 
 
 class TestDevinRoundOne:

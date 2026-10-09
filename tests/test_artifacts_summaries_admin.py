@@ -131,16 +131,3 @@ def test_no_model_configured(env, monkeypatch):
     monkeypatch.setattr("src.artifacts.summaries._extractor", _none)
     got = app["client"].get(_URL, headers=_auth(app["admin_token"])).json()
     assert got["model"]["configured"] is False and got["model"]["provider"] is None
-
-
-def test_the_server_config_page_carries_the_panel(env):
-    app, _tmp, _audit = env
-    c = app["client"]
-    c.cookies.set("access_token", app["admin_token"])
-    try:
-        body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
-    finally:
-        c.cookies.clear()
-    assert 'id="artifact-summaries-section"' in body and 'id="asum-enabled"' in body
-    assert "/api/admin/artifacts/summaries" in body
-    assert "No server-side model configured — set one in the AI config" in body

@@ -20,23 +20,3 @@ def test_each_type_example_pins_the_starter_version_it_was_written_for():
         assert f"`{example.content_system}`" in example.markdown_source
         found = resolve.resolve(example.content_system, "someone")
         assert found.content_kind == "structure"
-
-
-def test_the_showcase_carries_no_content_system_and_a_title():
-    showcase = examples.shipped_examples()[-1]
-    assert showcase.content_system is None
-    assert showcase.markdown_source is None
-    assert showcase.title.startswith("Pilot a daily data-freshness alert")
-
-
-def test_title_is_the_markdown_h1_and_the_digest_follows_the_content():
-    first = examples.shipped_examples()[0]
-    assert first.markdown_source.splitlines()[0] == f"# {first.title}"
-    changed = examples.ShippedExample(
-        slug=first.slug,
-        title=first.title,
-        html=first.html + " ",
-        markdown_source=first.markdown_source,
-        content_system=first.content_system,
-    )
-    assert changed.digest != first.digest

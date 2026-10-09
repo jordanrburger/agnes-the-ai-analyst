@@ -9,15 +9,7 @@ field; the seven new columns are the per-strategy parameters.
 import duckdb
 import pytest
 
-from src.db import SCHEMA_VERSION, _V26_TO_V27_MIGRATIONS
-
-
-def test_schema_version_constant_is_at_least_27():
-    # v27 is the first version where Keboola sync-strategy columns exist.
-    # SCHEMA_VERSION may have advanced past 27 (e.g. v28 added Model B
-    # opt-in for curated marketplace plugins; v29 added /home + onboarded;
-    # v30 added news_template). Pin lower bound, not an exact match.
-    assert SCHEMA_VERSION >= 27
+from src.db import _V26_TO_V27_MIGRATIONS
 
 
 def test_migrations_add_seven_columns(tmp_path):

@@ -5357,8 +5357,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 "icon", "description", "action": {"kind", "text"}, "sources"}]}` — the chat
 empty state's "Suggested for you" starters, computed fresh per caller (never
 cached across users). `sources` is `[]` on every item today: the migration
-off `chat_dashboard.js` (the capture-and-compare contract,
-`tests/test_chat_suggestions_parity.py`) pins the SELECTION exactly, and
+off `chat_dashboard.js` kept the SELECTION exactly as it was, and
 that retired JS never carried per-source items either, so there is nothing
 to populate it from yet — do not key a cache or a refresh trigger on this
 field ever being non-empty.

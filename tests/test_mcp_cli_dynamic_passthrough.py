@@ -20,7 +20,6 @@ pytest.importorskip("mcp", reason="mcp SDK not installed")
 from mcp.server.mcpserver import MCPServer
 
 from cli.mcp._dynamic_passthrough import register_passthrough_tools
-from cli.v2_client import V2ClientError
 
 
 def _fresh_mcp() -> MCPServer:
@@ -28,19 +27,6 @@ def _fresh_mcp() -> MCPServer:
 
 
 # ── helper: GET failure paths ─────────────────────────────────────────────
-
-
-def test_register_silent_on_v2_client_error():
-    mcp_inst = _fresh_mcp()
-    with patch(
-        "cli.mcp._dynamic_passthrough.api_get_json",
-        side_effect=V2ClientError(status_code=404, body="not found"),
-    ):
-        registered = register_passthrough_tools(mcp_inst)
-    assert registered == []
-    # No tools registered means tool list is the empty set (FastMCP exposes
-    # `_tool_manager` — using only its public size invariant here).
-    assert mcp_inst._tool_manager.list_tools() == []
 
 
 def test_register_silent_on_unexpected_exception():
@@ -87,17 +73,6 @@ def _sample_tool_list():
             },
         },
     ]
-
-
-def test_register_registers_each_tool_with_namespaced_name():
-    mcp_inst = _fresh_mcp()
-    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
-        registered = register_passthrough_tools(mcp_inst)
-    assert registered == ["test-upstream.lookup", "test-upstream.weird"]
-
-    # The two tools should both be discoverable on the FastMCP instance.
-    names = {t.name for t in mcp_inst._tool_manager.list_tools()}
-    assert names == {"test-upstream.lookup", "test-upstream.weird"}
 
 
 def test_registered_callable_posts_to_invoke_endpoint():

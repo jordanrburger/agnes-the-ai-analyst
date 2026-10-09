@@ -75,14 +75,26 @@ class TestItIsOnEveryPage:
 
 
 class TestItStaysADevTool:
-    def test_it_renders_nothing_without_both_halves_of_the_gate(self, partial):
-        """Local dev AND admin. The partial's own docstring claimed both from
-        the start, but only the first was ever checked: `dev_preview_available`
-        is `_dev_preview_enabled()` and nothing more, so under LOCAL_DEV_MODE a
-        non-admin got the switch. It changes only what renders, so that was
-        cosmetic rather than a leak — but a comment that overstates the gate is
-        how the next person reasons about it wrongly."""
-        assert "{% if dev_preview_available and session.user.is_admin %}" in partial
+    @pytest.mark.parametrize(
+        ("available", "is_admin", "rendered"),
+        [
+            pytest.param(True, True, True, id="local_dev_admin"),
+            pytest.param(True, False, False, id="local_dev_member"),
+            pytest.param(False, True, False, id="production_admin"),
+        ],
+    )
+    def test_it_renders_nothing_without_both_halves_of_the_gate(self, available, is_admin, rendered):
+        from types import SimpleNamespace
+
+        from app.web.router import templates
+
+        html = templates.env.get_template("_dev_preview.html").render(
+            dev_preview_available=available,
+            dev_preview_on=["member"],
+            session={"user": {"is_admin": is_admin}},
+            request=SimpleNamespace(url=SimpleNamespace(path="/chat")),
+        )
+        assert ("data-devsw" in html) is rendered
 
     def test_the_gate_is_local_dev_mode(self):
         router = ROUTER.read_text(encoding="utf-8")
@@ -161,14 +173,6 @@ class TestTheRailFollowsThePreview:
         answers the wrong question."""
         rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
         assert "{% if session.user.is_admin and 'member' not in dev_preview_on %}" in rail
-
-    def test_it_is_a_render_change_not_a_permission_change(self):
-        """The rail hides the link; nothing revokes anything. /admin still
-        answers if the caller types it, because they are still an admin."""
-        rail = (ROOT / "app" / "web" / "templates" / "_app_rail.html").read_text(encoding="utf-8")
-        assert "dev_preview_on" in rail
-        # The gate is still primarily the real permission.
-        assert "session.user.is_admin and 'member' not in dev_preview_on" in rail
 
 
 class TestTheOldInlineSwitchIsGone:

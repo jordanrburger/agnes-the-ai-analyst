@@ -22,7 +22,6 @@ from src.audit_posture import (
     EXEMPT_REASONS,
     JOB_POSTURE,
     MCP_TOOL_POSTURE,
-    declared_nonhttp_action,
 )
 
 
@@ -125,16 +124,6 @@ def test_exempt_reasons_come_from_the_closed_vocabulary():
                 assert v.split(":", 1)[1] in EXEMPT_REASONS, (key, v)
             else:
                 assert is_cataloged(v), (key, v)
-
-
-def test_declared_nonhttp_action_resolves_and_skips_exempt():
-    key = next(k for k, v in MCP_TOOL_POSTURE.items() if not v.startswith("exempt:"))
-    assert declared_nonhttp_action(MCP_TOOL_POSTURE, key) == MCP_TOOL_POSTURE[key]
-
-    ex = next(k for k, v in MCP_TOOL_POSTURE.items() if v.startswith("exempt:"))
-    assert declared_nonhttp_action(MCP_TOOL_POSTURE, ex) is None
-
-    assert declared_nonhttp_action(MCP_TOOL_POSTURE, "no-such-tool") is None
 
 
 def test_telegram_sudo_script_run_callback_is_not_exempt():

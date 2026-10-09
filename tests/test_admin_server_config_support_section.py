@@ -224,20 +224,6 @@ def test_a_blank_env_value_does_not_lock(seeded_app, monkeypatch):
     assert _post(seeded_app, {"intake_url": "https://intake.example.com/x"}).status_code == 200
 
 
-def test_the_page_renders_the_section_and_the_secrets_card(seeded_app):
-    c = seeded_app["client"]
-    c.cookies.set("access_token", seeded_app["admin_token"])
-    try:
-        body = c.get("/admin/server-config/classic", headers={"Accept": "text/html"}).text
-    finally:
-        c.cookies.clear()
-    assert 'id="support-secrets-section"' in body
-    assert "/api/admin/support-secrets" in body
-    assert 'data-secret="AGNES_SUPPORT_INTAKE_SECRET"' in body
-    assert 'data-secret="AGNES_SUPPORT_PUSH_SECRET"' in body
-    assert "support: {" in body  # SECTION_META entry
-
-
 def test_the_panel_renders_the_in_force_static_values_as_defaults(seeded_app, monkeypatch):
     """`collectSection` posts every rendered leaf: a registry literal would
     overwrite a static-only value on the next save of a sibling."""

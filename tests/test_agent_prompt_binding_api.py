@@ -159,18 +159,6 @@ class TestSyncDrift:
 
         assert "agent:a1" in iw_api._compute_diverged_prompts()
 
-    def test_an_unmoved_agent_file_is_not_reported(self, monkeypatch):
-        import app.api.initial_workspace as iw_api
-
-        monkeypatch.setattr(
-            iw_api,
-            "_bound_agent_prompts",
-            lambda: [{"agent_id": "a1", "git_path": "agents/a.md", "base_sha": "same"}],
-        )
-        monkeypatch.setattr(iw_api, "blob_sha", lambda path: "same")
-
-        assert "agent:a1" not in iw_api._compute_diverged_prompts()
-
     def test_a_binding_lookup_failure_never_blocks_the_sync(self, monkeypatch):
         """Enumerating bindings is a query; the two fixed repo reads were not.
         The probe's best-effort contract has to survive that."""

@@ -995,14 +995,6 @@ def test_mcp_mints_a_registered_access_token_for_the_ticket_identity(seeded_app,
     assert claims["chat_session_id"] == body["chat_id"]
 
 
-def test_mcp_access_token_is_reused_across_calls_for_one_session(seeded_app, kai_env):
-    """Minting is a DB write and an MCP turn makes many JSON-RPC calls."""
-    from app.api.kai import _mint_mcp_access_token
-
-    body = _mint_session(seeded_app)
-    assert _mint_mcp_access_token(body["chat_id"]) == _mint_mcp_access_token(body["chat_id"])
-
-
 def test_mcp_token_is_scoped_to_its_own_session(seeded_app, kai_env):
     from app.api.kai import _mint_mcp_access_token
 

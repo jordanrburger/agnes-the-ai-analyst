@@ -1,10 +1,3 @@
-"""CLI tests for `agnes admin mcp source oauth-register` / `oauth-client`
-(2026-07-30 outbound MCP OAuth sources spec §2).
-
-Mocks ``cli.commands.admin_mcp``'s ``api_*`` helpers directly (no HTTP, no
-full app import) — same style as ``tests/test_cli_admin_analytics.py``.
-"""
-
 from __future__ import annotations
 
 import json

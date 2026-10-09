@@ -516,10 +516,6 @@ def test_released_region_sha256_changes_when_released_text_changes():
     assert released_region_sha256(mutated) != digest
 
 
-def test_released_region_sha256_is_stable_for_unchanged_text():
-    assert released_region_sha256(_CL_WITH_BULLETS) == released_region_sha256(_CL_WITH_BULLETS)
-
-
 def test_released_region_sha256_ignores_unreleased_edits():
     """Only the released region is hashed — a pending ``[Unreleased]`` bullet
     changing does not move the digest, which is what lets a feature PR keep

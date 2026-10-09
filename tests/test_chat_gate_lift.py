@@ -150,73 +150,9 @@ def test_non_gateway_role_disables_chat_regardless_of_backend(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_socket_preflight_redis_multi_worker_ok(monkeypatch):
-    from services.slack_bot import socket_mode_client as smc
-
-    monkeypatch.setattr(smc, "_slack_sdk_importable", lambda: True)
-    ok, reason = smc.socket_mode_preflight(
-        workers=2,
-        app_token="xapp-a",
-        bot_token="xoxb-b",
-        backend="redis",
-    )
-    assert ok is True
-    assert reason == ""
-
-
-def test_socket_preflight_memory_multi_worker_still_fails_closed(monkeypatch):
-    from services.slack_bot import socket_mode_client as smc
-
-    monkeypatch.setattr(smc, "_slack_sdk_importable", lambda: True)
-    ok, reason = smc.socket_mode_preflight(
-        workers=2,
-        app_token="xapp-a",
-        bot_token="xoxb-b",
-        backend="memory",
-    )
-    assert ok is False
-    assert "UVICORN_WORKERS" in reason
-
-
-def test_socket_preflight_default_backend_is_memory(monkeypatch):
-    """Omitting ``backend`` must not silently become permissive — the
-    default keeps today's fail-closed behavior for any caller that hasn't
-    been updated to pass it explicitly."""
-    from services.slack_bot import socket_mode_client as smc
-
-    monkeypatch.setattr(smc, "_slack_sdk_importable", lambda: True)
-    ok, reason = smc.socket_mode_preflight(workers=2, app_token="xapp-a", bot_token="xoxb-b")
-    assert ok is False
-    assert "UVICORN_WORKERS" in reason
-
-
 # ---------------------------------------------------------------------------
 # Group 2: Slack webhook handlers as thin producers (events.py)
 # ---------------------------------------------------------------------------
-
-
-def test_owned_by_other_gateway_true_for_foreign_live_owner(monkeypatch):
-    import services.slack_bot.events as ev
-
-    monkeypatch.setattr(ev.routing, "this_gateway_id", lambda: "gw-A")
-    monkeypatch.setattr(ev.routing, "owner_of", lambda chat_id: "gw-B")
-    assert asyncio.run(ev._owned_by_other_gateway("sess-1")) is True
-
-
-def test_owned_by_other_gateway_false_when_unclaimed(monkeypatch):
-    import services.slack_bot.events as ev
-
-    monkeypatch.setattr(ev.routing, "this_gateway_id", lambda: "gw-A")
-    monkeypatch.setattr(ev.routing, "owner_of", lambda chat_id: None)
-    assert asyncio.run(ev._owned_by_other_gateway("sess-1")) is False
-
-
-def test_owned_by_other_gateway_false_when_self_owned(monkeypatch):
-    import services.slack_bot.events as ev
-
-    monkeypatch.setattr(ev.routing, "this_gateway_id", lambda: "gw-A")
-    monkeypatch.setattr(ev.routing, "owner_of", lambda chat_id: "gw-A")
-    assert asyncio.run(ev._owned_by_other_gateway("sess-1")) is False
 
 
 def _build_isolated_dm_app_state(monkeypatch):

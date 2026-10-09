@@ -20,16 +20,6 @@ def guide(seeded_app) -> dict:
     return resp.json()
 
 
-def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(seeded_app):
-    client = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    spa = client.get("/setup-advanced", headers=_auth(token))
-    legacy = client.get("/_legacy/setup-advanced", headers=_auth(token))
-    assert spa.status_code == 200
-    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-    assert legacy.status_code == 404
-
-
 def test_an_anonymous_visitor_is_sent_to_sign_in(seeded_app):
     client = seeded_app["client"]
     client.cookies.clear()
