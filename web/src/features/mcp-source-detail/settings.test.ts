@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { authOptions, parseEnv, settingsRequest, settingsValues } from './settings'
+import {
+  authOptions,
+  parseEnv,
+  settingsRequest,
+  settingsValues,
+  staleAuthMessage,
+} from './settings'
 import type { MCPSourceDetail } from './types'
 
 const source = {
@@ -60,5 +66,12 @@ describe('advanced settings', () => {
       label: 'header (no longer supported)',
     })
     expect(authOptions('oauth')).toHaveLength(3)
+  })
+
+  it('refuses to save an auth method that is no longer offered', () => {
+    const values = settingsValues({ ...source, auth_method: 'header' })
+    expect(staleAuthMessage(values)).toMatch(/header is no longer supported/)
+    expect(() => settingsRequest(values)).toThrow(/Pick another auth method/)
+    expect(staleAuthMessage({ ...values, auth_method: 'bearer' })).toBeNull()
   })
 })

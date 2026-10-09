@@ -13,7 +13,13 @@ import {
   type RowAction,
 } from '../../patterns'
 import type { FormSection, FormValues } from '../../patterns/FormPage'
-import { authOptions, SCOPE_OPTIONS, settingsValues, TRANSPORT_OPTIONS } from './settings'
+import {
+  authOptions,
+  SCOPE_OPTIONS,
+  settingsValues,
+  staleAuthMessage,
+  TRANSPORT_OPTIONS,
+} from './settings'
 import { creatorLabel, sourceStatus } from '../mcp-sources/status'
 import {
   authLabel,
@@ -612,6 +618,7 @@ function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): D
         name: 'auth_method',
         label: 'Auth method',
         options: authOptions(source.auth_method),
+        help: (values) => staleAuthMessage(values),
       },
       {
         kind: 'text',

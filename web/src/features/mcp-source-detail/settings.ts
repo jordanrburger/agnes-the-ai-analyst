@@ -20,9 +20,20 @@ const AUTH_OPTIONS: SelectOption[] = [
   { value: 'oauth', label: 'oauth (per-user browser connect)' },
 ]
 
+function supportedAuth(value: string): boolean {
+  return AUTH_OPTIONS.some((o) => o.value === value)
+}
+
 export function authOptions(stored: string | null | undefined): SelectOption[] {
-  if (!stored || AUTH_OPTIONS.some((o) => o.value === stored)) return AUTH_OPTIONS
+  if (!stored || supportedAuth(stored)) return AUTH_OPTIONS
   return [...AUTH_OPTIONS, { value: stored, label: `${stored} (no longer supported)` }]
+}
+
+export function staleAuthMessage(values: FormValues): string | null {
+  const method = text(values, 'auth_method')
+  return method && !supportedAuth(method)
+    ? `${method} is no longer supported. Pick another auth method before saving.`
+    : null
 }
 
 export function envText(env: Record<string, string> | undefined): string {
@@ -70,6 +81,8 @@ function authMethod(value: string): string | null {
 }
 
 export function settingsRequest(values: FormValues): UpdateMCPSourceRequest {
+  const stale = staleAuthMessage(values)
+  if (stale) throw new Error(stale)
   const transport = text(values, 'transport') || 'stdio'
   const stdio = transport === 'stdio'
   return {
