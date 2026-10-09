@@ -78,6 +78,10 @@ def _text_columns_note(loaded: TabularIngest) -> str:
     )
 
 
+class _ChunkReplacementFailed(Exception):
+    pass
+
+
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
     """Chunk ``source`` (ExtractResult or str), embed best-effort, store.
 
@@ -121,7 +125,10 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             embedded = True
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
-    n = chunks_repo.add_many(rows)
+    try:
+        n = chunks_repo.add_many(rows)
+    except Exception as exc:
+        raise _ChunkReplacementFailed(str(exc)) from exc
     return n, embedded
 
 
@@ -358,7 +365,11 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        if row.get("processing_status") == "indexed":
+        if (
+            row.get("processing_status") == "indexed"
+            and not isinstance(exc, _ChunkReplacementFailed)
+            and corpus_chunks_repo().list_for_file(file_id)
+        ):
             _keep_last_good_state(cf_repo, row, otherwise_status="rejected", otherwise_detail={})
             return "rejected"
         return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": f"ingest_error: {exc}"})

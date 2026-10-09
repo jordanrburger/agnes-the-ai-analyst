@@ -730,3 +730,24 @@ def test_generic_failure_without_a_good_state_rejects_and_clears_chunks(e2e_env,
     assert runner_mod.ingest_file(file_id) == "rejected"
     assert corpus_files_repo().get(file_id)["processing_status"] == "rejected"
     assert corpus_chunks_repo().list_for_file(file_id) == []
+
+
+def test_failed_chunk_replacement_on_an_indexed_file_is_not_reported_indexed(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-replace-fail")
+    doc = tmp_path / "prices.txt"
+    doc.write_text("new prices", encoding="utf-8")
+    file_id = _add_file(corpus_id, "prices.txt", "txt", str(doc))
+    _seed_chunks(corpus_id, file_id)
+    corpus_files_repo().set_status(file_id, status="indexed", detail={"tier": 1, "kind": "document"})
+
+    def _insert_fails(self, rows):
+        raise RuntimeError("insert failed")
+
+    monkeypatch.setattr(type(corpus_chunks_repo()), "add_many", _insert_fails)
+
+    assert runner_mod.ingest_file(file_id) == "rejected"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "rejected"
+    assert corpus_chunks_repo().list_for_file(file_id) == []
