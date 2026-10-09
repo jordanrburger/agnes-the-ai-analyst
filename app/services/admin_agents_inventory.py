@@ -408,13 +408,8 @@ def build_inventory() -> Dict[str, Any]:
                 pending_rows.extend(page)
                 if len(page) < _PENDING_PAGE:
                     break
-            granted_pairs = {
-                (agent_id, share["group_id"]) for agent_id, shares in grants_by_agent.items() for share in shares
-            }
             for req in pending_rows:
                 if req.get("resource_type") != "agent":
-                    continue
-                if (str(req.get("resource_id")), req.get("requested_group_id")) in granted_pairs:
                     continue
                 gid = req.get("requested_group_id")
                 requester = users_by_id.get(str(req.get("requested_by") or "")) or {}
