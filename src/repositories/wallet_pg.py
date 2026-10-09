@@ -1827,6 +1827,10 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             return self._transition(conn, purchase_id, ("reserved", "signed"), "released", refusal=reason)
 
+    def release_if_reserved(self, purchase_id: str, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            return self._transition(conn, purchase_id, ("reserved",), "released", refusal=reason)
+
     def mark_refused(self, purchase_id: str, refusal: Refusal | str) -> bool:
         with self._engine.begin() as conn:
             return self._transition(conn, purchase_id, ("reserved",), "refused", refusal=str(refusal))

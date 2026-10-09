@@ -869,7 +869,7 @@ class WalletService:
                 )
             )
         except Exception:
-            await asyncio.to_thread(repo.mark_released, row["id"], SIGN_FAILED)
+            await asyncio.to_thread(repo.release_if_reserved, row["id"], SIGN_FAILED)
             raise
         if not ok:
             return None

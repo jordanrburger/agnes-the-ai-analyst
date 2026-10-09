@@ -204,3 +204,30 @@ def test_a_failing_mark_signed_releases_the_reservation(repo, shared, account):
             sa.text("SELECT state, refusal FROM wallet_purchases WHERE spent_by_user_id = 'u2'")
         ).one()
     assert (row.state, row.refusal) == ("released", "sign_failed")
+
+
+class LostAcknowledgement:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def mark_signed(self, *args, **kwargs):
+        self._inner.mark_signed(*args, **kwargs)
+        raise RuntimeError("connection lost after commit")
+
+
+def test_a_signed_row_survives_a_lost_acknowledgement_and_keeps_counting(repo, shared, account):
+    service = _service(repo, FakeMerchant(), account)
+    service._repo_override = LostAcknowledgement(repo)
+    with pytest.raises(RuntimeError):
+        asyncio.run(service.purchase(_spender_of(), _request()))
+    with repo._engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT id, state, refusal, request_sha256 FROM wallet_purchases WHERE spent_by_user_id = 'u2'")
+        ).one()
+    assert (row.state, row.refusal) == ("signed", None)
+    assert repo.usage_for(mandate_id=shared["mandate"]["id"]).outstanding == 250_000
+    assert repo.release_if_reserved(row.id, "sign_failed") is False
+    assert repo.get_purchase(row.id)["state"] == "signed"
