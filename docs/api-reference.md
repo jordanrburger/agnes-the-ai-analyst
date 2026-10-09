@@ -6534,7 +6534,7 @@ metered server-side.
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
   citations, RBAC fail-closed per source (the glossary is public, no RBAC).
-  With `corporate_memory_v2.enabled` on, `knowledge` hits are memory items and
+  With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
   carry `revision`.
   Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
