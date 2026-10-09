@@ -1030,7 +1030,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         # refuse the deploy (that would be a much bigger behavior change),
         # so at minimum make it visible in the audit trail (issue #2554).
         from src.data_apps.identity import data_identity_of
-        from src.data_apps.packages import broad_share_risk, missing_package_grants
+        from src.data_apps.packages import broad_share_risk, missing_package_grants, packages_with_row_policy
 
         try:
             # Same computation as `app.services.library_sharing.current_
@@ -1043,11 +1043,19 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         except Exception:  # noqa: BLE001 - a missing grant lookup shouldn't fail the deploy
             group_ids = []
         if broad_share_risk(data_package_ids, data_identity_of(app_row), group_ids):
+            try:
+                rls_package_ids = packages_with_row_policy(data_package_ids)
+            except Exception:  # noqa: BLE001
+                rls_package_ids = []
             log_safe(
                 user_id=actor_id,
                 action="data_app.broad_share_risk_on_deploy",
                 resource=f"data_app:{app_row['slug']}",
-                params={"data_package_ids": data_package_ids, "group_ids": group_ids},
+                params={
+                    "data_package_ids": data_package_ids,
+                    "group_ids": group_ids,
+                    "rls_package_ids": rls_package_ids,
+                },
             )
         # Independent of identity (an app queries real package tables either
         # way — `missing_package_grants`'s own docstring): a viewer-mode app

@@ -84,6 +84,7 @@ LEGACY_AGENT_JOB_KIND = "agent_response"
 CHAT_TRIGGER_KIND = "chat"
 
 CANCEL_RETRY_BASE_S = 30
+DEFAULT_CANCEL_LOCK_TIMEOUT_MS = 5000
 CANCEL_RETRY_MAX_S = 600
 _CANCEL_LOCK_ATTEMPTS = 3
 _CANCELLED_RUN_FIELDS = (
@@ -624,6 +625,35 @@ def _close_reaped_run(
     run_status, fields = terms
     closed = close_run_with_fallback_on(conn, run["id"], run_status, {**fields, "finished_at": now})
     row["run_status"] = closed.status if closed is not None else None
+
+
+def cancel_lock_timeout_ms() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("agents", "agent_run_cancel_lock_timeout_ms", default=DEFAULT_CANCEL_LOCK_TIMEOUT_MS)
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+    return value if value > 0 else DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+
+
+def set_cancel_lock_timeout(conn: Any) -> None:
+    conn.execute(sa.text(f"SET LOCAL lock_timeout = {cancel_lock_timeout_ms()}"))
+
+
+class CancelClaim:
+    def __init__(self, conn: Any, trans: Any) -> None:
+        self._conn = conn
+        self._trans = trans
+
+    def release(self) -> None:
+        try:
+            self._trans.rollback()
+        finally:
+            self._conn.close()
 
 
 def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
@@ -1186,12 +1216,14 @@ class AgentRunsPgRepository:
 
     def confirm_cancel(self, run_id: str) -> bool:
         with self._engine.begin() as conn:
+            set_cancel_lock_timeout(conn)
             return confirm_cancel_on(conn, run_id, datetime.now(UTC))
 
     def confirm_cancels_for_session(self, session_id: str) -> int:
         if not session_id:
             return 0
         with self._engine.begin() as conn:
+            set_cancel_lock_timeout(conn)
             res = conn.execute(
                 sa.text(
                     "UPDATE agent_runs SET cancel_confirmed_at = :now WHERE session_id = :s "
@@ -1200,6 +1232,27 @@ class AgentRunsPgRepository:
                 {"now": datetime.now(UTC), "s": session_id, "chat": CHAT_TRIGGER_KIND},
             )
         return int(res.rowcount or 0)
+
+    def hold_unresolved_cancel(self, run_id: str, session_id: str, turn_id: str) -> "CancelClaim | None":
+        conn = self._engine.connect()
+        try:
+            trans = conn.begin()
+            set_cancel_lock_timeout(conn)
+            found = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM agent_runs WHERE id = :id AND session_id = :s AND turn_id = :t "
+                    "AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL FOR UPDATE"
+                ),
+                {"id": run_id, "s": session_id, "t": turn_id},
+            ).scalar()
+        except Exception:
+            conn.close()
+            raise
+        if found is None:
+            trans.rollback()
+            conn.close()
+            return None
+        return CancelClaim(conn, trans)
 
     def cancel_requested(self, run_id: str) -> bool:
         with self._engine.connect() as conn:
