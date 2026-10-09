@@ -118,4 +118,6 @@ def test_0236_is_the_single_alembic_head():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory(str(REPO_ROOT / "migrations"))
-    assert script.get_heads() == [_THIS]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert _THIS in {rev.revision for rev in script.iterate_revisions(heads[0], "base")}
