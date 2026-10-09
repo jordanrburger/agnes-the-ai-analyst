@@ -24,6 +24,7 @@ from src.repositories.chat_turns_pg import (
     RESERVATION_OK,
     RESERVATION_OPEN_TURN,
     RESERVATION_QUIESCING,
+    RESERVATION_UNTRACKED,
     Finalized,
 )
 
@@ -60,6 +61,10 @@ class ChatTurnQuiescing(Exception):
 
 
 class ChatOwnedElsewhere(Exception):
+    pass
+
+
+class TurnAlreadySettled(Exception):
     pass
 
 
@@ -312,6 +317,34 @@ class DurableTurns:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
+    async def still_owner(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return True
+        try:
+            owner = await asyncio.wait_for(
+                asyncio.to_thread(self._repo().get_owner, live.chat_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
+        except Exception:
+            logger.warning("reading the owner of %s failed; assuming it is still ours", live.chat_id, exc_info=True)
+            return True
+        return bool(
+            owner is not None
+            and owner["owner_gateway"] == _gateway()
+            and int(owner["generation"]) == live.owner_generation
+        )
+
+    async def verify_dispatchable(self, live: LiveSession) -> None:
+        if not self.active(live):
+            return
+        if live.quiescing:
+            self._schedule_recovery(live, REASON_DELIVERY_UNCERTAIN)
+            raise ChatTurnQuiescing(live.chat_id)
+        if live.fenced or not await self.still_owner(live):
+            if not live.fenced:
+                live.fenced = True
+                await self._m._fence_lost_ownership(live.chat_id, live)
+            raise ChatOwnedElsewhere(live.chat_id)
+
     def tracks(self, live: LiveSession, turn_id: str | None) -> bool:
         return bool(turn_id) and turn_id in live.durable_turns and self.active(live)
 
@@ -341,6 +374,8 @@ class DurableTurns:
             return True
         if reservation.status in (RESERVATION_QUIESCING, RESERVATION_OPEN_TURN):
             raise ChatTurnQuiescing(live.chat_id)
+        if reservation.status == RESERVATION_UNTRACKED:
+            raise TurnAlreadySettled(turn_id)
         if reservation.status == RESERVATION_FENCED:
             live.fenced = True
             raise ChatOwnedElsewhere(live.chat_id)
@@ -440,10 +475,21 @@ class DurableTurns:
             if not done.cancelled():
                 done.exception()
 
+        timed_out = False
+
+        def announce_late(done: asyncio.Future) -> None:
+            if not timed_out or done.cancelled() or done.exception() is not None:
+                return
+            late = done.result()
+            if late.status == FINALIZE_APPLIED:
+                self._announce_turn(live, turn_id, outcome=outcome, late=True)
+
         future.add_done_callback(settled)
+        future.add_done_callback(announce_late)
         try:
             result = await asyncio.wait_for(asyncio.shield(future), timeout=OPERATION_TIMEOUT_SECONDS)
         except Exception:
+            timed_out = True
             logger.exception("recording the outcome of turn %s in %s failed", turn_id, live.chat_id)
             return Finalized(FINALIZE_FAILED)
         if result.status == FINALIZE_APPLIED:
@@ -515,6 +561,7 @@ class DurableTurns:
         *,
         stop_runner: Callable[[], Awaitable[LiveSession | None]] | None = None,
         partials: dict[str, dict[str, Any]] | None = None,
+        clear_flag: bool = True,
     ) -> bool:
         repo = self._repo()
         gateway = _gateway()
@@ -545,6 +592,7 @@ class DurableTurns:
             verified=verified,
             reason=reason,
             partials=partials,
+            clear_flag=clear_flag,
         )
         if recovered is not None:
             self._announce_recovered(chat_id, recovered)
@@ -555,7 +603,10 @@ class DurableTurns:
         if live is None:
             return
         for turn in recovered:
-            self._announce_turn(live, turn.turn_id, exec_state="quiesced", outcome="interrupted")
+            fields: dict[str, Any] = {"exec_state": "quiesced"}
+            if turn.outcome:
+                fields["outcome"] = turn.outcome
+            self._announce_turn(live, turn.turn_id, **fields)
 
     async def _recover_abandoned(self, chat_id: str, generation: int) -> None:
         repo = self._repo()
@@ -565,8 +616,11 @@ class DurableTurns:
         flagged = owner.get("quiesce_sandbox_id") if owner and owner.get("quiesce_generation") is not None else None
         if flagged is not None and all(sandbox != flagged for sandbox, _ in pending):
             pending.append((flagged, generation - 1))
-        for sandbox_id, max_generation in pending:
-            if not await self.quiesce_and_recover(chat_id, generation, sandbox_id, max_generation, REASON_OWNER_LOST):
+        for index, (sandbox_id, max_generation) in enumerate(pending):
+            last = index == len(pending) - 1
+            if not await self.quiesce_and_recover(
+                chat_id, generation, sandbox_id, max_generation, REASON_OWNER_LOST, clear_flag=last
+            ):
                 raise ChatTurnQuiescing(chat_id)
 
     def _schedule_recovery(self, live: LiveSession, reason: str) -> None:
@@ -617,7 +671,7 @@ class DurableTurns:
         generation = live.owner_generation
         async with live._stdin_lock:
             groups = await asyncio.to_thread(self._repo().open_turn_sandboxes, chat_id, generation)
-            for group in groups:
+            for index, group in enumerate(groups):
                 ok = await self.quiesce_and_recover(
                     chat_id,
                     generation,
@@ -626,6 +680,7 @@ class DurableTurns:
                     reason,
                     stop_runner=lambda: self._stop_local_runner(live),
                     partials=partials,
+                    clear_flag=index == len(groups) - 1,
                 )
                 if not ok:
                     await self._release_quietly(chat_id, generation)
@@ -638,7 +693,7 @@ class DurableTurns:
         chat_id = live.chat_id
         generation = live.owner_generation
         groups = await asyncio.to_thread(self._repo().open_turn_sandboxes, chat_id, generation)
-        for group in groups:
+        for index, group in enumerate(groups):
             ok = await self.quiesce_and_recover(
                 chat_id,
                 generation,
@@ -646,6 +701,7 @@ class DurableTurns:
                 int(group["max_generation"]),
                 REASON_RUNNER_LOST,
                 stop_runner=lambda: self._dispose_handle(live),
+                clear_flag=index == len(groups) - 1,
             )
             if not ok:
                 raise ChatTurnQuiescing(chat_id)

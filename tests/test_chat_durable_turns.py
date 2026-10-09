@@ -9,7 +9,7 @@ import pytest
 
 from app.chat import durable_turns
 from app.chat.config import ChatConfig
-from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, derive_turn_states
+from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnAlreadySettled, derive_turn_states
 from app.chat.manager import ChatManager, UserMessagePersistedButUndelivered
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
@@ -248,16 +248,18 @@ def test_a_server_that_lost_its_claim_cannot_dispatch(tmp_path, durable, server)
         server["id"] = "gw-b"
         assert fake.acquire_owner(session.id, "gw-b", 60) == 2
         server["id"] = "gw-a"
-        with pytest.raises(UserMessagePersistedButUndelivered) as refused:
+        with pytest.raises(ChatOwnedElsewhere) as refused:
             await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         written = _user_msgs(live.handle)
         fenced = live.fenced
         queued = list(live.turns_undone)
+        persisted = [m.role for m in mgr._repo.list_messages(session.id)]
         await _stop(mgr, provider)
-        return refused.value, written, fenced, queued, dict(fake.turns)
+        return refused.value, written, fenced, queued, dict(fake.turns), persisted
 
-    exc, written, fenced, queued, turns = asyncio.run(run())
-    assert isinstance(exc.__cause__, ChatOwnedElsewhere)
+    exc, written, fenced, queued, turns, persisted = asyncio.run(run())
+    assert isinstance(exc, ChatOwnedElsewhere)
+    assert persisted == []
     assert written == []
     assert fenced is True
     assert queued == []
@@ -1139,3 +1141,115 @@ def test_releasing_a_chat_cancels_and_forgets_its_pending_finalizations(tmp_path
     tracked, left = asyncio.run(run())
     assert tracked == 1
     assert left == {}
+
+
+def test_a_reconnect_to_a_session_whose_ownership_was_lost_is_refused_and_the_local_session_dropped(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        fake.owners[session.id]["lease_live"] = False
+        assert fake.acquire_owner(session.id, "gw-b", 60) == 2
+        with pytest.raises(ChatOwnedElsewhere):
+            await mgr.attach(session.id, FakeWS())
+        return session.id in mgr._live
+
+    assert asyncio.run(run()) is False
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_paused_session_whose_ownership_was_lost_is_not_resumed_and_nothing_is_persisted(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr._pause_live(live)
+        fake.owners[session.id]["lease_live"] = False
+        assert fake.acquire_owner(session.id, "gw-b", 60) == 2
+        with pytest.raises(ChatOwnedElsewhere):
+            await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        return session.id, [m.role for m in mgr._repo.list_messages(session.id)], provider.paused.copy()
+
+    _chat_id, persisted, paused = asyncio.run(run())
+    assert persisted == []
+    assert "fake-sbx-0" in paused
+    for handle in provider.spawned:
+        handle.emit_eof()
+
+
+def test_a_turn_that_was_never_submitted_is_not_executed_by_a_later_redelivery(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        real = live.handle
+        live.handle = BrokenStdinHandle()
+        live.handle.sandbox_id = real.sandbox_id
+        with pytest.raises(UserMessagePersistedButUndelivered):
+            await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle = real
+        with pytest.raises(TurnAlreadySettled):
+            await mgr._durable.reserve(live, "t1", "u@x")
+        await mgr._redeliver_pending_question(live)
+        written = _user_msgs(real)
+        await _stop(mgr, provider)
+        return written
+
+    assert asyncio.run(run()) == []
+
+
+def test_recovery_announces_the_outcome_it_actually_wrote(tmp_path, durable):
+    from src.repositories.chat_turns_pg import RecoveredTurn
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    durable(mgr._repo)
+
+    async def run():
+        session, ws, _live = await _open(mgr)
+        mgr._durable._announce_recovered(
+            session.id,
+            [RecoveredTurn("t1", True, "m1", "failed"), RecoveredTurn("t2", False, None, None)],
+        )
+        await _wait_until(lambda: len([f for f in ws.sent if f.get("type") == "turn_state"]) == 2)
+        frames = [f for f in ws.sent if f.get("type") == "turn_state"]
+        await _stop(mgr, provider)
+        return frames
+
+    frames = asyncio.run(run())
+    assert [(f["turn_id"], f.get("outcome")) for f in frames] == [("t1", "failed"), ("t2", None)]
+
+
+def test_a_finalizer_that_commits_after_the_deadline_announces_its_outcome_as_late(tmp_path, durable, monkeypatch):
+    import time
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    monkeypatch.setattr(durable_turns, "OPERATION_TIMEOUT_SECONDS", 0.05)
+    real = fake.finalize_outcome
+
+    def slow(*args, **kwargs):
+        time.sleep(0.3)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(fake, "finalize_outcome", slow)
+
+    async def run():
+        session, ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a late answer"})
+        await _wait_until(lambda: any(f.get("late") for f in ws.sent))
+        late = [f for f in ws.sent if f.get("type") == "turn_state" and f.get("late")]
+        await _stop(mgr, provider)
+        return late
+
+    late = asyncio.run(run())
+    assert [(f["turn_id"], f["outcome"]) for f in late] == [("t1", "completed")]

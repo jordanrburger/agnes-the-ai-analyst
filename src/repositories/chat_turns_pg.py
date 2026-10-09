@@ -92,6 +92,7 @@ class RecoveredTurn:
     turn_id: str
     outcome_created: bool
     assistant_message_id: str | None
+    outcome: str | None = None
 
 
 def _gen_id(prefix: str) -> str:
@@ -440,6 +441,7 @@ class ChatTurnsPgRepository:
         verified: bool,
         reason: str,
         partials: dict[str, dict[str, Any]] | None = None,
+        clear_flag: bool = True,
     ) -> list[RecoveredTurn] | None:
         level = EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED
         source = "verified_termination" if verified else "unverified_recovery"
@@ -493,7 +495,7 @@ class ChatTurnsPgRepository:
                     {"chat_id": chat_id, "turn_id": turn["turn_id"]},
                 )
                 if turn["outcome"] is not None:
-                    recovered.append(RecoveredTurn(turn["turn_id"], False, None))
+                    recovered.append(RecoveredTurn(turn["turn_id"], False, None, None))
                     continue
                 message_id = _gen_id("msg")
                 fields = {
@@ -535,14 +537,22 @@ class ChatTurnsPgRepository:
                         "turn_id": turn["turn_id"],
                     },
                 )
-                recovered.append(RecoveredTurn(turn["turn_id"], True, message_id))
-            conn.execute(
-                sa.text(
-                    "UPDATE chat_owner SET quiesce_generation = NULL, quiesce_sandbox_id = NULL, "
-                    "quiesce_started_at = NULL, updated_at = now() WHERE chat_id = :chat_id"
-                ),
-                {"chat_id": chat_id},
-            )
+                recovered.append(
+                    RecoveredTurn(
+                        turn["turn_id"],
+                        True,
+                        message_id,
+                        "failed" if turn["exec_state"] == EXEC_ENDED else "interrupted",
+                    )
+                )
+            if clear_flag:
+                conn.execute(
+                    sa.text(
+                        "UPDATE chat_owner SET quiesce_generation = NULL, quiesce_sandbox_id = NULL, "
+                        "quiesce_started_at = NULL, updated_at = now() WHERE chat_id = :chat_id"
+                    ),
+                    {"chat_id": chat_id},
+                )
             if sandbox_id is not None:
                 conn.execute(
                     sa.text(
@@ -564,7 +574,7 @@ class ChatTurnsPgRepository:
                         "FROM chat_turns t WHERE t.chat_id = :chat_id AND "
                         "(t.turn_id = ANY(CAST(:turn_ids AS text[])) OR t.outcome IS NULL "
                         "OR t.exec_state IN ('reserved', 'delivered', 'ambiguous')) "
-                        "ORDER BY t.seq LIMIT :limit"
+                        "ORDER BY (t.turn_id = ANY(CAST(:turn_ids AS text[]))) DESC, t.seq LIMIT :limit"
                     ),
                     {"chat_id": chat_id, "turn_ids": list(turn_ids), "limit": limit},
                 )

@@ -527,3 +527,32 @@ def test_recovery_closes_an_ended_turn_whose_outcome_never_landed_without_duplic
     assert (turn["outcome"], turn["exec_state"], turn["outcome_reason"]) == ("failed", "ended", "owner_lost")
     assert sorted(r.content for r in _assistant_rows(engine, chat_id)) == ["", "answer"]
     assert repo.find_abandoned(chat_id, second + 1) == []
+
+
+def test_a_chat_with_several_abandoned_sandboxes_keeps_the_flag_until_the_last_one_is_recovered(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", A, first, sandbox="sbx-1")
+    _deliver(repo, chat_id, "t2", A, first, sandbox="sbx-2")
+    _expire(engine, chat_id)
+    second = repo.acquire_owner(chat_id, B, LEASE)
+    assert repo.begin_quiesce(chat_id, B, second, "sbx-1")
+    repo.recover(chat_id, B, second, "sbx-1", first, verified=True, reason="owner_lost", clear_flag=False)
+    assert repo.get_owner(chat_id)["quiesce_generation"] == second
+    assert _reserve(repo, chat_id, "t3", B, second).status == RESERVATION_QUIESCING
+    assert repo.begin_quiesce(chat_id, B, second, "sbx-2")
+    repo.recover(chat_id, B, second, "sbx-2", first, verified=True, reason="owner_lost", clear_flag=True)
+    assert repo.get_owner(chat_id)["quiesce_generation"] is None
+    assert _reserve(repo, chat_id, "t3", B, second).status == RESERVATION_OK
+
+
+def test_a_requested_turn_is_listed_even_behind_more_pending_turns_than_the_limit(repo, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    for index in range(60):
+        _reserve(repo, chat_id, f"pending-{index}", A, generation)
+    _deliver(repo, chat_id, "finished", A, generation)
+    repo.record_done(
+        chat_id, "finished", A, generation, evidence="verified", evidence_source="executor_end", failure_reason="x"
+    )
+    listed = repo.list_turns(chat_id, ["finished"], limit=50)
+    assert "finished" in [t["turn_id"] for t in listed]
+    assert len(listed) == 50

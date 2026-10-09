@@ -617,6 +617,7 @@ console.log(JSON.stringify({
   streaming: act({ outcome: "interrupted", turnInFlight: true, submitPending: false }),
   submitting: act({ outcome: "not_answered", turnInFlight: false, submitPending: true }),
   idle: act({ outcome: "interrupted", turnInFlight: false, submitPending: false }),
+  lateCompleted: act({ outcome: "completed", late: true, turnInFlight: false, submitPending: false }),
 }));
 """
     )
@@ -626,6 +627,7 @@ console.log(JSON.stringify({
         "streaming": "defer",
         "submitting": "defer",
         "idle": "now",
+        "lateCompleted": "now",
     }
 
 

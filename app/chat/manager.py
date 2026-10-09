@@ -50,7 +50,7 @@ from app.chat.artifact_sources import (
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
-from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns
+from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
     build_message_parts,
@@ -3451,6 +3451,14 @@ class ChatManager:
             # revoked access, a moved pin or a flipped switch must not be
             # bridged by a socket that simply reattaches.
             await self._assert_companion_ok(self._repo.get_session(chat_id), stage="attach")
+        if (
+            live is not None
+            and live.state in (SessionState.ACTIVE, SessionState.PAUSED)
+            and not await self._durable.still_owner(live)
+        ):
+            live.fenced = True
+            await self._fence_lost_ownership(chat_id, live)
+            live = None
         if live is not None and live.state == SessionState.ACTIVE:
             self._cancel_linger(live)
             return live
@@ -5197,6 +5205,8 @@ class ChatManager:
                 message_id=last.id,
                 sender_email=getattr(last, "sender_email", None),
             )
+        except TurnAlreadySettled:
+            logger.info("session %s: pending turn %s is already settled, not redelivered", live.chat_id, last.turn_id)
         except RunDispatchRefused:
             logger.info(
                 "session %s: pending turn %s belongs to a cancelled run, not redelivered", live.chat_id, last.turn_id
@@ -8538,6 +8548,8 @@ class ChatManager:
             return
         await self._refuse_if_job_session_busy(chat_id, turn_id)
         live = self._live.get(chat_id)
+        if live is not None:
+            await self._durable.verify_dispatchable(live)
         if live is None:
             async with self._get_session_lock(chat_id):
                 # Re-check: attach() (or another send_user_message call) may

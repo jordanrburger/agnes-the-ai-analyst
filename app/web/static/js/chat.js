@@ -6687,7 +6687,9 @@ async function reconcileHistory(chatId) {
       submitPending: _localSubmitPending,
     })
   ) {
-    return { ok: true, error: null, count: 0, superseded: true };
+    return gen === _openGeneration
+      ? { ok: false, error: "a turn started while the history was loading", count: 0, unchanged: true }
+      : { ok: true, error: null, count: 0, superseded: true };
   }
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
@@ -7158,10 +7160,11 @@ function applyTurnStateFrame(frame, attempt = 0) {
   if (!currentChatId) return;
   const action = turnStateReconcileAction({
     outcome: frame.outcome,
+    late: frame.late === true,
     turnInFlight: _turnInFlight,
     submitPending: _localSubmitPending,
   });
-  if (action === "defer" && attempt < 10) {
+  if (action === "defer") {
     const chatId = currentChatId;
     setTimeout(() => {
       if (chatId === currentChatId) applyTurnStateFrame(frame, attempt + 1);

@@ -230,7 +230,7 @@ class FakeTurnsRepo:
             return list(groups.values())
 
     def recover(
-        self, chat_id, gateway, generation, sandbox_id, max_turn_generation, *, verified, reason, partials=None
+        self, chat_id, gateway, generation, sandbox_id, max_turn_generation, *, verified, reason, partials=None, clear_flag=True
     ):
         self.calls.append("recover")
         with self.lock:
@@ -260,7 +260,7 @@ class FakeTurnsRepo:
                     turn["exec_state"] = "quiesced"
                 self._raise(turn, level, source)
                 if turn["outcome"] is not None:
-                    recovered.append(RecoveredTurn(turn["turn_id"], False, None))
+                    recovered.append(RecoveredTurn(turn["turn_id"], False, None, None))
                     continue
                 message_id = f"msg_{len(self.messages) + 1}"
                 self.messages.append(
@@ -279,8 +279,9 @@ class FakeTurnsRepo:
                     outcome_reason=turn_reason,
                     assistant_message_id=message_id,
                 )
-                recovered.append(RecoveredTurn(turn["turn_id"], True, message_id))
-            row.update(quiesce_generation=None, quiesce_sandbox_id=None)
+                recovered.append(RecoveredTurn(turn["turn_id"], True, message_id, "failed" if was_ended else "interrupted"))
+            if clear_flag:
+                row.update(quiesce_generation=None, quiesce_sandbox_id=None)
             if sandbox_id is not None:
                 session = self.sessions.get_session(chat_id)
                 if session is not None and session.sandbox_id == sandbox_id:
