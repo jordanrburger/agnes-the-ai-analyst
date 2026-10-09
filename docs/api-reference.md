@@ -4023,6 +4023,24 @@ refuse a submission whose review is in flight with `409`
 `{"code": "review_state_unavailable"}` when the coordination backend cannot
 say.
 
+The same list, retry and override routes back `agnes admin store submissions
+list|retry|override`. Override takes a required `reason` of 4-2000 characters
+and always force-publishes; there is no publish-or-not choice. The CLI
+exposes no MCP counterpart on purpose: forcing past a guardrail verdict stays
+a deliberate human action.
+
+`GET /api/store/entities/{entity_id}/status` (owner or admin) returns, on
+`submission`, the reviewer's `findings` (`severity`, `category`, `file`,
+`message`, `fix_hint`) and `content_quality` (`verdict` plus `issues` with
+`file`, `field`, `issue`, `hint`). A submission without recorded findings
+returns `findings: []` and `content_quality: null`.
+
+Creating an entity, or renaming one, onto a name its owner already uses
+answers `409` with
+`{"code": "conflict_owner_name", "entity_id", "name", "type", "status",
+"message", "hint"}` naming the conflicting entity. It only ever names the
+caller's own entity.
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings

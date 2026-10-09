@@ -1201,6 +1201,18 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/store/submissions": (
+        "listing exposes the moderation queue, including blocked content and reviewer findings; "
+        "admins read it with `agnes admin store submissions list`, no MCP tool"
+    ),
+    "/api/admin/store/submissions/{submission_id}/override": (
+        "forcing past a guardrail verdict is a deliberate human admin action; "
+        "`agnes admin store submissions override`, no MCP tool"
+    ),
+    "/api/admin/store/submissions/{submission_id}/retry": (
+        "re-queuing a review spends LLM budget and is a human admin action; "
+        "`agnes admin store submissions retry`, no MCP tool"
+    ),
     "/api/admin/metric-owners/{metric_id}": (
         "admin assignment of a metric's owner, reached by `agnes admin metrics owner`; governance "
         "writes are never agent-callable, so there is no MCP tool"
@@ -1927,8 +1939,7 @@ _EXEMPT: dict[str, str] = {
         "PIN-protected agent, so setting it is session-only and never an agent's action"
     ),
     "/api/me/phone-calls": (
-        "caller's own recent phone calls, the spoofing mitigation of the voice "
-        "design - profile page only (spec 4.6)"
+        "caller's own recent phone calls, the spoofing mitigation of the voice design - profile page only (spec 4.6)"
     ),
     "/api/me/phone-calls/{call_id}/report": (
         "reporting a phone call the caller did not make - profile page only, "
