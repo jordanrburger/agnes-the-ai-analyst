@@ -302,3 +302,6 @@
 0238_agent_switchboard
 0239_wallet_scan_failure_detail
 0240_user_preferences
+0241_wallet_mandate_spenders
+0242_share_requests_owner_seen
+0243_memory_signal_consumption

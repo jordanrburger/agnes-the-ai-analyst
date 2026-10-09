@@ -1,0 +1,20 @@
+{
+  "path": "/catalog/p/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Data package",
+    "chrome": "app",
+    "admin": false,
+    "entity": "data_package_by_slug",
+    "detail_back": "data_package"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "catalog-package"
+  }
+}

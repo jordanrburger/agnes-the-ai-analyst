@@ -18,7 +18,6 @@ What these pin, and why each earns its place:
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -36,6 +35,7 @@ from app.web.admin_signals import (
     SignalSpec,
     signals_for_zone,
 )
+from app.web.page_registry import routes_document
 
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
 _ROUTE_RE = re.compile(r'@router\.get\("(/admin[^"]*)"')
@@ -65,12 +65,26 @@ def _handler_source(path: str, span: int = 40) -> str:
     return ""
 
 
+def _spa_search_source(path: str) -> str:
+    """The React route file for ``path`` when its ``web/pages`` fragment serves it
+    from the SPA (``spa: true``) — there the filter is read by the route's
+    ``validateSearch`` rather than by a FastAPI signature."""
+    routes = routes_document()["routes"]
+    if not any(r.get("path") == path and r.get("spa") for r in routes):
+        return ""
+    base = Path("web/src/routes") / path.lstrip("/")
+    for candidate in (base.with_suffix(".tsx"), base / "index.tsx"):
+        if candidate.exists():
+            return candidate.read_text(encoding="utf-8")
+    return ""
+
+
 def _known_admin_paths() -> set[str]:
     """Literal prefixes of every GET /admin route in the web router, plus the
     hrefs the sidebar already vouches for (its own guard proves those are
     real, so reusing them keeps this test from re-deriving the same set)."""
     paths = {m.split("{")[0].rstrip("/") for m in _ROUTE_RE.findall(ROUTER_SRC)}
-    spa_routes = json.loads((Path(__file__).resolve().parents[1] / "web" / "spa-routes.json").read_text())
+    spa_routes = routes_document()
     paths |= {
         r["path"].split("{")[0].rstrip("/")
         for r in spa_routes["routes"]
@@ -84,6 +98,9 @@ def _known_admin_paths() -> set[str]:
             paths.add(section["href"])
         for item in section.get("items", ()):
             paths.add(item["href"])
+            # An item may carry a tab strip of its own (Agents → Requests).
+            for tab in item.get("tabs", ()):
+                paths.add(tab["href"].split("?")[0].rstrip("/"))
         for tab in section.get("tabs", ()):
             paths.add(tab["href"].split("?")[0].rstrip("/"))
     return paths
@@ -153,13 +170,16 @@ class TestRuleThreeDestinationsAreReal:
             if "?" not in href:
                 continue
             path, query = href.split("?", 1)
-            handler = _handler_source(path)
+            spa = _spa_search_source(path)
+            handler = spa or _handler_source(path)
             assert handler, f"no handler found for {path} — the route parse drifted"
             for pair in query.split("&"):
                 param = pair.split("=", 1)[0]
                 # A FastAPI handler declares its query params as annotated
-                # arguments, so the name appears followed by ':' or '='.
-                if not re.search(rf"\b{re.escape(param)}\s*[:=]", handler):
+                # arguments, so the name appears followed by ':' or '='. A
+                # React route reads them in `validateSearch` as `raw.<param>`.
+                pattern = rf"\braw\.{re.escape(param)}\b" if spa else rf"\b{re.escape(param)}\s*[:=]"
+                if not re.search(pattern, handler):
                     unread.append((href, param))
         assert not unread, f"signal href(s) passing a filter the destination ignores: {unread}"
 

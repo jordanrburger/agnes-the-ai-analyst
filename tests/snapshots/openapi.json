@@ -845,6 +845,17 @@
             ],
             "title": "Expires At"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose budget paid this purchase; set on the purchase response only."
+          },
           "funding_user_id": {
             "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
@@ -1139,8 +1150,191 @@
         "title": "AdminActionRequest",
         "type": "object"
       },
+      "AdminAgentPendingShare": {
+        "description": "One owner request to share this agent with a group, waiting for an\nadmin (Track C6). Decided in place with ``PATCH\n/api/admin/share-requests/{request_id}``.",
+        "properties": {
+          "acts_as_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acts As Owner"
+          },
+          "can_change_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Change Data"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "is_everyone": {
+            "default": false,
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "memory_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Count"
+          },
+          "new_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Count"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "requested_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Email"
+          },
+          "requested_by_owner": {
+            "default": false,
+            "title": "Requested By Owner",
+            "type": "boolean"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "review",
+                  "low",
+                  "blocked"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "severity_reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Severity Reasons",
+            "type": "array"
+          },
+          "total_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Count"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "required": [
+          "request_id",
+          "group"
+        ],
+        "title": "AdminAgentPendingShare",
+        "type": "object"
+      },
       "AdminAgentReach": {
         "properties": {
+          "collections": {
+            "default": 0,
+            "title": "Collections",
+            "type": "integer"
+          },
+          "connections": {
+            "default": 0,
+            "title": "Connections",
+            "type": "integer"
+          },
+          "connections_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Connections Mode",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "all",
@@ -1153,9 +1347,67 @@
             "title": "Knowledge",
             "type": "integer"
           },
+          "knowledge_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Knowledge Names",
+            "type": "array"
+          },
+          "memory_domains": {
+            "default": 0,
+            "title": "Memory Domains",
+            "type": "integer"
+          },
+          "memory_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Memory Mode",
+            "type": "string"
+          },
+          "packages": {
+            "default": 0,
+            "title": "Packages",
+            "type": "integer"
+          },
+          "plugin_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Plugin Names",
+            "type": "array"
+          },
           "plugins": {
             "title": "Plugins",
             "type": "integer"
+          },
+          "plugins_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Plugins Mode",
+            "type": "string"
+          },
+          "skills": {
+            "default": 0,
+            "title": "Skills",
+            "type": "integer"
+          },
+          "tables_mode": {
+            "default": "selected",
+            "enum": [
+              "all",
+              "selected"
+            ],
+            "title": "Tables Mode",
+            "type": "string"
           }
         },
         "required": [
@@ -1228,6 +1480,14 @@
             "title": "Owner State",
             "type": "string"
           },
+          "pending_shares": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AdminAgentPendingShare"
+            },
+            "title": "Pending Shares",
+            "type": "array"
+          },
           "reach": {
             "$ref": "#/components/schemas/AdminAgentReach"
           },
@@ -1295,6 +1555,28 @@
       },
       "AdminAgentShare": {
         "properties": {
+          "granted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted At"
+          },
+          "granted_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted By"
+          },
           "group": {
             "anyOf": [
               {
@@ -1320,6 +1602,17 @@
           "requirement": {
             "title": "Requirement",
             "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           }
         },
         "required": [
@@ -1348,6 +1641,11 @@
       },
       "AdminAgentsInventory": {
         "properties": {
+          "approvals_enabled": {
+            "default": false,
+            "title": "Approvals Enabled",
+            "type": "boolean"
+          },
           "leaver_count": {
             "title": "Leaver Count",
             "type": "integer"
@@ -1359,6 +1657,18 @@
           "owners": {
             "title": "Owners",
             "type": "integer"
+          },
+          "pending_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0,
+            "title": "Pending Total"
           },
           "rows": {
             "items": {
@@ -1832,6 +2142,62 @@
           "agents"
         ],
         "title": "AgentPromptBindingsResponse",
+        "type": "object"
+      },
+      "AgentReachResponse": {
+        "properties": {
+          "acts_as_owner": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachActor"
+            },
+            "title": "Acts As Owner",
+            "type": "array"
+          },
+          "acts_as_owner_hidden": {
+            "default": 0,
+            "title": "Acts As Owner Hidden",
+            "type": "integer"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "areas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "AgentReachResponse",
         "type": "object"
       },
       "AgentRef": {
@@ -2910,6 +3276,123 @@
         "title": "AgentRunTranscriptOut",
         "type": "object"
       },
+      "AgentShareEvent": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "is_everyone": {
+            "default": false,
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "requested",
+              "added",
+              "approved",
+              "declined",
+              "withdrawn",
+              "removed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "pending": {
+            "default": false,
+            "title": "Pending",
+            "type": "boolean"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          }
+        },
+        "required": [
+          "kind",
+          "group"
+        ],
+        "title": "AgentShareEvent",
+        "type": "object"
+      },
+      "AgentShareHistory": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "approvals_enabled": {
+            "title": "Approvals Enabled",
+            "type": "boolean"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AgentShareEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "approvals_enabled",
+          "events"
+        ],
+        "title": "AgentShareHistory",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -3458,6 +3941,35 @@
           "archived"
         ],
         "title": "ArchiveSessionBody",
+        "type": "object"
+      },
+      "AreaCounts": {
+        "description": "How an area splits for the group, over ALL its items (before the display cap).",
+        "properties": {
+          "has": {
+            "title": "Has",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "new",
+          "has",
+          "unknown"
+        ],
+        "title": "AreaCounts",
         "type": "object"
       },
       "ArtifactAudienceRequest": {
@@ -10179,6 +10691,37 @@
         "title": "AuthoringSuggestion",
         "type": "object"
       },
+      "AuthorizeLoopbackRequest": {
+        "properties": {
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "port",
+          "state"
+        ],
+        "title": "AuthorizeLoopbackRequest",
+        "type": "object"
+      },
+      "AuthorizeLoopbackResponse": {
+        "properties": {
+          "redirect_url": {
+            "title": "Redirect Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_url"
+        ],
+        "title": "AuthorizeLoopbackResponse",
+        "type": "object"
+      },
       "BalanceCheck": {
         "properties": {
           "block": {
@@ -10411,24 +10954,6 @@
           "chat_id"
         ],
         "title": "Body_chat_upload_api_chat_uploads_post",
-        "type": "object"
-      },
-      "Body_confirm_cli_auth_start_post": {
-        "properties": {
-          "port": {
-            "title": "Port",
-            "type": "integer"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "port",
-          "state"
-        ],
-        "title": "Body_confirm_cli_auth_start_post",
         "type": "object"
       },
       "Body_create_entity_api_store_entities_post": {
@@ -18599,6 +19124,96 @@
         "title": "DeckSlide",
         "type": "object"
       },
+      "DeclinedShareOut": {
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "group_id"
+        ],
+        "title": "DeclinedShareOut",
+        "type": "object"
+      },
+      "DeclinesSeenRequest": {
+        "properties": {
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.",
+            "title": "Group Id"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Newest decline the owner was shown; later ones stay unseen.",
+            "title": "Until"
+          }
+        },
+        "title": "DeclinesSeenRequest",
+        "type": "object"
+      },
+      "DeclinesSeenResponse": {
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acknowledged"
+        ],
+        "title": "DeclinesSeenResponse",
+        "type": "object"
+      },
       "DelegateRequest": {
         "properties": {
           "message": {
@@ -21099,6 +21714,17 @@
             ],
             "title": "Expires At"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose budget paid this purchase; set on the purchase response only."
+          },
           "funding_user_email": {
             "anyOf": [
               {
@@ -21508,6 +22134,13 @@
             "title": "Settled Usd",
             "type": "string"
           },
+          "spenders": {
+            "items": {
+              "$ref": "#/components/schemas/SpenderView"
+            },
+            "title": "Spenders",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "active",
@@ -21544,7 +22177,8 @@
           "revoked_by",
           "revoked_at",
           "revoke_reason",
-          "created_at"
+          "created_at",
+          "spenders"
         ],
         "title": "FinanceMandateView",
         "type": "object"
@@ -21707,6 +22341,9 @@
               }
             ]
           },
+          "spent_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
           "technical": {
             "$ref": "#/components/schemas/PurchaseTechnicalView"
           },
@@ -21738,6 +22375,7 @@
           "reserved_at",
           "resolved_at",
           "funding_user",
+          "spent_by",
           "agent",
           "mandate_id",
           "merchant",
@@ -21958,6 +22596,9 @@
             ],
             "title": "Response Size"
           },
+          "spent_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
           "tx_hash": {
             "anyOf": [
               {
@@ -21979,6 +22620,7 @@
           "reserved_at",
           "resolved_at",
           "funding_user",
+          "spent_by",
           "agent",
           "mandate_id",
           "merchant",
@@ -22355,6 +22997,82 @@
           "active"
         ],
         "title": "FreezeStatus",
+        "type": "object"
+      },
+      "FundingSwitched": {
+        "properties": {
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "expired",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mandate_id",
+          "status"
+        ],
+        "title": "FundingSwitched",
+        "type": "object"
+      },
+      "FundingView": {
+        "properties": {
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-language note for the caller when funding switched.",
+            "title": "Notice"
+          },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent owner paying, only for `shared`.",
+            "title": "Payer Name"
+          },
+          "source": {
+            "description": "Whose Spending Mandate pays: your own, the agent owner's shared one, or none.",
+            "enum": [
+              "own",
+              "shared",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "switched_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingSwitched"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own mandate that lapsed, when this purchase moved to the shared budget."
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "FundingView",
         "type": "object"
       },
       "GrantResponse": {
@@ -23227,6 +23945,9 @@
               }
             ]
           },
+          "payer": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
           "payment_state": {
             "enum": [
               "reserved",
@@ -23284,6 +24005,9 @@
           "resource_url": {
             "title": "Resource Url",
             "type": "string"
+          },
+          "spent_by": {
+            "$ref": "#/components/schemas/PersonRef"
           }
         },
         "required": [
@@ -23292,6 +24016,8 @@
           "resolved_at",
           "agent",
           "mandate_id",
+          "payer",
+          "spent_by",
           "merchant",
           "resource_url",
           "purpose",
@@ -26249,6 +26975,54 @@
         "title": "LibraryPreviewSection",
         "type": "object"
       },
+      "LinkedProjectionSummary": {
+        "properties": {
+          "columns": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "created": {
+            "default": 0,
+            "title": "Created",
+            "type": "integer"
+          },
+          "hidden": {
+            "default": 0,
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "projection_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection Map"
+          },
+          "skipped": {
+            "default": 0,
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "updated": {
+            "default": 0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "title": "LinkedProjectionSummary",
+        "type": "object"
+      },
       "LintAuditBody": {
         "description": "Body for ``POST /lint-audit``. ``force`` bypasses the self-guard.",
         "properties": {
@@ -26619,6 +27393,24 @@
         "title": "LocalMdRequest",
         "type": "object"
       },
+      "LockedGroupOut": {
+        "properties": {
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name"
+        ],
+        "title": "LockedGroupOut",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -26725,6 +27517,122 @@
           "entries"
         ],
         "title": "MCPCatalogResponse",
+        "type": "object"
+      },
+      "MCPClassifyResponse": {
+        "properties": {
+          "proposals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MCPToolProposal"
+            },
+            "title": "Proposals",
+            "type": "array"
+          }
+        },
+        "title": "MCPClassifyResponse",
+        "type": "object"
+      },
+      "MCPConnectResult": {
+        "description": "The outcome of an OAuth connect round trip that redirected back to the\ndetail page: ``error`` is the readable message for ``?connect_error=``,\n``connected`` is true only when the caller now holds a token.",
+        "properties": {
+          "connected": {
+            "default": false,
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "title": "MCPConnectResult",
+        "type": "object"
+      },
+      "MCPMaterializeResult": {
+        "description": "The extractor's run summary, plus the linked-app projection when one ran.",
+        "properties": {
+          "carried_forward": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Carried Forward",
+            "type": "array"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MaterializeError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "extract_duckdb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extract Duckdb"
+          },
+          "linked_projection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedProjectionSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "tables": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MaterializedTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "title": "MCPMaterializeResult",
         "type": "object"
       },
       "MCPOAuthClient": {
@@ -26884,6 +27792,299 @@
           "id"
         ],
         "title": "MCPSourceCreator",
+        "type": "object"
+      },
+      "MCPSourceDetail": {
+        "description": "``get_mcp_source``'s shape: the summary plus tools, per-user coverage,\nthe OAuth client registration and the source-level grants.",
+        "properties": {
+          "args": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "auth_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Method"
+          },
+          "auth_secret_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Secret Env"
+          },
+          "catalog_icon_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Icon Name"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "connect_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connect Hint"
+          },
+          "connect_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPConnectResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPSourceCreator"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "editable": {
+            "default": true,
+            "title": "Editable",
+            "type": "boolean"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "enabled_tool_count": {
+            "default": 0,
+            "title": "Enabled Tool Count",
+            "type": "integer"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Env",
+            "type": "object"
+          },
+          "grants": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "has_credential": {
+            "default": false,
+            "title": "Has Credential",
+            "type": "boolean"
+          },
+          "has_env_secret": {
+            "default": false,
+            "title": "Has Env Secret",
+            "type": "boolean"
+          },
+          "has_vault_secret": {
+            "default": false,
+            "title": "Has Vault Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_check": {
+            "$ref": "#/components/schemas/MCPSourceLastCheck"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "oauth_client": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MCPOAuthClient"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partial_grants": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Partial Grants",
+            "type": "array"
+          },
+          "per_user_secrets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PerUserSecretCoverage"
+            },
+            "title": "Per User Secrets",
+            "type": "array"
+          },
+          "possible_duplicate": {
+            "default": false,
+            "title": "Possible Duplicate",
+            "type": "boolean"
+          },
+          "purchased_access_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchased Access Id"
+          },
+          "scope": {
+            "default": "shared",
+            "title": "Scope",
+            "type": "string"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MCPToolSummary"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "url_policy_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UrlPolicyVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vault_secret_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vault Secret Updated At"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceDetail",
         "type": "object"
       },
       "MCPSourceFunder": {
@@ -27593,6 +28794,238 @@
         "title": "MCPToolGrantResult",
         "type": "object"
       },
+      "MCPToolProposal": {
+        "description": "One introspected tool with the classifier's suggested mode.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "read_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Only"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "suggested_mode": {
+            "title": "Suggested Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "suggested_mode"
+        ],
+        "title": "MCPToolProposal",
+        "type": "object"
+      },
+      "MCPToolSummary": {
+        "description": "``_serialize_tool``'s shape \u2014 the tool list and update ``response_model``.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "exposed_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposed Name"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "mutating": {
+            "default": false,
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "original_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Name"
+          },
+          "pii_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Pii Fields",
+            "type": "array"
+          },
+          "projection_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection Map"
+          },
+          "rate_limit_pm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Pm"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "tool_id"
+        ],
+        "title": "MCPToolSummary",
+        "type": "object"
+      },
       "MagicLinkRequest": {
         "properties": {
           "email": {
@@ -27698,6 +29131,15 @@
               }
             ],
             "title": "Session Id"
+          },
+          "spenders": {
+            "description": "People and groups allowed to spend from this standing mandate; agent owner only.",
+            "items": {
+              "$ref": "#/components/schemas/SpenderRef"
+            },
+            "maxItems": 50,
+            "title": "Spenders",
+            "type": "array"
           },
           "task": {
             "maxLength": 2000,
@@ -27852,6 +29294,22 @@
             ],
             "title": "Per Purchase Cap Usd"
           },
+          "spenders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpenderRef"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The full list of allowed spenders; omitted keeps it, an empty list removes everyone.",
+            "title": "Spenders"
+          },
           "task": {
             "anyOf": [
               {
@@ -27963,6 +29421,21 @@
               }
             ],
             "title": "Session Id"
+          },
+          "spenders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpenderView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Allowed spenders; present only for the funding person and the Agent Wallet manager.",
+            "title": "Spenders"
           },
           "status": {
             "title": "Status",
@@ -28517,6 +29990,45 @@
         "title": "MarketplaceSyncResponse",
         "type": "object"
       },
+      "MaterializeError": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "title": "MaterializeError",
+        "type": "object"
+      },
       "MaterializeRequest": {
         "properties": {
           "lister": {
@@ -28537,6 +30049,40 @@
           }
         },
         "title": "MaterializeRequest",
+        "type": "object"
+      },
+      "MaterializedTable": {
+        "properties": {
+          "empty_upstream": {
+            "default": false,
+            "title": "Empty Upstream",
+            "type": "boolean"
+          },
+          "rows": {
+            "default": 0,
+            "title": "Rows",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "title": "MaterializedTable",
         "type": "object"
       },
       "McpConnectConfig": {
@@ -29887,6 +31433,17 @@
             "title": "Audience",
             "type": "string"
           },
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
+          },
           "conflict_item_ids": {
             "items": {
               "type": "string"
@@ -30044,6 +31601,17 @@
           "audience": {
             "title": "Audience",
             "type": "string"
+          },
+          "audience_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience Hint"
           },
           "conflict_item_ids": {
             "items": {
@@ -33905,6 +35473,53 @@
         "title": "PatchItemRequest",
         "type": "object"
       },
+      "PerUserSecretCoverage": {
+        "description": "One analyst who connected their own credential \u2014 identity and time only.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "PerUserSecretCoverage",
+        "type": "object"
+      },
       "PersonRef": {
         "properties": {
           "deleted": {
@@ -35079,6 +36694,95 @@
         "title": "PreviewIntrospectRequest",
         "type": "object"
       },
+      "PreviewLogin": {
+        "description": "Whose sign-in the agent's connections use.",
+        "properties": {
+          "each_person": {
+            "default": false,
+            "title": "Each Person",
+            "type": "boolean"
+          },
+          "known": {
+            "default": true,
+            "title": "Known",
+            "type": "boolean"
+          },
+          "owner_connections": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Owner Connections",
+            "type": "array"
+          },
+          "shared_connections": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shared Connections",
+            "type": "array"
+          }
+        },
+        "title": "PreviewLogin",
+        "type": "object"
+      },
+      "PreviewNewAccess": {
+        "properties": {
+          "has_count": {
+            "default": 0,
+            "title": "Has Count",
+            "type": "integer"
+          },
+          "memory_count": {
+            "default": 0,
+            "title": "Memory Count",
+            "type": "integer"
+          },
+          "new_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Count"
+          },
+          "open_areas": {
+            "default": [],
+            "items": {
+              "enum": [
+                "data",
+                "skills",
+                "connections",
+                "memory"
+              ],
+              "type": "string"
+            },
+            "title": "Open Areas",
+            "type": "array"
+          },
+          "open_ended": {
+            "default": false,
+            "title": "Open Ended",
+            "type": "boolean"
+          },
+          "total_count": {
+            "default": 0,
+            "title": "Total Count",
+            "type": "integer"
+          },
+          "unchecked_count": {
+            "default": 0,
+            "title": "Unchecked Count",
+            "type": "integer"
+          }
+        },
+        "title": "PreviewNewAccess",
+        "type": "object"
+      },
       "PreviewRequest": {
         "properties": {
           "content": {
@@ -35182,6 +36886,70 @@
           }
         },
         "title": "PreviewSkill",
+        "type": "object"
+      },
+      "PreviewSummary": {
+        "description": "The \"if you approve\" lines, as data: the panel, the list and the confirm\ndialog all render these, so their numbers cannot drift apart.",
+        "properties": {
+          "can_change": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Change"
+          },
+          "new_access": {
+            "$ref": "#/components/schemas/PreviewNewAccess"
+          },
+          "who": {
+            "$ref": "#/components/schemas/PreviewWho"
+          },
+          "whose_login": {
+            "$ref": "#/components/schemas/PreviewLogin"
+          }
+        },
+        "required": [
+          "who",
+          "whose_login",
+          "new_access"
+        ],
+        "title": "PreviewSummary",
+        "type": "object"
+      },
+      "PreviewWho": {
+        "properties": {
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "people": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People"
+          }
+        },
+        "required": [
+          "group_name",
+          "is_everyone"
+        ],
+        "title": "PreviewWho",
         "type": "object"
       },
       "ProjectionMapRequest": {
@@ -35694,6 +37462,16 @@
             "title": "Delivered",
             "type": "boolean"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "headers": {
             "additionalProperties": {
               "type": "string"
@@ -35795,6 +37573,16 @@
           "asset": {
             "title": "Asset",
             "type": "string"
+          },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "merchant": {
             "additionalProperties": true,
@@ -36049,6 +37837,90 @@
           "vote"
         ],
         "title": "RateRequest",
+        "type": "object"
+      },
+      "ReachActor": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ReachActor",
+        "type": "object"
+      },
+      "ReachArea": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "hidden_count": {
+            "default": 0,
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "hidden_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden Label"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "open_ended": {
+            "title": "Open Ended",
+            "type": "boolean"
+          },
+          "unresolved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unresolved"
+          }
+        },
+        "required": [
+          "area",
+          "open_ended"
+        ],
+        "title": "ReachArea",
+        "type": "object"
+      },
+      "ReachItem": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "title": "ReachItem",
         "type": "object"
       },
       "ReasonBody": {
@@ -36830,7 +38702,7 @@
                 "type": "null"
               }
             ],
-            "description": "Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label (issue #343).",
+            "description": "Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label.",
             "title": "Bq Fqn"
           },
           "bucket": {
@@ -41316,11 +43188,315 @@
         "title": "SetupTokenItem",
         "type": "object"
       },
+      "SharePreview": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "area_counts": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AreaCounts"
+            },
+            "default": {},
+            "title": "Area Counts",
+            "type": "object"
+          },
+          "everything_areas": {
+            "items": {
+              "enum": [
+                "data",
+                "skills",
+                "connections",
+                "memory"
+              ],
+              "type": "string"
+            },
+            "title": "Everything Areas",
+            "type": "array"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SharePreviewItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "other_access": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Other Access",
+            "type": "array"
+          },
+          "owner_only_connections": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Owner Only Connections",
+            "type": "array"
+          },
+          "severity": {
+            "enum": [
+              "high",
+              "review",
+              "low",
+              "blocked"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "severity_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Severity Reasons",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/PreviewSummary"
+          },
+          "truncated": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "Truncated",
+            "type": "object"
+          },
+          "unresolved_areas": {
+            "default": [],
+            "items": {
+              "enum": [
+                "data",
+                "skills",
+                "connections",
+                "memory"
+              ],
+              "type": "string"
+            },
+            "title": "Unresolved Areas",
+            "type": "array"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "group_id",
+          "group_name",
+          "is_everyone",
+          "items",
+          "everything_areas",
+          "flags",
+          "severity",
+          "severity_reasons",
+          "why",
+          "summary"
+        ],
+        "title": "SharePreview",
+        "type": "object"
+      },
+      "SharePreviewItem": {
+        "properties": {
+          "acts_as_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acts As Owner"
+          },
+          "area": {
+            "enum": [
+              "data",
+              "skills",
+              "connections",
+              "memory"
+            ],
+            "title": "Area",
+            "type": "string"
+          },
+          "can_change_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Change Data"
+          },
+          "catalog_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Slug"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "group_has": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Has"
+          },
+          "has_icon": {
+            "default": false,
+            "title": "Has Icon",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "shared_login": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Login"
+          },
+          "table_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Count"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "type": {
+            "enum": [
+              "data_package",
+              "collection",
+              "table",
+              "memory_domain",
+              "skill",
+              "connection"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "uses_own_login_today": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uses Own Login Today"
+          }
+        },
+        "required": [
+          "type",
+          "area",
+          "id",
+          "name"
+        ],
+        "title": "SharePreviewItem",
+        "type": "object"
+      },
       "ShareRequestDecisionRequest": {
         "properties": {
           "decision": {
             "title": "Decision",
             "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "required": [
@@ -41399,6 +43575,17 @@
             "title": "Requested By Email",
             "type": "string"
           },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Name"
+          },
           "requested_group_id": {
             "title": "Requested Group Id",
             "type": "string"
@@ -41471,6 +43658,20 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "declined": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeclinedShareOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declined"
+          },
           "group_ids": {
             "items": {
               "type": "string"
@@ -41491,6 +43692,20 @@
               }
             ],
             "title": "Levels"
+          },
+          "locked_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LockedGroupOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Groups"
           },
           "pending_group_ids": {
             "items": {
@@ -42144,6 +44359,87 @@
           "scan_checked_at"
         ],
         "title": "SpendTrend",
+        "type": "object"
+      },
+      "SpenderRef": {
+        "properties": {
+          "id": {
+            "description": "A group id, or a user id or email.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "SpenderRef",
+        "type": "object"
+      },
+      "SpenderView": {
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "title": "Added By",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name",
+          "added_by",
+          "added_at"
+        ],
+        "title": "SpenderView",
         "type": "object"
       },
       "SplitApplyBody": {
@@ -49453,6 +51749,72 @@
         "title": "WalletError",
         "type": "object"
       },
+      "WalletFundingView": {
+        "properties": {
+          "mandate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own mandate's id; `null` for shared or none.",
+            "title": "Mandate Id"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-language note for the caller when funding switched.",
+            "title": "Notice"
+          },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent owner paying, only for `shared`.",
+            "title": "Payer Name"
+          },
+          "source": {
+            "description": "Whose Spending Mandate pays: your own, the agent owner's shared one, or none.",
+            "enum": [
+              "own",
+              "shared",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "switched_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingSwitched"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own mandate that lapsed, when this purchase moved to the shared budget."
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "WalletFundingView",
+        "type": "object"
+      },
       "WalletKeyBody": {
         "properties": {
           "private_key": {
@@ -50264,6 +52626,10 @@
             "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
             "title": "Authorization Ceiling Seconds"
           },
+          "funding": {
+            "$ref": "#/components/schemas/FundingView",
+            "description": "Whose budget pays the calling agent's purchases."
+          },
           "funds": {
             "anyOf": [
               {
@@ -50324,8 +52690,16 @@
             "title": "Network Label"
           },
           "outstanding_usd": {
-            "title": "Outstanding Usd",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` when the budget is shared with you by the agent owner.",
+            "title": "Outstanding Usd"
           },
           "recent": {
             "items": {
@@ -50335,8 +52709,16 @@
             "type": "array"
           },
           "remaining_usd": {
-            "title": "Remaining Usd",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` when the budget is shared with you by the agent owner.",
+            "title": "Remaining Usd"
           },
           "task": {
             "anyOf": [
@@ -50351,10 +52733,9 @@
           }
         },
         "required": [
+          "funding",
           "mandate_id",
           "task",
-          "remaining_usd",
-          "outstanding_usd",
           "recent"
         ],
         "title": "WalletStatusView",
@@ -56112,6 +58493,158 @@
           }
         },
         "summary": "Admin Revoke Agent Tokens",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/share-preview": {
+      "get": {
+        "description": "What an admin approves by letting one group use this agent: the data\npackages, collections, memory domains, skills and connections the group\nwould reach through the owner's access, with what is inside them, what\nthe group already holds, and what acts as the owner or can change data.\n`group_id` is a group id, or the Everyone carrier / `everyone` sentinel.",
+        "operationId": "admin_agent_share_preview_api_admin_agents__agent_id__share_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Group Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "List every row of an open-ended area, not the first 50.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "List every row of an open-ended area, not the first 50.",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agent Share Preview",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/sharing-history": {
+      "get": {
+        "description": "Who asked to share this agent with which group, who approved, declined\nor removed it, and why \u2014 newest first. Backs the agent panel on\n/admin/agents.",
+        "operationId": "admin_agent_sharing_history_api_admin_agents__agent_id__sharing_history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentShareHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agent Sharing History",
         "tags": [
           "admin-agents"
         ]
@@ -63379,6 +65912,38 @@
             }
           },
           {
+            "in": "query",
+            "name": "connect_error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Connect Error"
+            }
+          },
+          {
+            "in": "query",
+            "name": "connected",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Connected"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -63399,7 +65964,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -63535,7 +66102,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPClassifyResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -63822,7 +66391,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPMaterializeResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -64432,7 +67003,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MCPToolSummary"
+                  },
+                  "title": "Response List Mcp Tools Api Admin Mcp Tools Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -64688,7 +67265,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPToolSummary"
+                }
               }
             },
             "description": "Successful Response"
@@ -75838,7 +78417,7 @@
     },
     "/api/admin/share-requests": {
       "get": {
-        "description": "Comma-separated ``status`` (``pending``/``approved``/``rejected``),\ne.g. ``?status=pending``. Omitted returns every decision, newest first \u2014\nthe queue is also the audit trail of past approve/reject calls.",
+        "description": "Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),\ne.g. ``?status=pending``. Omitted returns every decision, newest first \u2014\nthe queue is also the audit trail of past approve/reject calls.",
         "operationId": "list_share_requests_api_admin_share_requests_get",
         "parameters": [
           {
@@ -75855,6 +78434,38 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "resource_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Resource Id"
             }
           },
           {
@@ -77306,7 +79917,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/extraction/status": {
       "get": {
-        "description": "A1 \u2014 the source card's live crawl cell and `Run` row.\n\n``running`` is the newest un-finalized run WITH its liveness derived\n(see :func:`_derived_outcome`); ``last_completed`` is the newest run\nthat actually ended. Both may be null, and null is rendered as \"never\nrun\", never as zeros.\n\n``as_of`` is this response's own read time \u2014 distinct from each run's\n``checkpoint_at``, which is when its numbers were last true. The card\nprints the run's, not this one, wherever it shows a counter.\n\n``next_run_at`` (D.16) is when this connection's own crawl cadence\n(``config.extraction.crawl.schedule`` \u2014 off / follow-the-instance-\ncadence / its own interval) next fires the scheduled sweep, best-effort\nand DISPLAY ONLY (:func:`_crawl_schedule_next_run_at`) \u2014 ``None`` when\nthis connection is ``off`` or the instance-wide sweep has no cadence\nconfigured at all.\n\n``facts_job`` is the queued/running standalone facts pass for this\nconnection (:func:`_facts_job_in_flight`) or ``null`` \u2014 a job, never a\nrun: it is what lets the card say \"a facts pass is running\" and lock\nits own \"Extract facts now\" button while one is, since that pass never\nappears in ``running``/``last_completed``.\n\n``last_failed`` is the newest run whose OWNING JOB the worker itself\nmarked ``failed`` (``app/worker/runtime.py``'s\n``_finalize_extraction_run_for_job`` \u2014 2026-09 incident: an\nattempts-exhausted `corpus-extraction` job must still be visible here,\neven though :meth:`ExtractionRunsPgRepository.last_completed` itself\ndeliberately excludes a ``failed`` row). Only populated when nothing is\ncurrently ``running`` AND it postdates ``last_completed`` \u2014 an old\nfailure from long before the run that actually finished last must\nnever eclipse it.\n\n``failed_items_count``/``empty_items_count`` are the SIZE of this\nconnection's persisted ``failed_items``/``empty_items`` backlogs\n(``connectors.sharepoint.crawler.load_state``), read with\n:func:`_crawl_backlog_counts` \u2014 a cheap count (``jsonb_object_keys`` on\nthe legacy blob plus a row count on the per-file table, migration\n``0110_sharepoint_crawl_items``), never a decode of either's\n(potentially huge) payload on this polled-every-few-seconds path. They\nare what the source card's \"Retry failed (N)\"/\"Retry empty (N)\"\nbuttons show as ``N``, and are ``0`` (never ``null``) for a connection\nthat has never crawled \u2014 an honest \"nothing to retry\", not a missing\nsignal.\n``skipped_unsupported_count`` is NOT a persisted backlog (no retry\nmechanism replays it \u2014 see ``CrawlStats.skipped_unsupported``'s\ndocstring), so it is read off whichever of ``running``/``last_failed``/\n``last_completed`` above is most recent, in that order, and is ``null``\nwhen none of the three exist.\n\n``files_per_min`` is :func:`_files_per_min` over ``running`` (``null``\nwhen nothing is running or the rate is not yet computable) \u2014 the source\ncard's live line (source-card redesign \u00a72.1) reads this rather than\ndividing absolute counters itself, the same windowed-rate computation\nthe fleet view's own ``files_per_min`` column already uses.\n\n``crawl_job`` is the queued/running ``corpus-extraction`` job for this\nconnection (:func:`_crawl_job_in_flight`) or ``null`` \u2014 mirrors\n``facts_job`` above, for the crawl trigger's own job kind. Fills the\nwindow between a trigger enqueueing a job and a worker claiming it and\nopening the first ``extraction_runs`` row, where ``running`` is still\n``null`` but the connection is not truly idle \u2014 the state chip's\n``Queued`` rung.",
+        "description": "A1 \u2014 the source card's live crawl cell and `Run` row.\n\n``running`` is the newest un-finalized run WITH its liveness derived\n(see :func:`_derived_outcome`); ``last_completed`` is the newest run\nthat actually ended. Both may be null, and null is rendered as \"never\nrun\", never as zeros.\n\n``as_of`` is this response's own read time \u2014 distinct from each run's\n``checkpoint_at``, which is when its numbers were last true. The card\nprints the run's, not this one, wherever it shows a counter.\n\n``next_run_at`` (D.16) is when this connection's own crawl cadence\n(``config.extraction.crawl.schedule`` \u2014 off / follow-the-instance-\ncadence / its own interval) next fires the scheduled sweep, best-effort\nand DISPLAY ONLY (:func:`_crawl_schedule_next_run_at`) \u2014 ``None`` when\nthis connection is ``off`` or the instance-wide sweep has no cadence\nconfigured at all.\n\n``facts_job`` is the queued/running standalone facts pass for this\nconnection (:func:`_facts_job_in_flight`) or ``null`` \u2014 a job, never a\nrun: it is what lets the card say \"a facts pass is running\" and lock\nits own \"Extract facts now\" button while one is, since that pass never\nappears in ``running``/``last_completed``.\n\n``last_failed`` is the newest run whose OWNING JOB the worker itself\nmarked ``failed`` (``app/worker/runtime.py``'s\n``_finalize_extraction_run_for_job`` \u2014 2026-09 incident: an\nattempts-exhausted `corpus-extraction` job must still be visible here,\neven though :meth:`ExtractionRunsPgRepository.last_completed` itself\ndeliberately excludes a ``failed`` row). Only populated when nothing is\ncurrently ``running`` AND it postdates ``last_completed`` \u2014 an old\nfailure from long before the run that actually finished last must\nnever eclipse it.\n\n``failed_items_count``/``empty_items_count`` are the SIZE of this\nconnection's persisted ``failed_items``/``empty_items`` backlogs\n(``connectors.sharepoint.crawler.load_state``), read with\n:func:`_crawl_backlog_counts` \u2014 a cheap count (``jsonb_object_keys`` on\nthe legacy blob plus a row count on the per-file table, migration\n``0110_sharepoint_crawl_items``), never a decode of either's\n(potentially huge) payload on this polled-every-few-seconds path. They\nare what the source card's \"Retry failed (N)\"/\"Retry empty (N)\"\nbuttons show as ``N``, and are ``0`` (never ``null``) for a connection\nthat has never crawled \u2014 an honest \"nothing to retry\", not a missing\nsignal.\n``skipped_unsupported_count`` is NOT a persisted backlog (no retry\nmechanism replays it \u2014 see ``CrawlStats.skipped_unsupported``'s\ndocstring), so it is read off whichever of ``running``/``last_failed``/\n``last_completed`` above is most recent, in that order, and is ``null``\nwhen none of the three exist.\n\n``files_per_min`` is :func:`_files_per_min` over ``running`` (``null``\nwhen nothing is running or the rate is not yet computable) \u2014 the source\ncard's live line (source-card redesign \u00a72.1) reads this rather than\ndividing absolute counters itself, the same windowed-rate computation\nthe fleet view's own ``files_per_min`` column already uses.\n\n``crawl_job`` is the queued/running ``corpus-extraction`` job for this\nconnection (:func:`_crawl_job_in_flight`) or ``null`` \u2014 mirrors\n``facts_job`` above, for the crawl trigger's own job kind. Fills the\nwindow between a trigger enqueueing a job and a worker claiming it and\nopening the first ``extraction_runs`` row, where ``running`` is still\n``null`` but the connection is not truly idle \u2014 the state chip's\n``Queued`` rung.\n\n``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide\n``indexed`` file count, and each run carries ``trigger``\n(:func:`_run_trigger`) \u2014 the source card labels the Run row as the\nLATEST run and its kind, so a one-file retry never reads as the whole\nconnection's state.",
         "operationId": "extraction_status_api_admin_sharepoint_connections__connection_id__extraction_status_get",
         "parameters": [
           {
@@ -111716,7 +114327,7 @@
     },
     "/api/semantic-models/{slug}/overview": {
       "get": {
-        "description": "One semantic model's browse view, the same computation the Jinja route renders, as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
+        "description": "One semantic model's browse view as JSON.\n\n``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts\nalways cover the whole model. ``model_id`` pins the row when a slug resolves to several.",
         "operationId": "get_semantic_model_overview_api_semantic_models__slug__overview_get",
         "parameters": [
           {
@@ -112194,6 +114805,97 @@
           }
         },
         "summary": "Put Share State",
+        "tags": [
+          "sharing"
+        ]
+      }
+    },
+    "/api/sharing/{resource_type}/{resource_id}/declines/seen": {
+      "post": {
+        "description": "The owner dismisses a decline. With ``group_id`` only that group's decline\nis cleared (``everyone`` for the workspace); without it every decline up to\n``until`` is. Declines otherwise stay until the owner asks again. The\ndecision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared.",
+        "operationId": "mark_share_declines_seen_api_sharing__resource_type___resource_id__declines_seen_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "resource_type",
+            "required": true,
+            "schema": {
+              "title": "Resource Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "resource_id",
+            "required": true,
+            "schema": {
+              "title": "Resource Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeclinesSeenRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeclinesSeenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Share Declines Seen",
         "tags": [
           "sharing"
         ]
@@ -119216,6 +121918,71 @@
         ]
       }
     },
+    "/api/v1/agents/{agent_id}/reach": {
+      "get": {
+        "description": "What this agent can reach, as the caller sees it: named items the caller\ncould see themselves, a count (never names) for the rest, and the\nconnections that run with the owner's login. Owner, grantee or admin;\nanyone else gets the same 404 as every other agent read.",
+        "operationId": "get_agent_reach_api_v1_agents__agent_id__reach_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReachResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Reach",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/scope": {
       "put": {
         "operationId": "set_agent_scope_api_v1_agents__agent_id__scope_put",
@@ -126072,6 +128839,85 @@
         ]
       }
     },
+    "/api/v1/wallet/funding": {
+      "get": {
+        "description": "Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the\nagent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no\nmandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An\nunknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a\nperson's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent.",
+        "operationId": "wallet_funding_api_v1_wallet_funding_get",
+        "parameters": [
+          {
+            "description": "The agent's id",
+            "in": "query",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "The agent's id",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletFundingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "`agent_not_found`: no agent you can run has this id."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Funding",
+        "tags": [
+          "wallet-purchases"
+        ]
+      }
+    },
     "/api/v1/wallet/mandates": {
       "get": {
         "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.",
@@ -126347,7 +129193,7 @@
         ]
       },
       "patch": {
-        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current\nmandate as `detail.mandate`.",
+        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current\nmandate as `detail.mandate`.\n\n`spenders` replaces the whole list of people and groups allowed to spend from the agent owner's standing\nmandate (`422 spenders_owner_only` for anyone else, `422 too_many_spenders` above 50,\n`422 spender_cannot_run_agent`, `422 spender_not_found`, `422 spender_group_not_found`). It is applied in\nthe same transaction, revision and audit record as any term change. Removing spenders alone is allowed\nwhile a purchase is being reserved; the reserved purchase is then refused before it is signed. Adding a\nspender, or changing terms together with spenders, is refused during a reservation.",
         "operationId": "update_mandate_api_v1_wallet_mandates__mandate_id__patch",
         "parameters": [
           {
@@ -130906,74 +133752,8 @@
       }
     },
     "/cli/auth/start": {
-      "get": {
-        "description": "Render the authorize-CLI confirmation page (or bounce through login).",
-        "operationId": "start_cli_auth_start_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "port",
-            "required": true,
-            "schema": {
-              "title": "Port",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "state",
-            "required": true,
-            "schema": {
-              "title": "State",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Start",
-        "tags": [
-          "cli-auth"
-        ]
-      },
       "post": {
-        "description": "Mint a single-use code and redirect it to the CLI loopback listener.",
+        "description": "Mint a single-use code and return the CLI loopback URL that carries it.",
         "operationId": "confirm_cli_auth_start_post",
         "parameters": [
           {
@@ -130995,9 +133775,9 @@
         ],
         "requestBody": {
           "content": {
-            "application/x-www-form-urlencoded": {
+            "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Body_confirm_cli_auth_start_post"
+                "$ref": "#/components/schemas/AuthorizeLoopbackRequest"
               }
             }
           },
@@ -131006,9 +133786,9 @@
         "responses": {
           "200": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/AuthorizeLoopbackResponse"
                 }
               }
             },
@@ -131374,7 +134154,7 @@
     },
     "/documentation/api": {
       "get": {
-        "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
+        "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nThe Markdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
         "operationId": "documentation_api_documentation_api_get",
         "parameters": [
           {
@@ -133005,56 +135785,6 @@
         ]
       }
     },
-    "/marketplace/format-guide": {
-      "get": {
-        "description": "Render docs/curated-marketplace-format.md as a logged-in HTML page.\n\nThe Markdown source is the canonical reference for upstream curators \u2014\nliving it next to docs/ in the repo means it's also discoverable on the\npublic GitHub mirror, so an external maintainer can read it without\nneeding an Agnes account. The web rendering exists for the in-product\nflow (link from /admin/marketplaces) and uses Python's ``markdown``\nlibrary with the standard extensions for fenced code + tables.\n\nAuth: ``Depends(get_current_user)`` only \u2014 no admin requirement. The\naudience is \"anyone authoring or reviewing a curated marketplace,\"\nwhich is broader than admins and could include non-admin curators.",
-        "operationId": "marketplace_format_guide_marketplace_format_guide_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Marketplace Format Guide",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/marketplace/info": {
       "get": {
         "operationId": "marketplace_info_marketplace_info_get",
@@ -133835,95 +136565,6 @@
           }
         },
         "summary": "Semantic Model Builder Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/semantic-layer/{slug}": {
-      "get": {
-        "description": "Level 2 \u2014 one model, one tab per object type (datasets default).\n\n``q`` is the cross-link prefilter carried from another tab (a metric\nrow links to its constraints with ``?tab=constraints&q=<metric name>``,\na dataset row links to its metrics with ``?tab=metrics&q=<dataset\nname>``) \u2014 a plain case-insensitive substring match scoped to whichever\ntab is active, not a new search endpoint.",
-        "operationId": "semantic_layer_detail_semantic_layer__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "tab",
-            "required": false,
-            "schema": {
-              "default": "datasets",
-              "title": "Tab",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Q",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model_id",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Model Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer Detail",
         "tags": [
           "web"
         ]

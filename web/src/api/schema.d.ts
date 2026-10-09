@@ -1910,6 +1910,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/{agent_id}/share-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Agent Share Preview
+         * @description What an admin approves by letting one group use this agent: the data
+         *     packages, collections, memory domains, skills and connections the group
+         *     would reach through the owner's access, with what is inside them, what
+         *     the group already holds, and what acts as the owner or can change data.
+         *     `group_id` is a group id, or the Everyone carrier / `everyone` sentinel.
+         */
+        get: operations["admin_agent_share_preview_api_admin_agents__agent_id__share_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/agents/{agent_id}/sharing-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Agent Sharing History
+         * @description Who asked to share this agent with which group, who approved, declined
+         *     or removed it, and why — newest first. Backs the agent panel on
+         *     /admin/agents.
+         */
+        get: operations["admin_agent_sharing_history_api_admin_agents__agent_id__sharing_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents/{agent_id}/tools": {
         parameters: {
             query?: never;
@@ -7967,7 +8013,7 @@ export interface paths {
         };
         /**
          * List Share Requests
-         * @description Comma-separated ``status`` (``pending``/``approved``/``rejected``),
+         * @description Comma-separated ``status`` (``pending``/``approved``/``rejected``/``withdrawn``),
          *     e.g. ``?status=pending``. Omitted returns every decision, newest first —
          *     the queue is also the audit trail of past approve/reject calls.
          */
@@ -8955,6 +9001,12 @@ export interface paths {
          *     opening the first ``extraction_runs`` row, where ``running`` is still
          *     ``null`` but the connection is not truly idle — the state chip's
          *     ``Queued`` rung.
+         *
+         *     ``indexed_documents`` (:func:`_indexed_documents`) is the connection-wide
+         *     ``indexed`` file count, and each run carries ``trigger``
+         *     (:func:`_run_trigger`) — the source card labels the Run row as the
+         *     LATEST run and its kind, so a one-file retry never reads as the whole
+         *     connection's state.
          */
         get: operations["extraction_status_api_admin_sharepoint_connections__connection_id__extraction_status_get"];
         put?: never;
@@ -21420,7 +21472,7 @@ export interface paths {
         };
         /**
          * Get Semantic Model Overview
-         * @description One semantic model's browse view, the same computation the Jinja route renders, as JSON.
+         * @description One semantic model's browse view as JSON.
          *
          *     ``tab`` selects which object list ``q`` narrows (case-insensitive substring); counts
          *     always cover the whole model. ``model_id`` pins the row when a slug resolves to several.
@@ -21557,6 +21609,29 @@ export interface paths {
          */
         put: operations["put_share_state_api_sharing__resource_type___resource_id__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sharing/{resource_type}/{resource_id}/declines/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Share Declines Seen
+         * @description The owner dismisses a decline. With ``group_id`` only that group's decline
+         *     is cleared (``everyone`` for the workspace); without it every decline up to
+         *     ``until`` is. Declines otherwise stay until the owner asks again. The
+         *     decision itself stays in the admin's history. ``acknowledged`` counts the declines this call cleared.
+         */
+        post: operations["mark_share_declines_seen_api_sharing__resource_type___resource_id__declines_seen_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23788,6 +23863,29 @@ export interface paths {
         patch: operations["update_agent_memory_api_v1_agents__agent_id__memories__memory_id__patch"];
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/reach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Reach
+         * @description What this agent can reach, as the caller sees it: named items the caller
+         *     could see themselves, a count (never names) for the rest, and the
+         *     connections that run with the owner's login. Owner, grantee or admin;
+         *     anyone else gets the same 404 as every other agent read.
+         */
+        get: operations["get_agent_reach_api_v1_agents__agent_id__reach_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/scope": {
         parameters: {
             query?: never;
@@ -25597,6 +25695,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/funding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Funding
+         * @description Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
+         *     agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
+         *     mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
+         *     unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a
+         *     person's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent.
+         */
+        get: operations["wallet_funding_api_v1_wallet_funding_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/mandates": {
         parameters: {
             query?: never;
@@ -25657,6 +25779,13 @@ export interface paths {
          *     your allowance like creation does. A purchase authorized before the edit is refused with
          *     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
          *     mandate as `detail.mandate`.
+         *
+         *     `spenders` replaces the whole list of people and groups allowed to spend from the agent owner's standing
+         *     mandate (`422 spenders_owner_only` for anyone else, `422 too_many_spenders` above 50,
+         *     `422 spender_cannot_run_agent`, `422 spender_not_found`, `422 spender_group_not_found`). It is applied in
+         *     the same transaction, revision and audit record as any term change. Removing spenders alone is allowed
+         *     while a purchase is being reserved; the reserved purchase is then refused before it is signed. Adding a
+         *     spender, or changing terms together with spenders, is refused during a reservation.
          */
         patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
@@ -27623,15 +27752,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Start
-         * @description Render the authorize-CLI confirmation page (or bounce through login).
-         */
-        get: operations["start_cli_auth_start_get"];
+        get?: never;
         put?: never;
         /**
          * Confirm
-         * @description Mint a single-use code and redirect it to the CLI loopback listener.
+         * @description Mint a single-use code and return the CLI loopback URL that carries it.
          */
         post: operations["confirm_cli_auth_start_post"];
         delete?: never;
@@ -27832,8 +27957,7 @@ export interface paths {
          * Documentation Api
          * @description Render docs/api-reference.md as a logged-in HTML page.
          *
-         *     Same pattern and rationale as /marketplace/format-guide above: the
-         *     Markdown source lives in docs/ so it's readable on the GitHub mirror;
+         *     The Markdown source lives in docs/ so it's readable on the GitHub mirror;
          *     the web rendering is the in-product entry point (Admin menu →
          *     Documentation). Auth is ``get_current_user`` only — the audience is
          *     "anyone scripting against the API", which is broader than admins.
@@ -28591,37 +28715,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/marketplace/format-guide": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Marketplace Format Guide
-         * @description Render docs/curated-marketplace-format.md as a logged-in HTML page.
-         *
-         *     The Markdown source is the canonical reference for upstream curators —
-         *     living it next to docs/ in the repo means it's also discoverable on the
-         *     public GitHub mirror, so an external maintainer can read it without
-         *     needing an Agnes account. The web rendering exists for the in-product
-         *     flow (link from /admin/marketplaces) and uses Python's ``markdown``
-         *     library with the standard extensions for fenced code + tables.
-         *
-         *     Auth: ``Depends(get_current_user)`` only — no admin requirement. The
-         *     audience is "anyone authoring or reviewing a curated marketplace,"
-         *     which is broader than admins and could include non-admin curators.
-         */
-        get: operations["marketplace_format_guide_marketplace_format_guide_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/marketplace/info": {
         parameters: {
             query?: never;
@@ -29088,32 +29181,6 @@ export interface paths {
          *     with the ``facts`` flag off.
          */
         get: operations["semantic_model_builder_page_semantic_layer_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/semantic-layer/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Semantic Layer Detail
-         * @description Level 2 — one model, one tab per object type (datasets default).
-         *
-         *     ``q`` is the cross-link prefilter carried from another tab (a metric
-         *     row links to its constraints with ``?tab=constraints&q=<metric name>``,
-         *     a dataset row links to its metrics with ``?tab=metrics&q=<dataset
-         *     name>``) — a plain case-insensitive substring match scoped to whichever
-         *     tab is active, not a new search endpoint.
-         */
-        get: operations["semantic_layer_detail_semantic_layer__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29628,6 +29695,8 @@ export interface components {
             buying_agent_id: string;
             /** Expires At */
             expires_at: string | null;
+            /** @description Whose budget paid this purchase; set on the purchase response only. */
+            funding?: components["schemas"]["FundingView"] | null;
             /**
              * Funding User Id
              * @description Payer of the access's current generation.
@@ -29746,8 +29815,73 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /**
+         * AdminAgentPendingShare
+         * @description One owner request to share this agent with a group, waiting for an
+         *     admin (Track C6). Decided in place with ``PATCH
+         *     /api/admin/share-requests/{request_id}``.
+         */
+        AdminAgentPendingShare: {
+            /** Acts As Owner */
+            acts_as_owner?: boolean | null;
+            /** Can Change Data */
+            can_change_data?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Group */
+            group: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Is Everyone
+             * @default false
+             */
+            is_everyone: boolean;
+            /** Member Count */
+            member_count?: number | null;
+            /** Memory Count */
+            memory_count?: number | null;
+            /** New Count */
+            new_count?: number | null;
+            /** Request Id */
+            request_id: string;
+            /** Requested By Email */
+            requested_by_email?: string | null;
+            /**
+             * Requested By Owner
+             * @default false
+             */
+            requested_by_owner: boolean;
+            /** Severity */
+            severity?: ("high" | "review" | "low" | "blocked") | null;
+            /**
+             * Severity Reasons
+             * @default []
+             */
+            severity_reasons: string[];
+            /** Total Count */
+            total_count?: number | null;
+            /** Why */
+            why?: string | null;
+        };
         /** AdminAgentReach */
         AdminAgentReach: {
+            /**
+             * Collections
+             * @default 0
+             */
+            collections: number;
+            /**
+             * Connections
+             * @default 0
+             */
+            connections: number;
+            /**
+             * Connections Mode
+             * @default selected
+             * @enum {string}
+             */
+            connections_mode: "all" | "selected";
             /**
              * Kind
              * @enum {string}
@@ -29755,8 +29889,51 @@ export interface components {
             kind: "all" | "narrowed";
             /** Knowledge */
             knowledge: number;
+            /**
+             * Knowledge Names
+             * @default []
+             */
+            knowledge_names: string[];
+            /**
+             * Memory Domains
+             * @default 0
+             */
+            memory_domains: number;
+            /**
+             * Memory Mode
+             * @default selected
+             * @enum {string}
+             */
+            memory_mode: "all" | "selected";
+            /**
+             * Packages
+             * @default 0
+             */
+            packages: number;
+            /**
+             * Plugin Names
+             * @default []
+             */
+            plugin_names: string[];
             /** Plugins */
             plugins: number;
+            /**
+             * Plugins Mode
+             * @default selected
+             * @enum {string}
+             */
+            plugins_mode: "all" | "selected";
+            /**
+             * Skills
+             * @default 0
+             */
+            skills: number;
+            /**
+             * Tables Mode
+             * @default selected
+             * @enum {string}
+             */
+            tables_mode: "all" | "selected";
         };
         /** AdminAgentRow */
         AdminAgentRow: {
@@ -29779,6 +29956,11 @@ export interface components {
              * @enum {string}
              */
             owner_state: "unknown" | "missing" | "system" | "active" | "deactivated";
+            /**
+             * Pending Shares
+             * @default []
+             */
+            pending_shares: components["schemas"]["AdminAgentPendingShare"][];
             reach: components["schemas"]["AdminAgentReach"];
             /** Role */
             role: string;
@@ -29797,12 +29979,18 @@ export interface components {
         };
         /** AdminAgentShare */
         AdminAgentShare: {
+            /** Granted At */
+            granted_at?: string | null;
+            /** Granted By */
+            granted_by?: string | null;
             /** Group */
             group?: string | null;
             /** Group Id */
             group_id?: string | null;
             /** Requirement */
             requirement: string;
+            /** Source */
+            source?: string | null;
         };
         /** AdminAgentTokensRevoked */
         AdminAgentTokensRevoked: {
@@ -29813,12 +30001,22 @@ export interface components {
         };
         /** AdminAgentsInventory */
         AdminAgentsInventory: {
+            /**
+             * Approvals Enabled
+             * @default false
+             */
+            approvals_enabled: boolean;
             /** Leaver Count */
             leaver_count: number;
             /** Leaver Tokens */
             leaver_tokens: number;
             /** Owners */
             owners: number;
+            /**
+             * Pending Total
+             * @default 0
+             */
+            pending_total: number | null;
             /** Rows */
             rows: components["schemas"]["AdminAgentRow"][];
             /** Total */
@@ -29976,6 +30174,30 @@ export interface components {
             agents: components["schemas"]["AgentPromptBindingRow"][];
             /** Iwt Configured */
             iwt_configured: boolean;
+        };
+        /** AgentReachResponse */
+        AgentReachResponse: {
+            /**
+             * Acts As Owner
+             * @default []
+             */
+            acts_as_owner: components["schemas"]["ReachActor"][];
+            /**
+             * Acts As Owner Hidden
+             * @default 0
+             */
+            acts_as_owner_hidden: number;
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Areas
+             * @default []
+             */
+            areas: components["schemas"]["ReachArea"][];
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Unavailable */
+            unavailable?: boolean | null;
         };
         /** AgentRef */
         AgentRef: {
@@ -30294,6 +30516,45 @@ export interface components {
              */
             unattributed_purchases: number;
         };
+        /** AgentShareEvent */
+        AgentShareEvent: {
+            /** Actor */
+            actor?: string | null;
+            /** At */
+            at?: string | null;
+            /** Group */
+            group: string;
+            /**
+             * Is Everyone
+             * @default false
+             */
+            is_everyone: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "requested" | "added" | "approved" | "declined" | "withdrawn" | "removed";
+            /** Note */
+            note?: string | null;
+            /**
+             * Pending
+             * @default false
+             */
+            pending: boolean;
+            /** Request Id */
+            request_id?: string | null;
+            /** Via */
+            via?: string | null;
+        };
+        /** AgentShareHistory */
+        AgentShareHistory: {
+            /** Agent Id */
+            agent_id: string;
+            /** Approvals Enabled */
+            approvals_enabled: boolean;
+            /** Events */
+            events: components["schemas"]["AgentShareEvent"][];
+        };
         /** AllowanceBody */
         AllowanceBody: {
             /** Daily Usd */
@@ -30501,6 +30762,20 @@ export interface components {
         ArchiveSessionBody: {
             /** Archived */
             archived: boolean;
+        };
+        /**
+         * AreaCounts
+         * @description How an area splits for the group, over ALL its items (before the display cap).
+         */
+        AreaCounts: {
+            /** Has */
+            has: number;
+            /** New */
+            new: number;
+            /** Total */
+            total: number;
+            /** Unknown */
+            unknown: number;
         };
         /**
          * ArtifactAudienceRequest
@@ -32179,6 +32454,18 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** AuthorizeLoopbackRequest */
+        AuthorizeLoopbackRequest: {
+            /** Port */
+            port: number;
+            /** State */
+            state: string;
+        };
+        /** AuthorizeLoopbackResponse */
+        AuthorizeLoopbackResponse: {
+            /** Redirect Url */
+            redirect_url: string;
+        };
         /** BalanceCheck */
         BalanceCheck: {
             /** Block */
@@ -32254,13 +32541,6 @@ export interface components {
             register_as_table: boolean;
             /** Table Name */
             table_name?: string | null;
-        };
-        /** Body_confirm_cli_auth_start_post */
-        Body_confirm_cli_auth_start_post: {
-            /** Port */
-            port: number;
-            /** State */
-            state: string;
         };
         /** Body_create_entity_api_store_entities_post */
         Body_create_entity_api_store_entities_post: {
@@ -35194,6 +35474,35 @@ export interface components {
             /** Width */
             width: number;
         };
+        /** DeclinedShareOut */
+        DeclinedShareOut: {
+            /** Decided At */
+            decided_at?: string | null;
+            /** Decided By Name */
+            decided_by_name?: string | null;
+            /** Group Id */
+            group_id: string;
+            /** Note */
+            note?: string | null;
+        };
+        /** DeclinesSeenRequest */
+        DeclinesSeenRequest: {
+            /**
+             * Group Id
+             * @description Dismiss only this group's decline (`everyone` for the workspace); omitted dismisses all.
+             */
+            group_id?: string | null;
+            /**
+             * Until
+             * @description Newest decline the owner was shown; later ones stay unseen.
+             */
+            until?: string | null;
+        };
+        /** DeclinesSeenResponse */
+        DeclinesSeenResponse: {
+            /** Acknowledged */
+            acknowledged: number;
+        };
         /** DelegateRequest */
         DelegateRequest: {
             /** Message */
@@ -36131,6 +36440,8 @@ export interface components {
             created_at: string;
             /** Expires At */
             expires_at: string | null;
+            /** @description Whose budget paid this purchase; set on the purchase response only. */
+            funding?: components["schemas"]["FundingView"] | null;
             /** Funding User Email */
             funding_user_email: string | null;
             /**
@@ -36251,6 +36562,8 @@ export interface components {
             session_id: string | null;
             /** Settled Usd */
             settled_usd: string;
+            /** Spenders */
+            spenders: components["schemas"]["SpenderView"][];
             /**
              * Status
              * @enum {string}
@@ -36308,6 +36621,7 @@ export interface components {
             /** Response Size */
             response_size: number | null;
             settlement: components["schemas"]["SettlementView"] | null;
+            spent_by: components["schemas"]["PersonRef"];
             technical: components["schemas"]["PurchaseTechnicalView"];
             /** Timeline */
             timeline: components["schemas"]["TimelineEvent"][];
@@ -36391,6 +36705,7 @@ export interface components {
             response_sha256: string | null;
             /** Response Size */
             response_size: number | null;
+            spent_by: components["schemas"]["PersonRef"];
             /** Tx Hash */
             tx_hash: string | null;
             /** Url */
@@ -36503,6 +36818,37 @@ export interface components {
             until?: string | null;
             /** Until Epoch */
             until_epoch?: number | null;
+        };
+        /** FundingSwitched */
+        FundingSwitched: {
+            /** Mandate Id */
+            mandate_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "expired" | "revoked";
+        };
+        /** FundingView */
+        FundingView: {
+            /**
+             * Notice
+             * @description Plain-language note for the caller when funding switched.
+             */
+            notice?: string | null;
+            /**
+             * Payer Name
+             * @description The agent owner paying, only for `shared`.
+             */
+            payer_name?: string | null;
+            /**
+             * Source
+             * @description Whose Spending Mandate pays: your own, the agent owner's shared one, or none.
+             * @enum {string}
+             */
+            source: "own" | "shared" | "none";
+            /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
+            switched_from?: components["schemas"]["FundingSwitched"] | null;
         };
         /** GrantResponse */
         GrantResponse: {
@@ -36876,6 +37222,7 @@ export interface components {
             /** Mandate Id */
             mandate_id: string;
             merchant: components["schemas"]["HistoryMerchant"] | null;
+            payer: components["schemas"]["PersonRef"];
             /**
              * Payment State
              * @enum {string}
@@ -36896,6 +37243,7 @@ export interface components {
             resolved_at: string | null;
             /** Resource Url */
             resource_url: string;
+            spent_by: components["schemas"]["PersonRef"];
         };
         /** HistoryScopeView */
         HistoryScopeView: {
@@ -37979,6 +38327,38 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** LinkedProjectionSummary */
+        LinkedProjectionSummary: {
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+            /**
+             * Created
+             * @default 0
+             */
+            created: number;
+            /**
+             * Hidden
+             * @default 0
+             */
+            hidden: number;
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Updated
+             * @default 0
+             */
+            updated: number;
+        };
         /**
          * LintAuditBody
          * @description Body for ``POST /lint-audit``. ``force`` bypasses the self-guard.
@@ -38162,6 +38542,13 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** LockedGroupOut */
+        LockedGroupOut: {
+            /** Group Id */
+            group_id: string;
+            /** Name */
+            name: string;
+        };
         /**
          * MCPCatalogEntryResponse
          * @description One catalog entry (``src/mcp_catalog_data.json``) merged with live
@@ -38199,6 +38586,62 @@ export interface components {
         MCPCatalogResponse: {
             /** Entries */
             entries: components["schemas"]["MCPCatalogEntryResponse"][];
+        };
+        /** MCPClassifyResponse */
+        MCPClassifyResponse: {
+            /**
+             * Proposals
+             * @default []
+             */
+            proposals: components["schemas"]["MCPToolProposal"][];
+        };
+        /**
+         * MCPConnectResult
+         * @description The outcome of an OAuth connect round trip that redirected back to the
+         *     detail page: ``error`` is the readable message for ``?connect_error=``,
+         *     ``connected`` is true only when the caller now holds a token.
+         */
+        MCPConnectResult: {
+            /**
+             * Connected
+             * @default false
+             */
+            connected: boolean;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /**
+         * MCPMaterializeResult
+         * @description The extractor's run summary, plus the linked-app projection when one ran.
+         */
+        MCPMaterializeResult: {
+            /**
+             * Carried Forward
+             * @default []
+             */
+            carried_forward: string[];
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["MaterializeError"][];
+            /** Extract Duckdb */
+            extract_duckdb?: string | null;
+            linked_projection?: components["schemas"]["LinkedProjectionSummary"] | null;
+            /** Note */
+            note?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Source Name */
+            source_name?: string | null;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["MaterializedTable"][];
         };
         /** MCPOAuthClient */
         MCPOAuthClient: {
@@ -38243,6 +38686,123 @@ export interface components {
             kind: string;
             /** Label */
             label?: string | null;
+        };
+        /**
+         * MCPSourceDetail
+         * @description ``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
+         *     the OAuth client registration and the source-level grants.
+         */
+        MCPSourceDetail: {
+            /**
+             * Args
+             * @default []
+             */
+            args: string[];
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Catalog Icon Name */
+            catalog_icon_name?: string | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Connect Hint */
+            connect_hint?: string | null;
+            connect_result?: components["schemas"]["MCPConnectResult"] | null;
+            /** Created At */
+            created_at?: string | null;
+            created_by?: components["schemas"]["MCPSourceCreator"] | null;
+            /**
+             * Editable
+             * @default true
+             */
+            editable: boolean;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Enabled Tool Count
+             * @default 0
+             */
+            enabled_tool_count: number;
+            /**
+             * Env
+             * @default {}
+             */
+            env: {
+                [key: string]: string;
+            };
+            /**
+             * Grants
+             * @default []
+             */
+            grants: string[];
+            /**
+             * Has Credential
+             * @default false
+             */
+            has_credential: boolean;
+            /**
+             * Has Env Secret
+             * @default false
+             */
+            has_env_secret: boolean;
+            /**
+             * Has Vault Secret
+             * @default false
+             */
+            has_vault_secret: boolean;
+            /** Id */
+            id: string;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
+            /** Name */
+            name?: string | null;
+            oauth_client?: components["schemas"]["MCPOAuthClient"] | null;
+            /**
+             * Partial Grants
+             * @default []
+             */
+            partial_grants: string[];
+            /**
+             * Per User Secrets
+             * @default []
+             */
+            per_user_secrets: components["schemas"]["PerUserSecretCoverage"][];
+            /**
+             * Possible Duplicate
+             * @default false
+             */
+            possible_duplicate: boolean;
+            /** Purchased Access Id */
+            purchased_access_id?: string | null;
+            /**
+             * Scope
+             * @default shared
+             */
+            scope: string;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["MCPToolSummary"][];
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
+            /** Vault Secret Updated At */
+            vault_secret_updated_at?: string | null;
         };
         /**
          * MCPSourceFunder
@@ -38511,6 +39071,77 @@ export interface components {
             /** Tool Id */
             tool_id: string;
         };
+        /**
+         * MCPToolProposal
+         * @description One introspected tool with the classifier's suggested mode.
+         */
+        MCPToolProposal: {
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Read Only */
+            read_only?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Suggested Mode */
+            suggested_mode: string;
+        };
+        /**
+         * MCPToolSummary
+         * @description ``_serialize_tool``'s shape — the tool list and update ``response_model``.
+         */
+        MCPToolSummary: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Exposed Name */
+            exposed_name?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Mutating
+             * @default false
+             */
+            mutating: boolean;
+            /** Original Name */
+            original_name?: string | null;
+            /**
+             * Pii Fields
+             * @default []
+             */
+            pii_fields: string[];
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /** Rate Limit Pm */
+            rate_limit_pm?: number | null;
+            /** Schedule */
+            schedule?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Table Id */
+            table_id?: string | null;
+            /** Tool Id */
+            tool_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** MagicLinkRequest */
         MagicLinkRequest: {
             /** Email */
@@ -38553,6 +39184,11 @@ export interface components {
             period: "none" | "monthly";
             /** Session Id */
             session_id?: string | null;
+            /**
+             * Spenders
+             * @description People and groups allowed to spend from this standing mandate; agent owner only.
+             */
+            spenders?: components["schemas"]["SpenderRef"][];
             /** Task */
             task: string;
         };
@@ -38589,6 +39225,11 @@ export interface components {
             expires_in_days?: number | null;
             /** Per Purchase Cap Usd */
             per_purchase_cap_usd?: string | null;
+            /**
+             * Spenders
+             * @description The full list of allowed spenders; omitted keeps it, an empty list removes everyone.
+             */
+            spenders?: components["schemas"]["SpenderRef"][] | null;
             /** Task */
             task?: string | null;
         };
@@ -38632,6 +39273,11 @@ export interface components {
             revoked_by: string | null;
             /** Session Id */
             session_id: string | null;
+            /**
+             * Spenders
+             * @description Allowed spenders; present only for the funding person and the Agent Wallet manager.
+             */
+            spenders?: components["schemas"]["SpenderView"][] | null;
             /** Status */
             status: string;
             /** Task */
@@ -38829,6 +39475,15 @@ export interface components {
             /** Plugin Count */
             plugin_count: number;
         };
+        /** MaterializeError */
+        MaterializeError: {
+            /** Code */
+            code?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Tool */
+            tool?: string | null;
+        };
         /** MaterializeRequest */
         MaterializeRequest: {
             /**
@@ -38838,6 +39493,23 @@ export interface components {
             lister: boolean;
             /** Tool Id */
             tool_id?: string | null;
+        };
+        /** MaterializedTable */
+        MaterializedTable: {
+            /**
+             * Empty Upstream
+             * @default false
+             */
+            empty_upstream: boolean;
+            /**
+             * Rows
+             * @default 0
+             */
+            rows: number;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Table */
+            table: string;
         };
         /** McpConnectConfig */
         McpConnectConfig: {
@@ -39295,6 +39967,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -39338,6 +40012,8 @@ export interface components {
             action: string;
             /** Audience */
             audience: string;
+            /** Audience Hint */
+            audience_hint?: string | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
             /** Created At */
@@ -40659,6 +41335,20 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /**
+         * PerUserSecretCoverage
+         * @description One analyst who connected their own credential — identity and time only.
+         */
+        PerUserSecretCoverage: {
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id: string;
+        };
         /** PersonRef */
         PersonRef: {
             /** Deleted */
@@ -41144,6 +41834,67 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /**
+         * PreviewLogin
+         * @description Whose sign-in the agent's connections use.
+         */
+        PreviewLogin: {
+            /**
+             * Each Person
+             * @default false
+             */
+            each_person: boolean;
+            /**
+             * Known
+             * @default true
+             */
+            known: boolean;
+            /**
+             * Owner Connections
+             * @default []
+             */
+            owner_connections: string[];
+            /**
+             * Shared Connections
+             * @default []
+             */
+            shared_connections: string[];
+        };
+        /** PreviewNewAccess */
+        PreviewNewAccess: {
+            /**
+             * Has Count
+             * @default 0
+             */
+            has_count: number;
+            /**
+             * Memory Count
+             * @default 0
+             */
+            memory_count: number;
+            /** New Count */
+            new_count?: number | null;
+            /**
+             * Open Areas
+             * @default []
+             */
+            open_areas: ("data" | "skills" | "connections" | "memory")[];
+            /**
+             * Open Ended
+             * @default false
+             */
+            open_ended: boolean;
+            /**
+             * Total Count
+             * @default 0
+             */
+            total_count: number;
+            /**
+             * Unchecked Count
+             * @default 0
+             */
+            unchecked_count: number;
+        };
         /** PreviewRequest */
         PreviewRequest: {
             /** Content */
@@ -41192,6 +41943,27 @@ export interface components {
              * @default
              */
             name: string;
+        };
+        /**
+         * PreviewSummary
+         * @description The "if you approve" lines, as data: the panel, the list and the confirm
+         *     dialog all render these, so their numbers cannot drift apart.
+         */
+        PreviewSummary: {
+            /** Can Change */
+            can_change?: string[] | null;
+            new_access: components["schemas"]["PreviewNewAccess"];
+            who: components["schemas"]["PreviewWho"];
+            whose_login: components["schemas"]["PreviewLogin"];
+        };
+        /** PreviewWho */
+        PreviewWho: {
+            /** Group Name */
+            group_name: string;
+            /** Is Everyone */
+            is_everyone: boolean;
+            /** People */
+            people?: number | null;
         };
         /**
          * ProjectionMapRequest
@@ -41381,6 +42153,7 @@ export interface components {
             body_base64: string | null;
             /** Delivered */
             delivered: boolean;
+            funding?: components["schemas"]["FundingView"] | null;
             /** Headers */
             headers: {
                 [key: string]: string;
@@ -41410,6 +42183,7 @@ export interface components {
             amount_usd: string;
             /** Asset */
             asset: string;
+            funding?: components["schemas"]["FundingView"] | null;
             /** Merchant */
             merchant: {
                 [key: string]: unknown;
@@ -41502,6 +42276,39 @@ export interface components {
         RateRequest: {
             /** Vote */
             vote: number;
+        };
+        /** ReachActor */
+        ReachActor: {
+            /** Name */
+            name: string;
+        };
+        /** ReachArea */
+        ReachArea: {
+            /** Area */
+            area: string;
+            /**
+             * Hidden Count
+             * @default 0
+             */
+            hidden_count: number;
+            /** Hidden Label */
+            hidden_label?: string | null;
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["ReachItem"][];
+            /** Open Ended */
+            open_ended: boolean;
+            /** Unresolved */
+            unresolved?: boolean | null;
+        };
+        /** ReachItem */
+        ReachItem: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
         };
         /** ReasonBody */
         ReasonBody: {
@@ -41774,7 +42581,7 @@ export interface components {
         RegisterTableRequest: {
             /**
              * Bq Fqn
-             * @description Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label (issue #343).
+             * @description Fully-qualified BigQuery path (``project.dataset.table``). Only applies to source_type='bigquery'. When set, overrides the legacy bucket+source_table path construction. Use this to register a table whose BQ dataset name differs from the Agnes ``bucket`` label.
              */
             bq_fqn?: string | null;
             /** Bucket */
@@ -43334,10 +44141,110 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** SharePreview */
+        SharePreview: {
+            /** Agent Id */
+            agent_id: string;
+            /**
+             * Area Counts
+             * @default {}
+             */
+            area_counts: {
+                [key: string]: components["schemas"]["AreaCounts"];
+            };
+            /** Everything Areas */
+            everything_areas: ("data" | "skills" | "connections" | "memory")[];
+            /** Flags */
+            flags: string[];
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /** Is Everyone */
+            is_everyone: boolean;
+            /** Items */
+            items: components["schemas"]["SharePreviewItem"][];
+            /**
+             * Other Access
+             * @default []
+             */
+            other_access: string[];
+            /**
+             * Owner Only Connections
+             * @default []
+             */
+            owner_only_connections: string[];
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "review" | "low" | "blocked";
+            /** Severity Reasons */
+            severity_reasons: string[];
+            summary: components["schemas"]["PreviewSummary"];
+            /**
+             * Truncated
+             * @default {}
+             */
+            truncated: {
+                [key: string]: number;
+            };
+            /**
+             * Unresolved Areas
+             * @default []
+             */
+            unresolved_areas: ("data" | "skills" | "connections" | "memory")[];
+            /** Why */
+            why: string;
+        };
+        /** SharePreviewItem */
+        SharePreviewItem: {
+            /** Acts As Owner */
+            acts_as_owner?: boolean | null;
+            /**
+             * Area
+             * @enum {string}
+             */
+            area: "data" | "skills" | "connections" | "memory";
+            /** Can Change Data */
+            can_change_data?: boolean | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Group Has */
+            group_has?: boolean | null;
+            /**
+             * Has Icon
+             * @default false
+             */
+            has_icon: boolean;
+            /** Href */
+            href?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Shared Login */
+            shared_login?: boolean | null;
+            /** Table Count */
+            table_count?: number | null;
+            /** Tables */
+            tables?: string[] | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "data_package" | "collection" | "table" | "memory_domain" | "skill" | "connection";
+            /** Uses Own Login Today */
+            uses_own_login_today?: boolean | null;
+        };
         /** ShareRequestDecisionRequest */
         ShareRequestDecisionRequest: {
             /** Decision */
             decision: string;
+            /** Note */
+            note?: string | null;
         };
         /**
          * ShareRequestItem
@@ -43362,6 +44269,8 @@ export interface components {
             requested_by: string;
             /** Requested By Email */
             requested_by_email: string;
+            /** Requested By Name */
+            requested_by_name?: string | null;
             /** Requested Group Id */
             requested_group_id: string;
             /** Requested Group Name */
@@ -43388,12 +44297,16 @@ export interface components {
         };
         /** ShareStateResponse */
         ShareStateResponse: {
+            /** Declined */
+            declined?: components["schemas"]["DeclinedShareOut"][] | null;
             /** Group Ids */
             group_ids?: string[];
             /** Levels */
             levels?: {
                 [key: string]: string;
             } | null;
+            /** Locked Groups */
+            locked_groups?: components["schemas"]["LockedGroupOut"][] | null;
             /** Pending Group Ids */
             pending_group_ids?: string[];
             /** Resource Id */
@@ -43644,6 +44557,40 @@ export interface components {
              * Format: date
              */
             until: string;
+        };
+        /** SpenderRef */
+        SpenderRef: {
+            /**
+             * Id
+             * @description A group id, or a user id or email.
+             */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
+        };
+        /** SpenderView */
+        SpenderView: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By */
+            added_by: string;
+            /** Email */
+            email?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
         };
         /**
          * SplitApplyBody
@@ -45960,6 +46907,32 @@ export interface components {
             /** Error */
             error: string;
         };
+        /** WalletFundingView */
+        WalletFundingView: {
+            /**
+             * Mandate Id
+             * @description Your own mandate's id; `null` for shared or none.
+             */
+            mandate_id?: string | null;
+            /**
+             * Notice
+             * @description Plain-language note for the caller when funding switched.
+             */
+            notice?: string | null;
+            /**
+             * Payer Name
+             * @description The agent owner paying, only for `shared`.
+             */
+            payer_name?: string | null;
+            /**
+             * Source
+             * @description Whose Spending Mandate pays: your own, the agent owner's shared one, or none.
+             * @enum {string}
+             */
+            source: "own" | "shared" | "none";
+            /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
+            switched_from?: components["schemas"]["FundingSwitched"] | null;
+        };
         /** WalletKeyBody */
         WalletKeyBody: {
             /** Private Key */
@@ -46210,6 +47183,8 @@ export interface components {
              * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
              */
             authorization_ceiling_seconds?: number | null;
+            /** @description Whose budget pays the calling agent's purchases. */
+            funding: components["schemas"]["FundingView"];
             /**
              * Funds
              * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
@@ -46232,12 +47207,18 @@ export interface components {
              * @description Human-readable network, e.g. `Base mainnet`.
              */
             network_label?: string | null;
-            /** Outstanding Usd */
-            outstanding_usd: string;
+            /**
+             * Outstanding Usd
+             * @description `null` when the budget is shared with you by the agent owner.
+             */
+            outstanding_usd?: string | null;
             /** Recent */
             recent: components["schemas"]["WalletPurchaseSummary"][];
-            /** Remaining Usd */
-            remaining_usd: string;
+            /**
+             * Remaining Usd
+             * @description `null` when the budget is shared with you by the agent owner.
+             */
+            remaining_usd?: string | null;
             /** Task */
             task: string | null;
         };
@@ -49271,6 +50252,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminAgentTokensRevoked"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_agent_share_preview_api_admin_agents__agent_id__share_preview_get: {
+        parameters: {
+            query: {
+                group_id: string;
+                /** @description List every row of an open-ended area, not the first 50. */
+                all?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharePreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_agent_sharing_history_api_admin_agents__agent_id__sharing_history_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentShareHistory"];
                 };
             };
             /** @description Not authenticated */
@@ -54574,7 +55653,10 @@ export interface operations {
     };
     get_mcp_source_api_admin_mcp_sources__source_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                connect_error?: string | null;
+                connected?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -54591,7 +55673,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -54734,7 +55816,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPClassifyResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -54929,7 +56011,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPMaterializeResult"];
                 };
             };
             /** @description Not authenticated */
@@ -55362,7 +56444,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -55509,7 +56591,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -63128,6 +64210,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: string | null;
+                resource_type?: string | null;
+                resource_id?: string | null;
                 limit?: number;
                 skip?: number;
             };
@@ -87834,6 +88918,58 @@ export interface operations {
             };
         };
     };
+    mark_share_declines_seen_api_sharing__resource_type___resource_id__declines_seen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                resource_type: string;
+                resource_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeclinesSeenRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeclinesSeenResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     bind_slack_api_slack_bind_post: {
         parameters: {
             query?: never;
@@ -92898,6 +94034,53 @@ export interface operations {
             };
         };
     };
+    get_agent_reach_api_v1_agents__agent_id__reach_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentReachResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_agent_scope_api_v1_agents__agent_id__scope_put: {
         parameters: {
             query?: never;
@@ -97120,6 +98303,63 @@ export interface operations {
             };
         };
     };
+    wallet_funding_api_v1_wallet_funding_get: {
+        parameters: {
+            query: {
+                /** @description The agent's id */
+                agent_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletFundingView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `agent_not_found`: no agent you can run has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mandates_api_v1_wallet_mandates_get: {
         parameters: {
             query?: {
@@ -100374,40 +101614,6 @@ export interface operations {
             };
         };
     };
-    start_cli_auth_start_get: {
-        parameters: {
-            query: {
-                port: number;
-                state: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     confirm_cli_auth_start_post: {
         parameters: {
             query?: never;
@@ -100419,7 +101625,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_confirm_cli_auth_start_post"];
+                "application/json": components["schemas"]["AuthorizeLoopbackRequest"];
             };
         };
         responses: {
@@ -100429,7 +101635,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
+                    "application/json": components["schemas"]["AuthorizeLoopbackResponse"];
                 };
             };
             /** @description Validation Error */
@@ -101602,37 +102808,6 @@ export interface operations {
             };
         };
     };
-    marketplace_format_guide_marketplace_format_guide_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     marketplace_info_marketplace_info_get: {
         parameters: {
             query?: never;
@@ -102128,43 +103303,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    semantic_layer_detail_semantic_layer__slug__get: {
-        parameters: {
-            query?: {
-                tab?: string;
-                q?: string;
-                model_id?: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
             cookie?: never;
         };
         requestBody?: never;

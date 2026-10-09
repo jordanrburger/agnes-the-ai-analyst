@@ -174,7 +174,9 @@ The Overview separates what needs a person from what only informs.
   confirm in the meantime, why the last check failed when it knows (with the
   provider's own answer in plain text under the cause), and that an
   {{ brand }} administrator must restore checking, except when the provider is
-  only limiting requests: then {{ brand }} retries by itself. Not being able to
+  only limiting requests (then {{ brand }} retries by itself) or when the check
+  runs and is only catching up with the chain (then the item says nothing needs
+  to be done). Not being able to
   confirm a payment says nothing about whether it succeeded or failed. The
   item turns urgent once the delay exceeds
   `wallet.reconciliation_urgent_minutes` (240 by default) or when a purchase
@@ -560,8 +562,37 @@ budget belongs to one agent and one task.
   Spending section appears for you too. The budget you set there is your own:
   it pays for your runs of that agent, comes out of your own spending allowance,
   and you can edit or revoke it like any other. Agent tokens stay with the
-  agent's owner. Without a budget of your own, a purchase is refused with
-  `no_active_mandate`: create your own in Spending.
+  agent's owner. Without a budget of your own, and unless the agent's owner has
+  shared theirs with you, a purchase is refused with `no_active_mandate`: create
+  your own in Spending or ask the agent owner to share.
+- **Sharing your budget (agent owner).** On your standing budget for your own
+  agent you can list people and groups who may spend from it. In
+  [Agents](/agents), open the agent's Spending section: under the budget,
+  "Others who may spend from this budget" lists them, with fields to add a
+  person by email or pick one of your groups, and a Remove button on each. Only
+  you, the agent's owner, see these controls. If the budget changed while you
+  were editing, the section reloads it and asks you to review and save again; if
+  a purchase is being paid, adding someone waits ("try again in a moment"),
+  while removing never does. From the CLI:
+  `agnes wallet mandate update <id> --spender user:<email> --spender group:<group-id>`
+  (`--no-spenders` empties the list; `create --spender ...` sets it up front).
+  A group includes people who join it later and stops covering people who leave.
+  Everything they buy counts against your allowance and your budget, and you get
+  the usual threshold notices, nothing per purchase. Their own budget for the
+  agent is always used first: if it runs out they are refused, and only if it
+  expired or was revoked do their purchases move to yours, and they are told so.
+  You can remove spenders while a purchase is being paid; that purchase is then
+  refused before it is signed. Adding spenders, or changing the amount or task
+  together with the list, waits for the purchase in flight
+  (`purchase_in_flight`). Whether a budget is yours or shared with you:
+  `agnes wallet funding --agent <agent-id>` (or ask your chat agent, which uses
+  `wallet_funding`).
+- **Spending from a budget shared with you.** You see your own purchases and
+  whose budget paid, but no balance and no list of other spenders. In
+  [Agents](/agents), the agent's Spending section says it is paid from the owner's
+  budget and lists only your own purchases; "Use my own budget instead" opens
+  the form for a budget of your own. With no budget at all, the section says so
+  and points you to create your own or ask the agent's owner to share theirs.
 - **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and
@@ -632,8 +663,9 @@ Ask your chat agent "what have I bought?" or run `agnes wallet purchases`
 (`--agent`, `--since`, `--until`, `--status`, `--limit`, `--cursor`, `--all`, `--json`).
 A page ends with a `next_cursor` and the exact command for the next page;
 `--all` follows it for you (up to `--max-total`). You see
-every purchase you funded, newest first, and it stays listed after a budget
-expires or is revoked. It is read-only, so the token from `agnes auth login`
+every purchase you funded or spent, newest first, and it stays listed after a
+budget expires or is revoked. A budget owner also sees purchases others made from
+it; a person spending from a shared budget sees only their own. It is read-only, so the token from `agnes auth login`
 is enough.
 
 - **Paid is not received.** Each purchase shows its payment (reserved, signed,

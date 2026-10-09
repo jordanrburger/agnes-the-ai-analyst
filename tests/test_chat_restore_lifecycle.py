@@ -682,6 +682,28 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_a_duplicate_id_does_not_consume_the_senders_quota(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.chat import manager as mgr_mod
+
+        mgr = _make_manager(tmp_path)
+
+        async def _refuse(*args, **kwargs):
+            raise AssertionError("a duplicate must not be charged against the sender limits")
+
+        monkeypatch.setattr(mgr_mod, "enforce_sender_limits", _refuse)
+        monkeypatch.setattr(mgr, "_enforce_sender_limits", _refuse)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            await mgr_mod.produce_inbound_user_message(mgr._repo, mgr._config, s.id, "again", client_msg_id="submit-1")
+            await mgr.send_user_message(s.id, "again", client_msg_id="submit-1")
+            assert [m for m in mgr._repo.list_messages(s.id) if m.role == "user"] == []
+
+        asyncio.run(_run())
+
     def test_the_thin_producer_marks_a_publish_failure_that_came_after_its_persist(self, tmp_path):
         """Devin Review on #2701: a cross-gateway publish that fails AFTER the
         row was written must not read as "nothing was saved" — the client

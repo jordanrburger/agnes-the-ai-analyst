@@ -107,6 +107,22 @@ def test_a_scan_far_behind_the_chain_is_delayed_even_when_it_ran_recently():
     assert "still catching up" in found[0].detail
 
 
+def test_catching_up_asks_nobody_to_restore_checking():
+    found = _conditions(checked_through=NOW - timedelta(hours=14), scan_checked_at=NOW - timedelta(minutes=1))
+    detail = found[0].detail
+    assert "checks the remaining blocks by itself" in detail
+    assert "Nothing needs to be done." in detail
+    assert "administrator must restore checking" not in detail
+
+
+def test_a_job_that_stopped_running_still_asks_an_administrator():
+    found = _conditions(checked_through=NOW - timedelta(hours=14), scan_checked_at=NOW - timedelta(hours=2))
+    detail = found[0].detail
+    assert "has not run recently" in detail
+    assert "An Agnes administrator must restore checking." in detail
+    assert "Nothing needs to be done" not in detail
+
+
 def test_delayed_reconciliation_folds_overdue_purchases_into_one_card():
     awaiting = {"count": 194, "amount": 2_040_000, "oldest_at": NOW - timedelta(hours=18)}
     found = _conditions(

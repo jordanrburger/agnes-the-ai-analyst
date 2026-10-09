@@ -76,6 +76,11 @@ MAX_SELECTED_TIME_SHARE = 0.25
 
 _TEST_FILE = re.compile(r"(^|/)(test_[^/]+|[^/]+_test)\.py$")
 
+TREE_TESTS = {
+    "docs/c4/": ("tests/test_c4_model.py",),
+    "docs/diagrams/agnes-c4-": ("tests/test_c4_model.py",),
+}
+
 
 def run_git(*args: str, cwd: Path) -> str:
     result = subprocess.run(
@@ -200,6 +205,12 @@ def convention_siblings(repo: Path, path: str) -> set[str]:
     return found
 
 
+def tree_tests(repo: Path, path: str) -> set[str]:
+    return {
+        test for tree, tests in TREE_TESTS.items() if path.startswith(tree) for test in tests if (repo / test).is_file()
+    }
+
+
 def select(repo: Path, base: str) -> tuple[list[str], str]:
     """Return ``(paths, reason)`` for the diff of ``base``..working tree."""
     return select_for_paths(repo, changed_paths(repo, base))
@@ -224,6 +235,7 @@ def select_for_paths(repo: Path, changed: list[str]) -> tuple[list[str], str]:
             if (repo / path).exists():
                 selected.add(path)
             continue
+        selected |= tree_tests(repo, path)
         selected |= grep_tests(repo, search_tokens(path))
         selected |= convention_siblings(repo, path)
 

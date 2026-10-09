@@ -1,0 +1,15 @@
+{
+  "path": "/wallet/allowances/{user_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Wallet person",
+    "chrome": "app",
+    "access": "wallet",
+    "admin": false,
+    "entity": "wallet_person",
+    "legacy": false
+  }
+}

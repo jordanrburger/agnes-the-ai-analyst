@@ -28,11 +28,13 @@ _PURCHASE_COLUMNS = (
     " p.session_id, p.turn_id, p.mandate_id, sm.task AS mandate_task, p.merchant_id,"
     " m.origin AS merchant_origin, m.display_name AS merchant_display_name, p.url, p.purpose,"
     " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, p.send_attempts,"
-    " p.kind, p.response_size, p.response_sha256"
+    " p.kind, p.response_size, p.response_sha256, p.spent_by_user_id, su.email AS spent_by_email,"
+    " su.name AS spent_by_name, (su.id IS NOT NULL) AS spent_by_exists"
 )
 _PURCHASE_FROM = (
     " FROM wallet_purchases p JOIN wallets w ON w.id = p.wallet_id"
     " LEFT JOIN users u ON u.id = p.funding_user_id"
+    " LEFT JOIN users su ON su.id = p.spent_by_user_id"
     " LEFT JOIN agents ag ON ag.id = p.agent_id"
     " LEFT JOIN spending_mandates sm ON sm.id = p.mandate_id"
     " LEFT JOIN merchants m ON m.id = p.merchant_id"
@@ -62,6 +64,7 @@ def _aware(value: datetime | None, name: str) -> None:
 @dataclass(frozen=True)
 class PurchaseFilter:
     user_id: str | None = None
+    party_user_id: str | None = None
     agent_id: str | None = None
     merchant_id: str | None = None
     mandate_id: str | None = None
@@ -113,6 +116,9 @@ def _purchase_where(f: PurchaseFilter) -> tuple[list[str], dict[str, Any]]:
         if value is not None:
             clauses.append(f"{column} = :{name}")
             params[name] = value
+    if f.party_user_id is not None:
+        clauses.append("(p.funding_user_id = :party_user_id OR p.spent_by_user_id = :party_user_id)")
+        params["party_user_id"] = f.party_user_id
     unknown = set(f.states) - _PURCHASE_STATES
     if unknown:
         raise InvalidFinanceQuery(f"unknown purchase state: {sorted(unknown)}")

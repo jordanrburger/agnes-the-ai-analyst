@@ -207,6 +207,9 @@ class AttentionSettings:
     alert_after: timedelta
 
 
+_CATCHING_UP = "Agnes is still catching up with the chain and checks the remaining blocks by itself."
+_NO_ACTION = "Nothing needs to be done."
+
 _FAILURE_CAUSES = {
     "provider_refused_range": "The blockchain data provider refuses Agnes's queries as too large.",
     "provider_capacity_insufficient": (
@@ -243,7 +246,7 @@ def _cause(scan: ScanView, settings: AttentionSettings, now: datetime) -> str:
     if scan.failure:
         return _FAILURE_CAUSES.get(scan.failure, _FAILURE_CAUSES["other"])
     if scan.checked_at is not None and now - scan.checked_at <= settings.stale_after:
-        return "Agnes is still catching up with the chain."
+        return _CATCHING_UP
     return "The reconciliation job has not run recently."
 
 
@@ -271,7 +274,13 @@ def _stalled(
     behind_since = scan.checked_through or scan.started_at
     urgent = now - behind_since > settings.urgent_after or overdue_before_stall > 0
     has_signed = int(awaiting.get("count") or 0) > 0
-    restore = () if scan.failure == "provider_rate_limited" else ("An Agnes administrator must restore checking.",)
+    cause = _cause(scan, settings, now)
+    if cause == _CATCHING_UP:
+        restore: tuple[str, ...] = (_NO_ACTION,)
+    elif scan.failure == "provider_rate_limited":
+        restore = ()
+    else:
+        restore = ("An Agnes administrator must restore checking.",)
     answer = (f"Provider answer: {scan.failure_detail}",) if scan.failure and scan.failure_detail else ()
     return _condition(
         "reconciliation_stale",
@@ -281,7 +290,7 @@ def _stalled(
         detail=" ".join(
             (
                 _unconfirmed(awaiting, now),
-                f"Cause: {_cause(scan, settings, now)}",
+                f"Cause: {cause}",
                 *answer,
                 *restore,
             )

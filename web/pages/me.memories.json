@@ -1,0 +1,21 @@
+{
+  "path": "/me/memories",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "What Agnes remembers about you",
+    "chrome": "app",
+    "guard": "chat_user_memory",
+    "access": "user_memory",
+    "admin": false,
+    "private": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: the notes live in the Postgres-only agent memory store and the page's guard (app/chat/user_memory.py::chat_user_memory_available) also needs the chat_user_memory switch, so on this DuckDB-backed gate server it redirects home. Covered by web/src/routes/me/memories.test.tsx."
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "path": "/admin/mcp-tools/{tool_id}/grants",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Tool grants",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "entity": "mcp_tool"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "mcp-tool"
+  }
+}

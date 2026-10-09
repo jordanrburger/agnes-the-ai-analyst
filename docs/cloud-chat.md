@@ -407,6 +407,37 @@ only when its `$schema` is one it recognises — Claude Code
 `https://json.schemastore.org/claude-code-settings.json`; an operator's own
 template must do the same (or carry no `$schema` at all).
 
+Two platform rails are merged into that file on every engine workspace,
+whatever template it comes from, override mode included (TEAG-375, #3613):
+
+- **The turn's request survives compaction.** A `UserPromptSubmit` hook
+  records the user's last five messages, keyed by the SDK session, in
+  `~/.claude/agnes-turn-requests/` (directory `0700`, files `0600`, beside the
+  CLI's own transcripts, which hold the same text). A `SessionStart` hook with
+  matcher `compact` adds them back to the compacted context, verbatim and
+  oldest first, as a JSON array of strings, with a line telling the agent to
+  keep following the request. Keeping several messages is what lets a
+  "continue" after a paused answer still carry the request it continues; the
+  JSON encoding is what stops a message from closing its own quoting and
+  reading as platform text. Both hooks run `.claude/hooks/agnes_turn_request.py`
+  (source: `app/chat/turn_request_hook.py`). Without it a long answer kept
+  `CLAUDE.md` across compaction but lost the user's own steps, output format and
+  launch values, and ended early or in the wrong shape. The re-added text is
+  capped at 9,000 characters, under Claude Code's 10,000-character limit on
+  hook context: older messages are dropped first, and a newest message that is
+  still too long is cut and says so.
+- **Subagents and shell commands stay in the foreground.**
+  `env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` is set to `"1"`, replacing any
+  value the template gives. A chat turn ends when the main agent ends it, and
+  nothing reopens it when a background task finishes, so background work was
+  thrown away ("two deeper document sweeps are still running in the
+  background"). The engine sets the same variable for every spawn from
+  keboola/ui#9445 onward; the workspace copy covers engine builds older than
+  that.
+
+An operator template whose `settings.json` is not a JSON object is shipped
+untouched, as for plugin hooks, and gets neither rail.
+
 Delivery is gated by `chat.bootstrap_marketplace` (the
 `chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
 removes marketplace entries from the slash menu — the menu never offers what

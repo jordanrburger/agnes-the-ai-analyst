@@ -1,0 +1,37 @@
+{
+  "path": "/admin/store/submissions",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Submissions",
+    "chrome": "admin",
+    "admin": true,
+    "stylesheets": [
+      "css/admin_store_submissions.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_store_submissions.html",
+        "app/web/static/css/ds_dropdown.css"
+      ],
+      "react": [
+        "web/src/routes/admin/store/submissions/index.tsx",
+        "web/src/features/store-submissions/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/web/static/css/admin_store_submissions.css",
+        "note": "the page stylesheet the React head links through its route record's `stylesheets`; a selector that stops matching one head's markup silently restyles only the other"
+      }
+    ]
+  }
+}

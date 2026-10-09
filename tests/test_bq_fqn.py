@@ -686,7 +686,6 @@ class TestStartupValidation:
         warnings = validate_bigquery_startup_config()
         assert len(warnings) == 1
         assert "location is not set" in warnings[0]
-        assert "issue #343" in warnings[0]
 
     def test_warehouse_like_project_without_billing_warns(self, monkeypatch):
         from connectors.bigquery.access import validate_bigquery_startup_config

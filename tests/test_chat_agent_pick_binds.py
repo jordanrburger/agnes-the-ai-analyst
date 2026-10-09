@@ -28,6 +28,7 @@ CHAT = Path("app/web/static/js/chat.js")
 #: Every function under test, plus the two resolvers they lean on.
 _SLICES = (
     "function _agentById(id) {",
+    "function _agentPostKey(a) {",
     "function _namedAgentForSession() {",
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
@@ -66,7 +67,7 @@ def _run(state: dict) -> dict:
             # The only network call the sliced functions make is the archive
             # PUT that releases the session a swap abandons.
             "async function api(path, opts) { calls.released.push(path); }",
-            f"const _agentsCache = {json.dumps(AGENTS)};",
+            f"const _agentsCache = {json.dumps(AGENTS)}; const _runnableAgents = []; const _knownAgents = [];",
             *[f"let {k} = {json.dumps(v)};" for k, v in state.items()],
             # A socket exists exactly when a session does — `openSession` is the
             # only thing that opens one. Modelled rather than fixed because the
