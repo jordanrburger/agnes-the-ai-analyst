@@ -6249,7 +6249,7 @@ function _paintTrustLine(host, agent) {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d) => {
         const summary = _summarizeReach(d);
-        if (summary) _agentReach.set(agent.id, { ...summary, gen });
+        _agentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen });
       })
       .catch(() => {})
       .finally(() => {
@@ -6259,7 +6259,7 @@ function _paintTrustLine(host, agent) {
         if (cur && cur.id === agent.id && got && got.gen === gen) _paintTrustLine(host, cur);
       });
   }
-  if (!reach) {
+  if (!reach || reach.unresolved) {
     host.hidden = true;
     return;
   }

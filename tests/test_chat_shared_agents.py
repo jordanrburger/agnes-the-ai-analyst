@@ -382,10 +382,12 @@ class TestRealApiRows:
         assert secondary["Partner deal-desk"] == "Maximilian van den Berg-Oppenheimer"
 
 
-def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False) -> dict:
+def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False, unresolved=False) -> dict:
     src = _src()
     known = ""
-    if open_ended is not None:
+    if unresolved:
+        known = "_agentReach.set('s1', %s);" % json.dumps({"unresolved": True, "gen": 0})
+    elif open_ended is not None:
         reach = {"dataOpen": open_ended, "otherOpen": other_open, "nothing": empty, "gen": 0}
         known = "_agentReach.set('s1', %s);" % json.dumps(reach)
     script = "\n".join(
@@ -427,6 +429,9 @@ class TestTrustLine:
     def test_hidden_until_the_scope_is_known_and_for_own_agents(self):
         assert _trust(_shared("s1", "Pipeline digest"))["hidden"] is True
         assert _trust(_own("a1", "Mine"), open_ended=False)["hidden"] is True
+
+    def test_an_unresolved_check_hides_the_line_instead_of_an_old_claim(self):
+        assert _trust(_shared("s1", "Pipeline digest"), unresolved=True)["hidden"] is True
 
     def test_deactivated_owner_says_paused(self):
         agent = _shared("s1", "Pipeline digest", ownership={"owner_active": False})
