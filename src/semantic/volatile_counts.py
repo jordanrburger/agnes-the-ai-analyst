@@ -59,11 +59,13 @@ def find_volatile_counts(text: str, nouns: Sequence[str]) -> list[VolatileCount]
     found: list[VolatileCount] = []
     for match in pattern.finditer(masked):
         raw = match.group(1)
-        value = int(raw.replace(",", ""))
-        if value < 2:
-            continue
-        if len(raw) == 4 and 1900 <= value <= 2100:
-            continue
+        significant = raw.replace(",", "").lstrip("0")
+        if len(significant) <= 4:
+            value = int(significant or "0")
+            if value < 2:
+                continue
+            if len(raw) == 4 and 1900 <= value <= 2100:
+                continue
         found.append(VolatileCount(number=raw, noun=match.group(2), excerpt=text[match.start() : match.end()]))
     return found
 

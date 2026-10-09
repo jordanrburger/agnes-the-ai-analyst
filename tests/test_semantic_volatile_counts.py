@@ -59,3 +59,12 @@ def test_nouns_come_from_datasets_and_glossary():
     assert "crm opportunity" in nouns
     assert "opportunity" in nouns
     assert "instance" in nouns
+
+
+def test_digit_run_beyond_the_int_conversion_limit_is_reported_not_raised():
+    found = find_volatile_counts("9" * 5000 + " instances", NOUNS)
+    assert [f.number for f in found] == ["9" * 5000]
+
+
+def test_long_run_of_zeros_is_not_a_count():
+    assert find_volatile_counts("0" * 5000 + " instances", NOUNS) == []
