@@ -13,6 +13,7 @@ import {
   type RowAction,
 } from '../../patterns'
 import type { FormSection, FormValues } from '../../patterns/FormPage'
+import { authOptions, SCOPE_OPTIONS, settingsValues, TRANSPORT_OPTIONS } from './settings'
 import { creatorLabel, sourceStatus } from '../mcp-sources/status'
 import {
   authLabel,
@@ -46,13 +47,23 @@ export function HeaderBadges({ source }: { source: MCPSourceDetail }) {
   const status = sourceStatus(source)
   return (
     <>
-      <Badge color="gray-inverse">
-        <StatusDot status={status.dot} />
-        {status.label}
+      <Badge variant="pill" color="gray-inverse">
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+          <StatusDot status={status.dot} />
+          {status.label}
+        </span>
       </Badge>
-      <Badge color="gray-inverse">{toolCountText(source.tool_count)}</Badge>
-      <Badge color="gray-inverse">{authLabel(source.auth_method)}</Badge>
-      {source.possible_duplicate && <Badge color="orange">Possible duplicate</Badge>}
+      <Badge variant="pill" color="gray-inverse">
+        {toolCountText(source.tool_count)}
+      </Badge>
+      <Badge variant="pill" color="gray-inverse">
+        {authLabel(source.auth_method)}
+      </Badge>
+      {source.possible_duplicate && (
+        <Badge variant="pill" color="orange">
+          Possible duplicate
+        </Badge>
+      )}
     </>
   )
 }
@@ -142,6 +153,7 @@ export interface SourceSectionsContext {
     onSave: (entries: EditableRowEntry<MCPToolProposal>[]) => Promise<unknown>
     onDirtyChange: (dirty: boolean) => void
   }
+  onSaveSettings: (values: FormValues) => Promise<unknown>
   tools: {
     onMaterialize: (tool: MCPToolSummary) => void
     onDelete: (tool: MCPToolSummary) => void
@@ -557,12 +569,79 @@ function registeredToolsSection(
   }
 }
 
+function settingsSection(source: MCPSourceDetail, ctx: SourceSectionsContext): DetailSection {
+  const stdio = (values: FormValues) => values.transport === 'stdio'
+  const section: FormSection = {
+    id: 'advanced-settings',
+    title: 'Advanced settings',
+    fields: [
+      { kind: 'text', name: 'name', label: 'Display name' },
+      { kind: 'select', name: 'transport', label: 'Transport', options: TRANSPORT_OPTIONS },
+      { kind: 'text', name: 'command', label: 'Command', visibleWhen: stdio },
+      {
+        kind: 'multiline',
+        name: 'args',
+        label: 'Arguments',
+        help: 'One per line.',
+        visibleWhen: stdio,
+      },
+      {
+        kind: 'text',
+        name: 'url',
+        label: 'Endpoint URL',
+        placeholder: 'https://…',
+        visibleWhen: (values) => !stdio(values),
+      },
+      { kind: 'select', name: 'scope', label: 'Secret scope', options: SCOPE_OPTIONS },
+      {
+        kind: 'multiline',
+        name: 'connect_hint',
+        label: 'Connect hint',
+        placeholder: 'Generate a token in Settings → API, then paste it below.',
+        help: 'Shown to analysts on the connect page for a per_user source — where to obtain their personal token. Markdown supported.',
+      },
+      {
+        kind: 'multiline',
+        name: 'env',
+        label: 'Environment variables',
+        placeholder: 'CRM_API_URL=https://api.example.com\nREGION=eu',
+        help: 'Non-secret env vars passed to the stdio subprocess (KEY=VALUE per line).',
+      },
+      {
+        kind: 'select',
+        name: 'auth_method',
+        label: 'Auth method',
+        options: authOptions(source.auth_method),
+      },
+      {
+        kind: 'text',
+        name: 'auth_secret_env',
+        label: 'Auth secret env var (legacy)',
+        help: 'Names a host env var holding the secret. Prefer the vault secret, which needs no host env var.',
+      },
+      { kind: 'toggle', name: 'enabled', label: 'Enabled' },
+    ],
+    values: settingsValues(source),
+    submitLabel: 'Save config',
+    onSubmit: ctx.onSaveSettings,
+  }
+  return {
+    id: 'advanced-settings',
+    title: 'Advanced settings',
+    body: ctx.form(section),
+  }
+}
+
 export function mainSections(source: MCPSourceDetail, ctx: SourceSectionsContext): DetailSection[] {
   const sections: DetailSection[] = []
   if (showsVaultSecret(source)) sections.push(vaultSection(source, ctx))
   if (showsPerUserCoverage(source)) sections.push(coverageSection(source))
   if (isOauth(source)) sections.push(oauthSection(source, ctx))
   if (isPerUser(source)) sections.push(myConnectionSection(source, ctx))
-  sections.push(discoverSection(source, ctx), registeredToolsSection(source, ctx))
+  sections.push(
+    discoverSection(source, ctx),
+    registeredToolsSection(source, ctx),
+    settingsSection(source, ctx),
+  )
   return sections
 }

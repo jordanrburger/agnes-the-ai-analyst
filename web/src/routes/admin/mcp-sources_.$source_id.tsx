@@ -1,13 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { useAppToast } from '../../components/Toaster'
 import { ConfirmAction, DetailPage, RowActions, type EditableRowEntry } from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { errorMessage, mcpSourcesApi, oauthDiscoveryDetail } from '../../features/mcp-sources/api'
 import { mcpSourceDetailApi } from '../../features/mcp-source-detail/api'
 import { myTestMessage, testMessage } from '../../features/mcp-source-detail/copy'
+import { settingsRequest } from '../../features/mcp-source-detail/settings'
 import {
   HeaderBadges,
   StatusNotes,
@@ -66,7 +67,7 @@ function McpSourceDetailRoute() {
   const client = useMemo(() => mcpSourceDetailApi(api), [api])
   const sources = useMemo(() => mcpSourcesApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  const toast = useAppToast()
   const form = useFormSections()
 
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -262,6 +263,11 @@ function McpSourceDetailRoute() {
             await refresh()
           },
           onClearSecret: () => setConfirm({ kind: 'clear-secret' }),
+          onSaveSettings: async (values) => {
+            await client.update(source_id, settingsRequest(values))
+            toast('Config saved', 'success')
+            await refresh()
+          },
           oauth: {
             registering: register.isPending,
             onRegister: () => register.mutate(),
@@ -372,7 +378,6 @@ function McpSourceDetailRoute() {
           }
         }}
       />
-      <ToastStack toasts={toasts} />
     </DetailPage>
   )
 }

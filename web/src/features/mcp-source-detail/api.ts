@@ -8,6 +8,7 @@ import type {
   MCPToolProposal,
   MySecretStatus,
   MySecretTest,
+  UpdateMCPSourceRequest,
   UpdateToolRequest,
 } from './types'
 
@@ -24,6 +25,8 @@ export function mcpSourceDetailApi(api: ApiClient) {
           params: { path: { source_id }, query },
         }),
       ),
+    update: (source_id: string, body: UpdateMCPSourceRequest) =>
+      unwrap(api.PUT('/api/admin/mcp-sources/{source_id}', { ...source(source_id), body })),
     test: (source_id: string): Promise<MCPSourceTestResult> =>
       unwrap(api.POST('/api/admin/mcp-sources/{source_id}/test', source(source_id))),
     setSecret: (source_id: string, value: string) =>

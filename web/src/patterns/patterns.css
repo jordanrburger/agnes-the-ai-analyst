@@ -1325,6 +1325,15 @@ tr.is-expired,
   gap: 12px;
 }
 
+.editable-rows__empty {
+  font-size: 13.5px;
+  color: var(--ds-text-secondary);
+}
+
+.pattern-section__body > * + :is(.editable-rows, .editable-rows__empty) {
+  margin-top: 16px;
+}
+
 .editable-rows__error {
   display: block;
   margin-top: 4px;

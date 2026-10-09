@@ -20,9 +20,15 @@ function json(body: unknown, status = 200) {
   })
 }
 
+const toasts: string[] = []
+
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
+  toasts.length = 0
+  vi.stubGlobal('appToast', (opts: { msg: string }) => {
+    toasts.push(opts.msg)
+  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -116,7 +122,7 @@ describe('McpSourceDetailRoute', () => {
       'href',
       '/admin/mcp-sources/s1/edit',
     )
-    expect(screen.queryByText('Advanced settings')).toBeNull()
+    expect(screen.getByRole('form', { name: 'Advanced settings' })).toBeInTheDocument()
   })
 
   it('tests the connection and announces the result', async () => {
@@ -125,7 +131,7 @@ describe('McpSourceDetailRoute', () => {
     })
     await screen.findByRole('heading', { name: 'Linear' })
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
-    expect(await screen.findByText('OK — discovered 3 tool(s).')).toBeInTheDocument()
+    await waitFor(() => expect(toasts).toContain('OK — discovered 3 tool(s).'))
   })
 
   it('introspects and saves the selected tools', async () => {
@@ -158,7 +164,7 @@ describe('McpSourceDetailRoute', () => {
         mutating: false,
       }),
     )
-    expect(await screen.findByText('Saved 1 tool(s).')).toBeInTheDocument()
+    await waitFor(() => expect(toasts).toContain('Saved 1 tool(s).'))
   })
 
   it('keeps the selections when a tool fails to save', async () => {
@@ -236,9 +242,9 @@ describe('McpSourceDetailRoute', () => {
       },
       `${PAGE}?connect_error=access_denied`,
     )
-    expect(
-      await screen.findByText('Connect failed: The provider refused the request.'),
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(toasts).toContain('Connect failed: The provider refused the request.'),
+    )
     expect(
       calls.some(
         (c) => c.path === '/api/admin/mcp-sources/s1' && c.search.includes('access_denied'),
