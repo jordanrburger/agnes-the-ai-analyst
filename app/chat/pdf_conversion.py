@@ -13,9 +13,9 @@ from app.instance_config import get_value
 from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.ingest.convert import (
-    EXTERNAL_REFERENCE_SCANNED_SUFFIXES,
     ConversionError,
     ExternalReferenceRefused,
+    is_scanned_for_external_references,
     network_isolation_available,
     refuse_external_references,
     refuse_oversized_office_markup,
@@ -28,6 +28,7 @@ JOB_KIND = "chat-upload-pdf-convert"
 
 DEFAULT_MAX_INPUT_BYTES = 48 * 1024 * 1024
 DEFAULT_TIMEOUT_S = 120
+MAX_TIMEOUT_S = 600
 DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_PENDING_PER_USER = 3
 
@@ -79,7 +80,10 @@ def settings() -> PdfConversionSettings:
         max_input_bytes=_positive_int(
             get_value("chat", "pdf_conversion", "max_input_bytes", default=None), DEFAULT_MAX_INPUT_BYTES
         ),
-        timeout_s=_positive_int(get_value("chat", "pdf_conversion", "timeout_s", default=None), DEFAULT_TIMEOUT_S),
+        timeout_s=min(
+            _positive_int(get_value("chat", "pdf_conversion", "timeout_s", default=None), DEFAULT_TIMEOUT_S),
+            MAX_TIMEOUT_S,
+        ),
         max_output_bytes=_positive_int(
             get_value("chat", "pdf_conversion", "max_output_bytes", default=None), DEFAULT_MAX_OUTPUT_BYTES
         ),
@@ -143,10 +147,8 @@ def check_source(path: Path, filename: str, cfg: PdfConversionSettings) -> tuple
     return None
 
 
-def isolation_blocks(filename: str) -> bool:
-    return (
-        Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES and not network_isolation_available()
-    )
+def isolation_blocks(path: Path, filename: str) -> bool:
+    return not is_scanned_for_external_references(path, filename) and not network_isolation_available()
 
 
 def record_outcome(
@@ -296,11 +298,13 @@ class UploadConversions:
                 derived = _derived_entry(entry, row.get("derived_name"))
                 if derived is not None:
                     return ConversionOutcome(STATUS_READY, derived)
-                repo.reset(upload_id)
+                if not self._reenter(repo, cfg, upload_id, status):
+                    return DEFERRED
                 row = repo.get(upload_id)
                 status = STATUS_PENDING
             elif status == STATUS_UNAVAILABLE and _unavailable_is_retryable(row):
-                repo.reset(upload_id)
+                if not self._reenter(repo, cfg, upload_id, status):
+                    return DEFERRED
                 row = repo.get(upload_id)
                 status = STATUS_PENDING
             if status == STATUS_PENDING:
@@ -328,6 +332,14 @@ class UploadConversions:
             return DEFERRED
         _enqueue(self._owner_email, self._chat_id, upload_id, entry)
         return PENDING
+
+    def _reenter(self, repo, cfg: PdfConversionSettings, upload_id: str, expected_status: str) -> bool:
+        return repo.enter_pending(
+            upload_id,
+            owner_email=self._owner_email,
+            expected_status=expected_status,
+            max_pending=cfg.max_pending_per_user,
+        )
 
     def _reconcile_pending(self, repo) -> None:
         reconcile_pending(repo, self._owner_email)

@@ -48,14 +48,54 @@ def test_finish_rejects_an_unknown_status(repo):
         repo.finish("cup_a", "done")
 
 
-def test_reset_returns_a_row_to_pending(repo):
+def test_enter_pending_moves_only_the_expected_status_back_to_pending(repo):
     repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
-    repo.finish("cup_a", "failed", error_class="timeout")
+    repo.finish("cup_a", "unavailable", error_class="soffice_missing")
 
-    repo.reset("cup_a")
+    assert repo.enter_pending("cup_a", owner_email="a@x.com", expected_status="unavailable", max_pending=3) is True
 
     row = repo.get("cup_a")
     assert row["status"] == "pending" and row["error_class"] is None
+
+
+def test_enter_pending_never_revives_a_row_in_another_status(repo):
+    repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
+    repo.finish("cup_a", "failed", error_class="timeout")
+
+    assert repo.enter_pending("cup_a", owner_email="a@x.com", expected_status="unavailable", max_pending=3) is False
+
+    assert repo.get("cup_a")["status"] == "failed"
+
+
+def test_enter_pending_respects_the_per_user_cap(repo):
+    for index in range(3):
+        repo.start(upload_id=f"cup_p{index}", owner_email="a@x.com", chat_id="chat-1")
+    repo.start(upload_id="cup_u", owner_email="a@x.com", chat_id="chat-1")
+    repo.finish("cup_u", "unavailable", error_class="soffice_missing")
+
+    assert repo.enter_pending("cup_u", owner_email="a@x.com", expected_status="unavailable", max_pending=3) is False
+
+    assert repo.get("cup_u")["status"] == "unavailable"
+
+
+def test_enter_pending_ignores_a_row_of_another_owner(repo):
+    repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
+    repo.finish("cup_a", "unavailable", error_class="soffice_missing")
+
+    assert repo.enter_pending("cup_a", owner_email="b@x.com", expected_status="unavailable", max_pending=3) is False
+
+
+def test_try_start_does_not_report_a_started_conversion_for_a_finished_row(repo):
+    repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
+    repo.finish("cup_a", "failed", error_class="timeout")
+
+    assert repo.try_start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1", max_pending=3) is False
+
+
+def test_try_start_reports_true_for_a_row_that_is_already_pending(repo):
+    repo.start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1")
+
+    assert repo.try_start(upload_id="cup_a", owner_email="a@x.com", chat_id="chat-1", max_pending=3) is True
 
 
 def test_statuses_are_scoped_to_the_owner(repo):

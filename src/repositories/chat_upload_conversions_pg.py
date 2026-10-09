@@ -50,19 +50,30 @@ class ChatUploadConversionsPgRepository:
         assert row is not None
         return row
 
-    def reset(self, upload_id: str) -> None:
+    def enter_pending(self, upload_id: str, *, owner_email: str, expected_status: str, max_pending: int) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"chat-pdf:{owner_email}"})
+            pending = conn.execute(
+                sa.text(
+                    "SELECT count(*) FROM chat_upload_conversions "
+                    "WHERE owner_email = :owner_email AND status = 'pending'"
+                ),
+                {"owner_email": owner_email},
+            ).scalar_one()
+            if int(pending) >= max_pending:
+                return False
+            result = conn.execute(
                 sa.text(
                     """
                     UPDATE chat_upload_conversions
                        SET status = 'pending', error_class = NULL, derived_name = NULL,
                            updated_at = current_timestamp
-                     WHERE upload_id = :id
+                     WHERE upload_id = :id AND owner_email = :owner_email AND status = :expected
                     """
                 ),
-                {"id": upload_id},
+                {"id": upload_id, "owner_email": owner_email, "expected": expected_status},
             )
+        return result.rowcount > 0
 
     def finish(
         self,
@@ -129,17 +140,23 @@ class ChatUploadConversionsPgRepository:
             ).scalar_one()
             if int(pending) >= max_pending:
                 return False
-            conn.execute(
+            inserted = conn.execute(
                 sa.text(
                     """
                     INSERT INTO chat_upload_conversions (upload_id, owner_email, chat_id, status)
                     VALUES (:id, :owner_email, :chat_id, 'pending')
                     ON CONFLICT (upload_id) DO NOTHING
+                    RETURNING upload_id
                     """
                 ),
                 {"id": upload_id, "owner_email": owner_email, "chat_id": chat_id},
-            )
-        return True
+            ).first()
+            if inserted is not None:
+                return True
+            existing = conn.execute(
+                sa.text("SELECT status FROM chat_upload_conversions WHERE upload_id = :id"), {"id": upload_id}
+            ).scalar_one_or_none()
+        return existing == "pending"
 
     def delete(self, upload_id: str) -> None:
         with self._engine.begin() as conn:

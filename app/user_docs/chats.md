@@ -262,21 +262,22 @@ Good to know:
   or damaged file) cannot be delivered this way, and the assistant is told
   why. When several large documents arrive in one message, the extra ones
   reach the assistant with a later message.
-- When a large Word, PowerPoint, OpenDocument or RTF file cannot be read, or
-  is a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
-  `.potx`), {{ brand }} converts a copy to PDF and gives the assistant the
-  text of that PDF in a following message. Your original is never changed;
-  the copy sits beside it as `<name>.pdf`. The file shows a small status next
-  to its name (Converting to PDF, Converted to PDF, or a note that conversion
-  failed, was refused or is unavailable). A document whose contents expand
-  to an unusually large size, or that links to pictures or files stored
-  elsewhere, is refused, and Excel files are not converted. On a server
-  that cannot run the conversion without network access, `.doc`, `.ppt`,
-  `.odt`, `.odp` and `.rtf` files show as unavailable and are tried again
-  later; ask your administrator.
-  When conversion does not happen, the assistant is told the file could not
-  be read. An administrator can turn the conversion off or change its limits
-  in server configuration.
+- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
+  you send in the middle of a conversation, and that cannot be read directly or
+  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
+  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
+  files are sent to the assistant as they are. Your original is never changed.
+  The assistant receives the text of the PDF with your next message once the
+  conversion has finished, so send another message when the attachment picker
+  says Converted to PDF. The picker shows the state of each file: Converting to
+  PDF, Converted to PDF, or a note that the conversion failed, was refused or is
+  unavailable. A document whose contents expand to an unusually large size, or
+  that links to pictures or files stored elsewhere, is refused, and Excel files
+  are not converted. On a server that cannot run the conversion without network
+  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
+  are tried again later; ask your administrator. When conversion does not
+  happen, the assistant is told the file could not be read. An administrator can
+  turn the conversion off or change its limits in server configuration.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the

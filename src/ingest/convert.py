@@ -1235,6 +1235,7 @@ def _run_libreoffice_convert(
     engine: str,
     timeout: float | None = None,
     isolate_network: bool = False,
+    wait_for_lock: bool = True,
 ) -> Path:
     """Shell out to headless LibreOffice (``soffice --headless --convert-to
     <target> --outdir <tmpdir> <file>``) and return the path to the
@@ -1272,7 +1273,9 @@ def _run_libreoffice_convert(
             # parallelism is across worker child processes, so a per-process
             # profile + lock costs nothing there and makes an in-process
             # caller (threads) serialize instead of fail.
-            with _LIBREOFFICE_LOCK:
+            if not _LIBREOFFICE_LOCK.acquire(blocking=wait_for_lock):
+                raise ConversionBusy(filename, "libreoffice is busy with another conversion", engine=engine)
+            try:
                 completed = subprocess.run(
                     [
                         *(_NETWORK_ISOLATION_PREFIX if isolate_network and network_isolation_available() else ()),
@@ -1290,6 +1293,8 @@ def _run_libreoffice_convert(
                     timeout=effective_timeout,
                     check=False,
                 )
+            finally:
+                _LIBREOFFICE_LOCK.release()
         except subprocess.TimeoutExpired as exc:
             raise ConversionError(
                 filename,
@@ -1321,7 +1326,12 @@ def _run_libreoffice_convert(
 
 
 def convert_office_to_pdf(
-    path: Path, filename: str, *, timeout: float | None = None, isolate_network: bool = False
+    path: Path,
+    filename: str,
+    *,
+    timeout: float | None = None,
+    isolate_network: bool = False,
+    wait_for_lock: bool = True,
 ) -> Path:
     """Convert one Office document to PDF with this process's LibreOffice.
 
@@ -1332,7 +1342,13 @@ def convert_office_to_pdf(
     (``shutil.rmtree(result.parent)``).
     """
     return _run_libreoffice_convert(
-        path, filename, "pdf", engine=ENGINE_DECK_PREVIEW, timeout=timeout, isolate_network=isolate_network
+        path,
+        filename,
+        "pdf",
+        engine=ENGINE_DECK_PREVIEW,
+        timeout=timeout,
+        isolate_network=isolate_network,
+        wait_for_lock=wait_for_lock,
     )
 
 
@@ -1684,11 +1700,25 @@ class ExternalReferenceRefused(ConversionError):
     pass
 
 
+class ConversionBusy(ConversionError):
+    pass
+
+
 _RELATIONSHIPS_MEMBER_MAX_BYTES = 1024 * 1024
 _NON_FETCHED_RELATIONSHIP_TYPES = ("/hyperlink",)
 
 
 EXTERNAL_REFERENCE_SCANNED_SUFFIXES = frozenset({".docx", ".pptx", ".potx"})
+
+
+def is_scanned_for_external_references(path: Path, filename: str) -> bool:
+    if Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES:
+        return False
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return "[Content_Types].xml" in archive.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return False
 
 
 def refuse_external_references(path: Path, filename: str) -> None:
@@ -1720,6 +1750,8 @@ def refuse_oversized_office_markup(path: Path, filename: str) -> None:
         suffix = ".pptx"
     if suffix in {".docx", ".pptx"}:
         _refuse_oversized_ooxml(path, filename, suffix)
+    elif zipfile.is_zipfile(path):
+        _refuse_oversized_ooxml(path, filename, ".docx")
 
 
 def _file_size(path: Path) -> int:

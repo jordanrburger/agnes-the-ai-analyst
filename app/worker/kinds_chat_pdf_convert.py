@@ -4,16 +4,21 @@ import contextlib
 import logging
 import os
 import shutil
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from app.chat import pdf_conversion
 from app.chat.workdir import contained_upload_path, user_uploads_dir
-from src.ingest.convert import ConversionError, convert_office_to_pdf
+from app.worker.registry import Deferred
+from src.ingest.convert import ConversionBusy, ConversionError, convert_office_to_pdf
 from src.repositories import chat_upload_conversions_repo, chat_uploads_repo
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
+
+BUSY_RETRY_AFTER = timedelta(seconds=30)
 
 
 def _skipped(reason: str) -> dict[str, Any]:
@@ -50,7 +55,7 @@ def _fd_path(fd: int) -> Path:
 
 
 def _install_derived(converted: Path, parent: Path, name: str, root: Path) -> None:
-    partial = f".{name}.part"
+    partial = f".{name}.{uuid.uuid4().hex}.part"
     dir_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         opened = os.fstat(dir_fd)
@@ -59,8 +64,6 @@ def _install_derived(converted: Path, parent: Path, name: str, root: Path) -> No
             raise OSError("upload directory changed during conversion")
         if not _fd_path(dir_fd).resolve().is_relative_to(root):
             raise OSError("upload directory left the upload tree during conversion")
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(partial, dir_fd=dir_fd)
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
         fd = os.open(partial, flags, 0o600, dir_fd=dir_fd)
         try:
@@ -100,7 +103,7 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         return _finish(repo, owner_email, upload_id, filename, *refusal)
     if not pdf_conversion.soffice_available():
         return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_UNAVAILABLE, "soffice_missing")
-    if pdf_conversion.isolation_blocks(filename):
+    if pdf_conversion.isolation_blocks(source, filename):
         return _finish(
             repo,
             owner_email,
@@ -111,7 +114,9 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         )
     converted: Path | None = None
     try:
-        converted = convert_office_to_pdf(source, filename, timeout=cfg.timeout_s, isolate_network=True)
+        converted = convert_office_to_pdf(
+            source, filename, timeout=cfg.timeout_s, isolate_network=True, wait_for_lock=False
+        )
         if converted.stat().st_size > cfg.max_output_bytes:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "output_too_large")
         derived_name = pdf_conversion.derived_pdf_name(filename)
@@ -122,6 +127,8 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         if current is None or current.parent != source.parent:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "store_failed")
         _install_derived(converted, current.parent, derived_name, user_uploads_dir(owner_email).resolve())
+    except ConversionBusy:
+        return Deferred(run_after=datetime.now(UTC) + BUSY_RETRY_AFTER)
     except ConversionError as exc:
         return _finish(
             repo,

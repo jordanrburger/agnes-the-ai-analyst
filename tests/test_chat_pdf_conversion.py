@@ -40,8 +40,14 @@ class _FakeConversionsRepo:
         )
         return self.rows[upload_id]
 
-    def reset(self, upload_id):
-        self.rows[upload_id].update(status="pending", error_class=None, derived_name=None, updated_at=datetime.now(UTC))
+    def enter_pending(self, upload_id, *, owner_email, expected_status, max_pending):
+        row = self.rows.get(upload_id)
+        if row is None or row["owner_email"] != owner_email or row["status"] != expected_status:
+            return False
+        if self.pending_total + len(self.pending_rows(owner_email)) >= max_pending:
+            return False
+        row.update(status="pending", error_class=None, derived_name=None, updated_at=datetime.now(UTC))
+        return True
 
     def finish(self, upload_id, status, *, error_class=None, derived_name=None):
         row = self.rows[upload_id]
@@ -63,6 +69,9 @@ class _FakeConversionsRepo:
     def try_start(self, *, upload_id, owner_email, chat_id, max_pending):
         if self.pending_total + len(self.pending_rows(owner_email)) >= max_pending:
             return False
+        existing = self.rows.get(upload_id)
+        if existing is not None:
+            return existing["status"] == "pending"
         self.start(upload_id=upload_id, owner_email=owner_email, chat_id=chat_id)
         return True
 
@@ -114,6 +123,7 @@ def _entry(directory: Path, name: str, payload: bytes = b"x" * 2048) -> UploadEn
 def _docx(directory: Path, name: str = "report.docx", markup: bytes = b"<w:document/>") -> UploadEntry:
     path = directory / name
     with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
         archive.writestr("word/document.xml", markup)
     stat = path.stat()
     return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
@@ -568,7 +578,7 @@ class TestJobHandler:
         outdir = objects_dir.parent / "converted"
         outdir.mkdir()
 
-        def _fake_convert(path, filename, *, timeout=None, isolate_network=False):
+        def _fake_convert(path, filename, *, timeout=None, isolate_network=False, wait_for_lock=True):
             result = outdir / "report.pdf"
             result.write_bytes(b"%PDF-1.4 fake")
             return result
@@ -593,7 +603,7 @@ class TestJobHandler:
     def test_the_configured_timeout_reaches_the_converter(self, job, monkeypatch):
         seen = {}
 
-        def _fake_convert(path, filename, *, timeout=None, isolate_network=False):
+        def _fake_convert(path, filename, *, timeout=None, isolate_network=False, wait_for_lock=True):
             seen["timeout"] = timeout
             result = job.outdir / "report.pdf"
             result.write_bytes(b"%PDF")
@@ -611,7 +621,7 @@ class TestJobHandler:
     def test_the_converter_runs_without_network(self, job, monkeypatch):
         seen = {}
 
-        def _fake_convert(path, filename, *, timeout=None, isolate_network=False):
+        def _fake_convert(path, filename, *, timeout=None, isolate_network=False, wait_for_lock=True):
             seen["isolate_network"] = isolate_network
             result = job.outdir / "report.pdf"
             result.write_bytes(b"%PDF")
@@ -624,7 +634,7 @@ class TestJobHandler:
         assert seen == {"isolate_network": True}
 
     def test_a_converter_failure_is_recorded_not_raised(self, job, monkeypatch):
-        def _boom(path, filename, *, timeout=None, isolate_network=False):
+        def _boom(path, filename, *, timeout=None, isolate_network=False, wait_for_lock=True):
             raise convert.ConversionError(filename, "too slow", error_class=convert.ERROR_CLASS_TIMEOUT)
 
         monkeypatch.setattr(job.module, "convert_office_to_pdf", _boom)
@@ -692,7 +702,7 @@ class TestJobHandler:
     def test_a_late_worker_does_not_revive_a_row_already_declared_lost(self, job, monkeypatch):
         original = job.module.convert_office_to_pdf
 
-        def _convert_then_lose(path, filename, *, timeout=None, isolate_network=False):
+        def _convert_then_lose(path, filename, *, timeout=None, isolate_network=False, wait_for_lock=True):
             result = original(path, filename, timeout=timeout)
             job.repos.conversions.fail_if_pending(UPLOAD_ID, "job_lost")
             return result
@@ -742,7 +752,7 @@ class TestJobHandler:
 
     def test_the_worker_marks_a_blocked_format_unavailable_and_converts_nothing(self, job, monkeypatch):
         monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: False)
-        monkeypatch.setattr(pdf_conversion, "EXTERNAL_REFERENCE_SCANNED_SUFFIXES", frozenset())
+        monkeypatch.setattr(pdf_conversion, "is_scanned_for_external_references", lambda path, filename: False)
         converted = []
         monkeypatch.setattr(
             job.module, "convert_office_to_pdf", lambda *args, **kwargs: converted.append(args) or job.outdir
@@ -765,6 +775,59 @@ class TestJobHandler:
         )
 
         assert result["status"] == "ready"
+
+    def test_a_busy_libreoffice_hands_the_job_back_instead_of_holding_the_slot(self, job, monkeypatch):
+        from app.worker.registry import Deferred
+
+        def _busy(path, filename, *, timeout=None, isolate_network=False, wait_for_lock=True):
+            assert wait_for_lock is False
+            raise convert.ConversionBusy(filename, "busy")
+
+        monkeypatch.setattr(job.module, "convert_office_to_pdf", _busy)
+
+        result = job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert isinstance(result, Deferred)
+        assert job.repos.conversions.rows[UPLOAD_ID]["status"] == "pending"
+
+    def test_the_configured_timeout_is_capped(self, monkeypatch):
+        monkeypatch.setattr(
+            pdf_conversion, "get_value", lambda *keys, default=None: 3600 if keys[-1] == "timeout_s" else default
+        )
+
+        assert pdf_conversion.settings().timeout_s == pdf_conversion.MAX_TIMEOUT_S
+
+    def test_two_attempts_never_publish_each_others_partial_file(self, tmp_path):
+        from app.worker import kinds_chat_pdf_convert as module
+
+        parent = tmp_path / "uploads"
+        parent.mkdir()
+        first_source = tmp_path / "first.pdf"
+        first_source.write_bytes(b"%PDF-first" + b"x" * 4096)
+        second_source = tmp_path / "second.pdf"
+        second_source.write_bytes(b"%PDF-second" + b"y" * 4096)
+        published_during_first = {}
+        real_copy = shutil.copyfileobj
+        calls = {"n": 0}
+
+        def _copy_then_interleave(src, dst, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                module._install_derived(second_source, parent, "report.docx.pdf", tmp_path)
+                published_during_first["content"] = (parent / "report.docx.pdf").read_bytes()
+                src.seek(0)
+            return real_copy(src, dst, *args, **kwargs)
+
+        original = module.shutil.copyfileobj
+        module.shutil.copyfileobj = _copy_then_interleave
+        try:
+            module._install_derived(first_source, parent, "report.docx.pdf", tmp_path)
+        finally:
+            module.shutil.copyfileobj = original
+
+        assert published_during_first["content"].startswith(b"%PDF-second")
+        assert (parent / "report.docx.pdf").read_bytes() == first_source.read_bytes()
+        assert not list(parent.glob(".*.part"))
 
     def test_a_row_that_is_not_pending_is_skipped(self, job):
         job.repos.conversions.finish(UPLOAD_ID, "failed", error_class="timeout")
@@ -811,6 +874,7 @@ def _docx_with_relationship(directory: Path, name: str, relationship_type: str, 
     )
     path = directory / name
     with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
         archive.writestr("word/document.xml", b"<w:document/>")
         archive.writestr("word/_rels/document.xml.rels", relationships)
     stat = path.stat()
@@ -944,11 +1008,26 @@ class TestWithoutNetworkIsolation:
         entry = _entry(objects_dir, name, payload)
 
         assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
-        assert pdf_conversion.isolation_blocks(name) is True
+        assert pdf_conversion.isolation_blocks(entry.path, entry.name) is True
 
     @pytest.mark.parametrize("name", ["report.docx", "deck.pptx", "template.potx"])
-    def test_scanned_formats_are_never_blocked_by_isolation(self, name):
-        assert pdf_conversion.isolation_blocks(name) is False
+    def test_scanned_formats_are_never_blocked_by_isolation(self, objects_dir, name):
+        entry = _docx(objects_dir, name=name)
+
+        assert pdf_conversion.isolation_blocks(entry.path, entry.name) is False
+
+    def test_an_opendocument_package_named_docx_is_not_covered_by_the_scan(self, objects_dir):
+        path = objects_dir / "sneaky.docx"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("mimetype", "application/vnd.oasis.opendocument.text")
+            archive.writestr("content.xml", "<office:document-content/>")
+
+        assert pdf_conversion.isolation_blocks(path, path.name) is True
+
+    def test_an_ooxml_package_named_doc_is_not_covered_by_the_scan(self, objects_dir):
+        entry = _docx(objects_dir, name="sneaky.doc")
+
+        assert pdf_conversion.isolation_blocks(entry.path, entry.name) is True
 
     def test_a_legacy_upload_is_enqueued_so_a_capable_worker_can_take_it(self, objects_dir, repos):
         entry = _entry(objects_dir, "old.rtf", b"{\\rtf1\\ansi hello}")
@@ -991,6 +1070,33 @@ class TestWithoutNetworkIsolation:
         assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "pending"
         assert len(repos.jobs.enqueued) == 1
 
+    def test_a_retry_never_goes_past_the_per_user_cap(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        self._unavailable_row(repos, entry, minutes_ago=11)
+        repos.conversions.pending_total = 3
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "deferred"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "unavailable"
+        assert repos.jobs.enqueued == []
+
+    def test_a_missing_pdf_is_regenerated_only_inside_the_cap(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        repos.conversions.rows[UPLOAD_ID] = {
+            "upload_id": UPLOAD_ID,
+            "owner_email": OWNER,
+            "chat_id": "chat-1",
+            "status": "ready",
+            "error_class": None,
+            "derived_name": "report.docx.pdf",
+            "updated_at": datetime.now(UTC) - timedelta(minutes=11),
+        }
+        repos.conversions.pending_total = 3
+
+        assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "deferred"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "ready"
+
     def test_a_retry_is_due_for_an_old_isolation_outcome_only(self, objects_dir, repos):
         entry = _docx(objects_dir)
         conversions = UploadConversions(OWNER, "chat-1")
@@ -1025,3 +1131,32 @@ class TestWithoutNetworkIsolation:
         assert outcome.kind == "blocked"
         assert repos.conversions.rows[UPLOAD_ID]["status"] == "unavailable"
         assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "soffice_missing"
+
+
+class TestArchivesOfAnyExtension:
+    def _zip_with_markup(self, directory, name, markup_bytes):
+        path = directory / name
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("content.xml", b"<a>" + b"a" * markup_bytes + b"</a>")
+        return path
+
+    @pytest.mark.parametrize("name", ["bomb.odt", "bomb.odp", "bomb.doc", "bomb.ppt"])
+    def test_an_archive_that_expands_past_the_limit_is_refused_whatever_its_extension(
+        self, objects_dir, monkeypatch, name
+    ):
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 100)
+        path = self._zip_with_markup(objects_dir, name, 1000)
+
+        assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) == ("refused", "markup_too_large")
+
+    @pytest.mark.parametrize("name", ["small.odt", "small.odp", "small.doc", "small.ppt"])
+    def test_a_small_archive_is_still_accepted(self, objects_dir, name):
+        path = self._zip_with_markup(objects_dir, name, 10)
+
+        assert pdf_conversion.check_source(path, name, pdf_conversion.settings()) is None
+
+    def test_a_legacy_binary_is_not_treated_as_an_archive(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1)
+        entry = _entry(objects_dir, "old.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 64)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
