@@ -241,6 +241,10 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Artifact audience**:
+Who can open an Artifact beyond its owner, read from the Artifact's own settings and reported next to its sharing state. `everyone` means every signed-in person (instance-wide access) and makes the sharing visibility `workspace` whether or not groups are also granted. `public_link` means anyone holding the link, behind its password and external-access gates; it is never workspace-wide access. With neither, the visibility comes from grants alone: `private` (none) or `shared` (groups or people). A trashed Artifact claims no audience, because only its owner and Admins can open it.
+_Avoid_: Visibility (for the audience; visibility is the grant-derived private/shared/workspace answer)
+
 **Cover image**:
 The picture that stands for an Artifact in link previews on other services and in Library tiles. It is an author cover an Editor uploaded, else one extracted from the head version's own document, else a card Agnes generates from the title and summary, and it is shown at 1200 by 630 pixels. Only a public link without a password shows a preview.
 _Avoid_: Thumbnail (that is the live preview of the page, not an image), preview image (alone), banner

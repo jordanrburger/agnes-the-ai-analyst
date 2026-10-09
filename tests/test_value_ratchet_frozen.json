@@ -332,6 +332,7 @@
     "tests/test_ci_scope.py": 6,
     "tests/test_cli_admin.py": 2,
     "tests/test_cli_admin_activity.py": 4,
+    "tests/test_cli_admin_mcp_tool_update.py": 1,
     "tests/test_cli_admin_news.py": 1,
     "tests/test_cli_admin_sharepoint.py": 5,
     "tests/test_cli_admin_telemetry_ingest.py": 1,

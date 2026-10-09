@@ -66,6 +66,7 @@ from app.auth.dependencies import get_current_user
 from app.services.journey import mark_journey
 from app.services.library_sharing import (
     SHAREABLE_TYPES,
+    artifact_audience,
     current_share_group_ids,
     is_shareable,
     mark_declines_seen,
@@ -314,6 +315,10 @@ class ShareStateResponse(BaseModel):
     resource_id: str
     visibility: str = Field(description="private | shared | workspace")
     group_ids: list[str] = Field(default_factory=list)
+    audience: str | None = Field(
+        default=None,
+        description="Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
+    )
     # Track C6: groups an owner requested but that await admin approval —
     # always empty for resource types outside the approval-gated set
     # (currently only `agent`). A group here is NOT in `group_ids` yet.
@@ -446,6 +451,7 @@ async def get_share_state(
         "resource_id": resource_id,
         "visibility": visibility_for(resource_type, resource_id),
         "group_ids": sorted(granted),
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": sorted(pending_share_group_ids(resource_type, resource_id)),
         "levels": _artifact_levels(resource_id) if resource_type == "artifact" else None,
         "users": _share_users(resource_id) if resource_type == "artifact" else None,
@@ -1236,6 +1242,7 @@ async def put_share_state(
         "resource_id": resource_id,
         "visibility": result["visibility"],
         "group_ids": result["group_ids"],
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": result["pending_group_ids"],
         "levels": levels,
         "users": users,
