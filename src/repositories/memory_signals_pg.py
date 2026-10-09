@@ -16,6 +16,9 @@ CAPTURE_COMPLETE = "complete"
 CAPTURE_PENDING = "pending"
 CAPTURE_ABANDONED = "abandoned"
 _CHUNK = 500
+ORIGIN_SESSION_ANALYSIS = "session_analysis"
+ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
+DIRECT_PROMPT_VERSION = 0
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
 
@@ -110,7 +113,12 @@ class MemorySignalsPgRepository:
                     sa.or_(table.c.conversation_end.is_(None), table.c.conversation_end <= conversation_end),
                 ),
             )
-        same_conversation = sa.and_(table.c.source == source, table.c.thread_id == thread_id, superseded)
+        same_conversation = sa.and_(
+            table.c.source == source,
+            table.c.thread_id == thread_id,
+            table.c.origin == ORIGIN_SESSION_ANALYSIS,
+            superseded,
+        )
         with self._engine.begin() as conn:
             self._lock(conn, source, thread_id)
             if self._is_stale(self._capture_state(conn, source, thread_id, prompt_version), conversation_end):
@@ -223,7 +231,12 @@ class MemorySignalsPgRepository:
         table = self._table
         stmt = (
             sa.select(table)
-            .where(table.c.source == source, table.c.thread_id == thread_id, table.c.prompt_version == prompt_version)
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.prompt_version == prompt_version,
+                table.c.origin == ORIGIN_SESSION_ANALYSIS,
+            )
             .order_by(table.c.signal_ordinal)
         )
         with self._engine.connect() as conn:
