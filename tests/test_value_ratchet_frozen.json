@@ -1092,6 +1092,7 @@
     "tests/test_overlay_write_lock.py": 2,
     "tests/test_packaging.py": 1,
     "tests/test_post_deploy_smoke_host_checks.py": 1,
+    "tests/test_pr_next_step.py": 1,
     "tests/test_prune_dev_tags.py": 1,
     "tests/test_reader_smoke_matrix.py": 1,
     "tests/test_release_infra_module.py": 1,
