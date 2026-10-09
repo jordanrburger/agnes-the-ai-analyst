@@ -641,7 +641,9 @@ def parse_signals(
         raise SignalsUnavailable("more than 100 review threads or checks; read them by hand")
     checks, devin = _checks(rollup["contexts"]["nodes"])
     removals = [n for n in pr["timelineItems"]["nodes"] if n]
-    last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
+    last_removal = (
+        Removal(str(removals[-1]["reason"]).upper(), _ts_required(removals[-1]["createdAt"])) if removals else None
+    )
     reviews = pr["reviews"]["nodes"]
     approvals = [_ts_required(r["submittedAt"]) for r in reviews if r["state"] == "APPROVED" and r.get("submittedAt")]
     comments = pr["comments"]

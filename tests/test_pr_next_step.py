@@ -444,3 +444,24 @@ def test_a_red_draft_without_ship_intent_still_gets_its_repair_action():
 def test_a_pr_put_back_in_draft_after_a_queue_ejection_is_a_draft(reason):
     signals = _ready(is_draft=True, devin_status=None, last_removal=Removal(reason, _at(25)))
     assert _decide(signals).state == State.DRAFT
+
+
+@pytest.mark.parametrize(
+    ("reason", "state"), [("failed_checks", State.QUEUE_EJECTED_CHECKS), ("manual", State.QUEUE_EJECTED_MANUAL)]
+)
+def test_github_reports_the_ejection_reason_in_lower_case(reason, state):
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["timelineItems"] = {"nodes": [{"createdAt": "2026-10-08T11:00:00Z", "reason": reason}]}
+    raw["autoMergeRequest"] = None
+    raw["mergeQueueEntry"] = None
+    for check in raw["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]["nodes"]:
+        if check.get("conclusion") == "FAILURE":
+            check["conclusion"] = "SUCCESS"
+    signals = parse_signals(
+        raw,
+        pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC),
+        bridge_last_run_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
+    )
+    assert signals.last_removal is not None and signals.last_removal.reason == reason.upper()
+    assert signals.ejection == reason.upper()
+    assert classify(signals, now=datetime(2026, 10, 8, 11, 5, tzinfo=UTC)).state == state
