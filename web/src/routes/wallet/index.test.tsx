@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../bootstrap'
 import { WALLET_SECTIONS } from '../../features/wallet/shell/nav'
 import {
   ADA,
+  BALANCE_SHORTFALL,
   LOW_BALANCE,
   OVERVIEW_HALTED,
   OVERVIEW_V2 as OVERVIEW,
@@ -402,6 +403,32 @@ describe('overview attention queue', () => {
       'href',
       '/wallet/settings#funding',
     )
+  })
+
+  it('shows a balance shortfall in the queue while reconciliation is halted', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({
+            ...OVERVIEW_HALTED,
+            balance_check: {
+              status: 'shortfall',
+              shortfall_usd: '12.5',
+              block: 123460,
+              observed_at: '2026-10-04T12:00:00Z',
+              unknown_reason: null,
+            },
+            action_items: [BALANCE_SHORTFALL, ...OVERVIEW_HALTED.action_items],
+          }),
+      }),
+    )
+    const live = await queueItem('12.5 USD below the amount Agnes can account for')
+    expect(within(live).getByRole('link', { name: 'Open reconciliation' })).toHaveAttribute(
+      'href',
+      '/wallet/reconciliation',
+    )
+    expect(within(live).queryByRole('button', { name: 'Acknowledge' })).toBeNull()
   })
 
   it('acknowledging a notice keeps its live condition visible', async () => {

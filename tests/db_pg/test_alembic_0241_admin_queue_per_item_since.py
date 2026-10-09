@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0232_share_requests_owner_seen"
-_THIS = "0233_admin_queue_per_item_since"
+_PREV = "0240_share_requests_owner_seen"
+_THIS = "0241_admin_queue_per_item_since"
 
 
 def _alembic_config(db_url: str):

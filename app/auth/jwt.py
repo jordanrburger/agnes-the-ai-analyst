@@ -198,3 +198,15 @@ def verify_token(token: str) -> Optional[dict]:
         return None
     except jwt.InvalidTokenError:
         return None
+
+
+def verify_token_allow_expired(token: str) -> Optional[dict]:
+    try:
+        return jwt.decode(
+            token,
+            _get_cached_secret_key(),
+            algorithms=[ALGORITHM],
+            options={"verify_exp": False},
+        )
+    except jwt.InvalidTokenError:
+        return None

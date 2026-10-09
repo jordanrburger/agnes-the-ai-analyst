@@ -781,3 +781,36 @@ def test_the_app_routes_a_cancel_by_the_runs_job_and_never_cancels_a_chat_turn(e
     assert decision["state"] == "requested"
     assert decision["signal"] == "not_running_here"
     assert env.jobs.get(job_id)["status"] == "running"
+
+
+def test_a_held_unresolved_cancel_matches_only_its_identity_and_blocks_a_confirmation(env):
+    _dispatched_legacy(env)
+    env.runs.request_cancel("run_1", "u_owner")
+    assert env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_other") is None
+    assert env.runs.hold_unresolved_cancel("run_1", "chat_other", "turn_1") is None
+    claim = env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_1")
+    assert claim is not None
+    confirmed: list[bool] = []
+    worker = threading.Thread(target=lambda: confirmed.append(env.runs.confirm_cancel("run_1")))
+    worker.start()
+    time.sleep(0.3)
+    assert confirmed == []
+    claim.release()
+    worker.join(timeout=10)
+    assert confirmed == [True]
+    assert env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_1") is None
+
+
+def test_a_confirmation_that_cannot_get_the_row_in_time_fails_and_the_run_stays_requested(env, monkeypatch):
+    from src.repositories import agent_runs_pg
+
+    _dispatched_legacy(env)
+    env.runs.request_cancel("run_1", "u_owner")
+    claim = env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_1")
+    assert claim is not None
+    monkeypatch.setattr(agent_runs_pg, "cancel_lock_timeout_ms", lambda: 200)
+    with pytest.raises(sa.exc.OperationalError):
+        env.runs.confirm_cancel("run_1")
+    claim.release()
+    assert env.runs.get("run_1")["cancel_confirmed_at"] is None
+    assert env.runs.confirm_cancel("run_1") is True
