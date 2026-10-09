@@ -1858,7 +1858,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/{slug}.yaml": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/objects/{object_id:path}": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/overview": "exempt:ui_support",
-    "GET /api/semantic-models/{slug}/annotations": "exempt:ui_support",
+    "GET /api/semantic-models/{slug}/annotations": "semantic_model.annotations_read",
     "GET /api/admin/semantic-annotations": "semantic_annotations.browse",
     "GET /api/admin/semantic-annotations/{annotation_id}": "semantic_annotations.browse",
     # -- app.api.settings --

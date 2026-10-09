@@ -577,6 +577,13 @@ def _fail_volatile_count(resp) -> None:
         raise typer.Exit(1)
 
 
+def _fail_verification_note(resp) -> None:
+    detail = error_detail_object(resp)
+    if isinstance(detail, dict) and detail.get("error") == "verification_note_required":
+        typer.echo("Approving this finding needs a note on how it was verified: pass --note.", err=True)
+        raise typer.Exit(1)
+
+
 def _echo_json(payload) -> None:
     typer.echo(_json.dumps(payload, indent=2, default=str))
 
@@ -646,6 +653,7 @@ def _decide(proposal_id: str, body: dict, yes: bool, verb: str) -> None:
     resp = api_patch(f"/api/memory/proposals/{proposal_id}", json=body)
     if resp.status_code != 200:
         _fail_volatile_count(resp)
+        _fail_verification_note(resp)
         _fail(resp, f"{verb.lower()} memory proposal")
     result = resp.json()
     item = result.get("item")

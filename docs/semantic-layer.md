@@ -579,11 +579,16 @@ search, `get_semantic_context` and `semantic_model_get`, validate-query, the
 entry lists its caveats under `caveats`, and an object that carries an
 annotation names it in an `AGNES` custom extension, so the origin is labelled.
 The `content_hash` readers see is the effective one, so caches refresh when an
-annotation changes. Projected glossary terms, metric and column descriptions
+annotation changes. Projected metric and column descriptions
 follow at the source's next sync. An annotation on a glossary term is never
 projected into the flat glossary, which every signed-in user can read; it
 reaches only the model's readers, through the effective document. While the
 switch is off, readers get the stored document, exactly as before.
+
+A detached model that still carries annotations is served by the export and
+the MCP tools with the effective hash, so an apply or update round trip on it
+must start from `agnes semantic-model export <slug> --layer source` (admin),
+or it is refused with `409 stale_document`.
 
 ### Drift: the source always wins on change
 

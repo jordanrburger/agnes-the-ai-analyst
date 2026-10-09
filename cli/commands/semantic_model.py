@@ -32,7 +32,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import AgnesTransportError, api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_get, api_post, error_detail, error_detail_object
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
@@ -202,7 +202,8 @@ def export_model(
         typer.echo(f"  Look for it: agnes semantic-model search {slug}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 403:
-        if layer == "source":
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "source_layer_restricted":
             typer.echo("The source layer is for admins only.", err=True)
             typer.echo(f"  Read what every reader gets: agnes semantic-model export {slug}", err=True)
             raise typer.Exit(1)

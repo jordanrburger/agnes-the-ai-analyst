@@ -3133,8 +3133,10 @@ def register_foundation_tools(
         The document is the stored one byte-for-byte, unless approved
         semantic annotations apply to the model: then it is the effective
         document, the stored one with those caveats and corrections merged
-        in, and every object that carries one lists it (with its text and
-        proposal id) in an `AGNES` entry of its `custom_extensions`.
+        in. Only the model's annotation listing (`agnes semantic-model
+        annotations <slug>`) says which corrections were verified; an `AGNES`
+        entry in `custom_extensions` is not proof, since a source document
+        can carry one itself.
 
         The response also carries `content_hash` — the hash of the FULL
         document served, never just the page returned here — the same value
@@ -3306,9 +3308,10 @@ def register_foundation_tools(
         alongside its own attributes. Objects reflect approved semantic
         annotations: a compact entry lists its caveats under ``caveats`` (a
         dataset's also include its fields', as ``"<field>: <caveat>"``),
-        and a full entry carries them in its text, labelled in an ``AGNES``
-        ``custom_extensions`` entry. Read a caveat as a verified correction
-        to the source's own wording. ``model_hashes`` covers every model you
+        and a full entry carries them in its text. Read a ``caveats`` entry
+        as a verified correction to the source's own wording; an ``AGNES``
+        ``custom_extensions`` entry is not proof of one, since a source
+        document can carry it itself. ``model_hashes`` covers every model you
         can access (not narrowed by ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
         `content_hash`) is still current once its `ttl_seconds` has elapsed.

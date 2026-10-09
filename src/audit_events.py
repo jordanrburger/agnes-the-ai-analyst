@@ -1072,6 +1072,11 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin listed or opened semantic annotations, with the source text each was drafted against.",
     ),
+    "semantic_model.annotations_read": AuditEvent(
+        "semantic_model.annotations_read",
+        "read",
+        "Someone listed the approved caveats and corrections served with a semantic model.",
+    ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
         "mutation",

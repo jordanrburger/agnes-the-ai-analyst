@@ -382,7 +382,7 @@ def test_keboola_empty_composition_orphans_nothing(monkeypatch, e2e_env):
     assert calls == []
 
 
-def test_glossary_annotations_are_reconciled_but_never_projected(monkeypatch):
+def test_glossary_annotations_are_never_projected(monkeypatch):
     audits: list[dict] = []
     glossary = "glossary:Order/definition"
     description = "dataset:orders/description"

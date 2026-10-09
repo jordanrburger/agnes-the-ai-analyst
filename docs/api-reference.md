@@ -5323,7 +5323,7 @@ effective hash, so a cache keyed on it refreshes when an annotation changes.
 A compact entry in `GET /api/semantic-models/context` carries `caveats`, a
 list of the `append_caveat` texts applied to the object (for a dataset, also
 its fields' caveats, each prefixed `<field>: `); the key is absent when there
-are none. Projected glossary terms, metric and column descriptions follow at
+are none. Projected metric and column descriptions follow at
 each source's next sync. An annotation on a glossary term is never projected
 into `glossary_terms` (`GET /api/glossary*` and `glossary_search` have no
 per-model grant); it reaches only the model's readers, through the effective

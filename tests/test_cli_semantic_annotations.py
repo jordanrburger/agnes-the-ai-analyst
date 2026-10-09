@@ -325,7 +325,22 @@ def test_export_source_layer_denied_to_non_admins(monkeypatch):
     )
     result = CliRunner().invoke(semantic_model.semantic_model_app, ["export", "retail", "--layer", "source"])
     assert result.exit_code == 1
-    assert "admin" in result.output.lower()
+    assert "The source layer is for admins only." in result.output
+
+
+def test_export_source_layer_without_a_model_grant_reports_access_denied(monkeypatch):
+    from cli.commands import semantic_model
+
+    monkeypatch.setattr(
+        semantic_model,
+        "api_get",
+        lambda *a, **k: FakeResponse(403, {"detail": "You do not have access to semantic model 'retail'."}),
+    )
+    result = CliRunner().invoke(semantic_model.semantic_model_app, ["export", "retail", "--layer", "source"])
+    assert result.exit_code == 1
+    assert "Access denied" in result.output
+    assert "Data Package" in result.output
+    assert "admins only" not in result.output
 
 
 def test_proposals_list_target_is_sent_only_when_given(monkeypatch):

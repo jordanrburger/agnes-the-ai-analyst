@@ -89,6 +89,10 @@ def test_finding_to_annotation_to_reader(tmp_path, monkeypatch, pg_engine):
     reader = client.get("/api/semantic-models/retail/annotations", headers=_auth(token))
     assert reader.status_code == 200
     assert "base_text" not in reader.json()["annotations"][0]
+    from src.repositories import audit_repo
+
+    read_rows, _ = audit_repo().query(action="semantic_model.annotations_read", limit=50)
+    assert len(read_rows) == 1
 
 
 def test_a_semantic_decision_is_audited_as_semantic(tmp_path, monkeypatch, pg_engine):
