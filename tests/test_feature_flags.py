@@ -162,6 +162,7 @@ class TestServerConfigFeatureFlagsInventory:
             "store_moderation",
             "issue_reports",
             "chat_data_overview",
+            "chat_durable_turns",
             "chat_user_memory",
             "onboarding",
             "chat_stream_block_sealing",

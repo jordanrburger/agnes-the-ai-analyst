@@ -76,6 +76,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
+    "chat_owner": ["chat_id"],
+    "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "telemetry_batches": ["received_on", "id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
