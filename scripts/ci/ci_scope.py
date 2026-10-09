@@ -48,6 +48,7 @@ REPO_WIDE_GATES = (
     "tests/test_api_design_rules.py",
     "tests/test_api_response_typing_ratchet.py",
     "tests/test_exhaustiveness_gate.py",
+    "tests/test_test_value_ratchet.py",
 )
 IMPACTABLE_ROOTS = ("src/", "app/", "cli/", "connectors/", "services/", "scripts/", "tests/", "web/")
 WEB_ROOT = "web/"
