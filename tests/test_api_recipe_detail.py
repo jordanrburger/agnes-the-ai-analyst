@@ -29,7 +29,7 @@ def _create_table(name: str) -> str:
     return tid
 
 
-def _create_recipe(slug: str, title: str, status: str = "prod", related_table_ids=None) -> str:
+def _create_recipe(slug: str, title: str, status: str = "prod", related_table_ids=None, created_by: str = "test") -> str:
     return recipes_repo().create(
         slug=slug,
         title=title,
@@ -39,7 +39,7 @@ def _create_recipe(slug: str, title: str, status: str = "prod", related_table_id
         sql_template="SELECT 1",
         related_table_ids=related_table_ids,
         status=status,
-        created_by="test",
+        created_by=created_by,
     )
 
 
@@ -85,6 +85,22 @@ class TestRecipeDetailRead:
         assert body["title"] == "Detail One"
         assert body["sql_template"] == "SELECT 1"
         assert body["related_tables"] == [{"id": tid, "name": "orders"}]
+
+    def test_detail_names_the_owner_and_when_it_last_changed(self, seeded_app):
+        from src.repositories import users_repo
+
+        users_repo().create(id="owner-1", email="jane.doe@example.com", name="Jane Doe")
+        _create_recipe("r-owned", "Owned", created_by="jane.doe@example.com")
+        _create_recipe("r-unknown-email", "Unknown email", created_by="ghost@example.com")
+        _create_recipe("r-opaque", "Opaque id", created_by="svc-123")
+        get = lambda slug: seeded_app["client"].get(
+            f"/api/recipes/{slug}/detail", headers=_auth(seeded_app["admin_token"])
+        ).json()
+        owned = get("r-owned")
+        assert owned["owner"] == "Jane Doe"
+        assert owned["updated_at"]
+        assert get("r-unknown-email")["owner"] == "ghost@example.com"
+        assert get("r-opaque")["owner"] is None
 
     def test_missing_slug_is_404(self, seeded_app):
         resp = seeded_app["client"].get(

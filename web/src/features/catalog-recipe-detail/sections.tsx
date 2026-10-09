@@ -3,8 +3,16 @@ import { ArrowRightIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { CodeBlock, KindTile, RelatedList, SidePanel, type DetailSection } from '../../patterns'
+import {
+  CodeBlock,
+  KindTile,
+  RelatedList,
+  SidePanel,
+  type DetailSection,
+  type PageHeaderFact,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
+import { exactDate, relativeDay } from '../catalog-common/format'
 import { TableDocs } from '../catalog-common/TableDocs'
 import { tableDetailApi } from '../catalog-table-detail/api'
 import type { RecipeDetail, RecipeRelatedTable } from './types'
@@ -66,6 +74,24 @@ function RecipeTables({
   )
 }
 
+export function recipeFacts(recipe: RecipeDetail): PageHeaderFact[] {
+  return [
+    ...(recipe.related_tables.length > 0
+      ? [{ label: 'Tables', value: String(recipe.related_tables.length) }]
+      : []),
+    ...(recipe.updated_at
+      ? [
+          {
+            label: 'Updated',
+            value: relativeDay(recipe.updated_at) ?? '',
+            hint: exactDate(recipe.updated_at) ?? undefined,
+          },
+        ]
+      : []),
+    ...(recipe.owner ? [{ label: 'Owner', value: recipe.owner }] : []),
+  ]
+}
+
 export function mainSections(
   recipe: RecipeDetail,
   brand: string,
@@ -90,15 +116,18 @@ export function mainSections(
       ),
       body: (
         <div className="tw:flex tw:flex-col tw:gap-4">
-          {recipe.related_tables.length > 0 ? (
+          {recipe.related_tables.length > 0 && (
             <RecipeTables tables={recipe.related_tables} api={api} canChat={canChat} />
-          ) : (
-            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">No tables linked yet.</p>
           )}
           {recipe.sql_template ? (
             <CodeBlock id="rcp-sql" code={recipe.sql_template} label="SQL template" />
           ) : (
-            <p>No SQL template authored yet.</p>
+            <StateView
+              state="empty"
+              message={`This recipe has no SQL yet, so there is nothing to copy or adapt. ${
+                recipe.owner ? `${recipe.owner} adds it` : 'Its owner adds it'
+              } when the recipe is ready.`}
+            />
           )}
         </div>
       ),

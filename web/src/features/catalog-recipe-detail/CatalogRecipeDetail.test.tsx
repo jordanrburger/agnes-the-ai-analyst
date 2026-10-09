@@ -182,8 +182,9 @@ describe('CatalogRecipeDetail — Query template', () => {
 
   it('shows an empty state when no SQL template is authored', async () => {
     mount(PATH, ok(recipe({ sql_template: null })))
-    expect(await screen.findByText('No SQL template authored yet.')).toBeInTheDocument()
+    expect(await screen.findByText(/This recipe has no SQL yet/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Copy SQL/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Adapt with/ })).not.toBeInTheDocument()
   })
 })
 
@@ -223,18 +224,17 @@ describe('CatalogRecipeDetail — Touches tables', () => {
     )
   })
 
-  it('says no tables are linked yet, and shows no chips', async () => {
+  it('shows no table chips when no tables are linked', async () => {
     mount(PATH, ok(recipe({ related_tables: [] })))
-    expect(await screen.findByText('No tables linked yet.')).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Touches tables' })).not.toBeInTheDocument()
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    expect(screen.queryByRole('list', { name: 'Tables this recipe uses' })).not.toBeInTheDocument()
   })
 })
 
 describe('CatalogRecipeDetail — empty states and usage hint', () => {
   it('shows the missing-SQL and missing-tables lines when empty', async () => {
     mount(PATH, ok(recipe({ related_tables: [], sql_template: null })))
-    expect(await screen.findByText('No SQL template authored yet.')).toBeInTheDocument()
-    expect(screen.getByText('No tables linked yet.')).toBeInTheDocument()
+    expect(await screen.findByText(/This recipe has no SQL yet/)).toBeInTheDocument()
     expect(screen.queryByText(/Copy the SQL/)).not.toBeInTheDocument()
   })
 
@@ -248,5 +248,20 @@ describe('CatalogRecipeDetail — empty states and usage hint', () => {
   it('renders the How to use it prose with the instance brand', async () => {
     mount(PATH, ok(recipe()))
     expect(await screen.findByText(/ask Agnes to adapt it\.$/)).toBeInTheDocument()
+  })
+})
+
+describe('CatalogRecipeDetail — draft, owner and freshness', () => {
+  it('marks a draft and shows owner and last update in the fact band', async () => {
+    mount(
+      PATH,
+      ok(recipe({ status: 'draft', owner: 'Jane Doe', updated_at: '2026-10-01T10:00:00Z' })),
+    )
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    expect(document.querySelector('.page-header__badges')).toHaveTextContent('Draft')
+    const band = screen.getByLabelText('At a glance')
+    expect(band).toHaveTextContent('Owner')
+    expect(band).toHaveTextContent('Jane Doe')
+    expect(band).toHaveTextContent('Updated')
   })
 })

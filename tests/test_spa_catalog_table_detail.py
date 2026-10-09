@@ -60,7 +60,7 @@ def test_from_chat_hands_the_page_a_way_back_to_the_conversation(ungranted_table
     from_chat = _bootstrap(
         client.get("/catalog/t/spa_orders", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
     )
-    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
+    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Conversation"}
 
 
 def test_a_from_chat_value_that_is_not_a_session_id_is_ignored(ungranted_table):

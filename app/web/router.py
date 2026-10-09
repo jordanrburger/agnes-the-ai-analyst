@@ -5667,7 +5667,7 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     raw = (params.get("from_chat") if params else None) or ""
     if not _CHAT_RETURN_ID_RE.match(raw):
         return None
-    return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
+    return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
 def _wallet_nav_enabled(user: dict | None) -> bool:

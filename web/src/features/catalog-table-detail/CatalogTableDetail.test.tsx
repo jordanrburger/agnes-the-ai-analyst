@@ -167,10 +167,11 @@ describe('CatalogTableDetail — Columns section', () => {
     expect(row.textContent).toContain('nullable')
   })
 
-  it('omits the Columns section when the table has none', async () => {
+  it('says when a table has no column details yet', async () => {
     mount(PATH, ok(table({ columns: [] })))
     await screen.findByRole('heading', { name: 'orders' })
-    expect(screen.queryByText('Columns')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Columns' })).toBeInTheDocument()
+    expect(screen.getByText(/No column details yet/)).toBeInTheDocument()
   })
 })
 
