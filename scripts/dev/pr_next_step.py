@@ -30,6 +30,12 @@ WATCH_LIMIT = timedelta(minutes=60)
 WATCH_FAILURES = 3
 HOOK_ATTEMPTS = 8
 HOOK_RETRY_SECONDS = 5.0
+READY_CREATE_RE = re.compile(r"\bgh\s+pr\s+create\b(?![^;&|]*\s(?:--draft|-d)\b)")
+OPENED_READY_NOTE = (
+    "You opened this PR ready, not as a draft: Devin, the approval and the merge queue can now land it with no "
+    "further human step. If the person you work for has not shown they want this change shipped, run gh pr ready {n} "
+    "--undo and ask them.\n"
+)
 PUSH_RE = re.compile(r"\bgit\s+push\b")
 PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
 PR_NUMBER_RE = re.compile(r"\bgh\s+pr\s+(?:ready|merge)\s+#?(\d+)\b")
@@ -873,7 +879,8 @@ def hook_context(
     run = decide or (lambda n: _decide_text(n, cwd, expected_head))
     for attempt in range(HOOK_ATTEMPTS):
         try:
-            return "pr_next_step after `" + command.strip()[:120] + "`:\n" + run(number)
+            note = OPENED_READY_NOTE.format(n=number) if READY_CREATE_RE.search(command) else ""
+            return "pr_next_step after `" + command.strip()[:120] + "`:\n" + note + run(number)
         except SignalsUnavailable:
             if attempt + 1 < HOOK_ATTEMPTS:
                 sleep(HOOK_RETRY_SECONDS)

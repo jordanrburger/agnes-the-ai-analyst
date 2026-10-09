@@ -591,3 +591,20 @@ def test_after_a_push_the_hook_waits_until_github_shows_the_pushed_head(monkeypa
     )
     assert context is not None and f"at {'b' * 9}" in context
     assert len(slept) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "warned"),
+    [
+        ("gh pr create --fill", True),
+        ("gh pr create --title t --body b && git status", True),
+        ("gh pr create --draft --fill", False),
+        ("gh pr create -d --fill", False),
+        ("gh pr create --fill --draft", False),
+        ("git push", False),
+    ],
+)
+def test_the_hook_warns_when_a_pr_was_opened_ready(command, warned):
+    context = hook_context({"tool_input": {"command": command}}, branch_pr=lambda cwd: 9, decide=lambda n: "ok")
+    assert context is not None
+    assert ("gh pr ready 9 --undo" in context) is warned

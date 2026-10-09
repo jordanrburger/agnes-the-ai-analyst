@@ -26,7 +26,8 @@ python3 scripts/dev/pr_next_step.py <N> --watch  # re-check every minute until i
 You rarely start it by hand. A `PostToolUse` hook (`.claude/settings.json`,
 and `.codex/hooks.json` through `scripts/codex_hook.py`) runs it after every
 `git push`, `gh pr create`, `gh pr ready` and `gh pr merge`, and puts the
-verdict in your context. When the verdict is WAIT, start `--watch` in the
+verdict in your context. A PR opened without `--draft` also gets a reminder
+that it is now on its way to merge, and how to put it back in draft. When the verdict is WAIT, start `--watch` in the
 background and let it wake you: it checks once a minute and exits as soon as
 the verdict is ACT, ESCALATE or DONE, or after 60 minutes of WAIT, so it
 always ends. Do not end your turn on a WAIT without it.
