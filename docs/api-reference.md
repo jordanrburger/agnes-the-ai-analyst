@@ -1274,6 +1274,14 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-sources/{source_id}/grants/{group_id}
 - /api/admin/mcp-sources/{source_id}/member-access
 
+`PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
+change, so grants and the stored `input_schema` survive. `agnes admin mcp tool
+update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
+`--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
+records the changed field names (`changed_fields`) and the before/after of
+`mutating`, never the description or schema text. The route has no MCP tool on
+purpose: `mutating` gates approvals, so an agent must not be able to clear it.
+
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores
 the built-in guesses. It is separate from `PUT …/mcp-tools/{tool_id}` because

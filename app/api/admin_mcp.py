@@ -50,9 +50,10 @@ from app.secrets_vault import (
     can_store_secrets,
 )
 from connectors.mcp import classifier as mcp_classifier
+from src import mcp_source_health
+from src.audit_helpers import log_safe
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem, is_write_shaped, required_arguments, tool_name
-from src import mcp_source_health
 from src.redaction import redact_secret
 
 # ``connectors.mcp.extractor`` (pulls in pandas) and ``connectors.mcp.client``
@@ -2756,7 +2757,9 @@ async def update_mcp_tool(
     merged = _merge_tool_patch(existing, payload)
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
-    before = {k: existing.get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
+    audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating")
+    before = {k: existing.get(k) for k in audited}
+    changed_fields = sorted(k for k in payload.model_fields_set if k in merged and merged[k] != existing.get(k))
     try:
         repo.upsert(**merged)
     except ValueError as exc:
@@ -2773,13 +2776,13 @@ async def update_mcp_tool(
         from app.services.mcp_member_access import grant_new_tool
 
         grant_new_tool(fresh["source_id"], tool_id)
-    after = {k: (fresh or {}).get(k) for k in ("source_id", "exposed_name", "mode", "schedule", "enabled")}
-    _audit(
-        conn,
-        user["id"],
-        "mcp_tool.update",
-        f"mcp_tool:{tool_id}",
-        {"after": after},
+    after = {k: (fresh or {}).get(k) for k in audited}
+    after["changed_fields"] = changed_fields
+    log_safe(
+        user_id=user["id"],
+        action="mcp_tool.update",
+        resource=f"mcp_tool:{tool_id}",
+        params={"after": after},
         params_before={"before": before},
     )
     return _serialize_tool(fresh) if fresh else {"tool_id": tool_id}
