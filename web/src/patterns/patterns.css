@@ -2375,8 +2375,6 @@ tr.is-expired,
   border-color: var(--ds-primary);
 }
 
-/* ChoiceList: a vertical one-of list beside its detail. Rows have no border;
-   the chosen one is filled and opens its description. */
 .choice-list {
   display: flex;
   flex-direction: column;

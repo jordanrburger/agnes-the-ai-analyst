@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ChoiceList } from './ChoiceList'
 
 const ITEMS = [
@@ -42,20 +42,29 @@ describe('ChoiceList', () => {
     expect(radios[2]).toHaveAttribute('aria-checked', 'true')
   })
 
-  it("opens an item's detail under it, outside the radio, only while it is chosen", () => {
+  it('keeps a Tab stop when the chosen value is not among the items', () => {
+    render(
+      <ChoiceList label="Letters" items={ITEMS} value={'z' as 'a'} onChange={() => undefined} />,
+    )
+    const radios = screen.getAllByRole('radio')
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1])
+    expect(radios.every((r) => r.getAttribute('aria-checked') === 'false')).toBe(true)
+  })
+
+  it("lets the chosen item's detail be used without changing the choice", () => {
+    const onChange = vi.fn()
     render(
       <ChoiceList
         label="Letters"
         items={[
-          { value: 'a', title: 'Alpha', detail: <a href="#a">Alpha link</a> },
-          { value: 'b', title: 'Beta', detail: <a href="#b">Beta link</a> },
+          { value: 'a', title: 'Alpha', detail: <button type="button">Copy</button> },
+          { value: 'b', title: 'Beta', detail: <button type="button">Copy</button> },
         ]}
         value="a"
-        onChange={() => undefined}
+        onChange={onChange}
       />,
     )
-    const link = screen.getByRole('link', { name: 'Alpha link' })
-    expect(link.closest('[role="radio"]')).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Beta link' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(onChange).not.toHaveBeenCalled()
   })
 })

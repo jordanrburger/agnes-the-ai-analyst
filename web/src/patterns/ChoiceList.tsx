@@ -3,12 +3,8 @@ import { Fragment, useRef, type KeyboardEvent, type ReactNode } from 'react'
 export interface ChoiceListItem<T extends string> {
   value: T
   title: ReactNode
-  /** Shown under the title of the chosen item only. */
   description?: ReactNode
-  /** A small glyph or tile before the title, such as a `KindTile`. */
   leading?: ReactNode
-  /** Content that opens under the chosen item, outside its button, so it can hold
-      links and buttons: the detail itself on a narrow screen. */
   detail?: ReactNode
 }
 
@@ -19,9 +15,6 @@ export interface ChoiceListProps<T extends string> {
   onChange: (value: T) => void
 }
 
-/** A vertical list that picks one item, for a list-and-detail layout: the chosen
-    item is filled and opens its description, the rest show a title only. It is a
-    radio group, so Tab enters it once and the arrow keys move the choice. */
 export function ChoiceList<T extends string>({
   label,
   items,
@@ -29,6 +22,10 @@ export function ChoiceList<T extends string>({
   onChange,
 }: ChoiceListProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const focusIndex = Math.max(
+    0,
+    items.findIndex((item) => item.value === value),
+  )
   const move = (event: KeyboardEvent, index: number) => {
     const last = items.length - 1
     const target: Record<string, number> = {
@@ -50,6 +47,7 @@ export function ChoiceList<T extends string>({
     <div role="radiogroup" aria-label={label} className="choice-list">
       {items.map((item, index) => {
         const chosen = item.value === value
+        const tabStop = index === focusIndex
         return (
           <Fragment key={item.value}>
             <button
@@ -59,7 +57,7 @@ export function ChoiceList<T extends string>({
               type="button"
               role="radio"
               aria-checked={chosen}
-              tabIndex={chosen ? 0 : -1}
+              tabIndex={tabStop ? 0 : -1}
               className={chosen ? 'choice-list__item is-chosen' : 'choice-list__item'}
               onClick={() => onChange(item.value)}
               onKeyDown={(event) => move(event, index)}
