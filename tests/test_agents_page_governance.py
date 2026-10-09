@@ -284,6 +284,7 @@ def test_card_call_button_is_icon_only_and_footer_cannot_overflow(seeded_app_fre
     client = seeded_app_fresh["client"]
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
     assert resp.status_code == 200, resp.text
-    assert "aria-label=\"Call ' + esc(agentName(a)) + '\"" in resp.text
+    assert "var label = esc('Call ' + agentName(a));" in resp.text
+    assert "aria-label=\"' + label + '\"" in resp.text
     assert "FACT_ICONS.phone" in resp.text
     assert ".ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }" in resp.text
