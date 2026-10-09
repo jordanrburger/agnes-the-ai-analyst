@@ -78,10 +78,6 @@ def _text_columns_note(loaded: TabularIngest) -> str:
     )
 
 
-class _ChunkReplacementFailed(Exception):
-    pass
-
-
 def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]:
     """Chunk ``source`` (ExtractResult or str), embed best-effort, store.
 
@@ -125,10 +121,7 @@ def _chunk_embed_store(corpus_id: str, file_id: str, source) -> tuple[int, bool]
             embedded = True
     except Exception:  # pragma: no cover - model runtime issues
         logger.warning("embedding failed for file_id=%s — storing without vectors", file_id)
-    try:
-        n = chunks_repo.add_many(rows)
-    except Exception as exc:
-        raise _ChunkReplacementFailed(str(exc)) from exc
+    n = chunks_repo.add_many(rows)
     return n, embedded
 
 
@@ -166,15 +159,6 @@ def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail:
         return "rejected"
     cf_repo.set_status(file_id, status=status, detail=detail)
     return status
-
-
-def _keep_last_good_state(cf_repo, started_row: dict, *, otherwise_status: str, otherwise_detail: dict) -> None:
-    if _superseded_status(cf_repo, started_row) is not None:
-        return
-    if started_row.get("processing_status") == "indexed":
-        cf_repo.set_status(started_row["id"], status="indexed", detail=started_row.get("processing_detail"))
-    else:
-        cf_repo.set_status(started_row["id"], status=otherwise_status, detail=otherwise_detail)
 
 
 def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count: int = 0) -> str:
@@ -340,36 +324,20 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             detail={"tier": 1, "kind": "tabular", "reason": str(exc)},
         )
     except CollectionIngestBusy as exc:
-        _keep_last_good_state(
-            cf_repo,
-            row,
-            otherwise_status="needs_review",
-            otherwise_detail={
-                "tier": 1,
-                "kind": "tabular",
-                "reason": f"collection_ingest_busy: {exc}; reingest the file",
-            },
+        cf_repo.set_status(
+            file_id,
+            status="needs_review",
+            detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
         )
         return "needs_review"
     except CollectionLockLost as exc:
-        _keep_last_good_state(
-            cf_repo,
-            row,
-            otherwise_status="needs_review",
-            otherwise_detail={
-                "tier": 1,
-                "kind": "tabular",
-                "reason": f"collection_lock_lost: {exc}; reingest the file",
-            },
+        cf_repo.set_status(
+            file_id,
+            status="needs_review",
+            detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
         )
         return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        if (
-            row.get("processing_status") == "indexed"
-            and not isinstance(exc, _ChunkReplacementFailed)
-            and corpus_chunks_repo().list_for_file(file_id)
-        ):
-            _keep_last_good_state(cf_repo, row, otherwise_status="rejected", otherwise_detail={})
-            return "rejected"
-        return _set_unsearchable_status(cf_repo, row, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        return "rejected"
