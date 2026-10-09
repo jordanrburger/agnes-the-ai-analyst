@@ -44,7 +44,6 @@
   const FRESH_MESSAGE_MS = 300000;
   const EMPTY_POLLS = 12;
   const FAILURE_RETRIES = 3;
-  const TERMINAL = new Set(["ready", "failed", "refused", "unavailable"]);
 
   function sentTracker({ fetchList, getChatId, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
     const tracked = new Map();
@@ -62,19 +61,20 @@
       }
     }
 
-    function newestWithName(entry) {
-      for (const other of tracked.values()) {
-        if (other.name !== entry.name) continue;
-        if (other.createdAt > entry.createdAt || (other.createdAt === entry.createdAt && other.order > entry.order)) {
-          return false;
+    function newestByName() {
+      const newest = new Map();
+      for (const entry of tracked.values()) {
+        const best = newest.get(entry.name);
+        if (!best || entry.createdAt > best.createdAt || (entry.createdAt === best.createdAt && entry.order > best.order)) {
+          newest.set(entry.name, entry);
         }
       }
-      return true;
+      return newest;
     }
 
-    function show(chip, entry, status) {
+    function show(chip, entry, status, newest) {
       entry.fetched = true;
-      if (!newestWithName(entry)) status = null;
+      if (newest.get(entry.name) !== entry) status = null;
       if (status === null) entry.emptyPolls += 1;
       if (entry.status === status) return;
       entry.status = status;
@@ -119,15 +119,18 @@
       if (Array.isArray(listed)) {
         failures = 0;
         const chatId = getChatId();
-        for (const [chip, entry] of tracked) show(chip, entry, pickConversion(listed, entry.name, chatId));
+        const newest = newestByName();
+        for (const [chip, entry] of tracked) show(chip, entry, pickConversion(listed, entry.name, chatId), newest);
         release();
         schedulePoll();
         return;
       }
       failures += 1;
       if (failures >= FAILURE_RETRIES) {
-        tracked.clear();
-        return;
+        for (const [chip, entry] of tracked) {
+          if (entry.status !== "pending") tracked.delete(chip);
+        }
+        if (!tracked.size) return;
       }
       if (pollTimer === null) {
         pollTimer = setTimer(() => {

@@ -190,6 +190,36 @@ console.log(JSON.stringify({ afterFirst, calls, badges: badges(chip), size: t.si
     assert result == {"afterFirst": {"calls": 1, "delays": [60000]}, "calls": 3, "badges": [], "size": 0, "live": 0}
 
 
+def test_a_pending_chip_keeps_being_checked_through_an_outage():
+    result = _node_run(
+        """
+const root = attachedRoot();
+const chip = chipIn(root);
+let phase = 0;
+const t = Badge.sentTracker({
+  fetchList: async () => {
+    phase += 1;
+    if (phase === 1) return [upload({ conversion: "pending" })];
+    if (phase <= 5) throw new Error("offline");
+    return [upload({ conversion: "ready" })];
+  },
+  getChatId: () => "chat-1",
+  setTimer: fakeSetTimer,
+  clearTimer: fakeClearTimer,
+  now: () => NOW,
+});
+t.track(chip, "report.docx");
+await fire(1);
+const pending = badges(chip);
+await fire(4);
+const duringOutage = badges(chip);
+await fire(1);
+console.log(JSON.stringify({ pending, duringOutage, recovered: badges(chip), size: t.size() }));
+"""
+    )
+    assert result == {"pending": ["pending"], "duringOutage": ["pending"], "recovered": ["ready"], "size": 0}
+
+
 def test_a_conversion_that_starts_after_the_first_lookup_still_shows():
     result = _node_run(
         """
