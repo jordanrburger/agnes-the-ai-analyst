@@ -303,3 +303,4 @@
 0239_wallet_scan_failure_detail
 0240_user_preferences
 0241_wallet_mandate_spenders
+0243_memory_item_usage
