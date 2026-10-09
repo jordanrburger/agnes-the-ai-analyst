@@ -416,7 +416,7 @@ def test_spoken_end_call_with_a_space_hangs_up_despite_a_late_caller_transcript(
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
         OutputTranscript("Thanks, goodbye, end call."),
-        InputTranscript("bye"),
+        InputTranscript("sure, I will send you the numbers for the pilot"),
         TurnComplete(),
         _hold,
     ]
@@ -434,8 +434,8 @@ def test_caller_continuing_after_the_spoken_end_call_keeps_the_call(env, fake_pr
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
         OutputTranscript("Thanks, goodbye, end call."),
-        InputTranscript("wait, one more question about the pilot"),
         TurnComplete(),
+        InputTranscript("wait, one more question about the pilot"),
         _hold,
     ]
     t = _ticket(env)
