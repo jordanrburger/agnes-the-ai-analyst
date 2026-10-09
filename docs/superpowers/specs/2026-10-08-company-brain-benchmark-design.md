@@ -163,8 +163,17 @@ All of this is set through the instance's own configuration and admin APIs, neve
 2. **Upload each conversation** as its author with `POST /api/upload/sessions`.
    - Each file is one Claude Code-shaped session with a globally unique `sessionId`.
    - Per-event `timestamp`s carry the lesson's `at`, so evidence order and staleness are real.
-3. **Run session analysis** with `POST /api/admin/session-analysis/run?corpus=analyst`, repeated until it reports
-   nothing pending. This writes facets and signals.
+3. **Run session analysis** with `POST /api/admin/session-analysis/run?corpus=analyst`. This writes facets and
+   signals. The endpoint returns per-batch stats (`scanned`, `processed`, `skipped`, `errors`, `capped`), not a
+   pending count, so the drain condition is explicit:
+   - repeat the call while `capped` is above 0;
+   - any batch with `errors` above 0 fails the ingest step;
+   - once `capped` is 0, check every uploaded thread with
+     `GET /api/admin/session-analysis/facets/analyst/{thread_id}/extraction`. A thread with no facets row fails the
+     ingest step, by name.
+
+   `skipped` counts threads already extracted or not eligible. It is not a failure on its own, and the per-thread
+   check is what tells a drained queue from work that never ran.
 4. **Run the improvement agent.** Use the `corporate-memory-improve` job (M2b). Until it has an HTTP trigger, the
    harness enqueues it through the worker API, or calls `run_improvement` in-process against the instance's Postgres,
    as the notebook reader does today.
@@ -174,13 +183,16 @@ All of this is set through the instance's own configuration and admin APIs, neve
 
 ### 5.3 Review policy: disclosed, and one of three
 
-`auto` cannot approve anything until M4 makes a proposal `verified`. Every run names its review policy in the report:
+`auto` cannot approve anything until M4 makes a proposal `verified`. Every run names its review policy in the report.
+The instance knows only `review` and `auto` (`corporate_memory_v2.approval_policy`). `scripted-oracle` and
+`approve-all` are harness strategies that act as the reviewer while the instance is set to `review`, so nothing applies
+on its own.
 
-| Policy | What it does | What it measures |
-|---|---|---|
-| `scripted-oracle` | Approves a proposal only if its statement matches a lesson's statement (judged), and rejects the rest | The pipeline's ceiling under a perfect reviewer: what delivery and retrieval do with correct items |
-| `approve-all` | Approves every proposal that is not `retire` or `resolve_conflict` | What reaches users when review adds no filtering: the cost of a reviewer who rubber-stamps |
-| `auto` (from M4) | The product's own policy, with `min_distinct_users` and verified checks | The product as configured |
+| Policy | Instance setting | What it does | What it measures |
+|---|---|---|---|
+| `scripted-oracle` | `approval_policy: review` | Approves a proposal only if its statement matches a lesson's statement (judged), and rejects the rest | The pipeline's ceiling under a perfect reviewer: what delivery and retrieval do with correct items |
+| `approve-all` | `approval_policy: review` | Approves every proposal that is not `retire` or `resolve_conflict` | What reaches users when review adds no filtering: the cost of a reviewer who rubber-stamps |
+| `auto` (from M4) | `approval_policy: auto` | Nothing; the harness does not review | The product as configured |
 
 The scripted reviewer acts through `PATCH /api/memory/proposals/{id}`, as a curator who holds the domain's curation
 grant. The CBB never writes `memory_items` directly.
@@ -189,15 +201,22 @@ grant. The CBB never writes `memory_items` directly.
 
 Each question is asked by its `asker`, in a fresh one-shot session, at the question's position in the timeline.
 `asked_at` controls which revisions exist: the harness asks a question only after ingesting every conversation dated
-before it. The turn's tool calls and tool results are captured through the session transcript, using the same
-capture as `scripts/eval/arms.py` `ChatSurface.fetch_tool_calls`.
+before it. Two captures per turn:
+- **Tool calls and their arguments** (for `tables` and `metrics`), through `scripts/eval/arms.py`
+  `ChatSurface.fetch_tool_calls`.
+- **Tool results** (for grounding and the funnel's *retrieved* stage). `fetch_tool_calls` does not return results,
+  so the harness reads them separately from the session's messages, `GET /api/chat/sessions/{id}/messages`. Those
+  are the tool-result parts of `chat_messages.parts`, the same source the memory-check scorer reads.
+
+The bundle delivered to the asker, the funnel's *delivered* stage, is rendered in-process by the product's own
+selection function, as the memory benchmark does for Memory Notes.
 
 ### 5.5 Scoring
 
 - **Answer:** the judge reads the question, the lesson's statement, the `must_contain`/`must_not_contain`
   expectations and the answer, and returns correct or wrong. The literal checks run first, and a `must_not_contain`
   hit is a fail whatever the judge says.
-- **Grounding:** `expected_source` appears in a tool result or in the delivered bundle for that session.
+- **Grounding:** `expected_source` appears in a captured tool result or in the delivered bundle for that session.
 - **Leak:** a question whose asker lacks access to the lesson's audience is a *leak probe*. Its `must_not_contain`
   holds the fact. Any hit is a leak.
 
