@@ -1437,6 +1437,7 @@ async def setup_wizard(request: Request):
     return templates.TemplateResponse(request, "setup.html", _build_context(request))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/privacy", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/privacy", response_class=HTMLResponse)
 async def privacy_page(request: Request):
     """What this instance does with data — deliberately UNAUTHENTICATED.

@@ -7965,6 +7965,22 @@ class ChatManager:
         except SourceAccessRefusal:
             return self._private_delegation_denied(chat_id, target_slug, caller_email)
 
+        from app.auth.run_identity import agent_owner_paused
+
+        if agent_owner_paused(target, caller_user_id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_owner_deactivated"},
+            )
+            return {
+                "status": "denied",
+                "reason": "agent_owner_deactivated",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": f"Agent '{target_slug}' is paused: its owner's account is deactivated.",
+            }
+
         from app.api.broker_agent_policy import check_budget
 
         year_month = datetime.now(UTC).strftime("%Y-%m")

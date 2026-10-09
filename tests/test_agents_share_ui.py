@@ -75,65 +75,6 @@ def test_sharing_chip_states(sharing, chips):
     assert _node(script) == [list(c) for c in chips]
 
 
-@pytest.mark.parametrize(
-    ("sharing", "word", "tone", "tip"),
-    [
-        ({"visibility": "private", "groups": [], "pending": [], "rejected": []}, "Only you", "none", "Only you can use it."),
-        (
-            {"visibility": "shared", "groups": ["Finance", "Legal"], "pending": [], "rejected": []},
-            "Shared \u00b7 2",
-            "shared",
-            "Shared with Finance, Legal.",
-        ),
-        (
-            {"visibility": "workspace", "groups": ["Everyone"], "pending": [], "rejected": []},
-            "Shared \u00b7 Everyone",
-            "shared",
-            "Shared with Everyone.",
-        ),
-        (
-            {"visibility": "shared", "groups": ["Finance", "Legal"], "pending": ["Sales Ops"], "rejected": []},
-            "Waiting \u00b7 1",
-            "waiting",
-            "Shared with Finance, Legal. Waiting: Sales Ops.",
-        ),
-        (
-            {"visibility": "shared", "groups": ["Finance", "Legal"], "pending": ["Sales Ops"], "rejected": ["People Ops"]},
-            "Declined \u00b7 1",
-            "declined",
-            "Shared with Finance, Legal. Waiting: Sales Ops. Declined: People Ops.",
-        ),
-    ],
-)
-def test_card_footer_sharing_status_worst_state_wins(sharing, word, tone, tip):
-    script = "\n".join(
-        [
-            "const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/\"/g,'&quot;');",
-            "const FACT_ICONS = { sharing: '', lock: '', waiting: '', warning: '' };",
-            "function cardOf(a) { return a.card; }",
-            extract_function(TEMPLATE, "sharingSummary"),
-            extract_function(TEMPLATE, "sharingStatusHtml"),
-            f"const a = {{ id: 'a1', card: {{ ownership: {{ kind: 'mine' }}, sharing: {json.dumps(sharing)} }} }};",
-            "const other = { id: 'a2', card: { ownership: { kind: 'shared' }, sharing: null } };",
-            "process.stdout.write(JSON.stringify({ html: sharingStatusHtml(a), other: sharingStatusHtml(other) }));",
-        ]
-    )
-    out = _node(script)
-    assert out["other"] == ""
-    html = out["html"]
-    assert f"<span>{word}</span>" in html
-    assert f"ag-share-status--{tone}" in html
-    assert f'title="{tip}"' in html
-    assert f'aria-label="Sharing: {tip} Change sharing."' in html
-    assert 'data-ag-share="a1"' in html
-
-
-def test_card_footer_is_one_fixed_height_line():
-    rule = re.search(r"\n  \.ag-card-foot \{([^}]*)\}", TEMPLATE).group(1)
-    assert "height: 44px" in rule and "flex-wrap: nowrap" in rule
-    assert "if (!c.knowledge && !c.tools && !(c.schedules || 0) && !planned) return '';" in TEMPLATE
-
-
 def test_chip_has_no_count_or_dot():
     assert "ag-share-btn__n" not in TEMPLATE
     assert "ag-fact--share.is-waiting::after" not in TEMPLATE

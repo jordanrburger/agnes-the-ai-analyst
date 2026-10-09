@@ -40,7 +40,9 @@ reaches it from an author or an API is never a second sanitizer's job; it
 cannot express raw HTML or images from a trusted source. A list that shows
 only its first few items behind "Show N more", or whose items open from a
 one-line summary to their detail (what `<details>` would do in HTML), is
-`CollapsibleList` from the barrel, placed in a section body. A table whose
+`CollapsibleList` from the barrel, placed in a section body. A vertical list that picks one item beside its detail (the
+chosen item filled, opening its description; arrow keys move the choice) is
+`ChoiceList` from the barrel. A table whose
 rows are edited in place and saved together (a mode per row, a name, a
 schedule only some rows use) is `EditableRows` from the barrel: `choice` and
 `text` columns, `enabledWhen` per cell, and a `validate` that sees every row so

@@ -14,6 +14,8 @@ the case it guards. Re-record deliberately (the `rendered` fixture below is
 the recorder). Re-recorded again for the one-line footer: sharing status on the
 left, a real Chat / Continue button on the right, the counters moved to a muted
 line above the divider and hidden when all zero, never to clear a red run you did not mean.
+Re-recorded again when the counters moved back INTO the footer as icon slots,
+after the sharing slot, each shown only when non-zero.
 
 This test extracts the CURRENT versions of the same functions (plus
 `cardOf`/`metaLineHtml`/`trailingControlHtml`), attaches each row's `card`
@@ -86,7 +88,7 @@ def rendered() -> dict:
             # `FACT_ICONS` is rendered by the `ico` macro at template time, so
             # the raw source holds Jinja, not JavaScript; the snapshot records
             # the slots with empty icons and pins everything around them.
-            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '', phone: '' };",
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', declined: '', chat: '', phone: '' };",
             "var CHAT_ENABLED = true, CAN_CHAT = true;",
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "mayEdit"),
