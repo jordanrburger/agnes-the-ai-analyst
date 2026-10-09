@@ -3494,8 +3494,12 @@ def test_a_failure_anywhere_inside_returns_error_and_never_raises(monkeypatch, s
     assert out["proposal_ids"] == ["prop_1"]
 
 
-def test_an_unreadable_argument_still_returns_a_result():
-    assert checks.request_memory_checks(None)["status"] in {"error", "disabled", "none"}
+@pytest.mark.parametrize("argument", [None, 42, [object.__new__(type("Unprintable", (), {"__str__": lambda self: 1 / 0}))]])
+def test_an_unreadable_argument_still_returns_a_result(monkeypatch, argument):
+    monkeypatch.setattr(checks, "get_memory_config", lambda: None)
+    assert checks.request_memory_checks(argument) == {
+        "status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": [],
+    }
 
 
 def test_the_job_is_prioritised_and_keyed_by_request_generation(monkeypatch):
@@ -3624,7 +3628,7 @@ def _enqueue(proposals: Sequence[Mapping]) -> dict | None:
 def _ids(proposal_ids: Any) -> list[str]:
     try:
         return [str(i) for i in proposal_ids or []]
-    except TypeError:
+    except Exception:
         return []
 
 
