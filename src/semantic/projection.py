@@ -565,6 +565,36 @@ def projected_metric_id(source: str, source_ref: str | None, model: dict, metric
     return _scoped_id(source, source_ref, _model_key(model), metric_name)
 
 
+def _stored_model_candidates(source: str, source_ref: str | None) -> dict[str, list[tuple[str, dict]]]:
+    from src.repositories import semantic_model_repo
+
+    rows = semantic_model_repo().list_all(source=source, source_ref=source_ref)
+    candidates: dict[str, list[tuple[str, dict]]] = {}
+    for row in rows:
+        if source_ref is None and row.get("source_ref"):
+            continue
+        document = row.get("document_json")
+        if isinstance(document, str):
+            try:
+                document = json.loads(document)
+            except ValueError:
+                continue
+        for model in (document or {}).get("semantic_model") or []:
+            if isinstance(model, dict):
+                candidates.setdefault(_model_key(model), []).append((row["id"], model))
+    return candidates
+
+
+def _stored_model_id(candidates: dict[str, list[tuple[str, dict]]], model: dict) -> str | None:
+    matches = candidates.get(_model_key(model)) or []
+    if len(matches) == 1:
+        return matches[0][0]
+    exact = {row_id for row_id, stored in matches if stored == model}
+    if len(exact) == 1:
+        return next(iter(exact))
+    return None
+
+
 @dataclass
 class ProjectionReport:
     metrics_written: int = 0
@@ -767,6 +797,7 @@ def project_document(
     # the docstring — to keep the prune off models this call never saw.
     model_prefixes: set[str] = set()
     seen_model_keys: set[str] = set()
+    stored_model_candidates = _stored_model_candidates(source, source_ref)
 
     for model in document_json.get("semantic_model") or []:
         model_name = model.get("name") or ""
@@ -993,6 +1024,7 @@ def project_document(
                 term=term,
                 definition=entry.get("definition") or "",
                 see_also=entry.get("see_also"),
+                model_uuid=_stored_model_id(stored_model_candidates, model),
                 source=source,
                 source_ref=source_ref,
                 refresh_fts=False,

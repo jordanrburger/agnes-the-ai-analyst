@@ -4206,6 +4206,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is never silently re-clamped on the worker."
             ),
         },
+        "ooxml_max_uncompressed_mb": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Largest total uncompressed size, in MiB, of every part of an Office package "
+                "(.docx/.pptx/.xlsx and their macro and template siblings, media and embeddings "
+                "included) that document conversion will open. A larger package is refused before "
+                "any parser reads it. 0 disables the check."
+            ),
+        },
+        "chat_extraction_memory_mb": {
+            "kind": "int",
+            "default": 4096,
+            "hint": (
+                "Address-space cap, in MiB, for the child process that extracts text from a "
+                "document too large to attach to a chat turn. A child that exceeds it fails and "
+                "frees its memory instead of taking the server down. 0 disables the cap, and a "
+                "negative or non-numeric value falls back to the default. An image that bundles "
+                "torch or Docling (the -rich variant) can need a higher value, or 0, because "
+                "importing them reserves a lot of address space."
+            ),
+        },
         "timeout_s": {
             "kind": "int",
             "default": 3600,
@@ -12325,11 +12347,50 @@ def update_table(
 
     invalidate_for_table(table_id)
 
-    return {
+    response: dict[str, Any] = {
         "id": table_id,
         "updated": list(updates.keys()),
         **_enforcement_mode_fields(table_registry_repo().get(table_id)),
     }
+    if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
+        response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+    return response
+
+
+def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:
+    from src.data_apps.packages import broad_share_risks_for_table
+
+    try:
+        risks = broad_share_risks_for_table(table_id)
+    except Exception:
+        logger.warning("data app share-risk lookup failed for table %s", table_id, exc_info=True)
+        return {"data_app_share_check": "failed"}
+    if not risks:
+        return {}
+    for risk in risks:
+        log_safe(
+            user_id=user_id,
+            action="data_app.broad_share_risk_on_policy",
+            resource=f"data_app:{risk['slug']}",
+            params={
+                "table_id": table_id,
+                "kind": risk["kind"],
+                "package_ids": risk["package_ids"],
+                "group_ids": risk["group_ids"],
+            },
+        )
+    hints = []
+    if any(risk["kind"] == "hosted" for risk in risks):
+        hints.append(
+            "The hosted data apps listed run in owner data identity, so every viewer sees the owner's "
+            "policy-filtered rows; switch them to data_identity='viewer' or unshare them."
+        )
+    if any(risk["kind"] == "linked" for risk in risks):
+        hints.append(
+            "The linked apps listed run outside Agnes: what each viewer sees depends on the identity the app "
+            "itself queries Agnes with, so check how it authenticates."
+        )
+    return {"data_app_share_warnings": risks, "hint": " ".join(hints)}
 
 
 class PolicyPreviewRequest(BaseModel):

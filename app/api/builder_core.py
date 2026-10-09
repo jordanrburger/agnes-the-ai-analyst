@@ -57,7 +57,7 @@ logger = logging.getLogger(__name__)
 #: appending to ``history``.
 MAX_HISTORY = 40
 MAX_MESSAGE_CHARS = 20000
-MAX_HISTORY_MESSAGE_CHARS = 4000
+MAX_HISTORY_TOTAL_CHARS = 80000
 
 
 class BuilderMessage(BaseModel):
@@ -78,8 +78,8 @@ class BuilderMessage(BaseModel):
     @field_validator("text", mode="before")
     @classmethod
     def _clip(cls, v: Any) -> Any:
-        if isinstance(v, str) and len(v) > MAX_HISTORY_MESSAGE_CHARS:
-            return v[:MAX_HISTORY_MESSAGE_CHARS]
+        if isinstance(v, str) and len(v) > MAX_MESSAGE_CHARS:
+            return v[:MAX_MESSAGE_CHARS]
         return v
 
 
@@ -413,11 +413,17 @@ def panel_prompt_section(
 
 
 def history_prompt_section(history: Sequence[BuilderMessage]) -> list[str]:
-    """Prompt lines replaying the transcript, capped at ``MAX_HISTORY``."""
     if not history:
         return []
+    kept: list[BuilderMessage] = []
+    remaining = MAX_HISTORY_TOTAL_CHARS
+    for m in reversed(history[-MAX_HISTORY:]):
+        if len(m.text) > remaining:
+            break
+        remaining -= len(m.text)
+        kept.append(m)
     lines = ["", "The conversation so far:"]
-    for m in history[-MAX_HISTORY:]:
+    for m in reversed(kept):
         who = "Author" if m.role == "user" else "You"
         lines.append(f"{who}: {m.text}")
     return lines

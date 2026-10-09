@@ -63,6 +63,7 @@ from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_
 from cli.config import conversation_link
 from cli.client import api_delete as _sandbox_api_delete
 from cli.error_render import agent_not_found_access_hint, render_error
+from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
@@ -397,7 +398,7 @@ def chat_upload(
     with file.open("rb") as fh:
         resp = api_post(
             "/api/chat/uploads",
-            files={"file": (file.name, fh, _guess_content_type(file))},
+            files={"file": (safe_upload_name(file.name), fh, _guess_content_type(file))},
             data=data,
         )
 

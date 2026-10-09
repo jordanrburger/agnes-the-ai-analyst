@@ -149,6 +149,23 @@ happened to assert through an admin token — silently vacuous instead of red.
   Reviewers (`agnes-reviewer-rbac`) apply this by reading the assertion, not
   a script.
 
+**Feature coverage says how much effort a new test deserves.** A feature is
+something a user or API caller relies on: an API router module, a CLI command
+group, a connector, an MCP foundation tool, a page or a worker job kind, all
+derived from the code by `scripts/dev/feature_coverage.py`. Each one should
+have a test at some level, end to end through the API, CLI or page included.
+The merge queue measures it: `scripts/dev/feature_trace.py` records which
+product functions the full suite ran, and the `feature-coverage` job in
+`ci.yml` reports the covered share and the uncovered features by area. Before
+writing a test, run `python3 scripts/dev/feature_coverage.py --feature <path or
+name>`: a covered feature gets a new test only under a named exception, an
+uncovered one gets basic coverage (the main use case, one refusal, one
+boundary), a handful of tests. `--uncovered` lists every gap. It reads the
+latest artifact of a commit that landed on `main`, through `gh`, and, without one, falls back to a
+static proxy (a test file names the feature) and says so. The weekly
+`test-health` report adds a sampled mutation score per area as an overview;
+it is never a target, a gate or a per-PR warning.
+
 ## Verification loop
 
 Before claiming a change is done, run the checks cheapest-first and fix what
@@ -211,6 +228,8 @@ the root `conftest.py` and `scripts/dev/impacted_tests.py`; ratchets in
 `tests/test_test_lanes.py`, including the stop on broad local runs and a check
 that no agent instruction names the fast lane as a command without
 `--broad-local`.
+
+The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 -m scripts.dev.test_health_report --since "7 days ago"` (add `--with-ci --with-coverage` when `gh` is signed in).
 
 **A merge-magnet change** — `src/db.py`, the repository factory,
 `tests/conftest.py` or `app/main.py` — gets a stratified sample of every area
