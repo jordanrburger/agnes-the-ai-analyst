@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import time
+
+import pytest
+import sqlalchemy as sa
+
+pytestmark = pytest.mark.pg
+
+
+@pytest.fixture
+def store(pg_engine_with_schema, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    from src.corporate_memory import review
+
+    monkeypatch.setattr(
+        review, "get_memory_config", lambda: {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    )
+    from src.repositories import improvement_proposals_repo, memory_domains_repo, memory_signals_repo
+
+    memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    return memory_signals_repo(), improvement_proposals_repo()
+
+
+class Scripted:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = 0
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        self.calls += 1
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def _create(statement="Our fiscal year starts in July."):
+    return {
+        "action": "create",
+        "target_id": "",
+        "conflict_item_ids": [],
+        "title": "fiscal year",
+        "statement": statement,
+        "domain_ids": ["md_finance"],
+        "reason": "new",
+    }
+
+
+def _capture(signals, call, *, statement="Our fiscal year starts in July.", user="u1", confirmed=True, thread="s1"):
+    return signals.record_direct(
+        origin="explicit_capture",
+        source="chat",
+        thread_id=thread,
+        user_id=user,
+        subject="fiscal year",
+        statement=statement,
+        pii_findings=[],
+        confirmed_by_user=confirmed,
+        turn_id="t1",
+        capture_id=call,
+    )
+
+
+def _run(extractor, **kw):
+    from src.corporate_memory.improvement_agent import run_improvement
+
+    return run_improvement(extractor, deadline=time.monotonic() + 60, **kw)
+
+
+def test_a_direct_signal_becomes_a_proposal_and_is_consumed(store):
+    signals, proposals = store
+    signal = _capture(signals, "n1")
+    stats = _run(Scripted(_create()), direct_only=True)
+    assert stats["direct_signals"] == 1 and len(stats["proposal_ids"]) == 1
+    proposal = proposals.get(stats["proposal_ids"][0])
+    assert [(e["source"], e["thread_id"]) for e in proposal["evidence"]] == [("chat", "s1")]
+    assert signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
+    with signals._engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT consumed_by_proposal_id FROM memory_signals WHERE id = :id"), {"id": signal["id"]}
+        ).first()
+    assert row[0] == stats["proposal_ids"][0]
+
+
+def test_two_facts_from_one_turn_become_two_proposals(store):
+    signals, proposals = store
+    _capture(signals, "n1", statement="Our fiscal year starts in July.")
+    _capture(signals, "n2", statement="Test orders never count as revenue.")
+    stats = _run(Scripted(_create(), _create("Test orders never count as revenue.")), direct_only=True)
+    assert stats["direct_signals"] == 2 and len(stats["proposal_ids"]) == 2
+
+
+def test_unconfirmed_evidence_does_not_count_as_support(store):
+    signals, proposals = store
+    _capture(signals, "n1", user="u1", confirmed=True, thread="s1")
+    _capture(signals, "n2", user="u2", confirmed=False, thread="s2")
+    stats = _run(Scripted(_create()), direct_only=True)
+    proposal = proposals.get(stats["proposal_ids"][0])
+    assert len(proposal["evidence"]) == 2
+    assert proposal["support_distinct_users"] == 1
+
+
+def test_two_runs_never_decide_the_same_direct_signal(store):
+    signals, _ = store
+    _capture(signals, "n1")
+    first = signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    second = signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)
+    assert len(first) == 1 and second == []
+
+
+def test_an_expired_claim_is_retried_and_gives_up_after_max_attempts(store):
+    signals, _ = store
+    _capture(signals, "n1")
+    for _ in range(3):
+        claimed = signals.claim_direct(limit=10, lease_seconds=0, max_attempts=3)
+        assert len(claimed) == 1
+        signals.release_direct(claimed[0]["id"])
+    assert signals.claim_direct(limit=10, lease_seconds=0, max_attempts=3) == []
+
+
+def test_a_failed_decision_releases_the_claim(store):
+    signals, _ = store
+    _capture(signals, "n1")
+    stats = _run(Scripted(RuntimeError("boom")), direct_only=True)
+    assert stats["proposal_ids"] == []
+    assert len(signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)) == 1
+
+
+def test_a_stopped_run_releases_the_claim(store):
+    from connectors.llm.exceptions import LLMRateLimitError
+
+    signals, _ = store
+    _capture(signals, "n1")
+    stats = _run(Scripted(LLMRateLimitError("slow down")), direct_only=True)
+    assert stats["stopped_early"] is True and stats["proposal_ids"] == []
+    assert len(signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)) == 1
+
+
+def test_direct_only_leaves_conversation_signals_for_the_scheduled_run(store):
+    from datetime import UTC, datetime
+
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    signals, _ = store
+    signals.replace_for_conversation(
+        source="chat",
+        thread_id="c9",
+        conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[
+            {
+                "signal_ordinal": 0,
+                "user_id": "u1",
+                "signal_kind": "user_taught",
+                "subject": "definition of bench",
+                "statement": "Bench means the is_bench flag.",
+                "evidence_quote": "bench is the is_bench flag",
+                "evidence_turn_ids": [2],
+                "audience_hint": "org-wide",
+                "entities": [],
+                "pii_findings": [],
+                "model": "m",
+            }
+        ],
+    )
+    extractor = Scripted()
+    stats = _run(extractor, direct_only=True)
+    assert extractor.calls == 0 and stats["conversations"] == 0

@@ -253,6 +253,49 @@ class MemorySignalsPgRepository:
             )
             return signal
 
+    def claim_direct(self, *, limit: int, lease_seconds: int, max_attempts: int) -> list[dict[str, Any]]:
+        table = self._table
+        now = sa.func.now()
+        candidates = (
+            sa.select(table.c.id)
+            .where(
+                table.c.origin != ORIGIN_SESSION_ANALYSIS,
+                table.c.consumed_at.is_(None),
+                table.c.attempts < max_attempts,
+                sa.or_(table.c.claimed_until.is_(None), table.c.claimed_until <= now),
+            )
+            .order_by(table.c.created_at, table.c.id)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+            .scalar_subquery()
+        )
+        stmt = (
+            sa.update(table)
+            .where(table.c.id.in_(candidates))
+            .values(
+                claimed_until=now + sa.func.make_interval(0, 0, 0, 0, 0, 0, lease_seconds),
+                attempts=table.c.attempts + 1,
+            )
+            .returning(*table.c)
+        )
+        with self._engine.begin() as conn:
+            rows = [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+        return sorted(rows, key=lambda r: (r["created_at"], r["id"]))
+
+    def mark_direct_consumed(self, signal_id: str, *, proposal_id: str | None) -> None:
+        table = self._table
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(table)
+                .where(table.c.id == signal_id)
+                .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id, claimed_until=None)
+            )
+
+    def release_direct(self, signal_id: str) -> None:
+        table = self._table
+        with self._engine.begin() as conn:
+            conn.execute(sa.update(table).where(table.c.id == signal_id).values(claimed_until=None))
+
     def count_direct_since(self, *, origin: str, user_id: str, since: datetime) -> int:
         table = self._table
         stmt = sa.select(sa.func.count()).where(

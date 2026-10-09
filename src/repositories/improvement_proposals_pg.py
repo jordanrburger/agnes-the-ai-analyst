@@ -30,6 +30,7 @@ _EVIDENCE_FIELDS = (
     "evidence_quote",
     "conversation_end",
     "legacy_item_id",
+    "confirmed_by_user",
 )
 
 
@@ -98,7 +99,11 @@ class ImprovementProposalsPgRepository:
     def _refresh_support(self, conn: Connection, proposal_id: str) -> None:
         support = (
             sa.select(sa.func.count(sa.distinct(self._evidence.c.user_id)))
-            .where(self._evidence.c.proposal_id == proposal_id, self._evidence.c.user_id.is_not(None))
+            .where(
+                self._evidence.c.proposal_id == proposal_id,
+                self._evidence.c.user_id.is_not(None),
+                self._evidence.c.confirmed_by_user.is_not(False),
+            )
             .scalar_subquery()
         )
         conn.execute(
