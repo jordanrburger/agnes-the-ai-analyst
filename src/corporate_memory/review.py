@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.check_adoption import adopt_checks
 from src.corporate_memory.payload import merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -145,6 +146,7 @@ def decide(
         if decision == "approve":
             _validate(proposal["action"], payload)
             item = _apply(conn, proposal, payload, actor_id, curated)
+        adopt_checks(conn, proposal={**proposal, "payload": payload}, item=item, decision=decision)
         proposals.mark_decided(
             proposal_id,
             status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
