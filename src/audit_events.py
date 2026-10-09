@@ -1693,6 +1693,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents).",
     ),
+    "admin.agent_tools_inspect": AuditEvent(
+        "admin.agent_tools_inspect",
+        "read",
+        "An admin looked up which passthrough tools a named person would have on an agent "
+        "(GET /api/admin/agents/{agent_id}/tools). Read-only: no run, token or upstream call is made.",
+    ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),

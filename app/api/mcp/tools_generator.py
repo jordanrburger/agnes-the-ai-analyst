@@ -372,10 +372,22 @@ def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None)
     )
 
 
+def http_members(catalog: PassthroughCatalog, authority: Any) -> List[Dict[str, Any]]:
+    from app.api.mcp_passthrough import _visible_passthrough_tools
+
+    if not catalog.by_tool_id:
+        return []
+    visible = _visible_passthrough_tools(
+        authority,
+        catalog_rows=list(catalog.by_tool_id.values()),
+        sources=catalog.sources,
+    )
+    return [catalog.by_tool_id[tool["tool_id"]] for tool in visible if tool.get("tool_id") in catalog.by_tool_id]
+
+
 def _visible_catalog_rows(
     catalog: PassthroughCatalog, caller: Any, caller_agent_id: Optional[str] = None
 ) -> List[Dict[str, Any]]:
-    from app.api.mcp_passthrough import _visible_passthrough_tools
     from app.api.mcp_policy import agent_call_authority, credential_agent_id
 
     if not catalog.by_tool_id:
@@ -383,12 +395,7 @@ def _visible_catalog_rows(
     caller = _active_caller(caller)
     if caller_agent_id is None:
         caller_agent_id = credential_agent_id(caller)
-    visible = _visible_passthrough_tools(
-        agent_call_authority(caller, caller_agent_id),
-        catalog_rows=list(catalog.by_tool_id.values()),
-        sources=catalog.sources,
-    )
-    return [catalog.by_tool_id[tool["tool_id"]] for tool in visible if tool.get("tool_id") in catalog.by_tool_id]
+    return http_members(catalog, agent_call_authority(caller, caller_agent_id))
 
 
 def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = None) -> set[str]:

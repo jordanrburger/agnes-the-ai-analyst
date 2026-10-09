@@ -6776,6 +6776,53 @@ class TestAdminAgentsInventorySmoke:
         assert client.get("/api/admin/agents", headers=_analyst_headers(s)).status_code == 403
 
 
+class TestAgentEffectiveToolsetSmoke:
+    COVERED_ROUTES = {"GET /api/v1/agents/{slug}/tools", "GET /api/admin/agents/{agent_id}/tools"}
+
+    def test_self_and_admin_views_answer_on_both_backends(self, seeded_app_both):
+        from src.db import SYSTEM_ADMIN_GROUP
+        from src.repositories import agents_repo, mcp_sources_repo, tool_registry_repo, user_groups_repo
+        from src.repositories.tool_registry import PASSTHROUGH
+
+        s = seeded_app_both
+        client = s["client"]
+        agents_repo().create(
+            id="smoke-toolset-agent",
+            owner_user_id="admin1",
+            name="Smoke toolset agent",
+            slug="smoke-toolset-agent",
+            status="ready",
+        )
+        mcp_sources_repo().upsert(
+            id="smoke-toolset-src", name="Smoke toolset", transport="stdio", command="/bin/true", args=[]
+        )
+        tool_registry_repo().upsert(
+            tool_id="smoke-toolset-src.ping",
+            source_id="smoke-toolset-src",
+            original_name="ping",
+            exposed_name="smoke_toolset_ping",
+            mode=PASSTHROUGH,
+        )
+        admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+        tool_registry_repo().add_grant("smoke-toolset-src.ping", admin_group["id"])
+
+        own = client.get("/api/v1/agents/smoke-toolset-agent/tools", headers=_admin_headers(s))
+        assert own.status_code == 200, own.text
+        assert own.json()["check"] == "ok"
+        assert [t["tool_id"] for t in own.json()["tools"]] == ["smoke-toolset-src.ping"]
+
+        seen = client.get("/api/admin/agents/smoke-toolset-agent/tools?user=admin@test.com", headers=_admin_headers(s))
+        assert seen.status_code == 200, seen.text
+        assert seen.json()["evaluated_user_id"] == "admin1"
+        assert [t["tool_id"] for t in seen.json()["tools"]] == ["smoke-toolset-src.ping"]
+        assert (
+            client.get(
+                "/api/admin/agents/smoke-toolset-agent/tools?user=admin@test.com", headers=_analyst_headers(s)
+            ).status_code
+            == 403
+        )
+
+
 class TestDataPackageOverviewSmoke:
     """The read model behind the package detail page, on both backends.
 

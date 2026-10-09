@@ -331,6 +331,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    "/api/v1/agents/{slug}/tools": ("agent tools", "agent_tools"),
     # Agent run history (agent-operations-surface design, wave 1).
     "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
     # `agnes agent run` became a group (show | outcome) with §G; the bare
@@ -1424,6 +1425,11 @@ _EXEMPT: dict[str, str] = {
         "incident-response click taken while looking at who owned what, not a "
         "scriptable analyst task, so no CLI verb; and an agent must not hold a "
         "lever that deletes other people's agents, so no MCP tool"
+    ),
+    "/api/admin/agents/{agent_id}/tools": (
+        "admin diagnostic of another person's effective tools on an agent, read-only "
+        "with no execution path (CLI: `agnes admin mcp effective-tools`). An agent must "
+        "not inspect other people's access, same posture as /api/admin/agents, so no MCP tool"
     ),
     "/api/admin/agents/{agent_id}/revoke-tokens": (
         "admin-console governance write behind /admin/agents: revoking every "
