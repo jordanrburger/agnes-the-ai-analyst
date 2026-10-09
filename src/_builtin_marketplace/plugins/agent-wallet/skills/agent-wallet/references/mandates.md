@@ -36,6 +36,22 @@ tied to one chat session.
   page. A person revoking someone else's mandate is refused
   (`finance_revocation_required`).
 
+## Sharing a budget (agent owner)
+
+The agent's owner can let people and groups spend from their standing mandate:
+`agnes wallet mandate update <id> --spender user:<email> --spender group:<id>`
+(whole list; `--no-spenders` empties it) or `--spender` on create. Only the owner
+can share, only on the standing mandate of their own agent, at most 50 entries,
+and each person must be able to run the agent. A person's own mandate is always
+used first and an exhausted one never falls back to the shared budget; the shared
+budget applies only when they have no active mandate of their own, and the result
+tells them so. Spenders count against the owner's allowance and mandate. A spender
+sees their own purchases and no balance (`agnes wallet funding --agent <id>` says
+whose budget pays). Removing spenders alone is allowed while a purchase is being
+reserved and that purchase is refused before it is signed; adding spenders, or
+editing terms together with them, waits for it (`purchase_in_flight`). Writing the
+list is a person-only action with no MCP tool.
+
 ## For one run
 
 - Agent API: `POST /api/v1/agents/{slug}/responses` may carry `mandate:
