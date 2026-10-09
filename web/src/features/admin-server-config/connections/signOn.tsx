@@ -13,7 +13,7 @@ type OktaStatus = components['schemas']['OktaSourceStatus']
 type OktaTest = components['schemas']['OktaTestResult']
 
 const PG_ONLY_NOTE = 'Available on servers that use the Postgres database.'
-const CLASSIC = '/admin/server-config'
+const CLASSIC = '/admin/server-config/classic'
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
 
