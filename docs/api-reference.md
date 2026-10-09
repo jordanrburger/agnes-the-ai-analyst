@@ -7105,7 +7105,12 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 (the live definition still hashes to a non-revoked approval), `lapsed` (an
 approval exists but the definition changed since) or `none`, with `approval_id`,
 `definition_hash`, `owner`, `approved_by`, `approved_at`, `admin_override`,
-`max_age_s` and the approved `contract`. On the DuckDB app-state backend `state`
+`max_age_s` and the approved `contract`. `scope` is always `contract`: the approval certifies the contract's
+calculation, which is what verified numbers use, not the metric's canonical `sql`
+text. The contract `aggregate` must equal the metric's own `expression` when it has
+one (`422 aggregate_mismatch`); predicates, dimensions and grains are the approver's
+explicit additions. Deleting a metric through `DELETE /api/admin/metrics/{metric_id}`
+revokes its approvals and removes its owner. On the DuckDB app-state backend `state`
 is `unavailable`.
 
 A metric is approved under an explicit contract: one registered `table`, one

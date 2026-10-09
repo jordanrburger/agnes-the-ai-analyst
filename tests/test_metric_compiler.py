@@ -41,6 +41,10 @@ def _compile(request=None, **contract):
         "SUM(amount) FILTER (WHERE x > 1)",
         "SUM(CAST(amount AS STRUCT(a INT)))",
         "COUNT(*, (SELECT 1))",
+        "SUM(CAST(amount AS DECIMAL(99, 2)))",
+        "SUM(CAST(amount AS DECIMAL(10, 20)))",
+        "SUM(CAST(amount AS DECIMAL(0, 0)))",
+        "SUM(CAST(amount AS DOUBLE(5)))",
     ],
 )
 def test_aggregate_outside_the_allowlist_is_refused(aggregate):

@@ -4007,6 +4007,17 @@
             ],
             "title": "Reason"
           },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
           "state": {
             "title": "State",
             "type": "string"

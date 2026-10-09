@@ -205,6 +205,37 @@ async def delete_metric(
     deleted = repo.delete(metric_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Metric '{metric_id}' not found")
+    _drop_governance(metric_id, user)
+
+
+def _drop_governance(metric_id: str, user: dict) -> None:
+    from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo
+
+    try:
+        revoked = metric_approvals_repo().revoke_active(metric_id, user["id"], "metric deleted")
+        owner = metric_owners_repo().get(metric_id)
+        if owner:
+            metric_owners_repo().delete(metric_id)
+    except RequiresPostgresBackend:
+        return
+    if revoked:
+        log_safe(
+            user_id=user.get("id"),
+            action="metric.revoke",
+            resource=f"metric:{metric_id}"[:256],
+            params={"approval_ids": revoked, "reason": "metric_deleted"},
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
+    if owner:
+        log_safe(
+            user_id=user.get("id"),
+            action="metric.owner_remove",
+            resource=f"metric:{metric_id}"[:256],
+            params={"previous_owner_user_id": owner["owner_user_id"], "reason": "metric_deleted"},
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
 
 
 @router.post("/api/admin/metrics/import", status_code=200)

@@ -916,7 +916,11 @@ are outside it. An approval row (`metric_approvals`) is immutable except for
 revocation; a metric's state is `approved` when a non-revoked row's hash still
 equals the hash recomputed from the live row and that row's contract,
 `lapsed` when non-revoked rows exist but none match, and `none` otherwise.
-`metric_owners` holds the owner; a metric without one cannot be approved.
+The approval's `scope` is `contract`: it certifies the contract's calculation, which
+is what verified numbers use, not the canonical `sql` text, and the contract
+`aggregate` must equal the metric's own `expression`. Deleting a metric through the
+admin API revokes its approvals and clears its owner; sync and projection prunes do
+not, so a re-synced identical metric keeps its approval. `metric_owners` holds the owner; a metric without one cannot be approved.
 `PUT /api/metric-approvals/{id}` accepts as `expected_definition_hash` either
 the hash with the submitted contract or the metric-only hash from
 `approval-preview`, so an approver can edit the prefilled contract.

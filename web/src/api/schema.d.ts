@@ -30856,6 +30856,8 @@ export interface components {
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Reason */
             reason?: string | null;
+            /** Scope */
+            scope?: string | null;
             /** State */
             state: string;
         };

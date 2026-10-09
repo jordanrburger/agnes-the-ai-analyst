@@ -211,6 +211,16 @@ def _check_column(node: exp.Column, path: str, findings: list[Finding]) -> None:
         findings.append(Finding(path, "invalid_identifier", f"column '{name}' is not a plain identifier"))
 
 
+def _cast_params_within_bounds(kind: Any, values: list[int]) -> bool:
+    if kind == exp.DataType.Type.DECIMAL:
+        precision = values[0]
+        scale = values[1] if len(values) == 2 else 0
+        return len(values) <= 2 and 1 <= precision <= 38 and 0 <= scale <= precision
+    if kind in (exp.DataType.Type.VARCHAR, exp.DataType.Type.TEXT):
+        return len(values) == 1 and 1 <= values[0] <= 65535
+    return False
+
+
 def _check_cast(node: exp.Cast, path: str, findings: list[Finding]) -> None:
     target = node.args.get("to")
     if not isinstance(target, exp.DataType) or target.this not in _ALLOWED_CAST_TYPES:
@@ -219,12 +229,20 @@ def _check_cast(node: exp.Cast, path: str, findings: list[Finding]) -> None:
     if target.args.get("nested") or target.args.get("kind"):
         findings.append(Finding(path, "cast_type_not_allowed", "nested CAST types are not allowed"))
         return
+    values: list[int] = []
     for param in target.expressions:
         if not (
-            isinstance(param, exp.DataTypeParam) and isinstance(param.this, exp.Literal) and not param.this.is_string
+            isinstance(param, exp.DataTypeParam)
+            and isinstance(param.this, exp.Literal)
+            and not param.this.is_string
+            and param.this.this.isdigit()
         ):
             findings.append(Finding(path, "cast_type_not_allowed", "CAST type parameters must be integers"))
             return
+        values.append(int(param.this.this))
+    if values and not _cast_params_within_bounds(target.this, values):
+        findings.append(Finding(path, "cast_type_not_allowed", "CAST type parameters are out of range"))
+        return
     if node.args.get("format") is not None:
         findings.append(Finding(path, "cast_format_not_allowed", "CAST formats are not allowed"))
 

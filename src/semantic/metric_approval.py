@@ -18,6 +18,7 @@ from src.semantic.metric_contract import (
     ALLOWED_GRAINS,
     ContractInvalid,
     Finding,
+    canonical_aggregate,
     definition_hash,
     normalize_contract,
 )
@@ -51,6 +52,7 @@ def evaluate_approval(
         "admin_override": None,
         "max_age_s": None,
         "contract": None,
+        "scope": "contract",
     }
     if not active_rows:
         return block
@@ -112,13 +114,35 @@ def probe_contract(contract: dict[str, Any], relation: str, today: Any) -> list[
     return findings
 
 
+def aggregate_findings(metric: dict[str, Any], normalized: dict[str, Any]) -> list[Finding]:
+    expression = metric.get("expression")
+    if not expression:
+        return []
+    try:
+        canonical = canonical_aggregate(expression, "aggregate")
+    except ContractInvalid:
+        return [Finding("aggregate", "metric_expression_unsupported", "the metric's own expression is not approvable")]
+    if canonical != normalized["aggregate"]:
+        return [
+            Finding(
+                "aggregate",
+                "aggregate_mismatch",
+                f"contract aggregate must equal the metric's expression: {canonical}",
+            )
+        ]
+    return []
+
+
 def table_findings(metric: dict[str, Any], normalized: dict[str, Any], today: Any) -> list[Finding]:
     table = metric_table(metric)
     if table is None:
         return [Finding("table", "metric_table_unresolved", "the metric must reference exactly one registered table")]
     if normalized["table"] != table["id"]:
         return [Finding("table", "table_mismatch", f"contract table must be the metric's table '{table['id']}'")]
-    column_findings = column_existence_findings(normalized, table["id"])
+    aggregate_finding = aggregate_findings(metric, normalized)
+    if aggregate_finding:
+        return aggregate_finding
+    column_findings = column_existence_findings(normalized, table["id"], table["name"])
     if column_findings:
         return column_findings
     return probe_contract(normalized, table["name"], today)
@@ -135,13 +159,14 @@ def referenced_columns(contract: dict[str, Any]) -> list[tuple[str, str]]:
     return found
 
 
-def table_column_names(table_id: str) -> set[str]:
-    profile = profile_repo().get(table_id) or {}
+def table_column_names(table_id: str, table_name: str) -> set[str]:
+    profiles = profile_repo()
+    profile = profiles.get(table_name) or profiles.get(table_id) or {}
     return {str(c["name"]).lower() for c in profile.get("columns") or [] if c.get("name")}
 
 
-def column_existence_findings(contract: dict[str, Any], table_id: str) -> list[Finding]:
-    known = table_column_names(table_id)
+def column_existence_findings(contract: dict[str, Any], table_id: str, table_name: str) -> list[Finding]:
+    known = table_column_names(table_id, table_name)
     if not known:
         return [Finding("table", "columns_unknown", f"column metadata for table '{table_id}' is not available yet")]
     return [

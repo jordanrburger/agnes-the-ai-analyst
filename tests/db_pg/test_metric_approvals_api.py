@@ -17,7 +17,7 @@ def approvals_env(tmp_path, monkeypatch, pg_engine):
     from app.auth.jwt import create_access_token
     from src.repositories import metric_repo, profile_repo, table_registry_repo
 
-    table_registry_repo().register(id="subs", name="subs", source_type="local", query_mode="local")
+    table_registry_repo().register(id="subs_tbl", name="subs", source_type="local", query_mode="local")
     profile_repo().save(
         "subs",
         {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]},
@@ -66,7 +66,7 @@ def test_owner_approves_and_state_follows_the_definition(approvals_env):
 
     preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
     assert preview["eligible"] is True
-    assert preview["contract"]["table"] == "subs"
+    assert preview["contract"]["table"] == "subs_tbl"
     assert preview["contract"]["required_predicates"] == ["status = 'active'"]
 
     approved = _approve(client, admin_token)
@@ -201,3 +201,25 @@ def test_table_without_column_metadata_is_not_eligible(approvals_env):
     preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
     assert preview["eligible"] is False
     assert any(f["code"] == "columns_unknown" for f in preview["findings"])
+
+
+def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    response = _approve(client, admin_token, aggregate="COUNT(*)")
+    assert response.status_code == 422
+    findings = response.json()["detail"]["findings"]
+    assert any(f["code"] == "aggregate_mismatch" for f in findings)
+
+
+def test_deleting_and_recreating_a_metric_drops_its_old_sign_off(approvals_env):
+    client, admin_token, _ = approvals_env
+    from src.repositories import metric_repo
+
+    _assign_owner(client, admin_token)
+    assert _approve(client, admin_token).status_code == 200
+    assert client.delete(f"/api/admin/metrics/{METRIC_ID}", headers=_h(admin_token)).status_code == 204
+    create_metric(metric_repo())
+    shown = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()
+    assert shown["approval"]["state"] == "none"
+    assert shown["approval"]["owner"] is None

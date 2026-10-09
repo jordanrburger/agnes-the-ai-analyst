@@ -70,6 +70,7 @@ class ApprovalBlock(BaseModel):
     admin_override: bool | None = None
     max_age_s: int | None = None
     contract: dict[str, Any] | None = None
+    scope: str | None = None
 
 
 class ApprovalFinding(BaseModel):
@@ -297,7 +298,8 @@ def approve_metric(
         result="success",
         client_kind=client_kind_from_user(user),
     )
-    return evaluate_approval(metric, approvals.list_active(metric_id), owner)
+    fresh = metric_repo().get(metric_id) or metric
+    return evaluate_approval(fresh, approvals.list_active(metric_id), owner)
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)
