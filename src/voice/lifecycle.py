@@ -71,6 +71,34 @@ def chat_session_id_for(call_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agnes:voice-call:{call_id}"))
 
 
+HANDOFF_LEAD = "The caller now continues this conversation in text. Their message follows."
+
+
+def engine_handoff_context(session_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, chat_message_repo
+
+    try:
+        call = _calls().get_by_chat_session_id(session_id)
+    except RequiresPostgresBackend:
+        return None
+    if call is None:
+        return None
+    prefix = f"{call['id']}:"
+    messages = chat_message_repo().list_messages(session_id)
+    if any(m.role == "assistant" and not (m.client_msg_id or "").startswith(prefix) for m in messages):
+        return None
+    by_client_id = {m.client_msg_id: m.content for m in messages if m.client_msg_id}
+    seed = by_client_id.get(f"{prefix}seed")
+    if not seed:
+        return None
+    parts = [seed]
+    summary = by_client_id.get(f"{prefix}summary")
+    if summary:
+        parts.append(f"Summary of the call:\n{summary}")
+    parts.append(HANDOFF_LEAD)
+    return "\n\n".join(parts)
+
+
 def lease_owner() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 

@@ -321,3 +321,21 @@ def test_transcript_session_id_is_a_stable_engine_uuid():
     assert str(uuid.UUID(first)) == first
     assert chat_session_id_for("4297d68e14654c92b889361324876c65") == first
     assert chat_session_id_for("5297d68e14654c92b889361324876c65") != first
+
+
+def test_engine_handoff_carries_the_call_until_the_engine_answers(env):
+    from src.repositories import chat_message_repo
+    from src.voice.lifecycle import HANDOFF_LEAD, engine_handoff_context, finalize_call
+
+    cid = _connected_with_chunks()
+    assert finalize_call(cid, "ended", "hangup")
+    session_id = chat_session_id_for(cid)
+    context = engine_handoff_context(session_id)
+    assert context is not None
+    assert "Hello, is the report ready?" in context and "Yes, it went out this morning." in context
+    assert context.endswith(HANDOFF_LEAD)
+    chat_message_repo().append_message(session_id=session_id, role="user", content="What did we agree?")
+    assert engine_handoff_context(session_id) == context
+    chat_message_repo().append_message(session_id=session_id, role="assistant", content="The report went out.")
+    assert engine_handoff_context(session_id) is None
+    assert engine_handoff_context(str(uuid.uuid4())) is None
