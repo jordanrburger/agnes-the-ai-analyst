@@ -263,12 +263,25 @@ STATE_CASES = [
     ),
     ({"review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
     (
+        {"review_decision": "REVIEW_REQUIRED", "author_association": "COLLABORATOR"},
+        30,
+        State.APPROVAL_NEEDS_HUMAN,
+        Verdict.ESCALATE,
+    ),
+    (
+        {"review_decision": "REVIEW_REQUIRED", "author_type": "Bot", "author_association": "CONTRIBUTOR"},
+        30,
+        State.APPROVAL_NEEDS_HUMAN,
+        Verdict.ESCALATE,
+    ),
+    (
         {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(30)},
         34,
         State.AWAITING_APPROVAL,
         Verdict.ESCALATE,
     ),
     ({}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
+    ({"release_cut": True, "author_type": "Bot"}, 30, State.RELEASE_CUT_TO_QUEUE, Verdict.ESCALATE),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 30, State.IN_QUEUE, Verdict.WAIT),
     ({"auto_merge_since": _at(21), "queued_since": _at(22)}, 83, State.IN_QUEUE, Verdict.ESCALATE),
     ({"auto_merge_since": _at(21)}, 30, State.AWAITING_QUEUE, Verdict.WAIT),
@@ -379,6 +392,38 @@ def test_parse_reads_the_latest_devin_verdict_and_the_approval_after_it():
     assert signals.devin_verdict is not None and signals.devin_verdict.kind == "issues"
     assert signals.approved_at is not None and signals.approved_at > signals.devin_verdict.at
     assert signals.unanswered_devin_verdict is None
+
+
+def test_parse_reads_who_the_bridge_would_approve():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    pushed = datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC)
+    assert not parse_signals(raw, pushed_at=pushed, bridge_last_success_at=None).bridge_skips_author
+    raw.update(author={"login": "dependabot", "__typename": "Bot"}, authorAssociation="CONTRIBUTOR")
+    assert parse_signals(raw, pushed_at=pushed, bridge_last_success_at=None).bridge_skips_author
+
+
+def test_an_unapproved_release_cut_waits_for_its_own_approver():
+    decision = _decide(_ready(release_cut=True, author_type="Bot", review_decision="REVIEW_REQUIRED"))
+    assert (decision.state, decision.verdict) == (State.AWAITING_APPROVAL, Verdict.WAIT)
+
+
+def test_a_release_cut_is_never_told_to_arm_auto_merge():
+    decision = _decide(_ready(release_cut=True, author_type="Bot"))
+    assert "--auto" not in decision.step
+    assert f"gh pr merge {decision.pr} --merge" in decision.step
+
+
+def test_parse_reads_the_release_cut_label():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["labels"] = {"nodes": [{"name": "release-cut"}]}
+    assert parse_signals(
+        raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None
+    ).release_cut
+
+
+def test_an_approved_pr_by_an_outside_collaborator_goes_on_to_the_queue():
+    decision = _decide(_ready(author_association="COLLABORATOR"))
+    assert decision.state == State.AUTO_MERGE_OFF
 
 
 def test_a_merged_pr_with_more_than_a_page_of_threads_is_still_done(monkeypatch):

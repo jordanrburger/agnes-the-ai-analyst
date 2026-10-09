@@ -23,6 +23,8 @@ DEVIN_VERDICT_RE = re.compile(
 DEVIN_OUT_OF_DATE = "This report is out of date"
 DEVIN_RETRY_COMMAND = "/devin review"
 BRIDGE_WORKFLOW = "devin-clean-approves.yml"
+BRIDGE_APPROVES = frozenset({"MEMBER", "OWNER"})
+RELEASE_CUT_LABEL = "release-cut"
 REQUIRED_CHECKS = ("test", "docker-build")
 FAILED_OUTCOMES = frozenset({"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"})
 DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
@@ -102,6 +104,8 @@ class State(StrEnum):
     DEVIN_THREAD_RESOLVED_SILENTLY = "devin-thread-resolved-silently"
     DEVIN_SECURITY_VERDICT = "devin-security-verdict"
     DEVIN_VERDICT_UNTHREADED = "devin-verdict-unthreaded"
+    APPROVAL_NEEDS_HUMAN = "approval-needs-human"
+    RELEASE_CUT_TO_QUEUE = "release-cut-to-queue"
     CI_PENDING = "ci-pending"
     BRIDGE_STALLED = "bridge-stalled"
     AWAITING_APPROVAL = "awaiting-approval"
@@ -178,6 +182,13 @@ class Signals:
     default_branch: str = "main"
     parent_pr: int | None = None
     ship_intent: bool = False
+    author_type: str = "User"
+    author_association: str = "MEMBER"
+    release_cut: bool = False
+
+    @property
+    def bridge_skips_author(self) -> bool:
+        return self.author_type != "User" or self.author_association not in BRIDGE_APPROVES
 
     @property
     def devin_on_head(self) -> DevinStatus | None:
@@ -266,6 +277,7 @@ class Rule:
     deadline: Callable[[Signals], datetime] | None = None
     escalation: str = ""
     overdue: Verdict = Verdict.ESCALATE
+    author_can_clear: bool = True
 
 
 @dataclass(frozen=True)
@@ -276,6 +288,7 @@ class Decision:
     verdict: Verdict
     step: str
     wait_until: datetime | None
+    author_can_clear: bool = True
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -285,6 +298,7 @@ class Decision:
             "verdict": str(self.verdict),
             "step": self.step,
             "wait_until": self.wait_until.isoformat() if self.wait_until else None,
+            "author_can_clear": self.author_can_clear,
         }
 
 
@@ -454,6 +468,7 @@ RULES: tuple[Rule, ...] = (
         lambda s, now: s.unanswered_devin_verdict is not None and s.unanswered_devin_verdict.kind == "security",
         "Devin's latest verdict lists security issues. The bridge never approves on it, and a resolved thread does "
         "not clear it. Ask a teammate on the PR to review the fix and approve.",
+        author_can_clear=False,
     ),
     Rule(
         State.DEVIN_VERDICT_UNTHREADED,
@@ -488,6 +503,14 @@ RULES: tuple[Rule, ...] = (
         "stuck in queued or action_required needs a maintainer. " + TELL + "'CI is stuck on PR #{n}.'",
     ),
     Rule(
+        State.APPROVAL_NEEDS_HUMAN,
+        Verdict.ESCALATE,
+        lambda s, now: s.review_decision != "APPROVED" and s.bridge_skips_author and not s.release_cut,
+        "Devin is done and its threads are settled, but the bridge never approves a PR by {author} "
+        "({author_kind}). Ask a teammate to review and approve it.",
+        author_can_clear=False,
+    ),
+    Rule(
         State.BRIDGE_STALLED,
         Verdict.ESCALATE,
         _bridge_stalled,
@@ -497,6 +520,7 @@ RULES: tuple[Rule, ...] = (
         + " --limit 3). "
         + TELL
         + "'The Devin approval bridge is not running or keeps failing; PR #{n} waits on it.'",
+        author_can_clear=False,
     ),
     Rule(
         State.AWAITING_APPROVAL,
@@ -506,8 +530,18 @@ RULES: tuple[Rule, ...] = (
         deadline=lambda s: s.devin_done_at + APPROVAL_TIMEOUT,
         escalation="No approval 30 minutes after Devin finished. Read the bridge's reason: gh run list --workflow "
         + BRIDGE_WORKFLOW
-        + " --limit 1, then gh run view <run-id> --log | grep '#{n}:'. A bot's or outside collaborator's PR "
-        "needs a human approval: ask a teammate.",
+        + " --limit 1, then gh run view <run-id> --log | grep '#{n}:'. "
+        + TELL
+        + "'The bridge has not approved PR #{n}.'",
+    ),
+    Rule(
+        State.RELEASE_CUT_TO_QUEUE,
+        Verdict.ESCALATE,
+        lambda s, now: s.release_cut and s.auto_merge_since is None and s.queued_since is None,
+        "A release cut, approved and green. A person queues it, never armed auto-merge: "
+        + TELL
+        + "'Release cut PR #{n} is ready; queue it with gh pr merge {n} --merge.'",
+        author_can_clear=False,
     ),
     Rule(
         State.AUTO_MERGE_OFF,
@@ -540,6 +574,7 @@ FALLBACK = Rule(
     Verdict.ESCALATE,
     lambda s, now: True,
     "No rule matches PR #{n}. Do not wait. " + TELL + "'pr_next_step does not recognise PR #{n}.'",
+    author_can_clear=False,
 )
 
 
@@ -560,6 +595,8 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
         "devin_state": status.state if status else "",
         "devin_description": status.description if status else "",
         "age": f"{int((now - s.pushed_at).total_seconds() // 60)} min",
+        "author": s.author,
+        "author_kind": "a bot" if s.author_type != "User" else "an outside collaborator",
     }
 
 
@@ -583,11 +620,19 @@ def classify(s: Signals, *, now: datetime) -> Decision:
     context = _context(s, now)
     deadline = rule.deadline(s) if rule.deadline else None
     if deadline is not None and now > deadline and rule.escalation:
-        return Decision(s.number, s.head_sha, rule.state, rule.overdue, rule.escalation.format(**context), None)
+        return Decision(
+            s.number,
+            s.head_sha,
+            rule.state,
+            rule.overdue,
+            rule.escalation.format(**context),
+            None,
+            rule.author_can_clear,
+        )
     step = rule.step.format(**context)
     if rule.state in REPAIR_STATES and (s.auto_merge_since is not None or s.queued_since is not None):
         step = DISARM_FIRST.format(n=s.number) + step
-    return Decision(s.number, s.head_sha, rule.state, rule.verdict, step, deadline)
+    return Decision(s.number, s.head_sha, rule.state, rule.verdict, step, deadline, rule.author_can_clear)
 
 
 class SignalsUnavailable(RuntimeError):
@@ -600,7 +645,9 @@ query($owner: String!, $name: String!, $number: Int!) {
     defaultBranchRef { name }
     pullRequest(number: $number) {
       number state isDraft closedAt baseRefName headRefName headRefOid mergeable reviewDecision
-      author { login }
+      author { login __typename }
+      authorAssociation
+      labels(first: 50) { nodes { name } }
       autoMergeRequest { enabledAt }
       mergeQueueEntry { enqueuedAt }
       reviewThreads(first: 100) {
@@ -748,6 +795,9 @@ def parse_signals(
         head_ref=pr["headRefName"],
         default_branch=default_branch,
         parent_pr=parent_pr,
+        author_type=(pr["author"] or {}).get("__typename") or "User",
+        author_association=pr["authorAssociation"],
+        release_cut=any(label["name"] == RELEASE_CUT_LABEL for label in pr["labels"]["nodes"]),
     )
 
 

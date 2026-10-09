@@ -7,7 +7,12 @@
  "mergeable": "MERGEABLE",
  "reviewDecision": "APPROVED",
  "author": {
-  "login": "tomasfejfar"
+  "login": "tomasfejfar",
+  "__typename": "User"
+ },
+ "authorAssociation": "MEMBER",
+ "labels": {
+  "nodes": []
  },
  "autoMergeRequest": {
   "enabledAt": "2026-10-08T10:08:58Z"
