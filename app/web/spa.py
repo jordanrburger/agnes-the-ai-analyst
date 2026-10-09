@@ -653,7 +653,9 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # Widget islands (ADR-FE-7): React widgets mounted into pages that are still
 # Jinja. An entry not listed here cannot be emitted — the list is the
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
-ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+ISLAND_ENTRIES: Final = frozenset(
+    {"src/islands/deck-preview/main.tsx", "src/islands/share-request-review/main.tsx"}
+)
 
 
 def island_tags(entry: str) -> Markup:

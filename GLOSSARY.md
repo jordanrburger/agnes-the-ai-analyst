@@ -547,6 +547,10 @@ _Avoid_: Admin alert, digest, admin task
 
 Who may reach what in Agnes, and where the groups that decide it come from.
 
+**Grant**:
+Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.
+_Avoid_: Permission, entitlement, allow-list entry
+
 **Membership Mode**:
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode

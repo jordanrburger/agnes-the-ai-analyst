@@ -43413,6 +43413,17 @@
             "title": "Requested By Email",
             "type": "string"
           },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Name"
+          },
           "requested_group_id": {
             "title": "Requested Group Id",
             "type": "string"
