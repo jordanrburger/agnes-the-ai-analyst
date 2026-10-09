@@ -109,7 +109,6 @@ async function plain<T>(request: Parameters<typeof unwrap<T>>[0]): Promise<T> {
     return await unwrap(request)
   } catch (err) {
     if (err instanceof ApiError) {
-      // Some refusals come as a bare code ("invalid_service_account_json"), some as "code: hint".
       const raw = typeof err.detail === 'string' ? err.detail : (codeOf(err.detail) ?? '')
       const known = Object.keys(KEY_ERRORS).find((code) => raw.startsWith(code))
       throw new Error(known ? KEY_ERRORS[known] : messageOf(err.detail, err.message), {

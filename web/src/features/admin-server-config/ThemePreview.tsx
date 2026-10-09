@@ -26,7 +26,6 @@ export function ThemePreview({ view, saved }: { view: SettingsView; saved: Setti
     root.setAttribute('data-theme', chosen)
     root.removeAttribute('data-theme-variant')
     return () => {
-      // Just saved: keep what's now everyone's theme. Undone or left: back to how it was.
       if (savedNow.current === chosen) return
       if (before === null) root.removeAttribute('data-theme')
       else root.setAttribute('data-theme', before)

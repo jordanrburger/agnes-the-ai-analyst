@@ -1,5 +1,3 @@
-// Keboola and BigQuery: address, key and a connection test for each.
-
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { SettingsConfirmationRequired } from '../../../patterns/settingsParts'
@@ -90,12 +88,10 @@ function SourceConnection({
   const secret = secrets.secrets.find((s) => s.name === spec.secret)
   const stored = !!secret?.has_value
   const address = text(valueOf(data, spec.where.key))
-  // Keboola can read its token from another server variable named in the settings.
   const tokenEnv = spec.id === 'keboola' ? text(valueOf(data, 'data_source.keboola.token_env')) : ''
   const customEnv = !!tokenEnv && tokenEnv !== spec.secret
   const fromServer = secret?.source === 'env' || customEnv
   const hasKey = stored || customEnv || !!spec.optionalKey
-  // Only a passing test may say "working"; filled-in fields only say "not tested".
   let status: { tone: ConnectionTone; text: string }
   if (!address) status = { tone: main ? 'warn' : 'off', text: `${spec.where.label} missing` }
   else if (!hasKey) status = { tone: main ? 'warn' : 'off', text: 'Key missing' }
@@ -197,10 +193,8 @@ function DataSourceConnections({
   if (!secrets.data) return <Loading failed={secrets.isError} what="the data source keys" />
   const chosen = text(valueOf(data, 'data_source.type'))
   const main = SOURCES.find((s) => s.id === chosen)
-  // Both sources always show, the main one first, so either can be set up before switching.
   const ordered = main ? [main, ...SOURCES.filter((s) => s !== main)] : SOURCES
   return (
-    // The wrapper keeps the overview's "Connect a data source" link landing here.
     <div id="card-cfg-s-data_source">
       {!main && (
         <p className="settings__hint connection">

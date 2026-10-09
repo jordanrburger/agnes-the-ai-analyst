@@ -55,7 +55,6 @@ function optionLabel(value: string): string {
 }
 
 function kindOf(s: ApiSetting): SettingKind {
-  // A text setting with a fixed set of values is picked from a list, not typed.
   if (s.kind === 'text' && s.option_labels && !s.control) return 'select'
   return (KINDS as readonly string[]).includes(s.kind) ? (s.kind as SettingKind) : 'text'
 }
@@ -72,7 +71,6 @@ function optionsOf(s: ApiSetting) {
     (v) => !hidden.includes(v) || v === s.value,
   )
   if (!values.length) return undefined
-  // A stored value the list doesn't know (a typo, an old spelling) stays visible and named.
   const unknown =
     typeof s.value === 'string' && s.value && !values.includes(s.value) ? s.value : null
   if (unknown) values.push(unknown)
@@ -167,7 +165,6 @@ export const CARD_SETTINGS: Record<string, string> = {
 
 export function areaHref(area: string, target?: string): string {
   if (!target) return `${BASE}/${area}`
-  // History lines, restart notes and search all link a setting the same way.
   const to = CARD_SETTINGS[target] ?? target
   const anchor = to.startsWith('card:') ? `card-${to.slice(5)}` : settingAnchor(to)
   return `${BASE}/${area}#${anchor}`
@@ -335,7 +332,6 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
           i.essential !== null && i.essential !== undefined
             ? (areaName(data, i.area) ?? i.area)
             : [areaName(data, i.area), 'Advanced', i.group].filter(Boolean).join(' › '),
-        // Option names count too, so "password" finds the sign-in methods.
         help: [i.help, ...(i.options ?? []).map((o) => o.label)].filter(Boolean).join(' '),
         value: i.kind === 'secret' ? undefined : shownValue(i, i.value) || undefined,
         href: areaHref(i.area, i.key),
@@ -351,7 +347,6 @@ export function searchIndex(data: SettingsResponse): SearchEntry[] {
           title: copy?.title ?? c.title,
           where: `${areaName(data, c.area) ?? c.area} › Connections`,
           help: [copy?.about, ...c.items].filter(Boolean).join(' '),
-          // Each data source has its own card; the rest land on the card for their id.
           href:
             c.card_id === 'cfg-s-data_source' && ['Keboola', 'BigQuery'].includes(c.group)
               ? `${BASE}/${c.area}#card-source-${c.group.toLowerCase()}`

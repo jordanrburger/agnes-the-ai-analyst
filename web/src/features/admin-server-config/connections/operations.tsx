@@ -1,5 +1,3 @@
-// Restarting processes, artifact security checks and artifact summaries.
-
 import { Button, Select, Switch, TextInput } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -31,8 +29,6 @@ function plainError(err: unknown): Error {
   if (err instanceof ApiError) return new Error(messageOf(err.detail, err.message), { cause: err })
   return err instanceof Error ? err : new Error(String(err))
 }
-
-// ---- Restart processes ----------------------------------------------------------------
 
 const PROCESS_QUERY_KEY = ['server-config', 'processes'] as const
 
@@ -122,7 +118,6 @@ function ProcessList({
   const serving = list.this_process
   const canRestart = serving.supervised
 
-  // A restart takes a moment to show up in the history; look again shortly.
   useEffect(() => {
     if (!message?.ok) return
     const timer = setTimeout(
@@ -294,8 +289,6 @@ function ProcessesConnection({ api, client }: { api: ApiClient; client: ServerCo
   )
 }
 
-// ---- Security check model -------------------------------------------------------------
-
 const MODELS_QUERY_KEY = ['server-config', 'code-review-models'] as const
 const DEFAULT_MODEL = '__default__'
 const OTHER_MODEL = '__other__'
@@ -444,8 +437,6 @@ function SecurityCheckConnection({
     />
   )
 }
-
-// ---- Artifact summaries ---------------------------------------------------------------
 
 const SUMMARIES_QUERY_KEY = ['server-config', 'artifact-summaries'] as const
 

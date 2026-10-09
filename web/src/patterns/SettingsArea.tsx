@@ -1,9 +1,3 @@
-// Archetype: one area of a large settings surface. The few settings most people need sit on
-// top as plain controls, connections to other services below, and everything else folded
-// into "Advanced settings" by group. Edits stay in a draft for this area only and are saved
-// together after a review. Routes compose it with data hooks; see SettingsOverview for the
-// page that lists the areas.
-
 import { Button } from '@keboola/design'
 import { useBlocker, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -134,7 +128,6 @@ function SettingsAreaBody<T>({
   const [query, setQuery] = useState('')
   const openTop = useOpenTopResult(data, query, search)
   const [open, setOpen] = useState<Record<string, boolean>>({})
-  // Folded settings someone chose to see, by fold (group + condition).
   const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
   const [reviewing, setReviewing] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -153,14 +146,10 @@ function SettingsAreaBody<T>({
     return item ? currentValue(draft, key, item.value) : null
   }
 
-  // A link like ".../access#setting-auth-allowed-domain" opens the group holding it and
-  // brings it into view, briefly highlighted.
   const navKey = nav(data).current
   const hash = useRouterState({ select: (s) => s.location.hash })
-  // Read through a ref: a refetch gives `items` a new identity, which must not re-run the jump.
   const itemsRef = useRef(items)
   itemsRef.current = items
-  // A new area starts clean; runs before the link handling below so it can't undo it.
   useEffect(() => {
     setDraft({})
     setQuery('')
@@ -175,12 +164,9 @@ function SettingsAreaBody<T>({
     const item = itemsRef.current.find((i) => settingAnchor(i.key) === anchor)
     if (item && (item.essential === null || item.essential === undefined))
       setOpen((o) => ({ ...o, [item.group]: true }))
-    // A link to a folded setting shows it, whatever the condition.
     if (item?.onlyWhen || item?.inactive) setUnfolded((u) => ({ ...u, [foldId(item)]: true }))
     setQuery('')
     setFlash(anchor)
-    // Connection cards load their own data, so the target can appear a moment later:
-    // look for it for up to two seconds.
     let tries = 0
     let timer = 0
     const land = () => {
@@ -189,13 +175,10 @@ function SettingsAreaBody<T>({
         if (tries++ < 20) timer = window.setTimeout(land, 100)
         return
       }
-      // A connection card opens itself when a link lands on it.
       target.dispatchEvent(new CustomEvent(openConnectionEvent))
       target.querySelector('.connection')?.dispatchEvent(new CustomEvent(openConnectionEvent))
       target.scrollIntoView?.({ block: 'center' })
-      // On touch screens focusing a field pops the keyboard over what they came to see.
       if (window.matchMedia?.('(pointer: coarse)').matches) return
-      // The field itself if there is one, otherwise the first control; after the card opens.
       timer = window.setTimeout(() => {
         ;(
           target.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])') ??
@@ -211,7 +194,6 @@ function SettingsAreaBody<T>({
     const timer = window.setTimeout(() => setFlash(null), 2400)
     return () => window.clearTimeout(timer)
   }, [flash])
-  // A server confirmation covers the draft it was given for, never a later edit.
   useEffect(() => setConfirmations([]), [draft])
   useEffect(() => {
     if (!saved) return
@@ -226,7 +208,6 @@ function SettingsAreaBody<T>({
     if (isSecret(item) && !entry.reset && !secretEdited(entry)) return []
     return [{ item, before: item.value, after: entry.value, reset: !!entry.reset }]
   })
-  // Listed in the order the page shows them, not the order they were edited.
   const pageOrder = [...essentials, ...groups.flatMap((g) => advanced.filter((i) => i.group === g))]
   changes.sort((a, b) => pageOrder.indexOf(a.item) - pageOrder.indexOf(b.item))
   const dirty = changes.length > 0
@@ -295,7 +276,6 @@ function SettingsAreaBody<T>({
     )
   }
 
-  // Folded: the server ignores the setting under the values this draft would save.
   const folded = (i: SettingItem) => {
     if (i.inactive) return true
     if (!i.onlyWhen) return false

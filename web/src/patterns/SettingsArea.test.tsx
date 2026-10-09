@@ -68,12 +68,10 @@ describe('SettingsArea', () => {
     expect(essentials).toBeInTheDocument()
     expect(screen.getByLabelText('Instance name')).toHaveValue('Acme Analytics')
     expect(screen.getByRole('radio', { name: 'Sidebar' })).toBeInTheDocument()
-    // Advanced rows only render once their group is opened.
     expect(screen.queryByLabelText('Keep activity for')).toBeNull()
     await userEvent.click(screen.getByText('Pages'))
     const keep = await screen.findByRole('radiogroup', { name: 'Keep activity for' })
     expect(within(keep).getByRole('radio', { name: 'Forever' })).toBeChecked()
-    // Presets for days; "Other…" opens a number field.
     await userEvent.click(within(keep).getByRole('radio', { name: '90 days' }))
     expect(within(keep).getByRole('radio', { name: '90 days' })).toBeChecked()
     await userEvent.click(within(keep).getByRole('radio', { name: 'Other…' }))
@@ -89,7 +87,6 @@ describe('SettingsArea', () => {
       'aria-current',
       'page',
     )
-    // Only an area with something to fix carries a count, in words for screen readers.
     expect(within(nav).getByRole('link', { name: /Sign-in & access/ })).toHaveTextContent(
       '1 thing needs attention',
     )
@@ -173,11 +170,9 @@ describe('SettingsArea', () => {
       screen.getByText(/1 setting only applies when Menu style is Top bar/),
     ).toBeInTheDocument()
     expect(screen.queryByRole('radiogroup', { name: 'Keep activity for' })).toBeNull()
-    // Shown on request, without changing anything.
     await userEvent.click(screen.getByRole('button', { name: 'Show them' }))
     expect(screen.getByRole('radiogroup', { name: 'Keep activity for' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Hide them' }))
-    // Choosing the value it depends on brings it back in the draft.
     await userEvent.click(screen.getByRole('radio', { name: 'Top bar' }))
     expect(screen.getByRole('radiogroup', { name: 'Keep activity for' })).toBeInTheDocument()
     expect(screen.queryByText(/only applies when/)).toBeNull()
@@ -202,7 +197,6 @@ describe('SettingsArea', () => {
     ]
     renderArea(props('look', { query: { isPending: false, isError: false, data: { items } } }))
     await userEvent.click(await screen.findByText('Pages'))
-    // Said once, in the group's note, not under each row.
     const note = screen.getByText(/Settings marked “Set by the server”/).closest('p')
     expect(note).toHaveTextContent(reason)
     expect(screen.getAllByText(new RegExp(reason))).toHaveLength(1)

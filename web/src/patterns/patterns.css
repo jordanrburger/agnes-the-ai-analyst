@@ -1226,7 +1226,6 @@ tr.is-expired,
   }
 }
 
-/* ---- SettingsOverview / SettingsArea: areas sidebar, overview cards, setting rows ---- */
 .settings {
   display: flex;
   flex-direction: column;
@@ -1237,9 +1236,6 @@ tr.is-expired,
   gap: 0;
   align-items: start;
 }
-/* The areas list is the page's own sidebar: it runs from the top, beside the title,
-   and stays in view while the page scrolls. It is only as tall as its links, so the
-   end of a page can't push it away; the dividing line belongs to the content column. */
 .settings__nav {
   position: sticky;
   top: 0;
@@ -1352,7 +1348,6 @@ tr.is-expired,
   font-size: 13.5px;
 }
 
-/* Overview */
 .settings__attention {
   list-style: none;
   margin: 0;
@@ -1372,7 +1367,6 @@ tr.is-expired,
 .settings__attention li > span:first-child {
   flex: 1 1 auto;
 }
-/* Severity shows as a coloured edge with the words, never as a bare dot. */
 .settings__attention li {
   padding-left: 12px;
   box-shadow: inset 3px 0 0 var(--ds-accent-warn-line);
@@ -1493,7 +1487,6 @@ tr.is-expired,
   padding-left: 18px;
   font-size: 13.5px;
 }
-/* A single change needs no bullet; the change lines are the links, underlined on hover. */
 .settings__history ul:has(> li:only-child) {
   list-style: none;
   padding-left: 0;
@@ -1506,7 +1499,6 @@ tr.is-expired,
   text-decoration: underline;
 }
 
-/* Search */
 .settings__search-results {
   display: flex;
   flex-direction: column;
@@ -1542,7 +1534,6 @@ tr.is-expired,
   color: var(--ds-text-muted);
 }
 
-/* Rows */
 .settings__group {
   border-top: 1px solid var(--ds-border-light);
 }
@@ -1579,7 +1570,6 @@ tr.is-expired,
 .settings__group > summary > span:first-child {
   flex: 1 1 auto;
 }
-/* An open group reads as one block, so its settings can't be mistaken for the next group's. */
 .settings__group[open] {
   margin: 8px -16px;
   padding: 0 16px 8px;
@@ -1590,7 +1580,6 @@ tr.is-expired,
 .settings__group[open]:first-child {
   margin-top: 0;
 }
-/* The open block's own background separates it, so a divider right after it is only noise. */
 .settings__group[open] + .settings__group {
   border-top-color: transparent;
 }
@@ -1617,7 +1606,6 @@ tr.is-expired,
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   grid-template-areas: 'head control' 'body control';
-  /* Label and help stay together however tall the control is. */
   grid-template-rows: auto 1fr;
   align-items: start;
   gap: 2px 32px;
@@ -1637,7 +1625,6 @@ tr.is-expired,
   opacity: 0.75;
 }
 .settings__row-control :is(input, textarea, button) {
-  /* A focused field scrolls clear of the save bar at the bottom. */
   scroll-margin-bottom: 160px;
 }
 .settings__row-head {
@@ -1686,7 +1673,6 @@ tr.is-expired,
   flex-direction: column;
   gap: 6px;
 }
-/* Choice cards answer hover as a whole card, not only through the radio dot. */
 .settings__row-control
   label:has(> span > [role='radio'][data-state='unchecked']:not(:disabled)):hover {
   border-color: var(--ds-primary);
@@ -1694,11 +1680,8 @@ tr.is-expired,
 }
 .settings__row-control label:has(> span > [role='radio']) [role='radio'][data-state='unchecked'] {
   background: transparent;
-  /* Visible against the card in both themes, so an empty choice still reads as a choice. */
   border-color: var(--ds-text-muted);
 }
-/* The library's selected tint has no dark value in every theme, so dark mode would show a pale card
-   under light text. The page's own tint follows the theme in both modes. */
 .settings__row-control label:has(> span > [role='radio'][data-state='checked']) {
   background: var(--ds-primary-light);
 }
@@ -1817,9 +1800,7 @@ tr.is-expired,
   overflow-wrap: anywhere;
 }
 
-/* Save bar and review */
 .settings__savebar {
-  /* Sits at the bottom of the content column, not the whole window. */
   position: sticky;
   bottom: 0;
   z-index: 20;
@@ -1896,8 +1877,6 @@ tr.is-expired,
   border: 1px solid var(--ds-accent-danger-line);
 }
 
-/* Keyboard focus as visible as the admin rail's. Design-system buttons force their
-   outline off, so they get the same ring as a shadow. */
 .settings :is(a, summary):focus-visible {
   outline: 2px solid var(--ds-primary);
   outline-offset: 2px;
@@ -1930,7 +1909,6 @@ tr.is-expired,
   }
   .settings__row {
     grid-template-columns: 1fr;
-    /* The question is explained before it is answered. */
     grid-template-areas: 'head' 'body' 'control';
     gap: 6px;
   }
@@ -1958,7 +1936,6 @@ tr.is-expired,
   }
 }
 
-/* ---- ConnectionCard: a connection to another service inside a settings area ---- */
 .connection {
   padding: 12px 0;
   border-top: 1px solid var(--ds-border-light);
@@ -2065,7 +2042,6 @@ p.connection__result {
 .connection__body[hidden] {
   display: none;
 }
-/* Empty live regions stay in the page (so changes are announced) but take no space. */
 .connection p[role='status']:empty,
 .connection span[role='status']:empty {
   position: absolute;
@@ -2161,7 +2137,6 @@ p.connection__result {
   }
 }
 
-/* Settings the server ignores under the current choices fold under one line naming the condition. */
 .settings__fold {
   border-top: 1px solid var(--ds-border-light);
 }
@@ -2184,7 +2159,6 @@ p.connection__result {
   font-size: 12.5px;
 }
 @media (max-width: 860px) {
-  /* 16px keeps iOS from zooming into the field. */
   .settings__row-control textarea.settings__code {
     font-size: 16px;
   }

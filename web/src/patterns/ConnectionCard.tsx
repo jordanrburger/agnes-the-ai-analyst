@@ -1,8 +1,3 @@
-// A connection to another service inside a settings area: a status you can read, the address
-// and key it needs (a key is never shown again once saved), and a Test button with a plain
-// result. Compact unless something needs fixing. Saving runs the test
-// by itself when it can, so "saved" and "working" are never confused.
-
 import { Button, PasswordInput, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
@@ -177,15 +172,12 @@ export function ConnectionCard({
   const [asking, setAsking] = useState<number | null>(null)
   const [testAfterSave, setTestAfterSave] = useState(false)
 
-  // A problem that shows up after the card appeared (e.g. once its status loads) opens it,
-  // unless the admin has already opened or closed it themselves.
   const touched = useRef(false)
   const needsFixing = status.tone === 'warn' || status.tone === 'bad'
   useEffect(() => {
     if (needsFixing && !touched.current) setOpen(true)
   }, [needsFixing])
 
-  // Arriving through a link to this card (e.g. from "Needs attention") opens it.
   useEffect(() => {
     if (window.location.hash === `#${id}`) setOpen(true)
     const el = root.current
@@ -202,7 +194,6 @@ export function ConnectionCard({
       (result) => {
         setTested(result)
         onTested?.(result)
-        // The result replaces a "saved, testing…" note; a refusal from saving stays.
         setMessage((m) => (m?.ok ? null : m))
         setBusy(null)
       },
@@ -215,7 +206,6 @@ export function ConnectionCard({
     )
   }
 
-  // After a save, test as soon as the card has what the test needs.
   useEffect(() => {
     if (!testAfterSave || busy !== null || !test || test.blockedReason) return
     setTestAfterSave(false)
@@ -289,11 +279,9 @@ export function ConnectionCard({
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={() => {
-            // A pasted key doesn't linger once the card is put away.
             touched.current = true
             if (open) {
               setValues({})
-              // Putting the card away cancels a test still waiting to run.
               setTestAfterSave(false)
             }
             setOpen((o) => !o)
@@ -329,7 +317,6 @@ export function ConnectionCard({
             field={f}
             disabled={busy !== null}
             onSaved={() => {
-              // A changed address or ID is a new connection: test it as soon as it can be.
               setTested(null)
               setTestAfterSave(true)
             }}
@@ -407,7 +394,6 @@ export function ConnectionCard({
             </div>
           )
         })}
-        {/* Always mounted, so screen readers announce what changes in it. */}
         <p
           className={message?.ok === false ? 'settings__error' : 'connection__result'}
           role="status"

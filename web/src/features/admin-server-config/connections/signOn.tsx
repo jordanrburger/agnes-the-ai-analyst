@@ -1,7 +1,3 @@
-// Company single sign-on (OpenID Connect) and Okta group sync.
-// Both live on Postgres-only endpoints: on a server using the other database they answer
-// with an error, which reads here as a calm "available on Postgres servers" note.
-
 import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
@@ -68,10 +64,6 @@ function CalmCard({ id, title, about }: { id: string; title: string; about: stri
     />
   )
 }
-
-/* ------------------------------------------------------------------ */
-/* Company sign-on                                                     */
-/* ------------------------------------------------------------------ */
 
 const SSO_ID = 'card-sso-section'
 const SSO_TITLE = 'Company sign-on (SSO)'
@@ -448,10 +440,6 @@ function SsoConnection({ api }: { api: ApiClient }) {
     />
   )
 }
-
-/* ------------------------------------------------------------------ */
-/* Okta group sync                                                     */
-/* ------------------------------------------------------------------ */
 
 const OKTA_ID = 'card-group-sources-section'
 const OKTA_TITLE = 'Okta group sync'

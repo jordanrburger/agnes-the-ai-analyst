@@ -1,8 +1,3 @@
-// Archetype: the front page of a large settings surface. Says what needs attention, how far
-// setup has got, and gives one card per area with its health in plain words. Search covers
-// every area and answers questions ("who can sign in") with a link to the right setting.
-// The same archetype renders the full change history (mode "history").
-
 import { Button, Card, Select } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
@@ -204,8 +199,6 @@ function OverviewBody<T>({
   } else {
     content = (
       <>
-        {/* One list: problems first, then setup steps not done yet. A step that is already a
-            problem above isn't repeated. */}
         <SectionCard
           id="attention"
           title="Needs attention"

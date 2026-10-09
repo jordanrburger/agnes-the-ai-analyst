@@ -21,21 +21,21 @@ class _Field(TypedDict, total=False):
     label: str
     area: str
     group: str
-    tier: str  # "basic" | "advanced"
+    tier: str
     unit: str
-    display_scale: int  # stored value / display_scale = shown value (bytes -> GiB)
+    display_scale: int
     help: str
-    inactive: bool  # nothing reads the value today; shown read-only as "Not used"
-    essential: int  # position among the area's essentials; absent = not an essential
-    control: str  # presentation hint for essentials: chips, checks, radio, seg, swatches, money, duration, model, upload, secret, toggle, number, text
-    option_labels: dict[str, list[str]]  # value -> [label, one-line description]
+    inactive: bool
+    essential: int
+    control: str
+    option_labels: dict[str, list[str]]
 
 
 class _Area(TypedDict):
     id: str
     name: str
     about: str
-    operator: bool  # settings for whoever runs the server; listed last
+    operator: bool
 
 
 class _Card(TypedDict):
@@ -104,7 +104,6 @@ AREAS: list[_Area] = [
     },
 ]
 
-# Hand-built cards on the classic page that the new page has not rebuilt yet.
 CARDS: list[_Card] = [
     {
         "card_id": "cfg-s-data_source",
@@ -2655,30 +2654,15 @@ class _OnlyWhen(TypedDict):
     values: list[str | bool]
 
 
-# Settings the server reads only under another setting's value: the page folds them away,
-# under one line naming the condition, until that value is chosen. Each rule lists exact
-# keys or dotted prefixes ("voice." covers every voice setting); the controlling key is
-# never folded under itself. Only add a rule when every reader ignores the value
-# otherwise, including admin test buttons and setup steps that need the value before
-# the switch is turned on (usage telemetry's test send, Okta's setup), and other
-# features that borrow it (fact extraction's provider and model, the wallet's
-# reconciliation), so a folded setting can never be one that matters.
 _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
-    # connectors/llm/factory.py: base_url and structured_output only for openai_compat,
-    # the vertex block only for vertex.
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
-    # Voice enrolment and calls go through require_voice_ready, which needs voice.enabled.
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
-    # get_session_analysis_config() is None while the switch is off.
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
-    # connectors/snowflake/settings.py reads the key file only for key_pair; token_env
-    # applies to both methods, so it is never folded.
     (
         ("data_source.snowflake.private_key_env", "data_source.snowflake.private_key_passphrase_env"),
         {"key": "data_source.snowflake.auth_type", "values": ["key_pair"]},
     ),
-    # services/corporate_memory/confidence.py: one decay curve, one parameter.
     (
         ("corporate_memory.confidence.decay.half_life_months",),
         {"key": "corporate_memory.confidence.decay.mode", "values": ["exponential"]},

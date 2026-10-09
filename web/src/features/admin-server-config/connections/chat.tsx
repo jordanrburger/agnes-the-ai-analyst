@@ -1,5 +1,3 @@
-// The chat key: chat's own AI key, readiness of everything else chat needs, and a live test.
-
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { CHAT_READINESS_QUERY_KEY, OVERVIEW_QUERY_KEY, type ServerConfigApi } from '../api'
@@ -42,8 +40,6 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
   if (!r) return <Loading failed={readiness.isError} what="the chat key" />
   const key = r.secrets.anthropic_api_key ?? { set: false, required: false }
   const usesGoogle = r.llm_provider === 'vertex'
-  // On, and the server says the key isn't required: it signs in another way (Google Cloud or
-  // workload identity), so there is nothing to paste.
   const keyless = usesGoogle || (r.enabled && !key.required)
   const otherNeeds = r.missing
     .filter((m) => m !== 'anthropic_api_key')

@@ -56,7 +56,6 @@ describe('ConnectionCard', () => {
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1))
     expect(await screen.findByText(/The key works/)).toBeInTheDocument()
     expect(screen.getByText('Working')).toBeInTheDocument()
-    // The test result replaces the "saved" note rather than sitting under it.
     expect(screen.queryByText('Saved.')).toBeNull()
   })
 

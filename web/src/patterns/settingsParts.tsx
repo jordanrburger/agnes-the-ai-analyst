@@ -1,7 +1,3 @@
-// Shared parts of the settings archetypes (SettingsOverview, SettingsArea): the setting row and its
-// controls, the review dialog, the restart banner, the areas sidebar and settings search.
-// Not an archetype itself; routes compose SettingsOverview or SettingsArea.
-
 import {
   Badge,
   Button,
@@ -199,7 +195,6 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
   }
   if (item.control === 'money' && typeof value === 'number') return `$${value}`
   if (item.control === 'upload') return value ? 'your file' : 'the built-in one'
-  // A choice is said by its name, e.g. "Claude Haiku 4.5" rather than its id.
   const named = typeof value === 'string' ? item.options?.find((o) => o.value === value) : undefined
   if (named) return named.label
   return formatValue(item, value)
@@ -214,8 +209,6 @@ function asList(value: SettingValue): string[] {
       .filter(Boolean)
   return []
 }
-
-// ---- controls -----------------------------------------------------------------
 
 interface ControlProps {
   item: SettingItem
@@ -369,7 +362,6 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
         value={text}
         disabled={disabled}
         className={item.kind === 'list' ? undefined : 'settings__code'}
-        // Grows with what it holds, so nested JSON isn't read through a slot.
         minRows={Math.min(14, Math.max(item.kind === 'list' ? 2 : 3, text.split('\n').length))}
         placeholder={item.example ?? (item.kind === 'list' ? 'One item per line' : '{ }')}
         onFocus={() => setFocused(true)}
@@ -417,7 +409,6 @@ function TextAreaControl({ item, id, value, disabled, onChange }: ControlProps) 
 function ChipsControl({ item, id, value, disabled, onChange }: ControlProps) {
   const list = asList(value)
   const [error, setError] = useState<string | null>(null)
-  // Stored either as a list or as comma-separated text; write back in the same shape.
   const write = (next: string[]) =>
     onChange({ value: item.kind === 'list' ? next : next.join(', ') })
   return (
@@ -531,7 +522,6 @@ function Control(props: ControlProps) {
       <div className="settings__checks" role="group" aria-label={item.label} id={id}>
         {(item.options ?? []).map((o) => {
           const on = list.includes(o.value)
-          // Keep at least one way in: the last ticked box can't be unticked.
           const last = on && list.length === 1
           return (
             <Checkbox
@@ -668,8 +658,6 @@ function Control(props: ControlProps) {
   )
 }
 
-// ---- row ----------------------------------------------------------------------
-
 export interface RowProps {
   item: SettingItem
   entry: DraftEntry | undefined
@@ -703,7 +691,6 @@ export function SettingRow({
     item.kind === 'secret' || item.control === 'secret' ? secretEdited(entry) : !!entry
   const overridden = item.overridden ?? item.source === 'changed'
   const resetTo = item.resetValue === undefined ? item.defaultValue : item.resetValue
-  // Only offer it when it would change something.
   const canReset =
     editable &&
     item.kind !== 'secret' &&
@@ -720,7 +707,6 @@ export function SettingRow({
     : isEmptyValue(item.defaultValue)
       ? 'Not set'
       : `In use: ${shownValue(item, item.defaultValue)} (default)`
-  // Shown as text, not a control: unused settings and locked switches or choices.
   const stated =
     !!item.inactive ||
     (!!item.lockedReason &&
@@ -763,7 +749,6 @@ export function SettingRow({
             Kept for reference. Nothing uses it today.
           </p>
         ) : stated ? (
-          // A greyed-out switch reads as broken; a locked choice is just stated.
           <p className="settings__readonly" aria-labelledby={`${id}-label`}>
             {item.kind === 'select'
               ? shownValue(item, value ?? item.defaultValue)
@@ -845,8 +830,6 @@ export function SettingRow({
     </div>
   )
 }
-
-// ---- review -------------------------------------------------------------------
 
 interface ReviewProps {
   open: boolean
@@ -961,8 +944,6 @@ export function Review({
     </DialogShell>
   )
 }
-
-// ---- restart ------------------------------------------------------------------
 
 export interface PendingChange {
   key: string
@@ -1092,8 +1073,6 @@ export function RestartBanner({ state }: { state: RestartState }) {
   )
 }
 
-// ---- links ------------------------------------------------------------------------
-
 /** A plain link that moves inside the app (so unsaved-change guards still run) and
     falls back to a normal page load for new-tab clicks. */
 export function AppLink({
@@ -1122,8 +1101,6 @@ export function AppLink({
   )
 }
 
-// ---- areas sidebar --------------------------------------------------------------
-
 function IssueCount({ n }: { n: number }) {
   return (
     <Badge variant="pill" color="amber-inverse" title={`${plural(n, 'thing')} to look at`}>
@@ -1147,7 +1124,7 @@ export interface AreaNavProps {
   historyHref?: string
   attentionCount?: number
   areas: AreaNavItem[]
-  current: string // 'overview' | area id | 'history'
+  current: string
 }
 
 export function AreaNav({
@@ -1170,7 +1147,6 @@ export function AreaNav({
   ]
   return (
     <nav className="settings__nav" aria-label="Server config areas">
-      {/* Phones get one dropdown instead of a long row of links. */}
       <div className="settings__nav-select">
         <Select
           aria-label="Go to a server config area"
@@ -1217,8 +1193,6 @@ export function AreaNav({
     </nav>
   )
 }
-
-// ---- search -------------------------------------------------------------------
 
 export interface SearchEntry {
   id: string
@@ -1368,8 +1342,6 @@ export function SearchResults<T>({
     </div>
   )
 }
-
-// ---- history ------------------------------------------------------------------
 
 export interface HistoryEntry {
   id: string

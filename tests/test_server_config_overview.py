@@ -55,18 +55,12 @@ def _row(action, params, *, minutes_ago=1, user_id="u1", row_id="r1"):
     }
 
 
-# -- auth ------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("url", [OVERVIEW_URL, HISTORY_URL])
 def test_requires_auth_and_admin(seeded_app, url):
     client = seeded_app["client"]
     assert client.get(url).status_code == 401
     analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     assert client.get(url, headers=analyst).status_code == 403
-
-
-# -- attention checks --------------------------------------------------------
 
 
 def test_healthy_instance_has_nothing_needing_attention(seeded_app, quiet):
@@ -108,7 +102,6 @@ def test_a_failing_check_is_reported_not_raised(seeded_app, quiet, monkeypatch):
     item = _attention(body)["unchecked_email"]
     assert item["severity"] == "warn"
     assert item["text"].startswith("Couldn't check email")
-    # An unknown result is not reported as broken email either.
     assert "email_relay" not in _attention(body)
 
 
@@ -147,9 +140,6 @@ def test_attention_targets_exist_in_the_layout(seeded_app, monkeypatch):
         assert target in FIELDS or target.removeprefix("card:") in card_ids, target
 
 
-# -- area summaries and setup -------------------------------------------------
-
-
 def test_every_area_has_a_status(seeded_app, quiet):
     body = _overview(seeded_app)
     assert set(body["areas"]) == {a["id"] for a in AREAS}
@@ -170,7 +160,6 @@ def test_data_area_and_setup_step_follow_the_connection_probes(seeded_app, quiet
     assert {s["id"]: s["done"] for s in body["setup"]}["data_source"] is False
     monkeypatch.setattr("app.web.router._keboola_credentialed", lambda: True)
     body = _overview(seeded_app)
-    # Address and key present is "set up"; only the card's test can say it works.
     assert body["areas"]["data"] == {"status": "ok", "summary": "Keboola set up"}
     monkeypatch.setattr("app.web.router._bigquery_credentialed", lambda: True)
     assert _overview(seeded_app)["areas"]["data"]["summary"] == "Keboola and BigQuery set up"
@@ -219,7 +208,6 @@ def test_setup_has_six_steps_and_a_default_spend_limit_is_not_done(seeded_app, q
         "chat_on",
     ]
     done = {s["id"]: s["done"] for s in steps}
-    # The built-in default doesn't count as someone having set a limit.
     assert done["spend_limit"] is False
     assert done["signin_restricted"] is True
     assert done["chat_on"] is False
@@ -228,9 +216,6 @@ def test_setup_has_six_steps_and_a_default_spend_limit_is_not_done(seeded_app, q
 
 def test_costs_summary_shows_the_daily_cap(seeded_app, quiet):
     assert _overview(seeded_app)["areas"]["costs"]["summary"] == "$20 per person a day"
-
-
-# -- pending restart ---------------------------------------------------------
 
 
 _STARTED = datetime.now(UTC) - timedelta(hours=1)
@@ -261,7 +246,7 @@ def test_live_changes_and_old_saves_are_not_pending():
 
 
 def test_pending_restart_keeps_the_latest_save_per_key():
-    rows = [  # newest first, like the repository returns them
+    rows = [
         _row("instance_config.update", _diff(("auth.allowed_domain", "a.com", "b.com")), minutes_ago=1, row_id="new"),
         _row("instance_config.update", _diff(("auth.allowed_domain", "", "a.com")), minutes_ago=30, row_id="old"),
     ]
@@ -279,6 +264,11 @@ def test_a_change_saved_back_to_the_running_value_is_not_pending():
     assert compute_pending_restart(rows, _STARTED) == []
 
 
+def test_a_rotated_secret_stays_pending_even_though_both_sides_are_masked():
+    rows = [_row("instance_config.update", _diff(("auth.keboola.client_secret", "***", "***")))]
+    assert [p.key for p in compute_pending_restart(rows, _STARTED)] == ["auth.keboola.client_secret"]
+
+
 def test_worker_changes_saved_before_the_api_started_stay_pending_with_restart_acks(monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
 
@@ -290,10 +280,8 @@ def test_worker_changes_saved_before_the_api_started_stay_pending_with_restart_a
     before_start = _STARTED - timedelta(minutes=10)
     minutes = int((datetime.now(UTC) - before_start).total_seconds() // 60)
     rows = [_row("instance_config.update", _diff(("data_source.type", "local", "keboola")), minutes_ago=minutes)]
-    # An API restart alone doesn't apply a scheduler/worker setting.
     pending = compute_pending_restart(rows, _STARTED, acks=True)
     assert [p.targets for p in pending] == [["scheduler", "worker"]]
-    # Without acks (all-in-one server) the API's start covers it.
     assert compute_pending_restart(rows, _STARTED) == []
 
 
@@ -349,9 +337,6 @@ def test_overview_is_audited_as_a_server_config_read(seeded_app, quiet):
     assert any("overview" in str(r.get("params")) for r in rows)
 
 
-# -- history -------------------------------------------------------------------
-
-
 def _log(action, params, user_id=None):
     from src.repositories import audit_repo
 
@@ -381,7 +366,6 @@ def test_history_formats_config_diffs_with_layout_labels(seeded_app):
     assert f"{FIELDS['instance.name']['label']}: Old → New Co" in items
     assert f"{FIELDS['auth.allowed_domain']['label']}: not set → example.com" in items
     assert f"{FIELDS['auth.keboola.client_secret']['label']}: updated" in items
-    # One save touching several areas has no single area.
     assert entries[0]["area"] is None
     assert entries[0]["at"]
 
@@ -390,7 +374,7 @@ def test_history_card_actions_use_fixed_phrases(seeded_app):
     _log("slack.secret.set", {})
     _log("chat.secrets.update", {"changed": ["anthropic_api_key"]})
     _log("process.restart.request", {"target": "worker"})
-    _log("slack.secret.read", {})  # reads are not changes
+    _log("slack.secret.read", {})
     items = [i for e in _history(seeded_app) for i in e["items"]]
     assert "Slack secret: updated" in items
     assert "Chat key: updated" in items
@@ -440,7 +424,6 @@ def test_history_is_audited_as_a_server_config_read(seeded_app):
 
 
 def test_a_key_saved_on_the_page_counts_as_an_ai_key(seeded_app, quiet, monkeypatch):
-    # The AI features read ai.api_key before the environment, so a saved key is not "missing".
     monkeypatch.setattr("app.instance_config.get_guardrails_llm_provider_ready", lambda: False)
     real = __import__("app.instance_config", fromlist=["get_value"]).get_value
 
@@ -456,8 +439,6 @@ def test_a_key_saved_on_the_page_counts_as_an_ai_key(seeded_app, quiet, monkeypa
     monkeypatch.setattr("app.instance_config.get_value", env_ref)
     assert "ai_key_missing" in _attention(_overview(seeded_app))
 
-
-# -- connection test results -------------------------------------------------
 
 TESTS_URL = "/api/admin/server-config/connection-tests"
 

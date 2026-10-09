@@ -112,7 +112,6 @@ describe('messaging connections', () => {
   it('never reads saved secrets as working, and flags a half-filled service', async () => {
     mount(apiFor())
     expect(await screen.findByText('Key saved, not tested')).toBeInTheDocument()
-    // Jira has a token but no webhook secret; support has nothing yet.
     expect(screen.getByText('Missing the webhook secret')).toBeInTheDocument()
     expect(screen.getByText('Not set up')).toBeInTheDocument()
     expect(screen.queryByText('Working')).toBeNull()

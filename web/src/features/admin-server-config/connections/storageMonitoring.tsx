@@ -1,6 +1,3 @@
-// File storage, monitoring (trace export) and artifact usage reporting.
-// Three cards: where artifact files are kept, where traces are sent, and where usage records go.
-
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -56,9 +53,6 @@ function validHeaderList(value: string): string | undefined {
     : 'That is not a header list. Write name=value pairs separated by commas.'
 }
 
-// ---------------------------------------------------------------------------
-// File storage
-
 const STORE_ERRORS: Record<string, string> = {
   auth: 'The store refused the keys. Check that they are right and allowed to write to the bucket.',
   not_found: "The bucket or folder doesn't exist. Check the bucket name.",
@@ -89,11 +83,8 @@ function storeSignIn(source: string): string {
 
 function StoreConnection({ api }: { api: ApiClient }) {
   const queryClient = useQueryClient()
-  // The server takes the two keys together and never shows them back, so a key typed in one
-  // row waits here until the other is added. Only the card's own memory ever holds it.
   const half = useRef<{ access_key?: string; secret_key?: string }>({})
   const [waitingFor, setWaitingFor] = useState<string | null>(null)
-  // A half-typed pair never outlives the card.
   useEffect(
     () => () => {
       half.current = {}
@@ -254,9 +245,6 @@ function StoreConnection({ api }: { api: ApiClient }) {
   )
 }
 
-// ---------------------------------------------------------------------------
-// Trace export
-
 const CONTENT_MODES: Record<string, string> = {
   off: 'Sizes and timings only, no prompts or answers',
   pseudonymized: 'Prompts and answers, with identifying details replaced',
@@ -373,9 +361,6 @@ function OtlpConnection({ api }: { api: ApiClient }) {
     />
   )
 }
-
-// ---------------------------------------------------------------------------
-// Usage reporting
 
 function UsageConnection({ api }: { api: ApiClient }) {
   const queryClient = useQueryClient()

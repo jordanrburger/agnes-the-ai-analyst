@@ -1,6 +1,3 @@
-// Sample data for SettingsOverview and SettingsArea stories and tests: a small workspace with
-// two areas, covering the essential controls and the locked, inactive and confirm cases.
-
 import type { AreaCard, AttentionItem, SetupStep } from '../SettingsOverview'
 import type { AreaNavProps, HistoryEntry, SearchEntry, SettingItem } from '../settingsParts'
 

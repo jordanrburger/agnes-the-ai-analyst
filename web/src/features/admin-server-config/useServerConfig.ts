@@ -22,7 +22,6 @@ export function useServerConfig(api: ApiClient) {
   const settings = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: client.settings })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
 
-  // Every save or restart can change values, statuses, pending restarts and history.
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
 
   const save = async (changes: SettingsChange[], confirmations: string[]): Promise<string> => {

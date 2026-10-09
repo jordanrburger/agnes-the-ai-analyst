@@ -77,7 +77,6 @@ def test_only_when_rules_name_a_real_switch_in_the_same_area():
         controller = FIELDS[rule["key"]]
         assert rule["key"] != key
         assert rule["values"], key
-        # The fold line names the controlling setting, so it must be on the same page.
         assert controller["area"] == FIELDS[key]["area"], key
         assert only_when(rule["key"]) is None, f"{rule['key']} is itself folded"
 
@@ -142,15 +141,12 @@ def test_env_variable_names_are_shown_not_masked(seeded_app):
     _write_overlay({"data_source": {"snowflake": {"token_env": "SNOWFLAKE_PASSWORD_PROD"}}})
     rows = _settings(seeded_app)
     assert rows["data_source.snowflake.token_env"]["value"] == "SNOWFLAKE_PASSWORD_PROD"
-    # Nothing sets it, so the code default (a name) is shown.
     assert rows["data_source.snowflake.private_key_env"]["value"] == "SNOWFLAKE_PRIVATE_KEY"
 
 
 def test_env_leaf_never_shows_a_credential(seeded_app, monkeypatch):
-    # A pasted credential in the overlay is not a name, so it stays masked.
     _write_overlay({"data_source": {"snowflake": {"token_env": "sk-live-abc123def456"}}})
     assert _settings(seeded_app)["data_source.snowflake.token_env"]["value"] != "sk-live-abc123def456"
-    # A ${VAR} reference is shown as typed, never as the value it resolves to.
     monkeypatch.setenv("SNOWFLAKE_SECRET_FOR_TEST", "AKIAIOSFODNN7EXAMPLE")
     _write_overlay({"data_source": {"snowflake": {"token_env": "${SNOWFLAKE_SECRET_FOR_TEST}"}}})
     response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))

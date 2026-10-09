@@ -25,6 +25,13 @@
   (`AGNES_SERVER_CONFIG_REDESIGN`), shows the redesigned page at
   `/admin/server-config-next` next to the current one.
 
+### Fixed
+
+- Removing a token saved from an admin page (chat key, marketplace PAT,
+  initial-workspace PAT) on a server with `AGNES_VAULT_KEY` set now also
+  removes a copy left in the legacy `.env_overlay` file from before the vault,
+  so it no longer comes back on the next restart.
+
 ### Internal
 
 - `POST /api/admin/server-config` now declares a typed response

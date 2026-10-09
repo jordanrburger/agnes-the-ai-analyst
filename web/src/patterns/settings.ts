@@ -1,6 +1,3 @@
-// Pure helpers behind SettingsOverview and SettingsArea: search ranking, value display and the draft diff.
-// Kept out of the component so they're tested without rendering.
-
 export type SettingKind =
   | 'text'
   | 'integer'
@@ -157,7 +154,6 @@ export function formatValue(item: Displayable, value: SettingValue | undefined):
 /** The value a setting shows: the pending edit, else what's in force. */
 export function currentValue(draft: Draft, key: string, inForce: SettingValue): SettingValue {
   const entry = draft[key]
-  // A reset carries the value it goes back to (the default, or the config file's value).
   return entry ? entry.value : inForce
 }
 

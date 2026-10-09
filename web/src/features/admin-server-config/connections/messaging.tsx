@@ -1,8 +1,3 @@
-// Slack, Jira and the support mirror: each service keeps its secrets in the server vault.
-// None of the three has a live test on the server, so a saved secret reads "saved, not tested"
-// and never "Working". A card holds one secret, so a service with several gets one card per
-// secret; the first carries the service's own notes.
-
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../../api/client'
@@ -160,7 +155,6 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
         settings?.length
           ? settings.map((s) => ({
               label: JIRA_FIELD[s.name] ?? `Jira ${s.name.replace(/_/g, ' ')}`,
-              // Edited with the other Jira settings further down the page.
               value: (
                 <>
                   {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
@@ -201,7 +195,6 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
               await refresh()
             }
           },
-          // Only a vault value can be removed here; the environment owns the rest.
           onRemove:
             row.source === 'vault'
               ? async () => {

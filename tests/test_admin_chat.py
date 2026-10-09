@@ -604,9 +604,7 @@ def test_tail_ticket_model_keeps_the_untyped_wire_shape(api_client: TestClient, 
     assert AdminChatTailTicket.model_validate(body).model_dump() == body
 
 
-def test_browser_request_gets_the_spa_shell(
-    api_client: TestClient, logged_in_admin, monkeypatch
-):
+def test_browser_request_gets_the_spa_shell(api_client: TestClient, logged_in_admin, monkeypatch):
     from fastapi.responses import HTMLResponse
 
     from app.web import spa
@@ -631,11 +629,6 @@ def test_anonymous_json_client_gets_401_on_bare_route(tmp_path, monkeypatch, sha
     assert resp.status_code == 401
     page = client.get("/admin/chat", headers={"Accept": "text/html"}, follow_redirects=False)
     assert page.status_code == 302
-
-
-# ---------------------------------------------------------------------------
-# Removing the chat key from the page
-# ---------------------------------------------------------------------------
 
 
 def test_readiness_says_where_the_chat_key_comes_from(api_client: TestClient, monkeypatch):
@@ -671,8 +664,6 @@ def test_removing_the_chat_key_is_admin_only(api_client_non_admin: TestClient):
 
 
 def test_removing_a_saved_key_falls_back_to_the_servers_own_key(monkeypatch, tmp_path):
-    # Real overlay logic (file mode): the server had its own key at boot, the page saved
-    # another one over it; removing the saved one must bring the server's key back.
     from app import secrets
 
     monkeypatch.setattr(secrets, "_state_dir", lambda: tmp_path)

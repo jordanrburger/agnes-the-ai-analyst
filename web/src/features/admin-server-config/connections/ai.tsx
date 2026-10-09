@@ -1,5 +1,3 @@
-// The main AI key (ai.api_key).
-
 import { useQueryClient } from '@tanstack/react-query'
 import type { ConnectionTone } from '../../../patterns/ConnectionCard'
 import { settingAnchor } from '../../../patterns/settingsParts'

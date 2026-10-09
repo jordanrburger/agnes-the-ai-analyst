@@ -1,6 +1,3 @@
-// Export and import of the settings an instance changed from their defaults.
-// The file is nested like instance.yaml with JSON values, so it round-trips exactly.
-
 import type { SettingItem, SettingValue } from '../../patterns/settingsParts'
 
 type Tree = { [key: string]: Tree | { leaf: SettingValue } }
@@ -72,7 +69,6 @@ export function parseImport(source: string, known: Set<string>): Record<string, 
     if (!trimmed || trimmed.startsWith('#')) return
     if (/^\t/.test(raw)) throw new ImportError(`Line ${i + 1} is indented with a tab. Use spaces.`)
     const indent = (raw.match(/^ */)?.[0] ?? '').length
-    // Keys may contain ":" (e.g. card ids), so split at ": " or a trailing ":".
     const m = trimmed.match(/^(.+?):(?:\s+(.*)|\s*)$/)
     if (!m || m[1] === undefined) throw new ImportError(`Line ${i + 1} isn't a “key: value” line.`)
     while (stack.length && (stack[stack.length - 1]?.indent ?? -1) >= indent) stack.pop()

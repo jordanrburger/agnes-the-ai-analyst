@@ -192,7 +192,6 @@ describe('AreaConnections', () => {
     )
     expect(await screen.findByText("Missing, chat can't answer")).toBeInTheDocument()
     expect(screen.getByText('Still on the classic settings page for now')).toBeInTheDocument()
-    // The rebuilt card replaces its classic link instead of showing both.
     const links = screen.getAllByRole('link', { name: /Open classic settings/ })
     expect(links).toHaveLength(1)
     expect(links[0]).toHaveAttribute('href', '/slack')

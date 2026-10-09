@@ -1,7 +1,3 @@
-// Page copy for the redesigned server-config page: what an empty setting means, where a
-// name shows up, and what a risky change does. Facts come from the code paths named in
-// each comment; update them together.
-
 import type { SettingsChange, SettingsView, SettingValue } from '../../patterns/settingsParts'
 
 const text = (v: SettingValue): string => (typeof v === 'string' ? v.trim() : '')
@@ -170,7 +166,7 @@ export function modelOption(id: string) {
 
 /** Options that are only old aliases of another one; hidden unless currently chosen. */
 export const ALIAS_OPTIONS: Record<string, string[]> = {
-  'data_source.type': ['csv'], // same as "local"
+  'data_source.type': ['csv'],
 }
 
 /** Admin words people search for that the labels don't use. Whole-word matches only. */

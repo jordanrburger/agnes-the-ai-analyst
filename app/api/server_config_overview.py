@@ -31,8 +31,6 @@ _PENDING_SCAN_LIMIT = 500
 _HISTORY_WINDOW_DAYS = 365
 _HISTORY_SCAN_CAP = 1000
 
-# Card actions that change something, with the sentence the history shows. Reads and
-# tests are not changes and stay out of the history.
 _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "chat.secrets.update": ("chat", "Chat key: updated"),
     "slack.secret.set": ("integrations", "Slack secret: updated"),
@@ -133,11 +131,6 @@ class ServerConfigHistoryResponse(BaseModel):
     entries: list[HistoryEntry]
 
 
-# --------------------------------------------------------------------------
-# shared helpers
-# --------------------------------------------------------------------------
-
-
 def _aware(value: Any) -> datetime | None:
     """A row timestamp as an aware UTC datetime (DuckDB hands back naive UTC)."""
     if isinstance(value, str):
@@ -210,11 +203,6 @@ def _name(names: dict[str, str], user_id: Any) -> str:
     return names.get(str(user_id), "") or "Unknown"
 
 
-# --------------------------------------------------------------------------
-# pending restart
-# --------------------------------------------------------------------------
-
-
 def _nested(path: list[str]) -> dict[str, Any]:
     out: Any = True
     for part in reversed(path):
@@ -263,16 +251,14 @@ def compute_pending_restart(
     from app.api import admin
 
     def applied_by_start(at: datetime, section: str) -> bool:
-        # This API process started after the save. That proves the change is live only for
-        # sections that need nothing but the API restarted, or (without restart acks to
-        # tell otherwise) on an all-in-one server where everything restarts together.
         targets = set(admin._SECTION_RESTART_TARGETS.get(section, ("api",)))
         return at <= started_at and (not acks or targets <= {"api"})
 
-    found: dict[str, tuple[datetime, Any, str]] = {}  # key -> (saved_at, user_id, section)
-    latest: dict[str, Any] = {}  # key -> value after the newest save
-    live: dict[str, Any] = {}  # key -> value before the oldest save, i.e. what is running
-    for row in rows:  # newest first, so the first sighting of a key is the latest
+    found: dict[str, tuple[datetime, Any, str]] = {}
+    latest: dict[str, Any] = {}
+    live: dict[str, Any] = {}
+    uncomparable: set[str] = set()
+    for row in rows:
         at = _aware(row.get("timestamp"))
         if at is None:
             continue
@@ -286,20 +272,21 @@ def compute_pending_restart(
                 section, *rest = path.split(".")
                 if applied_by_start(at, section):
                     continue
-                # A map leaf ("x.headers.foo") belongs to its setting ("x.headers").
                 resolved = _field_for_path(path)[0]
                 key = resolved if resolved and not resolved.endswith(".*") else path
                 if admin._effect_for_section(section, _nested(rest) if rest else {}) == "restart":
                     found.setdefault(key, (at, row.get("user_id"), section))
-                    if key == path:  # whole values only; map leaves can't be compared this way
+                    masked = item.get("before") in _SECRET_MASKS or item.get("after") in _SECRET_MASKS
+                    if masked or admin._is_secret_key(path.split(".")[-1]):
+                        uncomparable.add(key)
+                    elif key == path:
                         latest.setdefault(key, item.get("after"))
                         live[key] = item.get("before")
 
     names = _who({str(uid) for _, uid, _ in found.values() if uid})
     pending: list[PendingRestart] = []
     for key, (at, uid, section) in found.items():
-        # Changed and changed back since the start: what runs already matches what's saved.
-        if key in live and _same(live[key], latest.get(key)):
+        if key in live and key not in uncomparable and _same(live[key], latest.get(key)):
             continue
         if _acked_restart(section, at):
             continue
@@ -324,8 +311,6 @@ def _restart_state() -> RestartState:
 
     started_at = _aware(_DEPLOYED_AT) or datetime.now(UTC)
     can_restart = bool(use_pg() and supervisor_detected())
-    # With restart acks (Postgres) look back further: a scheduler or worker change made
-    # before this API process started is still pending until those processes restart.
     since = started_at - timedelta(days=7) if use_pg() else started_at
     try:
         rows, _ = audit_repo().query(
@@ -339,11 +324,6 @@ def _restart_state() -> RestartState:
         last_started_at=started_at.isoformat(),
         pending=compute_pending_restart(rows, started_at, acks=use_pg()),
     )
-
-
-# --------------------------------------------------------------------------
-# checks
-# --------------------------------------------------------------------------
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
@@ -425,8 +405,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     from app.chat.readiness import secret_status
     from app.instance_config import get_allowed_domains, get_guardrails_llm_provider_ready, get_value
 
-    # One failing probe must not take the whole overview down, and must not read as
-    # "all good" either: it becomes a "couldn't check" item instead.
     unchecked: list[str] = []
 
     def check(what: str, probe: Any, fallback: Any) -> Any:
@@ -442,8 +420,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     signin_open = bool(
         check("Google sign-in", lambda: google.is_available() and provider_allowed("google"), False) and not domains
     )
-    # The AI features read the key saved on this page (ai.api_key) first and the server's
-    # environment second, so either one counts as a key being there.
     ai_ready = bool(check("the AI key", lambda: _ai_key_saved() or get_guardrails_llm_provider_ready(), True))
     email_ready = bool(check("email", smtp_configured, True))
     chat_on, chat_cfg = _chat_enabled(merged)
@@ -535,7 +511,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             )
         )
 
-    # -- area summaries --------------------------------------------------
     areas: dict[str, AreaStatus] = {}
 
     offered = [p["name"] for p in check("sign-in methods", probe_providers, []) if p["allowed"] and p["available"]]
@@ -591,10 +566,8 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     chosen = str(get_value("data_source", "type", default="local") or "local")
     chosen_name = {"keboola": "Keboola", "bigquery": "BigQuery"}.get(chosen)
     if sources:
-        # Address and key are there; whether they work is only known from the card's test.
         areas["data"] = AreaStatus(status="ok", summary=" and ".join(sources) + " set up")
     elif chosen_name:
-        # Picked as the main source, but its credentials aren't there yet.
         areas["data"] = AreaStatus(status="warn", summary=f"{chosen_name} chosen, but not connected yet")
     else:
         areas["data"] = AreaStatus(status="off", summary="No data source connected")
@@ -632,7 +605,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         if restart.pending
         else AreaStatus(status="ok", summary="Running")
     )
-    for area in AREAS:  # every area is always present
+    for area in AREAS:
         areas.setdefault(area["id"], AreaStatus(status="off", summary=""))
 
     setup = [
@@ -655,7 +628,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         SetupStep(
             id="spend_limit",
             label="Set a spending limit",
-            # Only a limit someone chose counts; the built-in default doesn't.
             done=(merged.get("chat") or {}).get("daily_anthropic_spend_usd") is not None,
             area="costs",
             target="chat.daily_anthropic_spend_usd",
@@ -665,7 +637,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
             label="Turn on chat",
             done=bool(chat_on and not chat_no_key),
             area="chat",
-            # Without the chat key, turning chat on doesn't help; send people to the key first.
             target="chat.enabled" if chat_key_set else _CHAT_KEY_ITEM,
         ),
     ]
@@ -674,10 +645,6 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         attention=attention, signin_methods=offered, areas=areas, setup=setup, restart=restart
     )
 
-
-# --------------------------------------------------------------------------
-# history
-# --------------------------------------------------------------------------
 
 _SECRET_MASKS = ("***", "<empty>")
 
@@ -690,7 +657,7 @@ def _fmt_value(value: Any, meta: dict[str, Any] | None) -> str:
         return "not set"
     if isinstance(value, list):
         if any(isinstance(v, dict | list) for v in value):
-            return "changed"  # nested values can hold secrets; never print them
+            return "changed"
         text = ", ".join(str(labels.get(str(v), [str(v)])[0]) for v in value)
         return text if len(text) <= 80 else text[:79] + "…"
     if isinstance(value, dict):
@@ -755,7 +722,6 @@ def build_history_response(area: str | None = None, limit: int = 50) -> ServerCo
     from src.repositories import audit_repo
 
     since = datetime.now(UTC) - timedelta(days=_HISTORY_WINDOW_DAYS)
-    # Empty and filtered-out rows are skipped, so read more than asked for.
     fetch = min(_HISTORY_SCAN_CAP, limit * 10 if area else limit * 3)
     rows, _ = audit_repo().query(action_in=HISTORY_ACTIONS, since=since, limit=fetch)
 
@@ -786,18 +752,8 @@ def build_history_response(area: str | None = None, limit: int = 50) -> ServerCo
     return ServerConfigHistoryResponse(entries=entries)
 
 
-# --------------------------------------------------------------------------
-# connection test results
-# --------------------------------------------------------------------------
-#
-# The page's connection cards test a connection (a key, an address) and the
-# result is recorded as an audit row, so "Working, checked 2 days ago" survives
-# a reload and is the same for every admin. No new table: the audit log is
-# already on both backends and already the record of who did what.
-
 _CONNECTION_TEST = "connection.test"
 
-# Where each connection card lives and what it's called, for a failed test on the overview.
 _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "setting-ai-api-key": ("ai", "AI key"),
     "card-chat-section": ("chat", "Chat key"),
@@ -818,8 +774,6 @@ _CONNECTION_TEST_SCAN = 2000
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
 
 
-# Anything shaped like a key or token: long unbroken runs of letters, digits and -_./+=
-# (e.g. "sk-ant-…", "xoxb-…", a pasted JWT). Plain sentences never have runs this long.
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_\-./+=]{23,}")
 
 
@@ -897,7 +851,7 @@ def build_connection_tests_response() -> ConnectionTestsResponse:
     since = datetime.now(UTC) - timedelta(days=_CONNECTION_TEST_WINDOW_DAYS)
     rows, _ = audit_repo().query(action=_CONNECTION_TEST, since=since, limit=_CONNECTION_TEST_SCAN)
     latest: dict[str, tuple[dict[str, Any], datetime, Any]] = {}
-    for row in rows:  # newest first, so the first sighting of a connection is its latest test
+    for row in rows:
         params = _params(row)
         connection = params.get("connection")
         at = _aware(row.get("timestamp"))

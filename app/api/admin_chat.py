@@ -149,10 +149,7 @@ class ChatLlmRuntime(BaseModel):
 class ChatReadinessResponse(BaseModel):
     """Presence-only chat readiness; never carries a secret value."""
 
-    # Where the Anthropic key comes from: saved from the admin page (removable there),
-    # the server's own environment (only its operator can change it), or nowhere.
     anthropic_api_key_source: Literal["page", "server", "unset"] = "unset"
-    # A page-saved key sits over a key the server has of its own: removing it falls back to that.
     anthropic_api_key_server_fallback: bool = False
     enabled: bool
     provider: str
@@ -282,7 +279,7 @@ async def remove_chat_key(admin: dict = Depends(require_admin)) -> None:
             user_id=admin.get("id"),
             action="chat.secrets.update",
             resource="chat",
-            params={"removed": ["anthropic_api_key"]},  # names only — never the value
+            params={"removed": ["anthropic_api_key"]},
             result="success",
         )
     except Exception:

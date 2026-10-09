@@ -58,7 +58,6 @@ function ServerConfigAreaRoute() {
       nav={(data) => navFor(data, overview.data, area)}
       settings={() =>
         items
-          // The AI key and the settings edited in a connection card live only in that card.
           .filter((i) => i.area === area && i.key !== 'ai.api_key' && !CARD_SETTINGS[i.key])
           .map((i) => ({
             ...i,

@@ -85,11 +85,7 @@ class SettingEntry(BaseModel):
     needs_confirmation: bool = False
     secret_set: bool | None = None
     inactive: bool = False
-    # Read by the server only while another setting has one of these values.
     only_when: OnlyWhen | None = None
-    # Whether this page's own override holds the leaf, and what applies once that
-    # override is removed: the static config file's value if it sets one, else the
-    # default. "Reset" only ever removes the override, so the page must say which.
     overridden: bool = False
     reset_value: Any = None
     reset_source: Literal["default", "config_file"] = "default"
@@ -300,9 +296,6 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             if raw_value is _MISSING:
                 raw_value = default
             value = _safe_value(kind, raw_value, parts[-1])
-            # Shown from the unresolved source: the page's own overlay, else the
-            # code default when nothing else sets it. A static-file value was
-            # resolved on load, so it stays masked.
             in_overlay = _dig(overlay, parts)
             unresolved = in_overlay if in_overlay is not _MISSING else default if in_merged is _MISSING else _MISSING
             if (name := _env_name(parts[-1], unresolved)) is not None:

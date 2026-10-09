@@ -1,6 +1,3 @@
-// The Connections section of an area: rebuilt connections first, then classic-page links
-// for anything not rebuilt yet.
-
 import type { ApiClient } from '../../../api/client'
 import { SectionCard } from '../../../patterns/SectionCard'
 import type { ServerConfigApi, SettingsResponse } from '../api'

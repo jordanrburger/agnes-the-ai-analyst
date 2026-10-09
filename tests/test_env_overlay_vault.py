@@ -400,3 +400,22 @@ def test_vault_wins_over_file_on_conflict(env, monkeypatch):
     reapply_all_overlay_tokens_from_vault()
 
     assert os.environ["AGNES_TEST_TOKEN"] == "from-vault"
+
+
+def test_vault_mode_clear_also_drops_the_legacy_file_entry(env, monkeypatch):
+    """A value saved before the vault existed lives in the legacy file, which loads at boot.
+    Clearing it in vault mode must remove it there too, or it comes back on restart."""
+    overlay_path = env["data_dir"] / "state" / ".env_overlay"
+    overlay_path.write_text("AGNES_TEST_TOKEN=from-file\nAGNES_OTHER=keep\n", encoding="utf-8")
+    os.environ["AGNES_TEST_TOKEN"] = "from-file"
+    monkeypatch.setenv("AGNES_OTHER", "keep")
+
+    _set_vault_key(monkeypatch)
+    from app.secrets import overlay_token_present, persist_overlay_token
+
+    assert overlay_token_present("AGNES_TEST_TOKEN") is True
+    persist_overlay_token("AGNES_TEST_TOKEN", None)
+
+    assert "AGNES_TEST_TOKEN" not in os.environ
+    assert overlay_token_present("AGNES_TEST_TOKEN") is False
+    assert overlay_path.read_text(encoding="utf-8") == "AGNES_OTHER=keep\n"
