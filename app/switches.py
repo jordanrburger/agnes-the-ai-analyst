@@ -312,6 +312,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_pdf_conversion",
+        config_keys=("features", "chat_pdf_conversion"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fallback for a chat upload the agent cannot read: a Word, PowerPoint, OpenDocument or "
+            "RTF file is rendered to a PDF by a background job, stored next to the original, and its "
+            "text reaches the agent in a following message. The original is never changed and a "
+            "document whose markup is over the size limit is refused, not converted. Requires a "
+            "Postgres-backed instance and LibreOffice in the image. Off: an unreadable upload gets "
+            "the plain note that the document could not be read."
+        ),
+    ),
+    Switch(
         name="chat_stream_block_sealing",
         config_keys=("features", "chat_stream_block_sealing"),
         # No environment override: a NEW knob is changed by an admin on the
@@ -536,9 +554,7 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy corporate memory pipeline (the CLAUDE.local.md "
-            "collector, the transcript verification detector, next-action mining and memory "
-            "mining) does not run and its `corporate_memory` settings are hidden."
+            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
         ),
     ),
     Switch(

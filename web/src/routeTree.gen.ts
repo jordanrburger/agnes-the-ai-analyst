@@ -36,7 +36,6 @@ import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
-import { Route as MeMemoryMiningRouteImport } from './routes/me/memory-mining'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -210,11 +209,6 @@ const MeIssuesRoute = MeIssuesRouteImport.update({
 const MeMemoriesRoute = MeMemoriesRouteImport.update({
   id: '/me/memories',
   path: '/me/memories',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const MeMemoryMiningRoute = MeMemoryMiningRouteImport.update({
-  id: '/me/memory-mining',
-  path: '/me/memory-mining',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -443,7 +437,6 @@ export interface FileRoutesByFullPath {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
-  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -511,7 +504,6 @@ export interface FileRoutesByTo {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
-  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -580,7 +572,6 @@ export interface FileRoutesById {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
-  '/me/memory-mining': typeof MeMemoryMiningRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -650,7 +641,6 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
-    | '/me/memory-mining'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -718,7 +708,6 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
-    | '/me/memory-mining'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -786,7 +775,6 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
-    | '/me/memory-mining'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -855,7 +843,6 @@ export interface RootRouteChildren {
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
-  MeMemoryMiningRoute: typeof MeMemoryMiningRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -1087,13 +1074,6 @@ declare module '@tanstack/react-router' {
       path: '/me/memories'
       fullPath: '/me/memories'
       preLoaderRoute: typeof MeMemoriesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/me/memory-mining': {
-      id: '/me/memory-mining'
-      path: '/me/memory-mining'
-      fullPath: '/me/memory-mining'
-      preLoaderRoute: typeof MeMemoryMiningRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1391,7 +1371,6 @@ const rootRouteChildren: RootRouteChildren = {
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
-  MeMemoryMiningRoute: MeMemoryMiningRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,

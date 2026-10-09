@@ -1397,16 +1397,6 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 - /api/admin/authoring-suggestions/{sid}/approve
 - /api/admin/authoring-suggestions/{sid}/reject
 
-### `/api/studio/memory-mining` — Corporate-memory mining (privacy-gated)
-
-Opt-in (per design spec §4.4): a user consents to having their session
-transcripts mined into shared corporate memory; an admin triggers a run that
-PII-scans candidates, tags provenance, and routes them through the
-authoring-suggestions queue (never an admin-direct write).
-
-- /api/studio/memory-mining/consent
-- /api/admin/memory-mining/run
-
 ### `/api/admin/metrics` — Metric definitions (admin)
 
 - /api/admin/metrics
@@ -5244,7 +5234,6 @@ delivery channels; an agent's live read path is `get_semantic_context`/
 - /api/admin/run-audit-prune
 - /api/admin/run-blocked-purge
 - /api/admin/run-bq-metadata-refresh
-- /api/admin/run-corporate-memory
 - /api/admin/run-jira-consistency-check
 - /api/admin/run-jira-sla-poll
 - /api/admin/run-knowledge-digests
@@ -5483,7 +5472,9 @@ field ever being non-empty.
   another chat is a separate file (its own `id` and bytes), uploading it into
   the same chat replaces that chat's file, and `workspace_path` is always the
   sandbox path `uploads/<filename>`; `GET` lists the caller's own uploads
-  across every one of their own chats. A `POST` with `register_as_table`
+  across every one of their own chats, each with a `conversion` status
+  (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
+  PDF conversion was ever requested for it). A `POST` with `register_as_table`
   whose file lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)
@@ -6611,6 +6602,8 @@ metered server-side.
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
   citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
+  carry `revision`.
   Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
@@ -7005,7 +6998,6 @@ the page is `/me/profile`.
 - /api/memory/admin/bulk-update
 - /api/memory/admin/contradictions
 - /api/memory/admin/contradictions/{contradiction_id}/resolve
-- /api/memory/admin/detection-dry-run
 - /api/memory/admin/detection-runs
 - /api/memory/admin/duplicate-candidates
 - /api/memory/admin/duplicate-candidates/resolve
@@ -7016,6 +7008,10 @@ the page is `/me/profile`.
 - /api/memory/admin/revoke
 - /api/memory/admin/{item_id}
 - /api/memory/bundle
+  With `corporate_memory_v2.enabled` on (Postgres), the bundle and the
+  per-domain variant are selected from memory items — see
+  `docs/corporate-memory-v2.md` → *Delivery (M3)*; `mandatory` is then always
+  empty and each `approved` entry carries `revision`.
 - /api/memory/domains
 - /api/memory/domains/{slug}
 - /api/memory/items
@@ -7902,7 +7898,8 @@ Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
 credentials), calls are refused with `503 voice_not_configured`. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
-session `voice-<call_id>` with the transcript and, from the `voice-call-post`
+session with the transcript (its id, a UUID derived from the call id, is the
+call's `chat_session_id`) and, from the `voice-call-post`
 worker job, a summary.
 
 `GET /api/v1/agents/{agent_id}/voice-settings` — owner or admin. → `200

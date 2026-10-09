@@ -60,7 +60,6 @@ _FROZEN_DUCKDB_REGISTRY_KEYS: frozenset[str] = frozenset(
         "mcp_user_oauth_tokens",
         "memory_domain_suggestions",
         "memory_domains",
-        "memory_mining_consent",
         "metric",
         "news_template",
         "notifications_pending_code",

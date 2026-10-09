@@ -267,7 +267,8 @@ def _extract_office(path: str, ext: str) -> ExtractResult:
     except ConversionError as exc:
         raise UnsupportedDocument(
             f"this '.{ext}' could not be read ({exc}). The file was stored; the archive itself is "
-            "the problem, and no extra or image variant changes this."
+            "the problem, and no extra or image variant changes this. Saving it as a PDF and "
+            "uploading that instead usually works."
         ) from exc
     return ExtractResult(full_text=converted.markdown, image_count=converted.image_count)
 

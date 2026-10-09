@@ -86,22 +86,30 @@ earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The pos
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
-One lane. **It is not the full suite** — CI runs the impacted lane on the PR,
-the full suite there when the diff is too broad to target or carries the
-`full-ci` label, and the full suite in the merge queue. Running a broad suite
-locally as well is what turns a two-line fix into a two-hour merge.
+One lane, the smoke lane. **It is not the full suite** — CI runs the smoke set
+and the impacted lane on the PR, a stratified ~30% sample of the touched areas
+there when the diff is too broad to target (never the full suite on a PR unless
+someone adds the `full-ci` label), and the full suite in the merge queue.
+Running a broad suite locally as well is what turns a two-line fix into a
+two-hour merge.
 
 ```bash
-.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q
 ```
 
-- **`--lane impacted`** runs only the test files your branch's diff plausibly
-  touches (it always includes test files you edited). When the diff is too broad
-  to target — a merge magnet like `src/db.py`, or a match set covering more than
-  a quarter of the suite's runtime — it stops before collection and says why.
-  Run the test files you changed by path and push: CI runs the full suite for
-  such a PR. `python3 scripts/dev/impacted_tests.py --json` shows the selection
-  and the reason without running anything.
+- **`--lane smoke`** runs the curated smoke set (`SMOKE_TESTS` plus the
+  always-run guards and repo-wide gates in `scripts/dev/impacted_tests.py`):
+  the app boots and serves, the route parity sweeps, the OpenAPI snapshot and
+  API design rules, the CLI help and CLI↔API parity, the audit and registry
+  guards. One to two minutes at `-n 4`; it is never too broad to run.
+- **`--lane impacted`** is the opt-in for the test files your branch's diff
+  plausibly touches (it always includes test files you edited):
+  `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`.
+  When the diff is too broad to target — a merge magnet like `src/db.py`, or a
+  match set covering more than a quarter of the suite's runtime — it stops
+  before collection and says why; run the smoke lane and push.
+  `python3 scripts/dev/impacted_tests.py --json` shows the selection and the
+  reason without running anything.
 - **The fast lane and the whole suite** stop the same way outside CI. They are
   not local gates; `--broad-local` runs one anyway, for reproducing a CI failure
   a narrower run will not show.
@@ -118,8 +126,8 @@ block on them.
 **Run the full suite locally only when** CI is red and the failure will not
 reproduce under a narrower run — with `--broad-local` and `-n 4`. A merge-magnet
 change (`src/db.py`, `src/repositories/__init__.py`, `tests/conftest.py`,
-`app/main.py`, `pyproject.toml`) gets the full suite from CI on the PR without
-asking. "I want to be sure" is not a reason — CI is already computing that
+`app/main.py`, `pyproject.toml`) gets a sample of every area from CI on the PR
+and the full suite in the merge queue without asking. "I want to be sure" is not a reason — CI is already computing that
 answer, in parallel, for free.
 
 ## Gate 4 — review (judgment only)

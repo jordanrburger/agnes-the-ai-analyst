@@ -2,8 +2,7 @@
 
 `anthropic` and `openai` are imported (lazily, at first API use) by
 `connectors/llm/anthropic_provider.py` and `connectors/llm/openai_compat.py`.
-Those modules run in production from `services/corporate_memory` and
-`services/verification_detector`. If the SDKs slip back into
+If the SDKs slip back into
 `[project.optional-dependencies].dev` the Dockerfile (which only installs
 core deps) hits `ModuleNotFoundError` at the first LLM call. See #176.
 """

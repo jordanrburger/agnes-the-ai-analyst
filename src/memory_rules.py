@@ -85,6 +85,10 @@ _PROVENANCE_LEAD_APPROVED = (
     "colleague during their own session and carries the status *approved* in "
     "this instance's memory"
 )
+_PROVENANCE_LEAD_ITEMS = (
+    "_Source: this instance's corporate memory. Each note below is an active memory item in this "
+    "instance's corporate memory; the line under each heading names the item and its revision"
+)
 #: The rollup states how many notes it carries. In-band framing cannot be made
 #: forgery-proof — a note's body is delivered verbatim, so it can contain a
 #: `---` and a heading of its own — but a stated count a reader can compare
@@ -145,6 +149,14 @@ def attribution(item: dict) -> str:
     return f"_— {', '.join(parts)}_" if parts else ""
 
 
+def item_identity(item: dict) -> str:
+    return f"_Memory item {one_line(item.get('id'), limit=128)}, revision {one_line(item.get('revision'), limit=12)}_"
+
+
+def _are_memory_items(items: list) -> bool:
+    return bool(items) and all("revision" in item for item in items)
+
+
 def provenance(items: list, *, writer: str, required: bool = False) -> str:
     """The header, promising a credit line only when there is one to find.
 
@@ -165,9 +177,11 @@ def provenance(items: list, *, writer: str, required: bool = False) -> str:
     if required:
         lead, credit, count = _PROVENANCE_LEAD_REQUIRED, _PROVENANCE_CREDIT_ONE, ""
     else:
-        lead, credit = _PROVENANCE_LEAD_APPROVED, _PROVENANCE_CREDIT_MANY
         n = len(items)
         count = _PROVENANCE_COUNT.format(n=n, s="" if n == 1 else "s")
+        if _are_memory_items(items):
+            return _PROVENANCE_LEAD_ITEMS + count + _PROVENANCE_TAIL.format(writer=writer)
+        lead, credit = _PROVENANCE_LEAD_APPROVED, _PROVENANCE_CREDIT_MANY
     return lead + (credit if credited else "") + count + _PROVENANCE_TAIL.format(writer=writer)
 
 
@@ -219,7 +233,9 @@ def render_rollup(items: list, *, writer: str) -> str:
     for item in items:
         lines.append("---\n")
         lines.append(f"## {one_line(item.get('title')) or 'Untitled'}\n")
-        if credit := attribution(item):
+        if "revision" in item:
+            lines.append(item_identity(item) + "\n")
+        elif credit := attribution(item):
             lines.append(credit + "\n")
         lines.append(_body(item) + "\n")
     return "\n".join(lines)

@@ -138,7 +138,6 @@ Working on the Agnes codebase.
 - [`../dev_docs/`](../dev_docs/) — **server/developer-internal docs** (not synced to analyst machines): server ops, disaster recovery, security audit, design system, Telegram bot
 
 Code-adjacent READMEs: [`../connectors/jira/README.md`](../connectors/jira/README.md),
-[`../services/corporate_memory/README.md`](../services/corporate_memory/README.md),
 [`../scripts/README.md`](../scripts/README.md).
 Agent skill files: [`../cli/skills/`](../cli/skills/).
 

@@ -279,7 +279,6 @@ POST /api/admin/registry/{table_id}/policy/preview-matrix
 POST /api/admin/run-audit-prune
 POST /api/admin/run-blocked-purge
 POST /api/admin/run-bq-metadata-refresh
-POST /api/admin/run-corporate-memory
 POST /api/admin/run-jira-consistency-check
 POST /api/admin/run-jira-sla-poll
 POST /api/admin/run-knowledge-digests
@@ -383,7 +382,6 @@ POST /api/memory/admin/bulk-reject
 POST /api/memory/admin/bulk-update
 POST /api/memory/admin/contradictions
 POST /api/memory/admin/contradictions/{contradiction_id}/resolve
-POST /api/memory/admin/detection-dry-run
 POST /api/memory/admin/duplicate-candidates/resolve
 POST /api/memory/admin/edit
 POST /api/memory/admin/mandate

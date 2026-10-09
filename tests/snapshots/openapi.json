@@ -12799,6 +12799,17 @@
       },
       "ChatUploadListItem": {
         "properties": {
+          "conversion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversion"
+          },
           "created_at": {
             "anyOf": [
               {
@@ -14207,32 +14218,6 @@
           }
         },
         "title": "ConnectorsParamsResponse",
-        "type": "object"
-      },
-      "ConsentBody": {
-        "properties": {
-          "opt_in": {
-            "title": "Opt In",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "opt_in"
-        ],
-        "title": "ConsentBody",
-        "type": "object"
-      },
-      "ConsentState": {
-        "properties": {
-          "opted_in": {
-            "title": "Opted In",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "opted_in"
-        ],
-        "title": "ConsentState",
         "type": "object"
       },
       "ConsolidateCollectionsBody": {
@@ -20393,23 +20378,6 @@
           }
         },
         "title": "DetachRequest",
-        "type": "object"
-      },
-      "DetectionDryRunRequest": {
-        "properties": {
-          "limit": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Limit"
-          }
-        },
-        "title": "DetectionDryRunRequest",
         "type": "object"
       },
       "DisablePluginRequest": {
@@ -33273,38 +33241,6 @@
           "status"
         ],
         "title": "MigrateResponse",
-        "type": "object"
-      },
-      "MiningRunResult": {
-        "description": "``run_mining``'s return shape \u2014 what the admin moderation queue's\n\"Run memory mining\" action (``/admin/studio/suggestions``) reports in\nits toast: how many candidates were created vs. skipped, and why.",
-        "properties": {
-          "authors": {
-            "title": "Authors",
-            "type": "integer"
-          },
-          "created": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Created",
-            "type": "array"
-          },
-          "skipped_existing": {
-            "title": "Skipped Existing",
-            "type": "integer"
-          },
-          "skipped_pii": {
-            "title": "Skipped Pii",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "created",
-          "skipped_pii",
-          "skipped_existing",
-          "authors"
-        ],
-        "title": "MiningRunResult",
         "type": "object"
       },
       "ModerationVerificationRequestItem": {
@@ -70052,62 +69988,6 @@
         ]
       }
     },
-    "/api/admin/memory-mining/run": {
-      "post": {
-        "description": "Mine opted-in users into corporate-memory suggestions (privacy-gated).",
-        "operationId": "run_mining_api_admin_memory_mining_run_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MiningRunResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Run Mining",
-        "tags": [
-          "memory-mining"
-        ]
-      }
-    },
     "/api/admin/metadata/{table_id}": {
       "get": {
         "description": "Return column metadata for a table. Admin only.",
@@ -74701,60 +74581,6 @@
           }
         },
         "summary": "Run Bq Metadata Refresh"
-      }
-    },
-    "/api/admin/run-corporate-memory": {
-      "post": {
-        "description": "Trigger the corporate-memory catalog refresh from the scheduler.\n\nReads all CLAUDE.local.md files, sends them through the LLM with the\nexisting catalog, and writes an updated catalog to knowledge.json.",
-        "operationId": "run_corporate_memory_api_admin_run_corporate_memory_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Run Corporate Memory",
-        "tags": [
-          "admin"
-        ]
       }
     },
     "/api/admin/run-jira-consistency-check": {
@@ -111893,80 +111719,9 @@
         ]
       }
     },
-    "/api/memory/admin/detection-dry-run": {
-      "post": {
-        "description": "Preview the transcript detector with the CURRENT saved policy (issue\n#1971 Part 4) \u2014 writes NOTHING to ``knowledge_items``. A \"Dry run\"\nbutton in the admin panel calls this and shows the result inline.\n\nNever fails on a DuckDB-backed instance even though the observability\nrow it also tries to record is Postgres-only: recording goes through\n``src.memory_detection_logging.record_detection_run``, which swallows\nthat failure (and any other) into one warning log line \u2014 this endpoint\nalways returns the preview, regardless of whether the run-log write\nsucceeded.",
-        "operationId": "admin_detection_dry_run_api_memory_admin_detection_dry_run_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/DetectionDryRunRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Detection Dry Run",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
     "/api/memory/admin/detection-runs": {
       "get": {
-        "description": "Recent corporate-memory detection runs (issue #1971 Part 3) \u2014 the\nadmin panel's \"How detection works\" observability list, newest first.\n\nPG-only: ``memory_detection_runs_repo()`` raises\n``RequiresPostgresBackend`` on a DuckDB-backed instance, translated to a\ntyped ``501`` by the app-wide handler in ``app/main.py`` \u2014 no bespoke\ntry/except needed here. The run PATHS themselves (the verification\nprocessor, the collector wrapper) never fail this way: they write\nthrough ``src.memory_detection_logging.record_detection_run``, which\ncatches this (and any other error) and degrades to one warning log line.",
+        "description": "Recent corporate-memory detection runs (issue #1971 Part 3), newest\nfirst.\n\nPG-only: ``memory_detection_runs_repo()`` raises\n``RequiresPostgresBackend`` on a DuckDB-backed instance, translated to a\ntyped ``501`` by the app-wide handler in ``app/main.py``.",
         "operationId": "admin_detection_runs_api_memory_admin_detection_runs_get",
         "parameters": [
           {
@@ -120370,124 +120125,6 @@
         "summary": "List Studio Domains",
         "tags": [
           "authoring-suggestions"
-        ]
-      }
-    },
-    "/api/studio/memory-mining/consent": {
-      "get": {
-        "operationId": "get_consent_api_studio_memory_mining_consent_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsentState"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Consent",
-        "tags": [
-          "memory-mining"
-        ]
-      },
-      "post": {
-        "operationId": "set_consent_api_studio_memory_mining_consent_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConsentBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsentState"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set Consent",
-        "tags": [
-          "memory-mining"
         ]
       }
     },

@@ -23,7 +23,6 @@
     "/admin/studio/suggestions": ["css/icon_btn.css"],
     "/admin/issues": ["css/filter_toolbar.css"],
     "/admin/store/lint": ["css/admin_store_lint.css"],
-    "/admin/store/submissions": ["css/admin_store_submissions.css"],
-    "/me/memory-mining": ["css/section_card.css"]
+    "/admin/store/submissions": ["css/admin_store_submissions.css"]
   }
 }
