@@ -1336,6 +1336,14 @@ def _delegation_link(delegated_from: str | None, private: bool) -> dict:
     return link
 
 
+def _release_late_claim(future: asyncio.Future) -> None:
+    if future.cancelled() or future.exception() is not None:
+        return
+    claim = future.result()
+    if claim is not None:
+        claim.release()
+
+
 class ChatManager:
     def __init__(
         self,
@@ -2218,7 +2226,14 @@ class ChatManager:
         if live is not None and live.handle is not None and getattr(live.handle, "sandbox_id", None) != recorded[1]:
             yield None, "sandbox_replaced"
             return
-        claim = await asyncio.to_thread(agent_run_cancel.hold_unresolved_cancel, run_id, chat_id, turn_id)
+        acquiring = asyncio.ensure_future(
+            asyncio.to_thread(agent_run_cancel.hold_unresolved_cancel, run_id, chat_id, turn_id)
+        )
+        try:
+            claim = await asyncio.shield(acquiring)
+        except asyncio.CancelledError:
+            acquiring.add_done_callback(_release_late_claim)
+            raise
         if claim is None:
             self._run_dispatch.pop((chat_id, turn_id), None)
             yield None, "cancel_resolved"
@@ -2264,7 +2279,7 @@ class ChatManager:
             if verified is not True:
                 reason = "termination_not_verified"
                 return False
-            await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
+            await asyncio.to_thread(agent_run_cancel.confirm_session_cancels, chat_id)
             self._run_dispatch.pop((chat_id, turn_id), None)
             if live is None:
                 await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
@@ -2297,7 +2312,13 @@ class ChatManager:
                 return False
             if verified is not True:
                 return False
-            await asyncio.to_thread(agent_run_cancel.confirm_cancels_for_session, chat_id)
+            try:
+                await asyncio.to_thread(agent_run_cancel.confirm_session_cancels, chat_id)
+            except Exception:
+                logger.warning(
+                    "cancel teardown: confirming the stop of %s failed; the sweep retries", chat_id, exc_info=True
+                )
+                return False
             await asyncio.to_thread(self._repo.clear_sandbox_ref, chat_id)
             self._run_dispatch.pop((chat_id, turn_id), None)
             return True

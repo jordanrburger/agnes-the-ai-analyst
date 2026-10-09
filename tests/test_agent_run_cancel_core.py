@@ -91,6 +91,7 @@ def evidence(monkeypatch):
     sessions: list[str] = []
     monkeypatch.setattr(agent_run_cancel, "confirm_cancel", lambda run_id: confirmed.append(run_id) or True)
     monkeypatch.setattr(agent_run_cancel, "confirm_cancels_for_session", lambda chat_id: sessions.append(chat_id) or 1)
+    monkeypatch.setattr(agent_run_cancel, "confirm_session_cancels", lambda chat_id: sessions.append(chat_id) or 1)
     monkeypatch.setattr(agent_run_cancel, "cancel_requested", lambda run_id: False)
     monkeypatch.setattr(agent_run_cancel, "hold_unresolved_cancel", lambda run_id, session_id, turn_id: _Claim())
     monkeypatch.setattr(agent_run_cancel, "cancelled_run_for_turn", lambda chat_id, turn_id: None)
@@ -1073,3 +1074,49 @@ def test_a_changed_deadline_and_lock_timeout_take_effect_without_a_restart(monke
     values.clear()
     assert agent_run_cancel.teardown_deadline_seconds() == 20
     assert agent_runs_pg.cancel_lock_timeout_ms() == 5000
+
+
+def test_a_failed_confirmation_keeps_the_sandbox_reference_for_a_retry(tmp_path, evidence, monkeypatch):
+    def failing(chat_id):
+        raise RuntimeError("lock timeout")
+
+    monkeypatch.setattr(agent_run_cancel, "confirm_session_cancels", failing)
+    provider = VerifyingProvider()
+    provider.verify_results = [True]
+    mgr = _manager(tmp_path, provider)
+    session = _sandboxed_session(mgr, "sbx-1")
+    mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-1")
+    result = asyncio.run(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1"))
+    assert result is False
+    assert mgr._repo.get_session(session.id).sandbox_id == "sbx-1"
+    assert (session.id, "t1") in mgr._run_dispatch
+
+
+def test_a_claim_acquired_after_the_caller_was_cancelled_is_released(tmp_path, evidence, monkeypatch):
+    released: list[bool] = []
+    gate = threading.Event()
+
+    class _Late:
+        def release(self) -> None:
+            released.append(True)
+
+    def slow(run_id, session_id, turn_id):
+        gate.wait(5)
+        return _Late()
+
+    monkeypatch.setattr(agent_run_cancel, "hold_unresolved_cancel", slow)
+    mgr = _manager(tmp_path, VerifyingProvider())
+    session = _sandboxed_session(mgr, "sbx-1")
+    mgr._run_dispatch[(session.id, "t1")] = ("run_1", "sbx-1")
+
+    async def run():
+        task = asyncio.ensure_future(mgr.terminate_unowned_for_cancel(session.id, turn_id="t1", run_id="run_1"))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        gate.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.3)
+
+    asyncio.run(run())
+    assert released == [True]

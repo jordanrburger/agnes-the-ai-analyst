@@ -249,6 +249,12 @@ def confirm_cancel(run_id: str) -> bool:
         return False
 
 
+def confirm_session_cancels(session_id: str) -> int:
+    if not session_id:
+        return 0
+    return int(_runs().confirm_cancels_for_session(session_id))
+
+
 def confirm_cancels_for_session(session_id: str) -> int:
     try:
         return int(_runs().confirm_cancels_for_session(session_id))
