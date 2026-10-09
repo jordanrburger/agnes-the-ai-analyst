@@ -1336,6 +1336,8 @@ materialize:
 # docs/cloud-chat.md for the operator walkthrough.
 chat:
   enabled: false
+  durable_turn_lease_seconds: 120
+  durable_turn_retention_days: 30
   # Chat provider:
   #   kai-agent — the default. Sessions run on the embedded kai-agent turn
   #               engine (the /api/kai/* integration; requires

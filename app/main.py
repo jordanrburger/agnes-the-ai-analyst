@@ -4045,6 +4045,24 @@ def create_app() -> FastAPI:
             headers={"Retry-After": "5"},
         )
 
+    from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing
+
+    @app.exception_handler(ChatTurnQuiescing)
+    async def _chat_turn_quiescing_handler(request, exc: ChatTurnQuiescing):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "the interrupted answer is still being finished", "error": "chat_turn_quiescing"},
+            headers={"Retry-After": "3"},
+        )
+
+    @app.exception_handler(ChatOwnedElsewhere)
+    async def _chat_owned_elsewhere_handler(request, exc: ChatOwnedElsewhere):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "another server is running this conversation", "error": "chat_owned_elsewhere"},
+            headers={"Retry-After": "5"},
+        )
+
     from app.chat.agent_job_turns import JobSessionBusy, TakeoverDeferred
 
     @app.exception_handler(JobSessionBusy)
