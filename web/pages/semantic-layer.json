@@ -1,10 +1,39 @@
 {
   "path": "/semantic-layer",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Definitions",
+    "chrome": "app",
+    "admin": false,
+    "detail_back": "semantics"
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/semantic_layer_list.html",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/js/filter_toolbar.js",
+        "app/web/static/js/components/ds_dropdown.js"
+      ],
+      "react": [
+        "web/src/routes/semantic-layer/index.tsx",
+        "web/src/features/semantic-layer/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/services/semantic_layer_list.py",
+        "note": "builds both the Jinja context and the typed /api/semantic-layer/overview payload the React head reads; a field added for one head is visible to the other"
+      }
+    ]
   }
 }

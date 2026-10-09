@@ -5224,6 +5224,19 @@ agent to trust the file against before falling back to a live
 delivery channels; an agent's live read path is `get_semantic_context`/
 `get_semantic_schema` above.
 
+### `/api/semantic-layer/overview` — the Definitions page payload
+
+- /api/semantic-layer/overview
+
+`GET /api/semantic-layer/overview` returns what the `/semantic-layer`
+(Definitions) page shows: the models, the flattened metric and glossary
+lists, the facet options and the tab labels, filtered by the caller's
+access. `?source_ref=<id>` narrows the models to one source and echoes the
+resolved source as `source_filter`. Any signed-in user; the same rows the
+page renders. No CLI or MCP analogue — the agent's read path is
+`get_semantic_context` / `get_semantic_schema`, the CLI's is `agnes catalog
+--metrics`.
+
 ### `/api/admin/run-*` — Background job triggers
 
 - /api/admin/run-audit-prune

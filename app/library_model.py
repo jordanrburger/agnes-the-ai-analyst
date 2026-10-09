@@ -1376,6 +1376,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         build_artefact_access_context,
         collection_visibility,
     )
+    from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
+    from app.services.semantic_layer_list import glossary_terms_count as _glossary_terms_count
     from app.web.router import (
         _LIBRARY_COLLECTIONS_FETCH_CAP,
         _LIBRARY_ENTITY_FACET_LIMIT,
@@ -1385,8 +1387,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _entity_facet_spec,
         _entity_facet_token,
         _facts_repo_if_available,
-        _glossary_count_label,
-        _glossary_terms_count,
         _has_readable_semantic_model,
     )
     from src.repositories import (

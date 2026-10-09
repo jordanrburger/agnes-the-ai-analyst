@@ -27,9 +27,9 @@ def _direct_key() -> str:
     `seeded_app` fixture builds, and the half-initialised FastAPI/pydantic
     models that leaves behind fail the fixture's own build with a
     `TypeAdapter` error on an unrelated header parameter."""
-    from app.web.router import _DIRECT_KEY
+    from app.services.semantic_layer_list import DIRECT_KEY
 
-    return _DIRECT_KEY
+    return DIRECT_KEY
 
 
 def _auth(token: str) -> dict:
@@ -263,9 +263,9 @@ class TestCatalogSemanticsContent:
         token = seeded_app["analyst_token"]
         body = c.get("/semantic-layer?tab=all_glossary", headers=_auth(token)).text
         assert "/api/glossary?limit=" not in body
-        from app.web.router import _GLOSSARY_COUNT_LIMIT
+        from app.services.semantic_layer_list import GLOSSARY_COUNT_LIMIT
 
-        assert _GLOSSARY_COUNT_LIMIT == 500
+        assert GLOSSARY_COUNT_LIMIT == 500
 
 
 class TestCatalogSemanticsRBAC:

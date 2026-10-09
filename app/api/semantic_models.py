@@ -40,6 +40,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
 from app.serialization import encode_datetime
+from app.services.semantic_layer_list import SemanticLayerList, build_semantic_layer_list
 from app.services.semantic_model_overview import (
     SemanticModelNotFound,
     SemanticModelOverview,
@@ -1381,6 +1382,20 @@ async def get_semantic_model_overview(
         return build_semantic_model_overview(slug, tab=tab, q=q, model_id=model_id, user=user, conn=conn)
     except SemanticModelNotFound as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/api/semantic-layer/overview", response_model=SemanticLayerList)
+async def get_semantic_layer_overview(
+    source_ref: str | None = Query(None),
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The semantic layer's browse view as JSON — the read model of the `/semantic-layer` page.
+
+    Lists the semantic models, metrics and glossary terms the caller can read, with the
+    facets their filters offer. ``source_ref`` narrows all three to one semantic source.
+    """
+    return build_semantic_layer_list(user, conn, source_ref=source_ref)
 
 
 @router.get("/api/semantic-models/{slug}/objects/{object_id:path}", response_model=SemanticObjectDetail)

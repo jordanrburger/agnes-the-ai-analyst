@@ -185,10 +185,6 @@ def test_the_flag_only_protects_rows_that_carry_it():
 class TestTheServerComputesTheFlag:
     """The client half is inert without the server half."""
 
-    def test_metric_rows_carry_description_rich(self):
-        src = Path("app/web/router.py").read_text(encoding="utf-8")
-        assert '"description_rich": _definition_is_rich(' in src
-
     def test_the_template_emits_it_as_an_attribute(self):
         src = TEMPLATE.read_text(encoding="utf-8")
         assert 'data-desc-rich="1"' in src

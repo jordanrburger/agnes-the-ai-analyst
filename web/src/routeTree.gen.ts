@@ -37,6 +37,7 @@ import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
+import { Route as SemanticLayerIndexRouteImport } from './routes/semantic-layer/index'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -212,6 +213,11 @@ const MeIssuesRoute = MeIssuesRouteImport.update({
 const MeMemoriesRoute = MeMemoriesRouteImport.update({
   id: '/me/memories',
   path: '/me/memories',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SemanticLayerIndexRoute = SemanticLayerIndexRouteImport.update({
+  id: '/semantic-layer/',
+  path: '/semantic-layer/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -432,6 +438,7 @@ export interface FileRoutesByFullPath {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
+  '/semantic-layer/': typeof SemanticLayerIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -497,6 +504,7 @@ export interface FileRoutesByTo {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
+  '/semantic-layer': typeof SemanticLayerIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -563,6 +571,7 @@ export interface FileRoutesById {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
+  '/semantic-layer/': typeof SemanticLayerIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -630,6 +639,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/documentation/'
+    | '/semantic-layer/'
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -695,6 +705,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps'
     | '/documentation'
+    | '/semantic-layer'
     | '/wallet'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -760,6 +771,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/documentation/'
+    | '/semantic-layer/'
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -826,6 +838,7 @@ export interface RootRouteChildren {
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
+  SemanticLayerIndexRoute: typeof SemanticLayerIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminAgentsRequestsRoute: typeof AdminAgentsRequestsRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -1054,6 +1067,13 @@ declare module '@tanstack/react-router' {
       path: '/me/memories'
       fullPath: '/me/memories'
       preLoaderRoute: typeof MeMemoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/semantic-layer/': {
+      id: '/semantic-layer/'
+      path: '/semantic-layer'
+      fullPath: '/semantic-layer/'
+      preLoaderRoute: typeof SemanticLayerIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1338,6 +1358,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
+  SemanticLayerIndexRoute: SemanticLayerIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminAgentsRequestsRoute: AdminAgentsRequestsRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
