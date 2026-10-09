@@ -1,0 +1,9 @@
+{
+  "path": "/activity",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Never renders a page: `/activity` is an unconditional 302 alias to `/me/activity` (app/web/router.py::activity_alias), meeting a guess by whoever types the rail's label rather than following its link. It redirects in EITHER `named_browse_destinations` state, so no switch makes it render, and its target is gated here under its own path.",
+    "redirectOnly": true
+  }
+}

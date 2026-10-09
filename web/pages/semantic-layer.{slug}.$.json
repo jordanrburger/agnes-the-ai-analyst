@@ -1,0 +1,15 @@
+{
+  "path": "/semantic-layer/{slug}/$",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Semantic object",
+    "chrome": "app",
+    "admin": false,
+    "entity": "semantic_model",
+    "sheet": true
+  }
+}

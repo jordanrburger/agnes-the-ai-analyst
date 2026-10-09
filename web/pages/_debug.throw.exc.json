@@ -1,0 +1,8 @@
+{
+  "path": "/_debug/throw/exc",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Deliberately raises to exercise the error surface; only mounted when DEBUG=1."
+  }
+}

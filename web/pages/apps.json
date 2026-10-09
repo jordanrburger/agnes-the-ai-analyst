@@ -1,0 +1,28 @@
+{
+  "path": "/apps",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Data apps",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/data_apps.html"
+      ],
+      "react": [
+        "web/src/routes/apps/index.tsx",
+        "web/src/features/data-apps-index/"
+      ]
+    },
+    "shared": []
+  }
+}
