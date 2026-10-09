@@ -1,4 +1,4 @@
-"""Drop memory_mining_consent and retire queued jobs of removed kinds
+"""Drop memory_mining_consent
 
 Revision ID: 0244_drop_memory_mining_consent
 Revises: 0243_memory_signal_consumption
