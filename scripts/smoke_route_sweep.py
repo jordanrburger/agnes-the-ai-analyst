@@ -14,10 +14,17 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = Path(__file__).with_name("smoke-route-sweep.json")
-SPA_ROUTES = REPO / "web" / "spa-routes.json"
 TYPED_NOT_IMPLEMENTED = "requires_postgres_backend"
 DUCKDB_BACKEND = "duckdb"
 PROVIDER_NOT_OFFERED_STATUS = 404
+
+
+def _spa_routes() -> dict:
+    if str(REPO) not in sys.path:
+        sys.path.insert(0, str(REPO))
+    from app.web.page_registry import routes_document
+
+    return routes_document()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -172,7 +179,7 @@ def main() -> int:
     if spec_answer.status != 200:
         print(f"  FAIL route sweep: GET /openapi.json answered {spec_answer.status}")
         return 1
-    routes = collect_routes(json.loads(spec_answer.body), json.loads(SPA_ROUTES.read_text()), set(config["exclude"]))
+    routes = collect_routes(json.loads(spec_answer.body), _spa_routes(), set(config["exclude"]))
     try:
         analyst_token = ensure_analyst(host, admin_token, config["analyst_email"], timeout)
     except (RuntimeError, KeyError, StopIteration, ValueError) as error:
