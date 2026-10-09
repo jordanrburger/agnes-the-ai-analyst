@@ -282,7 +282,8 @@ def run_digest_pass() -> Dict[str, Any]:
                 summary["stale"].append({"slug": slug, "reason": reason})
                 continue
 
-            if timeout_seconds and (time.monotonic() - pass_start) > timeout_seconds:
+            remaining = timeout_seconds - (time.monotonic() - pass_start) if timeout_seconds else None
+            if remaining is not None and remaining <= 0:
                 reason = "deferred: pass deadline exceeded"
                 repo.mark_stale(d["id"], reason=reason)
                 summary["stale"].append({"slug": slug, "reason": reason})
@@ -299,6 +300,7 @@ def run_digest_pass() -> Dict[str, Any]:
                     max_tokens=max_tokens,
                     json_schema=_JSON_SCHEMA,
                     schema_name="knowledge_digest",
+                    timeout_s=remaining,
                 )
             markdown = (result or {}).get("markdown") or ""
             if not markdown.strip():
