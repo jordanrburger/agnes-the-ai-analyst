@@ -24,7 +24,12 @@ function Item({ item }: { item: OverflowMenuItem }) {
     )
   }
   return (
-    <DropdownMenu.Item className={className} disabled={item.disabled} onSelect={item.onSelect}>
+    <DropdownMenu.Item
+      className={className}
+      disabled={item.disabled}
+      onSelect={item.onSelect}
+      asModalTrigger
+    >
       {item.label}
     </DropdownMenu.Item>
   )

@@ -15,10 +15,16 @@ def _auth(seeded_app):
     return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
 
 
-class TestMcpSourceDetailEditFormDropdowns:
+def _source_url() -> str:
+    from src.repositories import mcp_sources_repo
 
+    mcp_sources_repo().upsert(id="src_page", name="page_src", transport="http", url="https://mcp.example.com/mcp")
+    return "/admin/mcp-sources/src_page"
+
+
+class TestMcpSourceDetailEditFormDropdowns:
     def test_dropdown_js_module_and_css_are_loaded(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app))
+        resp = seeded_app["client"].get(_source_url(), headers=_auth(seeded_app))
         assert resp.status_code == 200
         text = resp.text
         assert "js/components/ds_dropdown.js" in text
@@ -30,7 +36,7 @@ class TestMcpSourceDetailEditFormDropdowns:
         ds_dropdown.js's own selectItem() label update. syncDropdown() must
         be called for each so the custom dropdown (paper theme) doesn't show
         a stale label after Edit is opened."""
-        resp = seeded_app["client"].get("/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app))
+        resp = seeded_app["client"].get(_source_url(), headers=_auth(seeded_app))
         assert resp.status_code == 200
         text = resp.text
         assert 'syncDropdown("edit-transport", source.transport || "stdio");' in text
@@ -93,3 +99,8 @@ def test_the_stale_auth_warning_survives_reopening_the_form():
     assert 'opt.dataset.stale = "1"' in src, "the injected option is not marked"
     # …and the clear must run BEFORE the known-value check.
     assert src.index('querySelectorAll("option[data-stale]")') < src.index("const knownAuth =")
+
+
+def test_a_missing_source_is_not_found(seeded_app):
+    resp = seeded_app["client"].get("/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app))
+    assert resp.status_code == 404

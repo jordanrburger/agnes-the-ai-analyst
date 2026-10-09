@@ -1477,7 +1477,8 @@ class TestAdminDetailPage:
         assert r.status_code == 200
         body = r.text
         assert ids[0] in body
-        assert "Back to all submissions" in body
+        assert "All submissions" in body
+        assert "Back to all submissions" not in body
 
     @pytest.mark.parametrize("provider_ready", [False, True])
     def test_a_held_review_offers_retry_and_an_in_flight_one_does_not(self, web_client, monkeypatch, provider_ready):
@@ -3525,8 +3526,7 @@ class TestDetailPageEntityLifecycleRow:
             cookies=admin_cookies,
         )
         assert r.status_code == 200
-        # Both labels must coexist on the page.
-        assert "Status (verdict)" in r.text
+        assert 'id="det-verdict-badge"' in r.text
         assert "Entity lifecycle" in r.text
 
 

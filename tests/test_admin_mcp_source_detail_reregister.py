@@ -27,8 +27,11 @@ from src.sql_safe import is_safe_identifier
 
 
 def _page(seeded_app) -> str:
+    from src.repositories import mcp_sources_repo
+
+    mcp_sources_repo().upsert(id="src_page", name="page_src", transport="http", url="https://mcp.example.com/mcp")
     resp = seeded_app["client"].get(
-        "/admin/mcp-sources/does-not-exist",
+        "/admin/mcp-sources/src_page",
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert resp.status_code == 200
