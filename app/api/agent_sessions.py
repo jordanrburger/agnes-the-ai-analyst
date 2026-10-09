@@ -1383,7 +1383,7 @@ async def download_session_artifact(
         else:
             return RedirectResponse(url=url, status_code=307)
 
-    headers = {"content-disposition": _attachment_headers(safe_filename)["Content-Disposition"]}
+    headers = _attachment_headers(safe_filename)
 
     # Off the event loop AND out of memory (Devin review round 5). The store's
     # reads are blocking network calls, so running them inline stalled every

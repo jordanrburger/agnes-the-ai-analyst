@@ -752,6 +752,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "wallet_access_overview",
     "wallet_paid_fetch",
     "wallet_status",
+    "wallet_funding",
     "wallet_my_purchases",
     "wallet_discover",
     "wallet_catalog_status",
@@ -1489,6 +1490,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
                 "wallet_notice",
                 "wallet_paid_fetch",
                 "wallet_status",
+                "wallet_funding",
                 "wallet_my_purchases",
                 "wallet_discover",
                 "wallet_catalog_status",
@@ -2795,6 +2797,21 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         status, data = await _wallet_call("GET", "/api/v1/wallet/status")
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=True)
+    async def wallet_funding(agent_id: str) -> dict:
+        """Show whose Spending Mandate pays for the caller's runs of an agent: `own` (the caller's mandate, with its id), `shared` (the agent owner's budget, with the owner's name and no balance) or `none`. `switched_from` names the caller's own mandate when it lapsed and the shared budget took over. An unknown agent and an agent the caller cannot run both answer `agent_not_found`. Free and read-only.
+
+        Args:
+            agent_id: The agent's id.
+
+        Mirrors ``GET /api/v1/wallet/funding`` and ``agnes wallet funding``. Allowed spenders are set by the agent
+        owner with ``agnes wallet mandate update --spender``; there is no MCP write.
+        """
+        from app.chat import runner as chat_runner
+
+        status, data = await _wallet_call("GET", "/api/v1/wallet/funding", params={"agent_id": agent_id.strip()})
         return data if status == 200 else chat_runner.wallet_error(status, data)
 
     @tool(read_only=True)

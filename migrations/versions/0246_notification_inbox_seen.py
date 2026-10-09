@@ -1,7 +1,7 @@
 """Inbox: when each user last looked at the Inbox, separate from what they have read.
 
-Revision ID: 0244_notification_inbox_seen
-Revises: 0243_notifications_resolved_by
+Revision ID: 0246_notification_inbox_seen
+Revises: 0245_notifications_resolved_by
 Create Date: 2026-10-08
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0244_notification_inbox_seen"
-down_revision: str | Sequence[str] | None = "0243_notifications_resolved_by"
+revision: str = "0246_notification_inbox_seen"
+down_revision: str | Sequence[str] | None = "0245_notifications_resolved_by"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

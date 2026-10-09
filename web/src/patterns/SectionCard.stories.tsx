@@ -65,3 +65,11 @@ export const Danger: Story = {
     ),
   },
 }
+
+export const Collapsed: Story = {
+  args: {
+    title: 'Advanced settings',
+    meta: 'Rarely changed after setup',
+    collapsible: 'closed',
+  },
+}
