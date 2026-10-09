@@ -784,7 +784,7 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             "can_chat": False,
         },
         "csrf_token": "tok",
-        "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes"},
+        "instance": {"name": "Acme Analyst", "brand": "Agnes", "brand_short": "Agnes", "support": []},
         "route": "/me",
         "routes": [
             {"path": "/admin/widgets", "spa": True, "stylesheets": [spa._static_url("css/icon_btn.css")]},
@@ -873,6 +873,7 @@ def _shell_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, routes: list[
         "{% for s in spa_stylesheets %}{{ s }};{% endfor %}"
     )
     (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
+    (tdir / "spa_shell_bare.html").write_text("BARE|{{ spa_title }}|{{ spa_bootstrap_json }}")
     monkeypatch.setattr(spa, "templates", Jinja2Templates(directory=str(tdir)))
     monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
     monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
@@ -1390,3 +1391,70 @@ class TestDocumentationPageShell:
         r = doc_shell.get("/documentation/quickstart")
         assert r.status_code == 200
         assert r.text.startswith("APP|")
+
+
+@pytest.mark.parametrize(
+    "entry, needle",
+    [
+        ({"path": "/p", "spa": True, "chrome": "bare", "public": True, "admin": True}, "public route"),
+        ({"path": "/p", "spa": True, "chrome": "app", "admin": False, "public": True}, "go together"),
+        ({"path": "/p", "spa": True, "chrome": "bare", "admin": False}, "go together"),
+        ({"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"}, "unknown redirect"),
+    ],
+)
+def test_public_route_rules(entry: dict, needle: str) -> None:
+    with pytest.raises(ValueError, match=needle):
+        parse_spa_routes({"routes": [entry]})
+
+
+def _public_route() -> SpaRoute:
+    return SpaRoute(path="/public", spa=True, title="Public", chrome="bare", admin=False, public=True, redirect="probe")
+
+
+def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    client = _shell_client(tmp_path, monkeypatch, [_public_route()])
+    client.app.dependency_overrides[spa.get_current_user] = lambda: pytest.fail("public route asked for a session")
+    return client
+
+
+def test_public_route_serves_the_bare_shell_without_a_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: None)
+    monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
+    r = _public_client(tmp_path, monkeypatch).get("/public")
+    assert r.status_code == 200
+    assert r.text.startswith("BARE|Public|")
+    assert '{"text":"us","href":"mailto:a@example.com"}' in r.text
+
+
+def test_public_route_follows_its_redirect_when_configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: "https://example.com/policy")
+    r = _public_client(tmp_path, monkeypatch).get("/public", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "https://example.com/policy"
+
+
+def test_support_parts_keep_only_safe_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        spa,
+        "get_instance_support",
+        lambda: '<b>Call</b> <a href="javascript:alert(1)">x</a><script>y</script><a href="https://h.example">h</a>',
+    )
+    assert spa.support_parts() == [
+        {"text": "Call x", "href": None},
+        {"text": "h", "href": "https://h.example"},
+    ]
+
+
+def test_support_parts_separate_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_support", lambda: "<p>Email a@example.com</p><p>Hours 9-5</p>")
+    assert spa.support_parts() == [{"text": "Email a@example.com Hours 9-5", "href": None}]
+
+
+@pytest.mark.parametrize(
+    "href",
+    ["https://", "https:///evil", "https://a b.example", "https://a.example\\@evil", "http:evil.example", "ftp://a.example"],
+)
+def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, href: str) -> None:
+    monkeypatch.setattr(spa, "get_instance_support", lambda: f'<a href="{href}">x</a>')
+    assert spa.support_parts() == [{"text": "x", "href": None}]
