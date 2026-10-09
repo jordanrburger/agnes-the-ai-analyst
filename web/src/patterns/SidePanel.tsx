@@ -78,7 +78,8 @@ export function SidePanel({
     return (
       <div data-inline-side-panel>
         {subtitle && <div className="tw:px-6 tw:pt-4 tw:text-sm">{subtitle}</div>}
-        <div>{children}</div>
+        {/* .rd cancels a 16px sheet-body gutter that this path lacks; 18px puts its 22px rows on the 24px header text edge. */}
+        <div style={{ padding: '0 18px' }}>{children}</div>
         {footer && (
           <div
             style={{

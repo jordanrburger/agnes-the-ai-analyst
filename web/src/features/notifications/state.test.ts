@@ -30,3 +30,17 @@ describe('rowStatus for a store verdict', () => {
     expect(rowStatus(submission({ body: 'Passed review' }))).toBeNull()
   })
 })
+
+describe('rowStatus for scheduled attention', () => {
+  const sched = (body: string | null) =>
+    submission({ kind: 'agent_schedule_attention', body: body ?? undefined })
+
+  it('marks failures', () => {
+    expect(rowStatus(sched('Run failed: timed out'))).toBe('blocked')
+  })
+
+  it('does not mark an agent that is asking or needs a tool call', () => {
+    expect(rowStatus(sched('Asking you a question · Which week?'))).toBeNull()
+    expect(rowStatus(sched('Tool call refused'))).toBeNull()
+  })
+})
