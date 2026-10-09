@@ -367,6 +367,23 @@ def _entry(uploads, name: str, size: int):
     return next(e for e in _list(uploads, visible_names=_all(uploads)) if e.name == name)
 
 
+def _docx_entry(uploads, name: str, text: str):
+    from app.chat.sandbox_uploads import list_uploads as _list
+
+    _docx_with(
+        uploads / name,
+        {
+            **_MINIMAL_DOCX,
+            "word/document.xml": (
+                '<?xml version="1.0"?><w:document '
+                'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+            ),
+        },
+    )
+    return next(e for e in _list(uploads, visible_names=_all(uploads)) if e.name == name)
+
+
 @pytest.fixture
 def fresh_extractions():
     from app.chat import sandbox_uploads
@@ -447,18 +464,16 @@ def test_capping_is_flagged_exactly_at_the_extractors_byte_ceiling(uploads, monk
 
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
-    entry = _entry(uploads, "cim.pdf", 5000)
 
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * 4097)
-    (over,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
+    over_entry = _docx_entry(uploads, "over.docx", "x" * 4097)
+    (over,) = text_sidecars([over_entry], _room(100_000), max_parts=1).sidecars
     assert over.truncated is True
     assert over.capped is True
     assert over.has_more is False
     assert "rest was not sent" in sidecar_note([over])
 
-    sandbox_uploads._extractions.clear()
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * 4096)
-    (at_cap,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
+    at_cap_entry = _docx_entry(uploads, "at_cap.docx", "x" * 4096)
+    (at_cap,) = text_sidecars([at_cap_entry], _room(100_000), max_parts=1).sidecars
     assert at_cap.truncated is False
     assert at_cap.capped is False
     assert "rest was not sent" not in sidecar_note([at_cap])
@@ -470,8 +485,7 @@ def test_a_higher_live_part_cap_raises_the_extraction_ceiling_too(uploads, monke
 
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
-    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * max_bytes)
-    entry = _entry(uploads, "cim.pdf", 5000)
+    entry = _docx_entry(uploads, "cim.docx", "x" * 20_000)
 
     (low,) = text_sidecars([entry], _room(100_000), max_parts=1).sidecars
     assert low.total_bytes == 4096
