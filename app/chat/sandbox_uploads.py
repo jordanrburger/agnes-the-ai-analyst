@@ -67,7 +67,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 logger = logging.getLogger(__name__)
 
@@ -548,7 +548,13 @@ def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-_extraction_capped: dict[tuple[str, int, int], bool] = {}
+class ExtractedText(str):
+    capped: bool
+
+    def __new__(cls, text: str, capped: bool = False) -> Self:
+        instance = super().__new__(cls, text)
+        instance.capped = capped
+        return instance
 
 
 def _extraction_key(path: Path) -> tuple[str, int, int]:
@@ -559,12 +565,11 @@ def _extraction_key(path: Path) -> tuple[str, int, int]:
         return (str(path), 0, 0)
 
 
-def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
+def _extract_capped_text(path: str) -> ExtractedText:
     from src.ingest.text_extract import extract_text
 
     data = extract_text(path).full_text.strip().encode("utf-8")
-    _extraction_capped[key] = len(data) > MAX_TURN_UPLOAD_BYTES
-    return data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore")
+    return ExtractedText(data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore"), len(data) > MAX_TURN_UPLOAD_BYTES)
 
 
 def _extraction_future(path: Path) -> Future:
@@ -572,17 +577,12 @@ def _extraction_future(path: Path) -> Future:
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(_extract_capped_text, str(path), key)
+            future = _extraction_pool.submit(_extract_capped_text, str(path))
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
                 del _extractions[k]
-                _extraction_capped.pop(k, None)
         return future
-
-
-def _was_extraction_capped(path: Path) -> bool:
-    return _extraction_capped.get(_extraction_key(path), False)
 
 
 def _document_text(path: Path) -> str | None:
@@ -644,7 +644,7 @@ def text_sidecars(
             if text is None:
                 deferred.append(entry)
                 continue
-            extraction_capped = _was_extraction_capped(entry.path)
+            extraction_capped = getattr(text, "capped", False)
         else:
             text = ""
         if not text and convertible:
@@ -661,7 +661,7 @@ def text_sidecars(
                 if text is None:
                     deferred.append(entry)
                     continue
-                extraction_capped = _was_extraction_capped(outcome.derived.path)
+                extraction_capped = getattr(text, "capped", False)
             elif outcome.kind == "unsupported" and not directly_readable:
                 failed.append(entry)
                 continue
