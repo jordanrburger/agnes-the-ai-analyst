@@ -6199,6 +6199,51 @@ function _paintSharedAgentLine(host, agent) {
   return true;
 }
 
+/** Whether a shared agent is open-ended (reaches anything its owner can), by
+ *  agent id, read once from `/api/v1/agents/{id}/reach`. Absent until loaded. */
+const _agentOpenEnded = new Map();
+const _agentOpenEndedPending = new Set();
+
+/** The one trust line under a SHARED agent's description. Whose access the
+ *  answer uses is the question a reader has; it depends on whether the owner
+ *  narrowed the agent, which only the reach endpoint knows. Hidden until that
+ *  is known so it never states the wrong one. */
+function _paintTrustLine(host, agent) {
+  if (!host) return;
+  const shared = !!agent && agent.mine === false;
+  if (!shared) { host.hidden = true; return; }
+  const owner = _sharedOwnerName(agent) || "the owner";
+  if (_agentOwnership(agent).owner_active === false) {
+    host.textContent = `${owner}'s account is deactivated. This agent is paused until an admin reassigns or removes it.`;
+    host.hidden = false;
+    return;
+  }
+  const known = _agentOpenEnded.has(agent.id);
+  if (!known) {
+    host.hidden = true;
+    if (!_agentOpenEndedPending.has(agent.id)) {
+      _agentOpenEndedPending.add(agent.id);
+      fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((d) => {
+          const data = d && !d.areas && d.data ? d.data : d;
+          _agentOpenEnded.set(agent.id, (data.areas || []).some((a) => a && a.open_ended));
+        })
+        .catch(() => {})
+        .finally(() => {
+          _agentOpenEndedPending.delete(agent.id);
+          const cur = _selectedAgent();
+          if (cur && cur.id === agent.id && _agentOpenEnded.has(agent.id)) _paintTrustLine(host, cur);
+        });
+    }
+    return;
+  }
+  host.textContent = _agentOpenEnded.get(agent.id)
+    ? `Answers with everything ${owner} can reach, including data you can't open yourself.`
+    : `Answers with ${owner}'s access, limited to what they attached.`;
+  host.hidden = false;
+}
+
 function _renderAgentHero({ animate = false } = {}) {
   const hero = $("chat-hero");
   const desc = $("chat-agent-desc");
@@ -6275,7 +6320,8 @@ function _renderAgentHero({ animate = false } = {}) {
     // about the agent, and not under the default one's, which is already the
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
-    if (lede) lede.hidden = !agent;
+    if (lede) lede.hidden = !agent || sharedAgent;
+    _paintTrustLine($("chat-trust"), agent);
     // Provenance is dropped when the line above already names the one source
     // everything came from: an agent scoped to a single package printed its
     // name once in the reach line and then again under every question, three

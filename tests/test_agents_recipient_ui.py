@@ -185,8 +185,8 @@ def test_callouts_show_the_agent_state_and_always_the_chat_reason():
 
 def test_callout_copy():
     dead = _out("aboutStateCallout(a)", _row(ownership={"owner_active": False}))
-    assert "Dana’s account is deactivated, so this agent may stop answering." in dead
-    assert "Ask an admin who should look after it now." in dead
+    assert "Dana’s account is deactivated, so this agent is paused until an admin reassigns or removes it." in dead
+    assert "callout-b" not in dead
     off = _out("aboutStateCallout(a)", prelude="CHAT_ENABLED = false;")
     assert "Web chat is off on this instance" in off
     assert "Nobody can talk to agents here until an admin turns it on." in off
@@ -252,6 +252,20 @@ def test_reach_rows_hidden_phrase_open_ended_and_acts_as_owner():
     assert html.index("Data</div>") < html.index("Skills</div>") < html.index("Memory</div>")
     assert "Keboola acts as Dana" in html
     assert "Anything you change in Keboola through this agent is changed under Dana’s account." in html
+
+
+def test_open_ended_agent_gets_a_callout_and_connections_merge_into_one_warning():
+    data = {
+        "areas": [{"area": "data", "open_ended": True, "items": [], "hidden_count": 0}],
+        "acts_as_owner": [{"name": "Keboola"}, {"name": "Jira"}],
+    }
+    html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
+    assert "Open-ended: this agent can use anything Dana can reach now or later, including data you can’t open." in html
+    assert html.index("data-ag-abt-callout=\"open-ended\"") < html.index("Everything Dana can reach")
+    assert html.count("data-ag-abt-callout=\"acts-as\"") == 1
+    assert "Keboola, Jira act as Dana" in html
+    narrowed = {"areas": [{"area": "data", "open_ended": False, "items": [{"name": "X"}], "hidden_count": 0}], "acts_as_owner": []}
+    assert "open-ended" not in _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(narrowed)} }};")
 
 
 def test_reach_empty_copy_depends_on_ready_or_draft():

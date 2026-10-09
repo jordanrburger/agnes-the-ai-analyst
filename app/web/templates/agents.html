@@ -302,6 +302,7 @@
   .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
   .ag-abt-callout-t { font-weight: 600; }
   .ag-abt-callout-b { margin-top: 2px; }
+  .ag-abt-callout[data-ag-abt-callout="deactivated"] { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); border-color: var(--ds-accent-info-line, var(--ds-accent-info-bg)); }
   ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
   .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
   .ag-abt-details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
@@ -3866,17 +3867,25 @@
     var d = aboutReach.data || {};
     var areas = (d.areas || []).slice().sort(function (x, y) { return AREA_ORDER.indexOf(x.area) - AREA_ORDER.indexOf(y.area); });
     var rows = areas.map(function (ar) { return reachAreaHtml(ar, first); }).join('');
-    var out = '<section class="ag-abt-sec">' + head +
+    var openEnded = areas.some(function (ar) { return ar && ar.open_ended; });
+    var openNote = openEnded
+      ? '<div class="ag-abt-callout" role="note" data-ag-abt-callout="open-ended"><div class="ag-abt-callout-t">Open-ended: this agent can use anything ' +
+        esc(first) + ' can reach now or later, including data you can’t open.</div></div>'
+      : '';
+    var out = '<section class="ag-abt-sec">' + head + openNote +
       (rows ? '<div class="ag-abt-reach">' + rows + '</div>'
         : '<p class="ag-abt-muted" data-ag-abt-reach-empty>' + (cardOf(a).status === 'ready'
           ? 'No data, skills or connections are attached. It answers from its instructions.'
           : 'Nothing is attached to this agent yet.') + '</p>') +
       '</section>';
-    (d.acts_as_owner || []).forEach(function (c) {
-      var nm = (c && c.name) || 'A connection';
-      out += aboutCallout(esc(nm) + ' acts as ' + esc(first),
-        'Anything you change in ' + esc(nm) + ' through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
-    });
+    var actors = (d.acts_as_owner || []).map(function (c) { return (c && c.name) || 'A connection'; });
+    if (actors.length === 1) {
+      out += aboutCallout(esc(actors[0]) + ' acts as ' + esc(first),
+        'Anything you change in ' + esc(actors[0]) + ' through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
+    } else if (actors.length > 1) {
+      out += aboutCallout(actors.map(esc).join(', ') + ' act as ' + esc(first),
+        'Anything you change in them through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
+    }
     var hid = parseInt(d.acts_as_owner_hidden, 10) || 0;
     if (hid > 0) {
       out += aboutCallout(hid === 1 ? '1 connection you can’t see acts as ' + esc(first)
@@ -3901,8 +3910,8 @@
     var o = cardOf(a).ownership || {};
     var out = '';
     if (o.owner_active === false) {
-      out += aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent may stop answering.',
-        'Ask an admin who should look after it now.', 'deactivated');
+      out += aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent is paused until an admin reassigns or removes it.',
+        '', 'deactivated');
     } else if (cardOf(a).status !== 'ready') {
       out += aboutCallout(esc(first) + ' is still working on this agent. It may change or stop working.', '', 'draft');
     }
