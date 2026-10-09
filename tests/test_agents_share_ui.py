@@ -269,8 +269,10 @@ def _dialog(setup: str, expr: str, opts: dict | None = None, state: dict | None 
         [
             "function fmtDate() { return 'Oct 9'; }",
             *[extract_function(DIALOG, name) for name in _DIALOG_FNS],
-            f"var m = newModel({json.dumps(opts or {'resourceType': 'agent', 'approvalRequired': True})},"
-            f" {json.dumps(_GROUPS)}, {json.dumps(state or {})});",
+            (
+                f"var m = newModel({json.dumps(opts or {'resourceType': 'agent', 'approvalRequired': True})},"
+                f" {json.dumps(_GROUPS)}, {json.dumps(state or {})});"
+            ),
             setup,
             f"process.stdout.write(JSON.stringify({expr}));",
         ]
