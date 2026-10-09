@@ -3,6 +3,7 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills
 ad8e585228a2f6ba5824417bea5ecdbdaae330acfffa18016a849bf89880adeb  .agents/skills/agnes-review/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .agents/skills/agnes-review/agents/openai.yaml
 807062684284691318e90c826b900ae09412d329c13ac329879d13450897dc8c  .agents/skills/c4-model/SKILL.md
+a535080675369b6ade18514efed650c9f857fecf91ccab22e4ce540c44e1226a  .agents/skills/frontend-decisions/SKILL.md
 5f81282eb803a7ee0dc16370aa5a9590a5a27a4f39c537d9cc0df8ea6aaabd9b  .agents/skills/frontend-mirrors/SKILL.md
 229ca95433ac89397a8ff29e25795b96981c49281259bc5d875562b6d81c80b7  .agents/skills/frontend-patterns/SKILL.md
 80608125e13256142ae25f707fc267082bc7a4ef7ddb0bb16397a4eaff1605d1  .agents/skills/hosted-data-apps/SKILL.md
