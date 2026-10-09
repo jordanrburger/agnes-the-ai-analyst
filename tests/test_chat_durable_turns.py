@@ -681,3 +681,30 @@ class TestDeriveTurnStates:
     def test_the_quiesce_flag_reports_quiescing(self):
         rows = [self._row("a", 1, "delivered")]
         assert derive_turn_states(rows, {**self.OWNER, "quiesce_generation": 3})[0]["state"] == "quiescing"
+
+
+def test_lease_and_retention_come_from_the_instance_config_on_every_call(monkeypatch):
+    values = {"durable_turn_lease_seconds": 45, "durable_turn_retention_days": 9}
+    monkeypatch.setattr("app.instance_config.get_value", lambda section, key, default=None: values.get(key, default))
+    assert durable_turns.owner_lease_seconds() == 45
+    assert durable_turns.retention_days() == 9
+    values["durable_turn_lease_seconds"] = 60
+    assert durable_turns.owner_lease_seconds() == 60
+    values["durable_turn_lease_seconds"] = -1
+    values["durable_turn_retention_days"] = True
+    assert durable_turns.owner_lease_seconds() == 120
+    assert durable_turns.retention_days() == 30
+
+
+def test_the_purge_runs_at_most_once_per_interval(tmp_path, durable):
+    mgr = _manager(tmp_path, VerifyingProvider())
+    fake = durable(mgr._repo)
+    fake.purge_ended = lambda days: fake.calls.append(f"purge:{days}") or 3
+
+    async def run():
+        first = await mgr._durable.purge_if_due()
+        second = await mgr._durable.purge_if_due()
+        return first, second
+
+    assert asyncio.run(run()) == (3, 0)
+    assert fake.calls == ["purge:30.0"]

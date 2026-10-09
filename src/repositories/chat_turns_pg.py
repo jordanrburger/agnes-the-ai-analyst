@@ -544,6 +544,17 @@ class ChatTurnsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def purge_ended(self, older_than_days: float) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM chat_turns WHERE exec_state IN ('ended', 'quiesced') AND outcome IS NOT NULL "
+                    "AND COALESCE(exec_at, created_at) < now() - (CAST(:days AS double precision) * interval '1 day')"
+                ),
+                {"days": older_than_days},
+            )
+        return result.rowcount
+
     def get_turn(self, chat_id: str, turn_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (

@@ -30,7 +30,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-OWNER_LEASE_SECONDS = 120.0
+DEFAULT_OWNER_LEASE_SECONDS = 120.0
+DEFAULT_RETENTION_DAYS = 30
+PURGE_INTERVAL_SECONDS = 3600.0
 PREPARED_TTL_SECONDS = 30.0
 MAX_TRACKED_IDS = 20
 
@@ -64,6 +66,27 @@ def enabled() -> bool:
     except Exception:
         logger.warning("chat_durable_turns could not be resolved; treating it as off", exc_info=True)
         return False
+
+
+def _positive_number(section: str, key: str, default: float) -> float:
+    from app.instance_config import get_value
+
+    raw = get_value(section, key, default=default)
+    if raw is None or isinstance(raw, bool):
+        return float(default)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return float(default)
+    return value if value > 0 else float(default)
+
+
+def owner_lease_seconds() -> float:
+    return _positive_number("chat", "durable_turn_lease_seconds", DEFAULT_OWNER_LEASE_SECONDS)
+
+
+def retention_days() -> float:
+    return _positive_number("chat", "durable_turn_retention_days", DEFAULT_RETENTION_DAYS)
 
 
 def _gateway() -> str:
@@ -119,6 +142,7 @@ class DurableTurns:
         self._owned: dict[str, int] = {}
         self._recovering: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
+        self._last_purge = 0.0
 
     @staticmethod
     def _repo() -> Any:
@@ -137,7 +161,7 @@ class DurableTurns:
         repo = self._repo()
         gateway = _gateway()
         try:
-            generation = await asyncio.to_thread(repo.acquire_owner, chat_id, gateway, OWNER_LEASE_SECONDS)
+            generation = await asyncio.to_thread(repo.acquire_owner, chat_id, gateway, owner_lease_seconds())
         except sa.exc.IntegrityError as exc:
             from app.chat.manager import SessionNotFound
 
@@ -170,6 +194,17 @@ class DurableTurns:
         if generation is not None:
             await self._release_quietly(chat_id, generation)
 
+    async def purge_if_due(self) -> int:
+        now = time.monotonic()
+        if not enabled() or now - self._last_purge < PURGE_INTERVAL_SECONDS:
+            return 0
+        self._last_purge = now
+        try:
+            return int(await asyncio.to_thread(self._repo().purge_ended, retention_days()))
+        except Exception:
+            logger.warning("purging old chat turns failed", exc_info=True)
+            return 0
+
     async def release_all(self) -> None:
         for chat_id, generation in list(self._owned.items()):
             self._owned.pop(chat_id, None)
@@ -190,7 +225,7 @@ class DurableTurns:
         gateway = _gateway()
         generation = live.owner_generation
         try:
-            renewed = await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, OWNER_LEASE_SECONDS)
+            renewed = await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds())
             if renewed:
                 return
             owner = await asyncio.to_thread(repo.get_owner, chat_id)
@@ -207,10 +242,10 @@ class DurableTurns:
     async def _heartbeat(self, chat_id: str, generation: int) -> AsyncIterator[None]:
         async def beat() -> None:
             while True:
-                await asyncio.sleep(OWNER_LEASE_SECONDS / 3)
+                await asyncio.sleep(owner_lease_seconds() / 3)
                 try:
                     await asyncio.to_thread(
-                        self._repo().renew_owner, chat_id, _gateway(), generation, OWNER_LEASE_SECONDS
+                        self._repo().renew_owner, chat_id, _gateway(), generation, owner_lease_seconds()
                     )
                 except Exception:
                     logger.warning("ownership heartbeat for %s failed", chat_id, exc_info=True)
@@ -244,7 +279,7 @@ class DurableTurns:
             live.owner_generation,
             getattr(live.handle, "sandbox_id", None) or None,
             sender_email or live.user_email,
-            OWNER_LEASE_SECONDS,
+            owner_lease_seconds(),
         )
         if reservation.status == RESERVATION_OK:
             live.durable_turns.add(turn_id)
@@ -352,7 +387,7 @@ class DurableTurns:
     ) -> bool:
         repo = self._repo()
         gateway = _gateway()
-        if not await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, OWNER_LEASE_SECONDS):
+        if not await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds()):
             return False
         if not await asyncio.to_thread(repo.begin_quiesce, chat_id, gateway, generation, sandbox_id):
             return False

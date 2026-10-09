@@ -9500,6 +9500,7 @@ class ChatManager:
         # renew per session under the redis backend would otherwise stall the
         # event loop repeatedly on every tick.
         await self._renew_bound_turns()
+        await self._durable.purge_if_due()
         gateway_id = routing.this_gateway_id()
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and not live.cancel_teardown_pending:

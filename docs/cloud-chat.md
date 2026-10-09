@@ -2010,8 +2010,9 @@ chat turn a recorded thing instead of an in-memory one. See
   ownership generation that only grows, a lease, and the quiesce flag. A
   gateway acquires ownership when it makes a session live; acquisition is
   refused while another gateway's lease is live (`503 chat_owned_elsewhere`),
-  and every acquisition bumps the generation. The lease is renewed on the
-  reaper tick and by every dispatch. A gateway whose renewal finds another
+  and every acquisition bumps the generation. The lease (`chat.durable_turn_lease_seconds`, default 120) is renewed on the
+  reaper tick and by every dispatch; finished turn records are deleted after
+  `chat.durable_turn_retention_days` (default 30) by an hourly sweep. A gateway whose renewal finds another
   generation is fenced: it stops its session locally and every later write of
   its is refused by the generation check.
 - **Turns.** `chat_turns` has three independent groups per delivered user

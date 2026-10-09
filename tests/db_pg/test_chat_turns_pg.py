@@ -432,3 +432,30 @@ def test_the_tables_follow_their_session_when_it_is_deleted(repo, engine, chat_i
         conn.execute(sa.text("DELETE FROM chat_sessions WHERE id = :c"), {"c": chat_id})
     assert repo.get_owner(chat_id) is None
     assert repo.get_turn(chat_id, "t1") is None
+
+
+def _age(engine, chat_id, turn_id, days):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE chat_turns SET created_at = now() - make_interval(days => :d), "
+                "exec_at = now() - make_interval(days => :d) WHERE chat_id = :c AND turn_id = :t"
+            ),
+            {"d": days, "c": chat_id, "t": turn_id},
+        )
+
+
+def test_purge_deletes_only_old_finished_turns(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    for turn_id in ("old-done", "new-done", "old-open"):
+        _deliver(repo, chat_id, turn_id, A, generation)
+    for turn_id in ("old-done", "new-done"):
+        repo.record_done(
+            chat_id, turn_id, A, generation, evidence="verified", evidence_source="executor_end", failure_reason="x"
+        )
+    _age(engine, chat_id, "old-done", 40)
+    _age(engine, chat_id, "old-open", 40)
+    assert repo.purge_ended(30) == 1
+    assert repo.get_turn(chat_id, "old-done") is None
+    assert repo.get_turn(chat_id, "new-done") is not None
+    assert repo.get_turn(chat_id, "old-open") is not None
