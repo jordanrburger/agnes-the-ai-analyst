@@ -59,6 +59,8 @@ export function SidePanel({
   lockEscape = false,
 }: SidePanelProps) {
   const host = usePaneHost()
+  // InlineSidePanelContext is for single-panel hosts: the inline path renders no
+  // title and ignores lockEscape and onOpenChange.
   const inline = useContext(InlineSidePanelContext)
   const contained = host !== null
   const paneWidth = useElementWidth(host?.element ?? null)

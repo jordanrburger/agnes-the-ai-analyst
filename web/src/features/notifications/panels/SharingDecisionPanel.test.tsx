@@ -42,7 +42,11 @@ const DECLINED = notification({
   target_id: 'ag1',
 })
 
-function mountPanel(item: ReturnType<typeof notification>, state: Record<string, unknown>) {
+function mountPanel(
+  item: ReturnType<typeof notification>,
+  state: Record<string, unknown>,
+  groups: unknown[] = [{ id: 'g_sales', name: 'Sales Ops', is_everyone: false }],
+) {
   const calls = stubApi({
     'GET /api/sharing/agent/ag1': () =>
       json({
@@ -54,8 +58,7 @@ function mountPanel(item: ReturnType<typeof notification>, state: Record<string,
         declined: [],
         ...state,
       }),
-    'GET /api/sharing/groups': () =>
-      json([{ id: 'g_sales', name: 'Sales Ops', is_everyone: false }]),
+    'GET /api/sharing/groups': () => json(groups),
     'POST /api/sharing/agent/ag1/declines/seen': () => json({ acknowledged: 1 }),
   })
   const onOpenPage = vi.fn()
@@ -100,6 +103,19 @@ describe('SharingDecisionPanel', () => {
       pending_group_ids: ['g_sales'],
     })
     expect(await screen.findByText('No reason given')).toBeInTheDocument()
+    expect(screen.getByText('You asked again · waiting for an admin')).toBeInTheDocument()
+  })
+
+  it('matches Everyone across its sentinel and carrier ids', async () => {
+    mountPanel(
+      notification({ ...DECLINED, body: 'Share with Everyone declined · Admin' }),
+      {
+        declined: [{ group_id: 'carrier-uuid', note: 'Too broad.' }],
+        pending_group_ids: ['everyone'],
+      },
+      [{ id: 'everyone', name: 'Everyone (workspace)', is_everyone: true }],
+    )
+    expect(await screen.findByText('Too broad.')).toBeInTheDocument()
     expect(screen.getByText('You asked again · waiting for an admin')).toBeInTheDocument()
   })
 
