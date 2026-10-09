@@ -230,6 +230,7 @@ def run_digest_pass() -> Dict[str, Any]:
     """
     from app.instance_config import get_value
 
+    pass_start = time.monotonic()
     summary: Dict[str, Any] = {"generated": [], "skipped": [], "stale": [], "errors": []}
     repo = _repo()
     digests = repo.list()
@@ -270,7 +271,6 @@ def run_digest_pass() -> Dict[str, Any]:
     timeout_seconds = get_value("digests", "llm", "timeout_seconds", default=_DEFAULT_TIMEOUT_SECONDS)
     max_tokens = get_value("digests", "llm", "max_tokens", default=_DEFAULT_MAX_TOKENS)
 
-    pass_start = time.monotonic()
     generations_this_pass = 0
 
     def pass_budget_left() -> float | None:

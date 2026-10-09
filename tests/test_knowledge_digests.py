@@ -444,3 +444,29 @@ def test_prompt_build_time_counts_against_the_pass_budget(repo, corpus_fps, monk
 
     assert fake.calls == []
     assert [s["reason"] for s in result["stale"]] == ["deferred: pass deadline exceeded"]
+
+
+def test_preflight_fingerprinting_counts_against_the_pass_budget(repo, corpus_fps, monkeypatch):
+    from src import knowledge_digests
+    from src.knowledge_digests import run_digest_pass
+
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"digests": {"llm": {"timeout_seconds": 100}}},
+    )
+    clock = {"now": 0.0}
+    monkeypatch.setattr(knowledge_digests, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
+    real_fingerprint = knowledge_digests.digest_fingerprint
+
+    def slow_fingerprint(digest):
+        clock["now"] += 100.0
+        return real_fingerprint(digest)
+
+    monkeypatch.setattr(knowledge_digests, "digest_fingerprint", slow_fingerprint)
+    _create_digests(repo, 1)
+    fake = FakeExtractor()
+    with patch("src.knowledge_digests._make_extractor", lambda: fake):
+        result = run_digest_pass()
+
+    assert fake.calls == []
+    assert [s["reason"] for s in result["stale"]] == ["deferred: pass deadline exceeded"]
