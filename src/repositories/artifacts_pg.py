@@ -221,15 +221,21 @@ _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AN
 
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
-_ACCESS_LABEL = """CASE
-  WHEN p.visibility = 'public' THEN 'public'
-  WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
+_ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
   WHEN EXISTS (SELECT 1 FROM resource_grants eg WHERE eg.resource_type = 'artifact' AND eg.resource_id = p.id AND eg.scope = 'everyone') THEN 'everyone'
   WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id)
   THEN 'only_owner'
-  ELSE 'selected'
+  ELSE 'selected'"""
+
+_ACCESS_LABEL = f"""CASE
+  WHEN p.visibility = 'public' THEN 'public'
+  {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
+END"""
+
+_ACCESS_LABEL_SIGNED_IN = f"""CASE
+  {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
 END"""
 
 _TOPIC_SQL = "lower(btrim(regexp_replace(kw.k, '\\s+', ' ', 'g')))"
@@ -563,6 +569,7 @@ class ArtifactsPgRepository:
                    hv.cover_sha256 AS head_cover_sha256,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
+                   {_ACCESS_LABEL_SIGNED_IN} AS signed_in_access_label,
                    {_I_WATCH} AS i_watch,
                    (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
                    {rank_col}

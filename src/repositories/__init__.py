@@ -217,6 +217,7 @@ __all__ = [
     # Per-chat upload visibility (TEAG-212) — Postgres-only
     "chat_uploads_repo",
     "chat_upload_conversions_repo",
+    "chat_turns_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
@@ -826,6 +827,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "chat_upload_conversions": {
         PG: ("src.repositories.chat_upload_conversions_pg", "ChatUploadConversionsPgRepository"),
+    },
+    "chat_turns": {
+        PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
     },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
@@ -1613,6 +1617,10 @@ def semantic_health_mutes_repo() -> Any:
 # and degrade rather than letting it propagate.
 def chat_uploads_repo() -> Any:
     return _build("chat_uploads")
+
+
+def chat_turns_repo() -> Any:
+    return _build("chat_turns")
 
 
 def chat_upload_conversions_repo() -> Any:

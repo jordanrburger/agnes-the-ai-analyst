@@ -1,7 +1,7 @@
 """chat_upload_conversions: state of the Office-to-PDF fallback for a chat upload
 
-Revision ID: 0250_chat_upload_conversions
-Revises: 0249_resolve_stuck_requests
+Revision ID: 0251_chat_upload_conversions
+Revises: 0250_chat_durable_turns
 Create Date: 2026-10-07
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0250_chat_upload_conversions"
-down_revision: str | None = "0249_resolve_stuck_requests"
+revision: str = "0251_chat_upload_conversions"
+down_revision: str | None = "0250_chat_durable_turns"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

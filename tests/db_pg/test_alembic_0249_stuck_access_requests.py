@@ -121,3 +121,4 @@ def test_0236_is_the_single_alembic_head():
     heads = script.get_heads()
     assert len(heads) == 1
     assert _THIS in {rev.revision for rev in script.iterate_revisions(heads[0], "base")}
+    assert script.get_revision(_THIS).down_revision == _PREV

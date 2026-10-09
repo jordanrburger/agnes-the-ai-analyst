@@ -144,10 +144,31 @@ def test_a_stored_password_on_instance_is_called_out_as_inert():
     assert "password" not in s["who"]["text"]
 
 
-def test_external_access_deny_collapses_public_to_signed_in():
+def test_external_access_deny_says_only_the_shared_people_can_open_a_stored_public_artifact():
     s = _summary("public", "shared_ok", external_denied=True)
-    assert s["who"]["text"].startswith(f"Everyone signed in to {INSTANCE}")
-    assert s["ok"] is True  # nobody anonymous, so no anonymous warning
+    assert s["who"]["text"].startswith("Only you")
+    assert "public links are turned off on this instance" in s["who"]["text"]
+    assert "signed in" not in s["who"]["text"]
+    assert s["ok"] is True
+
+
+def test_external_access_deny_names_the_groups_a_stored_public_artifact_is_shared_with():
+    groups = REACH["groups"]["shared_with"]
+    s = _summary("public", "none", external_denied=True, shared_with=groups)
+    assert s["who"]["text"].startswith("Only people in: Finance, Leadership")
+    assert "turned off" in s["who"]["text"]
+
+
+def test_external_access_deny_ignores_the_instance_audience_of_a_stored_public_artifact():
+    s = _summary("public", "none", external_denied=True, instance_audience="everyone")
+    assert not s["who"]["text"].startswith("Everyone signed in")
+
+
+def test_external_access_deny_keeps_the_password_messages_the_gate_still_enforces():
+    s = _summary("public", "none", external_denied=True, has_password=True)
+    assert s["who"]["text"].endswith("(public links are turned off on this instance) — password required")
+    assert s["password_badge"] is not None
+    assert s["password_inert_note"] is None
 
 
 def test_public_snapshot_softens_the_anonymous_warning():

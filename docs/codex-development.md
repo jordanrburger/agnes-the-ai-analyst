@@ -59,7 +59,8 @@ Edit `.claude/` only, then regenerate and commit the result:
 ```
 
 `tests/test_codex_kit.py` fails in CI when the generated layer is stale. The
-generator never overwrites a file it did not generate: a hand-written
+generated files carry no header; the generator lists them in
+`.codex/generated-files.txt` and never overwrites a file it did not generate: a hand-written
 `.codex/agents/<name>.toml` or `.agents/skills/<name>/` with the name of a
 `.claude/` agent, command or rule stops the run, and you rename one of the two. A new
 hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.

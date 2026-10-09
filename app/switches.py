@@ -265,6 +265,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_durable_turns",
+        config_keys=("features", "chat_durable_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat records each turn and which server may run each conversation, so a "
+            "restart or a lost server ends a running answer as interrupted, with the part "
+            "that was already written, instead of leaving it spinning or running hidden. "
+            "Only one server runs a conversation at a time, and the stopped sandbox is "
+            "verified gone before the conversation takes new input. With this on, a "
+            "deploy ends running answers (the sandbox's process memory and any call in "
+            "flight are lost, nothing is replayed) instead of pausing them. Needs a "
+            "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
+            "behaviour. Takes effect for conversations started after the save."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",

@@ -736,3 +736,23 @@ def test_the_path_narrowing_actually_narrows(seeded_app):
     assert "2 of 4 files" in text
     assert "one.md" in text and "two.md" in text
     assert "old.md" not in text and "other.md" not in text
+
+
+@pytest.mark.parametrize("external_access, offers_public", [("allow", True), ("deny", False)])
+def test_the_publish_dialog_offers_a_public_link_only_while_the_instance_allows_it(
+    seeded_app, monkeypatch, external_access, offers_public
+):
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_config",
+        lambda: {"enabled": True, "host": "reader.example.com", "external_access": external_access},
+    )
+    tok = seeded_app["admin_token"]
+    col = _folder(seeded_app, f"Publish {external_access}", tok, 1)
+    fid = (
+        seeded_app["client"]
+        .get(f"/api/collections/{col['id']}/files", headers=_auth(tok))
+        .json()["files"][0]["file_id"]
+    )
+    text = seeded_app["client"].get(f"/library/{col['slug']}/f/{fid}", headers=_auth(tok)).text
+    assert "lfd-pub-visibility" in text
+    assert ("Public — anyone with the link" in text) is offers_public

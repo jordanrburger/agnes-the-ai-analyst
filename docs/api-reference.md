@@ -1274,6 +1274,14 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 - /api/admin/mcp-sources/{source_id}/grants/{group_id}
 - /api/admin/mcp-sources/{source_id}/member-access
 
+`PUT …/mcp-tools/{tool_id}` is a partial update: only the fields in the body
+change, so grants and the stored `input_schema` survive. `agnes admin mcp tool
+update <tool_id>` is its CLI (`--mutating/--no-mutating`, `--enabled/--disabled`,
+`--description` or `--description-file`, `--input-schema`). The `mcp_tool.update` audit row
+records the changed field names (`changed_fields`) and the before/after of
+`mutating`, never the description or schema text. The route has no MCP tool on
+purpose: `mutating` gates approvals, so an agent must not be able to clear it.
+
 `PUT …/mcp-tools/{tool_id}/projection-map` records which of a lister tool's
 columns carry an app's id, URL and name; an empty body clears it and restores
 the built-in guesses. It is separate from `PUT …/mcp-tools/{tool_id}` because
@@ -5446,6 +5454,15 @@ field ever being non-empty.
   newer persisted answer proves the turn ended. Owner or live participant only;
   anyone else, an agent or co-session credential, or a conversation hidden under
   view-as gets `404`. The ticket response carries the same value as `turn_status`.
+  With `chat_durable_turns` on, the answer also carries `turns`: every pending
+  turn plus the ones named in `turn_ids` (comma separated, at most 20, more is
+  `422`), each `{turn_id, seq, state, exec_state, evidence}`. `state` is
+  `queued`, `running`, `stale`, `quiescing` or the turn's outcome (`completed`,
+  `failed`, `interrupted`, `not_answered`); the list is empty otherwise. A
+  conversation another server runs, or one whose interrupted sandbox is still
+  being stopped, answers `503 chat_owned_elsewhere` or `503 chat_turn_quiescing`
+  (with `Retry-After`) wherever a session has to be made live, and closes the
+  chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
 - /api/chat/skills
@@ -5631,6 +5648,14 @@ Artifacts are never granted through `POST /api/admin/grants`
   "read", users=None)` and `artifact_unshare(artifact_id, group_id=None,
   users=None)` take an optional `users` (list of emails) alongside the
   existing `group_id`, and `artifact_share_get` returns `users`.
+
+  **Audience.** `GET /api/sharing/artifact/{id}` adds `audience`: `everyone`
+  when the artifact's own settings (`visibility=instance` with
+  `instance_audience=everyone`) let every signed-in account open it,
+  `public_link` when it has a public link (password and external-access gates
+  apply), else `null`. `visibility` is `workspace` for `everyone` whether or
+  not groups are also granted; a public link never makes it `workspace`.
+  `agnes artifact share <id>` and MCP `artifact_share_get` show it.
 
 ### `/api/admin/share-requests` — Agent-sharing approval queue (Track C6, PG-only)
 
@@ -7790,7 +7815,7 @@ Postgres-only (`agent_tool_approvals`, 0149); on a DuckDB-backed instance both r
 
 An owner narrows how one agent's runs execute, inside the operator's `agents.execution` policy (`instance.yaml`): a sandbox template, extra egress hosts (kai engine only), a turn cap, a per-tool timeout and a per-run USD budget. Postgres-only: on the DuckDB app-state backend both routes answer `501 requires_postgres_backend`. Design: `docs/superpowers/specs/2026-09-23-autonomous-coding-agents-design.md` §E.
 
-`GET /api/v1/agents/{agent_id}/execution-profile` — owner or admin (session token or user PAT, stack surface included); a grantee of a shared agent gets `404`, like any non-owner. → `200 {agent_id, profile, effective, policy}`. `profile` is what the owner saved (`{sandbox_template, egress_allow, max_turns, tool_timeout_s, run_budget_usd, updated_by, updated_at}`) or `null`; `effective` is that profile clamped to the CURRENT policy (a ceiling lowered since the save lowers the value, a withdrawn template or host is dropped) or `null`; `policy` is `{allowed_templates, allowed_egress_hosts, max_turns_ceiling, tool_timeout_s_ceiling, run_budget_usd_ceiling}`.
+`GET /api/v1/agents/{agent_id}/execution-profile` — owner or admin (session token or user PAT, stack surface included); a grantee of a shared agent gets `404`, like any non-owner. → `200 {agent_id, profile, effective, policy}`. `profile` is what the owner saved (`{sandbox_template, egress_allow, max_turns, tool_timeout_s, run_budget_usd, updated_by, updated_at}`) or `null`; `effective` is that profile clamped to the CURRENT policy (a ceiling lowered since the save lowers the value, a withdrawn template or host is dropped) or `null`; `policy` is `{allowed_templates, allowed_egress_hosts, egress_warnings, max_turns_ceiling, tool_timeout_s_ceiling, run_budget_usd_ceiling}`; `egress_warnings` are advisory messages about operator entries that can never match (an IP address, a DNS name embedding one, a scheme/port/path) — the entries stay in `allowed_egress_hosts` and matching is unchanged. `egress_host_not_allowed` names the instance ceiling `agents.execution.allowed_egress_hosts` (operator-set in `instance.yaml`, not editable in server-config today) and says whether it is empty.
 
 `PUT /api/v1/agents/{agent_id}/execution-profile` — owner only, interactive session token (every PAT is refused; an admin gets `403` on a foreign agent). Body `{sandbox_template?, egress_allow?: [host], max_turns?, tool_timeout_s?, run_budget_usd?}` (unknown keys `422`) **replaces** the profile; a body that sets nothing deletes it. → `200`, same shape as `GET`. A value outside the policy is `422 {"detail": {"code", "message"}}` with `code` one of `sandbox_template_not_allowed`, `invalid_sandbox_template`, `egress_host_not_allowed`, `invalid_egress_host` (DNS names of at least two labels only — no IP literal or DNS alias embedding one (`127.0.0.1.nip.io`), bare `*`, single label, scheme, port or path; a leading `*.` needs at least two labels after it and an allowed pattern that admits every such host: `*`, `*.<suffix>` or `*<literal suffix>`), `too_many_egress_hosts` (50), `max_turns_above_ceiling`, `invalid_max_turns`, `tool_timeout_above_ceiling`, `invalid_tool_timeout`, `run_budget_above_ceiling`, `invalid_run_budget`. Audited as `agent.execution_profile.update` with the new values and the previous ones (`params_before`).
 

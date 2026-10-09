@@ -19,6 +19,7 @@ why (the older parametrized-fixture + module-dict pattern was dead under
 from __future__ import annotations
 
 from ._parity_sweep_util import (
+    assert_no_server_errors,
     assert_pg_only_exemptions_fail_clean,
     build_seeded_client,
     collect_statuses,
@@ -100,8 +101,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "resolve; see src/repositories/session_facets_pg.py"
     ),
     "POST /api/admin/sessions/views": (
-        "saving a named filter set writes `session_saved_views`, a PG-only table "
-        "(0144_session_saved_views, A3 ratchet)"
+        "saving a named filter set writes `session_saved_views`, a PG-only table (0144_session_saved_views, A3 ratchet)"
     ),
     "POST /api/admin/semantic-model/coverage/tags": (
         "coverage tagging writes `resource_source_tags`, a PG-only table (F4.1)"
@@ -234,6 +234,14 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 }
 
 
+_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
+    "POST /api/memory/admin/detection-dry-run": (
+        500,
+        "answers HTTPException(500) when no LLM is configured (app/api/memory.py), and the harness configures none",
+    ),
+}
+
+
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
     # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only
@@ -244,11 +252,7 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)
-    # Must run here, before `build_seeded_client("pg", ...)` below repoints
-    # AGNES_DB_URL — the repo factory reads the backend live on every call,
-    # so re-querying `duck_client` after that point would silently exercise
-    # Postgres repos through DuckDB-configured routes.
-    assert_pg_only_exemptions_fail_clean(duck_client, duck_token, _PG_ONLY_ROUTE_EXEMPTIONS)
+    assert_no_server_errors(duck, backend="duckdb", known=_HARNESS_SERVER_ERRORS)
 
     # The fail-clean check MUST run before the pg client is built:
     # build_seeded_client("pg", ...) sets AGNES_DB_URL, and use_pg() reads it
@@ -261,6 +265,7 @@ def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_
 
     pg_client, pg_token = build_seeded_client("pg", tmp_path / "pg", monkeypatch, pg_engine)
     pg = collect_statuses(pg_client, pg_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)
+    assert_no_server_errors(pg, backend="postgres", known=_HARNESS_SERVER_ERRORS)
 
     divergences = diff_statuses(duck, pg, exempt=_PG_ONLY_ROUTE_EXEMPTIONS)
     assert not divergences, "Mutation status diverges between DuckDB and Postgres (backend-split):\n" + "\n".join(

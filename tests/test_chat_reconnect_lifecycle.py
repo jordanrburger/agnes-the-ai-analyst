@@ -88,6 +88,7 @@ def _node(script: str) -> dict:
         # no frame — terminal or otherwise — can arrive on a socket we have
         # given up re-opening. Recorded so the guard below can assert it.
         "const _stopTurnWatcher = () => {};\n"
+        "const _turnWatcher = { trackedIds: () => [] };\n"
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         # Round 13: the fatal exit ends the onboarding turn too.
@@ -482,6 +483,7 @@ def _run_ready_case(
     function reconcileHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
     function setStatus() {{}}
     function _stopTurnWatcher() {{}}
+    const _turnWatcher = {{ trackedIds: () => [] }};
     let _turnInFlight = {json.dumps(turn_in_flight_before)};
     function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
     let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};
@@ -1498,6 +1500,7 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
         "const _stopTurnWatcher = () => {};\n"
+        "const _turnWatcher = { trackedIds: () => [] };\n"
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         "const opened = [];\n"
@@ -1554,6 +1557,7 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const statuses = [];\n"
             "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
             "const _stopTurnWatcher = () => {};\n"
+        "const _turnWatcher = { trackedIds: () => [] };\n"
         "const turnFlags = [];\n"
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"

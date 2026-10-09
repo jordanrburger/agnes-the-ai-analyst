@@ -513,12 +513,6 @@ class TestTableRegistrySyncBehavioral:
 class TestMemoryBehavioral:
     """Memory create/delete mutations land in the correct backend."""
 
-    COVERED_ROUTES = {
-        "POST /api/memory",
-        "POST /api/memory/admin/reject",
-        "PATCH /api/memory/admin/{item_id}",
-    }
-
     def test_create_knowledge_item_persists_to_active_backend(self, seeded_app_both):
         """POST /api/memory → 201; knowledge_repo().get_by_id confirms row. [+neg-duck]"""
         s = seeded_app_both
@@ -1304,10 +1298,6 @@ class TestToolProjectionMapBehavioral:
     that were sitting right there.
     """
 
-    COVERED_ROUTES = {
-        "PUT /api/admin/mcp-tools/{tool_id}/projection-map",
-    }
-
     @staticmethod
     def _register_tool(client, headers):
         src = client.post(
@@ -1394,10 +1384,6 @@ class TestToolProjectionMapBehavioral:
 
 
 class TestToolUpdateSourceIdBehavioral:
-    COVERED_ROUTES = {
-        "PUT /api/admin/mcp-tools/{tool_id}",
-    }
-
     @pytest.mark.parametrize("bad", ["", "   ", None])
     def test_blank_or_null_source_id_is_rejected(self, seeded_app_both, bad):
         s = seeded_app_both
@@ -1460,14 +1446,6 @@ class TestToolUpdateSourceIdBehavioral:
 
 
 class TestFactsReadSurfaceSmoke:
-    COVERED_ROUTES = {
-        "POST /api/graph/search",
-        "POST /api/graph/neighbors",
-        "POST /api/graph/edges",
-        "GET /api/graph/{subject_id}/claims",
-        "GET /api/graph/facets",
-    }
-
     def test_flag_off_404s_every_read_route(self, seeded_app_both):
         """graph.enabled defaults off — the whole router disappears, on
         either backend."""
@@ -1754,10 +1732,6 @@ class TestFactsGraphCountsSmoke:
     non-blocking proof.
     """
 
-    COVERED_ROUTES = {
-        "GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts",
-    }
-
     def _connection(self, cid="sp-graph-counts-smoke", scopes=None):
         from src.repositories import source_connections_repo
 
@@ -1852,10 +1826,6 @@ class TestFactsResetNoClaimsSmoke:
     proves the HTTP wiring, the 401/404 shape, and the PG-only fail-clean
     shape.
     """
-
-    COVERED_ROUTES = {
-        "POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims",
-    }
 
     def _connection(self, cid="sp-facts-reset-smoke"):
         from src.repositories import source_connections_repo
@@ -1991,13 +1961,6 @@ class TestFactsResetNoClaimsSmoke:
 
 
 class TestFactsWriteSurfaceSmoke:
-    COVERED_ROUTES = {
-        "POST /api/graph/ingest",
-        "PUT /api/graph/corrections/{subject_kind}/{subject_id}",
-        "DELETE /api/graph/corrections/{subject_kind}/{subject_id}",
-        "GET /api/graph/corrections",
-    }
-
     def test_flag_off_404s_all_four_routes(self, seeded_app_both):
         s = seeded_app_both
         client, headers = s["client"], _admin_headers(s)
