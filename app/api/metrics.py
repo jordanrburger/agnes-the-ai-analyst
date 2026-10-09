@@ -23,6 +23,7 @@ from src.repositories import (
     metric_repo,
     table_registry_repo,
 )
+from src.semantic.metric_approval import approval_block
 
 router = APIRouter(tags=["metrics"])
 
@@ -157,7 +158,7 @@ async def get_metric(
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
-    return with_description_text(metric)
+    return {**with_description_text(metric), "approval": approval_block(metric)}
 
 
 @router.post("/api/admin/metrics", status_code=201)
@@ -204,6 +205,37 @@ async def delete_metric(
     deleted = repo.delete(metric_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Metric '{metric_id}' not found")
+    _drop_governance(metric_id, user)
+
+
+def _drop_governance(metric_id: str, user: dict) -> None:
+    from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo
+
+    try:
+        revoked = metric_approvals_repo().revoke_active(metric_id, user["id"], "metric deleted")
+        owner = metric_owners_repo().get(metric_id)
+        if owner:
+            metric_owners_repo().delete(metric_id)
+    except RequiresPostgresBackend:
+        return
+    if revoked:
+        log_safe(
+            user_id=user.get("id"),
+            action="metric.revoke",
+            resource=f"metric:{metric_id}"[:256],
+            params={"approval_ids": revoked, "reason": "metric_deleted"},
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
+    if owner:
+        log_safe(
+            user_id=user.get("id"),
+            action="metric.owner_remove",
+            resource=f"metric:{metric_id}"[:256],
+            params={"previous_owner_user_id": owner["owner_user_id"], "reason": "metric_deleted"},
+            result="success",
+            client_kind=client_kind_from_user(user),
+        )
 
 
 @router.post("/api/admin/metrics/import", status_code=200)

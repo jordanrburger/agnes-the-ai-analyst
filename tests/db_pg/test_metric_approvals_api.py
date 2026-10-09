@@ -1,0 +1,225 @@
+from __future__ import annotations
+
+import pytest
+
+from tests.db_pg._parity_sweep_util import build_seeded_client
+
+METRIC_ID = "revenue/mrr"
+
+
+def _h(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def approvals_env(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    from app.auth.jwt import create_access_token
+    from src.repositories import metric_repo, profile_repo, table_registry_repo
+
+    table_registry_repo().register(id="subs_tbl", name="subs", source_type="local", query_mode="local")
+    profile_repo().save(
+        "subs",
+        {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]},
+    )
+    create_metric(metric_repo())
+    analyst_token = create_access_token("analyst1", "analyst@test.com")
+    return client, admin_token, analyst_token
+
+
+def create_metric(repo, **overrides):
+    fields = {
+        "id": METRIC_ID,
+        "name": "mrr",
+        "display_name": "MRR",
+        "category": "revenue",
+        "sql": "SELECT SUM(amount) FROM subs WHERE status = 'active'",
+        "table_name": "subs",
+        "expression": "SUM(amount)",
+        "time_column": "billed_on",
+        "filters": ["status = 'active'"],
+        "dimensions": ["country"],
+        "source": "manual",
+    }
+    fields.update(overrides)
+    return repo.create(**fields)
+
+
+def _assign_owner(client, token, owner="admin@test.com"):
+    return client.put(f"/api/admin/metric-owners/{METRIC_ID}", json={"owner": owner}, headers=_h(token))
+
+
+def _approve(client, token, expected=None, **overrides):
+    preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(token)).json()
+    contract = {**preview["contract"], "grains": ["day", "month"], **overrides}
+    body = {
+        "contract": contract,
+        "max_age_s": 3600,
+        "expected_definition_hash": expected or preview["metric_definition_hash"],
+    }
+    return client.put(f"/api/metric-approvals/{METRIC_ID}", json=body, headers=_h(token))
+
+
+def test_owner_approves_and_state_follows_the_definition(approvals_env):
+    client, admin_token, _ = approvals_env
+    assert _assign_owner(client, admin_token).status_code == 200
+
+    preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert preview["eligible"] is True
+    assert preview["contract"]["table"] == "subs_tbl"
+    assert preview["contract"]["required_predicates"] == ["status = 'active'"]
+
+    approved = _approve(client, admin_token)
+    assert approved.status_code == 200
+    assert approved.json()["state"] == "approved"
+    assert approved.json()["admin_override"] is False
+
+    shown = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()
+    assert shown["approval"]["state"] == "approved"
+    assert shown["approval"]["contract"]["aggregate"] == "SUM(amount)"
+
+    from src.repositories import metric_repo
+
+    create_metric(metric_repo(), expression="SUM(amount * 2)")
+    lapsed = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()
+    assert lapsed["approval"]["state"] == "lapsed"
+
+    revoked = client.post(
+        f"/api/metric-approvals/{METRIC_ID}/revoke", json={"reason": "wrong"}, headers=_h(admin_token)
+    )
+    assert revoked.status_code == 200
+    assert revoked.json()["state"] == "none"
+
+
+def test_admin_approving_for_another_owner_records_override(approvals_env):
+    client, admin_token, _ = approvals_env
+    assert _assign_owner(client, admin_token, "analyst@test.com").status_code == 200
+    approved = _approve(client, admin_token)
+    assert approved.status_code == 200
+    assert approved.json()["admin_override"] is True
+
+
+def test_stale_expected_hash_is_a_definition_changed_conflict(approvals_env):
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    response = _approve(client, admin_token, expected="0" * 64)
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "definition_changed"
+    assert detail["current_definition_hash"]
+
+
+def test_non_owner_non_admin_is_refused(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    _assign_owner(client, admin_token)
+    response = client.put(
+        f"/api/metric-approvals/{METRIC_ID}",
+        json={"contract": {}, "max_age_s": 3600, "expected_definition_hash": "x"},
+        headers=_h(analyst_token),
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "approval_forbidden"
+    assert (
+        client.put(
+            f"/api/admin/metric-owners/{METRIC_ID}", json={"owner": "analyst@test.com"}, headers=_h(analyst_token)
+        ).status_code
+        == 403
+    )
+
+
+def test_metric_without_owner_cannot_be_approved(approvals_env):
+    client, admin_token, _ = approvals_env
+    response = _approve(client, admin_token, expected="x")
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "owner_required"
+
+
+def test_contract_with_a_subquery_is_refused_with_findings(approvals_env):
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    response = _approve(client, admin_token, required_predicates=["status IN (SELECT status FROM secrets)"])
+    assert response.status_code == 422
+    assert response.json()["detail"]["findings"]
+
+
+def test_duckdb_backend_answers_typed_501(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = build_seeded_client("duckdb", tmp_path, monkeypatch, pg_engine)
+    response = client.put(
+        f"/api/admin/metric-owners/{METRIC_ID}", json={"owner": "admin@test.com"}, headers=_h(admin_token)
+    )
+    assert response.status_code == 501
+    assert response.json()["error"] == "requires_postgres_backend"
+
+
+def test_deleting_a_metric_whose_id_ends_in_owner_still_deletes_it(approvals_env):
+    client, admin_token, _ = approvals_env
+    from src.repositories import metric_repo
+
+    create_metric(metric_repo(), id="sales/owner", name="owner", category="sales")
+    response = client.delete("/api/admin/metrics/sales/owner", headers=_h(admin_token))
+    assert response.status_code == 204
+    assert metric_repo().get("sales/owner") is None
+
+
+def test_sandbox_scoped_credential_cannot_approve_or_assign(approvals_env):
+    client, admin_token, _ = approvals_env
+    from app.auth.jwt import create_access_token
+
+    _assign_owner(client, admin_token)
+    sandbox = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat-sandbox"})
+    approve = client.put(
+        f"/api/metric-approvals/{METRIC_ID}",
+        json={"contract": {}, "max_age_s": 3600, "expected_definition_hash": "x"},
+        headers=_h(sandbox),
+    )
+    assert approve.status_code == 403
+    revoke = client.post(f"/api/metric-approvals/{METRIC_ID}/revoke", json={"reason": "x"}, headers=_h(sandbox))
+    assert revoke.status_code == 403
+    assign = client.put(
+        f"/api/admin/metric-owners/{METRIC_ID}", json={"owner": "analyst@test.com"}, headers=_h(sandbox)
+    )
+    assert assign.status_code == 403
+
+
+def test_contract_column_missing_from_the_table_is_not_eligible(approvals_env):
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    response = _approve(client, admin_token, dimensions=["nonexistent"])
+    assert response.status_code == 422
+    findings = response.json()["detail"]["findings"]
+    assert any(f["code"] == "unknown_column" and "nonexistent" in f["message"] for f in findings)
+
+
+def test_table_without_column_metadata_is_not_eligible(approvals_env):
+    client, admin_token, _ = approvals_env
+    from src.repositories import table_registry_repo
+
+    table_registry_repo().register(id="bare", name="bare", source_type="local", query_mode="local")
+    from src.repositories import metric_repo
+
+    create_metric(metric_repo(), table_name="bare")
+    preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert preview["eligible"] is False
+    assert any(f["code"] == "columns_unknown" for f in preview["findings"])
+
+
+def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    response = _approve(client, admin_token, aggregate="COUNT(*)")
+    assert response.status_code == 422
+    findings = response.json()["detail"]["findings"]
+    assert any(f["code"] == "aggregate_mismatch" for f in findings)
+
+
+def test_deleting_and_recreating_a_metric_drops_its_old_sign_off(approvals_env):
+    client, admin_token, _ = approvals_env
+    from src.repositories import metric_repo
+
+    _assign_owner(client, admin_token)
+    assert _approve(client, admin_token).status_code == 200
+    assert client.delete(f"/api/admin/metrics/{METRIC_ID}", headers=_h(admin_token)).status_code == 204
+    create_metric(metric_repo())
+    shown = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()
+    assert shown["approval"]["state"] == "none"
+    assert shown["approval"]["owner"] is None

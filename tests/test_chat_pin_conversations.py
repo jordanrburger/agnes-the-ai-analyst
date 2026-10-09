@@ -26,6 +26,7 @@ RAIL_CSS = Path("app/web/static/css/rail.css")
 MENU_CSS = Path("app/web/static/css/chat_row_menu.css")
 # The reference dropdown — the detail-page overflow menu this panel must match.
 DETAIL_CSS = Path("app/web/static/css/detail-page.css")
+DETAIL_MENU_CSS = Path("app/web/static/css/detail_menu.css")
 BASE_DS = Path("app/web/templates/base_ds.html")
 LIST_STYLES = Path("app/web/templates/_conversation_list_styles.html")
 CHAT_HTML = Path("app/web/templates/chat.html")
@@ -244,11 +245,11 @@ def test_panel_wears_the_house_dropdown_look():
     follow the --radius-*/--text-* size ladder instead (6px/4px/12px), which is
     what made it read as a different component. Asserted against
     detail-page.css so drift in EITHER sheet fails here rather than shipping as
-    two menus that don't match.
+    two menus that don't match. The overflow menu's rules live in detail_menu.css.
     """
     for path, panel_sel, item_sel in (
         (MENU_CSS, r"\.chat-rowmenu \{", r"\.chat-rowmenu__item \{"),
-        (DETAIL_CSS, r"\.detail-menu__panel \{", r"\.detail-menu__item \{"),
+        (DETAIL_MENU_CSS, r"\.detail-menu__panel \{", r"\.detail-menu__item \{"),
     ):
         css = _read(path)
         panel = re.search(panel_sel + r"([^}]*)\}", css)
