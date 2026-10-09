@@ -437,7 +437,7 @@ def _build_slack_app_state():
         await sink.send_json({"type": "ready"})
         await sink.send_json({"type": "assistant_message", "content": "echo: hello agnes"})
 
-    async def send_user_message(chat_id, text):
+    async def send_user_message(chat_id, text, **kw):
         sent_msgs.append((chat_id, text))
 
     async def wait_until_live(chat_id, *, timeout=30.0):
@@ -1793,6 +1793,117 @@ def test_mention_unknown_runtime_error_still_raises(monkeypatch):
     app = _FakeApp(conn=conn, mgr=mgr)
     with pytest.raises(RuntimeError, match="something_else_entirely"):
         asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.18", "user": "U_OK", "text": "<@U07BOT> hi"}))
+
+
+def _mention_env(monkeypatch, slug):
+    import services.slack_bot.events as ev
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", lambda *a, **k: None)
+
+    async def _fake_react(channel, ts, emoji):
+        return None
+
+    monkeypatch.setattr(ev, "add_reaction", _fake_react)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    uid = _seed_bound_chat_user(conn)
+    _allow_channel(conn)
+    _seed_channel_bound_agent(conn, owner=uid, slug=slug)
+    return conn
+
+
+def test_mention_send_carries_slack_event_identity_as_client_msg_id(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    conn = _mention_env(monkeypatch, "dedup-id")
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.31", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    assert mgr.sent_kwargs["client_msg_id"] == "slack:C_OK:9.31"
+
+
+def test_mention_redelivery_while_first_is_in_flight_is_dropped(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+    from app.chat.manager import UserMessageClaimBusy
+
+    conn = _mention_env(monkeypatch, "dedup-busy")
+
+    class _BusyMgr(_FakeMgr):
+        async def send_user_message(self, chat_id, text, **kw):
+            raise UserMessageClaimBusy(chat_id, kw.get("client_msg_id"))
+
+    app = _FakeApp(conn=conn, mgr=_BusyMgr())
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.32", "user": "U_OK", "text": "<@U07BOT> hi"}))
+
+
+def test_concurrent_redelivery_is_handled_once_and_released_after(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    handled = []
+    gate = asyncio.Event()
+
+    async def _slow_mention(app, event):
+        handled.append(event["ts"])
+        await gate.wait()
+
+    monkeypatch.setattr(ev, "_handle_mention", _slow_mention)
+    event = {"type": "app_mention", "channel": "C_OK", "ts": "9.34", "user": "U_OK", "text": "hi"}
+
+    async def _run():
+        first = asyncio.create_task(ev.dispatch_event(None, event))
+        await asyncio.sleep(0)
+        await ev.dispatch_event(None, dict(event))
+        assert handled == ["9.34"]
+        gate.set()
+        await first
+        await ev.dispatch_event(None, dict(event))
+
+    asyncio.run(_run())
+    assert handled == ["9.34", "9.34"]
+
+
+def test_failed_first_delivery_does_not_block_the_retry(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    calls = []
+
+    async def _boom(app, event):
+        calls.append(event["ts"])
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ev, "_handle_mention", _boom)
+    event = {"type": "app_mention", "channel": "C_OK", "ts": "9.35", "user": "U_OK", "text": "hi"}
+    for _ in range(2):
+        try:
+            asyncio.run(ev.dispatch_event(None, event))
+        except RuntimeError:
+            pass
+    assert calls == ["9.35", "9.35"]
+
+
+def test_mention_thin_producer_forwards_client_msg_id(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    conn = _mention_env(monkeypatch, "dedup-produce")
+    produced = []
+
+    async def _fake_produce(app, **kw):
+        produced.append(kw)
+
+    monkeypatch.setattr(ev, "_produce_slack_message", _fake_produce)
+    app = _FakeApp(conn=conn, mgr=None)
+    asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.33", "user": "U_OK", "text": "<@U07BOT> hi"}))
+    assert produced[0]["client_msg_id"] == "slack:C_OK:9.33"
 
 
 def test_mention_attach_not_awaited_returns_under_budget(monkeypatch):
