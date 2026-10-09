@@ -1,11 +1,10 @@
-### Added
+### Changed
 
-- **A redesigned Server config page, behind a switch.** With
-  `features.server_config_redesign` on, `/admin/server-config-next` opens on an
+- **Server config is redesigned.** `/admin/server-config` now opens on an
   overview: what needs attention (from real server checks only), setup
-  progress, and one card per area (sign-in, AI, chat, costs, data, knowledge,
-  integrations, privacy, look & feel, server) with its status in plain words.
-  Each area has its own page: the few settings most instances change on top as
+  progress and recent changes, with the areas (sign-in, AI, chat, costs, data,
+  knowledge, integrations, privacy, look & feel, server) in a sidebar. Each
+  area has its own page (`/admin/server-config/<area>`): the few settings most instances change on top as
   plain controls, connections to other services, and everything else under
   Advanced settings by group. Edits in an area are reviewed and saved together;
   risky changes state their consequence and need an acknowledgement. Saved
@@ -29,8 +28,10 @@
   and rollout switches sit in the Server & operations area, grouped by the area
   they belong to. Settings that only repeat another page, are locked to the
   deployment, are internal tuning, or that nothing reads are left off the page
-  and keep working from the configuration file. The current page stays
-  unchanged.
+  and keep working from the configuration file. Old links to a section
+  of the page (`/admin/server-config#cfg-s-chat`) open the matching area. The
+  previous page stays at `/admin/server-config/classic` for one release as a
+  fallback.
 
 ### Internal
 

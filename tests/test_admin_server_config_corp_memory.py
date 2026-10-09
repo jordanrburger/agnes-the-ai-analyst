@@ -259,7 +259,7 @@ def test_corp_memory_section_renders_in_html(seeded_app, monkeypatch, tmp_path):
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text

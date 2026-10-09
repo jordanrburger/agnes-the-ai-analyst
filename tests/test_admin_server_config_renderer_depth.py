@@ -48,7 +48,7 @@ def test_renderer_supports_array_of_scalars(seeded_app, monkeypatch, tmp_path):
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text
@@ -81,7 +81,7 @@ def test_renderer_supports_map_of_scalars(seeded_app, monkeypatch, tmp_path):
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text
@@ -121,7 +121,7 @@ def test_renderer_path_is_json_encoded_not_dotted_string(seeded_app, monkeypatch
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text
@@ -158,7 +158,7 @@ def test_renderer_handles_4_level_object_nesting(seeded_app, monkeypatch, tmp_pa
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text

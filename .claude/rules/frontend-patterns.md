@@ -76,7 +76,7 @@ shown again), saving that runs the test by itself, and a Test button with a
 plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
 fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
-`/admin/server-config-next` is the reference consumer; reach for `FormPage`
+`/admin/server-config` is the reference consumer; reach for `FormPage`
 first and these only when the settings outgrow it. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus

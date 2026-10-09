@@ -159,7 +159,7 @@ function ServiceCards({ service, classicHref }: { service: ServiceSpec; classicH
                 <>
                   {SOURCE_WORDS[s.source] ?? s.source} ·{' '}
                   <AppLink
-                    href={`/admin/server-config-next/integrations#${settingAnchor(`jira.${s.name}`)}`}
+                    href={`/admin/server-config/integrations#${settingAnchor(`jira.${s.name}`)}`}
                     aria-label={`Change ${JIRA_FIELD[s.name] ?? s.name.replace(/_/g, ' ')}`}
                   >
                     Change

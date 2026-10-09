@@ -4599,14 +4599,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
-        "server_config_redesign": {
-            "kind": "bool",
-            "default": _flag_default("features", "server_config_redesign", False),
-            "hint": (
-                "Shows the redesigned Server config page at /admin/server-config-next, "
-                "next to the current one. Off hides it."
-            ),
-        },
         "artifacts_list_preview": {
             "kind": "bool",
             "default": _flag_default("features", "artifacts_list_preview", False),

@@ -21,9 +21,7 @@
   response.
   `GET /api/admin/server-config/history` lists recent configuration changes in
   plain language ("Web chat: off → on", "Slack secret: updated"), optionally
-  for one area. A new switch, `features.server_config_redesign`
-  (`AGNES_SERVER_CONFIG_REDESIGN`), shows the redesigned page at
-  `/admin/server-config-next` next to the current one.
+  for one area.
 
 ### Fixed
 

@@ -1,11 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
+import { useEffect } from 'react'
 import { HISTORY_QUERY_KEY } from '../../../features/admin-server-config/api'
 import { answers, SYNONYMS } from '../../../features/admin-server-config/copy'
 import {
   attentionItems,
   HISTORY_HREF,
   historyEntries,
+  legacyTarget,
   navFor,
   searchIndex,
   setupSteps,
@@ -15,7 +17,7 @@ import { useServerConfig } from '../../../features/admin-server-config/useServer
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 
-export const Route = createFileRoute('/admin/server-config-next/')({
+export const Route = createFileRoute('/admin/server-config/')({
   component: ServerConfigOverviewRoute,
 })
 
@@ -23,6 +25,11 @@ function ServerConfigOverviewRoute() {
   const { api } = Route.useRouteContext()
   const { client, settings, overview, restart } = useServerConfig(api)
   const history = useQuery({ queryKey: HISTORY_QUERY_KEY, queryFn: () => client.history() })
+  const router = useRouter()
+  useEffect(() => {
+    const to = settings.data && legacyTarget(settings.data, window.location.hash)
+    if (to) router.history.replace(to)
+  }, [settings.data, router])
 
   return (
     <SettingsOverview

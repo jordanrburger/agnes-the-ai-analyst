@@ -31,11 +31,11 @@ function List({ label, values }: { label: string; values: string[] }) {
   )
 }
 
-/** The way back to the old page while the redesign is behind a switch. */
+/** The way back to the old page, kept for one release as a fallback. */
 export function ClassicPageLink() {
   return (
     <Button variant="inline" size="small" asChild>
-      <a href="/admin/server-config">Open the classic page</a>
+      <a href="/admin/server-config/classic">Open the classic page</a>
     </Button>
   )
 }

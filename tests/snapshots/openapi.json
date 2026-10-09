@@ -57505,10 +57505,10 @@
         ]
       }
     },
-    "/admin/server-config": {
+    "/admin/server-config/classic": {
       "get": {
         "description": "Server configuration editor \u2014 instance.yaml fields grouped by section.\n\nShell-only page. The form is populated client-side from\nGET /api/admin/server-config (which redacts secrets) and submitted\nsection-by-section to POST /api/admin/server-config. Auth/server\nsections require an explicit confirmation dialog before save (see\n``_DANGER_SECTIONS`` in the API). Saves trigger the \"restart required\"\nbanner \u2014 hot-reload is out of scope for #91.",
-        "operationId": "admin_server_config_page_admin_server_config_get",
+        "operationId": "admin_server_config_page_admin_server_config_classic_get",
         "parameters": [
           {
             "in": "header",

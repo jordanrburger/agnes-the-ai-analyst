@@ -1,5 +1,5 @@
 {
-  "path": "/admin/server-config-next/{area}",
+  "path": "/admin/server-config/{area}",
   "status": {
     "state": "flipped"
   },
@@ -8,7 +8,6 @@
     "legacy": false,
     "title": "Server config",
     "chrome": "admin",
-    "guard": "server_config_redesign",
     "admin": true,
     "entity": "server_config_area"
   }

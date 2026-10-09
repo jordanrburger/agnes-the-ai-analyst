@@ -15,7 +15,7 @@ const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask wh
 
 /** A link straight to one setting on this page's area. */
 const settingLink = (area: string, key: string, text: string) => (
-  <AppLink href={`/admin/server-config-next/${area}#${settingAnchor(key)}`}>{text}</AppLink>
+  <AppLink href={`/admin/server-config/${area}#${settingAnchor(key)}`}>{text}</AppLink>
 )
 const NO_VAULT =
   "This server can't store secrets yet. Ask whoever runs it to set AGNES_VAULT_KEY, then try again."

@@ -7933,7 +7933,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get("/admin/server-config", response_class=HTMLResponse)
+@router.get("/admin/server-config/classic", response_class=HTMLResponse)
 async def admin_server_config_page(
     request: Request,
     user: dict = Depends(require_admin),

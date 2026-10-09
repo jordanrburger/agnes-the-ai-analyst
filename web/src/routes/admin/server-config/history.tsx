@@ -6,7 +6,7 @@ import { useServerConfig } from '../../../features/admin-server-config/useServer
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 
-export const Route = createFileRoute('/admin/server-config-next/history')({
+export const Route = createFileRoute('/admin/server-config/history')({
   component: ServerConfigHistoryRoute,
 })
 

@@ -56,7 +56,6 @@ from app.instance_config import (
     get_store_moderation_enabled,
     get_studio_enabled,
 )
-from app.switches import switch_value
 from app.web.admin_nav import resolve_section_tabs
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
@@ -112,7 +111,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
-    "server_config_redesign": lambda: bool(switch_value("server_config_redesign")),
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,

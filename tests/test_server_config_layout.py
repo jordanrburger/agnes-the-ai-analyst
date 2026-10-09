@@ -133,7 +133,7 @@ def test_settings_cards_carry_a_link(seeded_app):
     body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
     assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
     for card in body["cards"]:
-        assert card["href"].startswith(("/admin/server-config#", "/admin/initial-workspace"))
+        assert card["href"].startswith(("/admin/server-config/classic#", "/admin/initial-workspace"))
     assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
     assert "categories" not in body
     for card in body["cards"]:

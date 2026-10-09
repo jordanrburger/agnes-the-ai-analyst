@@ -26,7 +26,7 @@ import { useServerConfig } from '../../../features/admin-server-config/useServer
 import { StateView } from '../../../patterns'
 import { SettingsArea } from '../../../patterns/SettingsArea'
 
-export const Route = createFileRoute('/admin/server-config-next/$area')({
+export const Route = createFileRoute('/admin/server-config/$area')({
   component: ServerConfigAreaRoute,
 })
 

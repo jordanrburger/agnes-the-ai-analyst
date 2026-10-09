@@ -2139,7 +2139,7 @@ _EXEMPT: dict[str, str] = {
         "which the same reasoning already covers"
     ),
     "/api/admin/server-config/settings": (
-        "typed, flat settings list behind the redesigned /admin/server-config-next "
+        "typed, flat settings list behind the redesigned /admin/server-config "
         "page: presentation plus resolved value, source and env locks for every "
         "server-config field. A web-page read model for the admin screen, "
         "deliberately never MCP-exposed for the same reason as the "
@@ -2149,21 +2149,21 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/server-config/overview": (
         "attention items, area statuses, setup progress and pending restarts for "
-        "the redesigned /admin/server-config-next page: a web-page read model for "
+        "the redesigned /admin/server-config page: a web-page read model for "
         "the admin screen, deliberately never MCP-exposed (a one-call map of what "
         "is and is not configured is reconnaissance in a prompt-injected chat "
         "session); the underlying checks are covered by `agnes admin doctor`"
     ),
     "/api/admin/server-config/connection-tests": (
         "latest connection-test result per card on the redesigned "
-        "/admin/server-config-next page (read) and recording a result the page "
+        "/admin/server-config page (read) and recording a result the page "
         "just ran (write), both a formatted view of audit rows; a web-page "
         "model for the admin screen, deliberately never MCP-exposed, same "
         "reasoning as /api/admin/server-config/settings"
     ),
     "/api/admin/server-config/history": (
         "plain-language configuration change list for the redesigned "
-        "/admin/server-config-next page, a formatted view of audit rows the "
+        "/admin/server-config page, a formatted view of audit rows the "
         "audit log API and `agnes admin audit` already expose; deliberately "
         "never MCP-exposed, same reasoning as /api/admin/server-config/settings"
     ),

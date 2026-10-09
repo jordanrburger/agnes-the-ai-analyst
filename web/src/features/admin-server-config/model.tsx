@@ -15,7 +15,7 @@ import {
 import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
 import { ALIAS_OPTIONS, CARD_COPY, DOMAIN, EXAMPLES, OPTION_LABELS, SHOWS_IN } from './copy'
 
-export const BASE = '/admin/server-config-next'
+export const BASE = '/admin/server-config'
 export const HISTORY_HREF = `${BASE}/history`
 
 const KINDS: readonly SettingKind[] = [
@@ -167,6 +167,17 @@ export function areaHref(area: string, target?: string): string {
   const to = CARD_SETTINGS[target] ?? target
   const anchor = to.startsWith('card:') ? `card-${to.slice(5)}` : settingAnchor(to)
   return `${BASE}/${area}#${anchor}`
+}
+
+/** Where an old classic-page link (`/admin/server-config#cfg-s-chat`, `#chat-section`) lands now. */
+export function legacyTarget(data: SettingsResponse, hash: string): string | undefined {
+  const anchor = hash.replace(/^#/, '')
+  if (!anchor) return undefined
+  const card = data.cards.find((c) => c.card_id === anchor)
+  if (card) return card.href.startsWith(BASE) ? areaHref(card.area, `card:${anchor}`) : card.href
+  const section = anchor.replace(/^cfg-s-/, '')
+  const setting = data.settings.find((s) => s.section === section)
+  return setting ? areaHref(setting.area) : undefined
 }
 
 const TIME = new Intl.DateTimeFormat(undefined, {

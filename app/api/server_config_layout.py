@@ -1335,14 +1335,6 @@ FIELDS: dict[str, _Field] = {
         "the local one. Off by default, so Claude Code uses only the local "
         "server.",
     },
-    "features.server_config_redesign": {
-        "label": "Redesigned Server config page",
-        "area": "look",
-        "group": "Optional pages",
-        "tier": "advanced",
-        "help": "Shows the redesigned Server config page at /admin/server-config-next, next to the current one.",
-        "hidden": "locked",
-    },
     "features.mcp_fast_start_windows": {
         "label": "Fast MCP start on Windows",
         "area": "server",

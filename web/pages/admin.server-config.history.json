@@ -1,14 +1,13 @@
 {
-  "path": "/admin/server-config-next",
+  "path": "/admin/server-config/history",
   "status": {
     "state": "flipped"
   },
   "route": {
     "spa": true,
     "legacy": false,
-    "title": "Server config",
+    "title": "Server config history",
     "chrome": "admin",
-    "guard": "server_config_redesign",
     "admin": true
   },
   "gate": {

@@ -366,7 +366,7 @@ def build_settings_response() -> ServerConfigSettingsResponse:
             **card,
             href="/admin/initial-workspace"
             if card["card_id"] == "iw-section"
-            else f"/admin/server-config#{card['card_id']}",
+            else f"/admin/server-config/classic#{card['card_id']}",
         )
         for card in CARDS
     ]

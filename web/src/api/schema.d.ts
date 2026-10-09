@@ -1088,7 +1088,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/server-config": {
+    "/admin/server-config/classic": {
         parameters: {
             query?: never;
             header?: never;
@@ -1106,7 +1106,7 @@ export interface paths {
          *     ``_DANGER_SECTIONS`` in the API). Saves trigger the "restart required"
          *     banner — hot-reload is out of scope for #91.
          */
-        get: operations["admin_server_config_page_admin_server_config_get"];
+        get: operations["admin_server_config_page_admin_server_config_classic_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -49624,7 +49624,7 @@ export interface operations {
             };
         };
     };
-    admin_server_config_page_admin_server_config_get: {
+    admin_server_config_page_admin_server_config_classic_get: {
         parameters: {
             query?: never;
             header?: {

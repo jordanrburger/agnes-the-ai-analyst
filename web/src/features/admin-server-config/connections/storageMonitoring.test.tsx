@@ -207,7 +207,7 @@ describe('storage and monitoring connections', () => {
     expect(screen.getByText('Set the collector address first.')).toBeInTheDocument()
     expect(screen.getByText('Add its address')).toHaveAttribute(
       'href',
-      '/admin/server-config-next/server#setting-observability-otlp-endpoint',
+      '/admin/server-config/server#setting-observability-otlp-endpoint',
     )
     expect(screen.getByText(/no prompts or answers/)).toBeInTheDocument()
   })
