@@ -243,7 +243,17 @@
       });
       // Groups an admin added that this caller is not in: shown, never
       // editable. They carry no checkbox, so a save leaves them as they are.
-      if (isAgent) (out[1].locked_groups || []).forEach(function (lg) { els.groups.appendChild(lockedRow(lg)); });
+      // They already hold the agent, so they sit with the groups that have
+      // access: right after the last ticked/waiting row (or first when none).
+      if (isAgent) {
+        var anchor = null;
+        Array.prototype.forEach.call(els.groups.querySelectorAll('label.share-dialog__grp'), function (l) {
+          var c = l.querySelector('input[type=checkbox]');
+          if (c && c.checked) anchor = l;
+        });
+        var ref = anchor ? anchor.nextSibling : els.groups.firstChild;
+        (out[1].locked_groups || []).forEach(function (lg) { els.groups.insertBefore(lockedRow(lg), ref); });
+      }
       if (isAgent && !opts.isAdmin) {
         var scope = document.createElement('p');
         scope.className = 'share-dialog__scope';
