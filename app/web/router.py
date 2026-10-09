@@ -8441,6 +8441,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     collection_grants_by_id: dict[str, set] = {}
     group_names_by_id: dict[str, str] = {}
     latest_crawl_by_connection: dict[str, dict] = {}
+    latest_facts_run_by_connection: dict[str, dict | None] | None = None
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -8473,6 +8474,21 @@ def _source_inventory(user: dict | None = None) -> dict:
             )
         except Exception as e:
             logger.debug("data-sources pipelines: latest extraction runs unavailable: %s", e)
+        try:
+            from src.repositories import graph_ingest_runs_repo
+
+            latest_facts_run_by_connection = graph_ingest_runs_repo().latest_for_corpus_ids_by_key(
+                {
+                    str(c["id"]): [
+                        s["collection_id"]
+                        for s in (c.get("config") or {}).get("scopes") or []
+                        if isinstance(s, dict) and s.get("collection_id")
+                    ]
+                    for c in sharepoint_conns
+                }
+            )
+        except Exception as e:
+            logger.debug("data-sources pipelines: facts ingest run reports unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -8588,6 +8604,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 collection_grants_by_id=collection_grants_by_id,
                 group_names_by_id=group_names_by_id,
                 latest_crawl_by_connection=latest_crawl_by_connection,
+                latest_facts_run_by_connection=latest_facts_run_by_connection,
             )
 
         # ── Feeds: packages holding this source's tables → groups granted →
@@ -8740,6 +8757,7 @@ def _sharepoint_pipeline_cell(
     collection_grants_by_id: dict[str, set] | None = None,
     group_names_by_id: dict[str, str] | None = None,
     latest_crawl_by_connection: dict[str, dict] | None = None,
+    latest_facts_run_by_connection: dict[str, dict | None] | None = None,
 ) -> dict:
     """The file-source pipeline strip + card rows for a SharePoint connection
     (spec §13.2 "Source card"): crawl → text extraction + scan transcription
@@ -8905,10 +8923,12 @@ def _sharepoint_pipeline_cell(
     # placeholder above.
     last_run = None
     try:
-        from src.repositories import graph_ingest_runs_repo
+        by_connection_facts = latest_facts_run_by_connection
+        if by_connection_facts is None:
+            from src.repositories import graph_ingest_runs_repo
 
-        runs = graph_ingest_runs_repo().list_recent(limit=1)
-        last_run = runs[0] if runs else None
+            by_connection_facts = graph_ingest_runs_repo().latest_for_corpus_ids_by_key({str(conn["id"]): scope_ids})
+        last_run = by_connection_facts.get(str(conn["id"]))
     except Exception as e:
         logger.debug("sharepoint pipeline cell: run report history unavailable: %s", e)
 
