@@ -1,26 +1,3 @@
-"""Test fixtures for the clean-bootstrap test suite (Task 20).
-
-Boots a real FastAPI server via uvicorn subprocess so end-to-end paths
-exercise the same wsgi/asgi stack as production (cookie sessions, PAT
-verify, JWT, DB locks). Pre-seeds two users + three tables in the system
-DB before the subprocess starts so the test can authenticate immediately.
-
-Subprocess (not in-thread uvicorn): isolates the test's `DATA_DIR` and
-the load-bearing module-level singletons in `src.db` (cached system DB
-connection) and `app.instance_config` from the parent test runner.
-
-Public API:
-- `fastapi_test_server` — yields `_ServerHandle` with `.url` + `.shutdown()`.
-- `web_session` — `httpx.Client` authenticated as admin via the form-login
-  endpoint (cookie session).
-- `test_pat` — string PAT for analyst with grants to the `local` and
-  `materialized` test tables.
-- `test_pat_no_grants` — string PAT for analyst with zero grants.
-- `zero_grants_workspace` — `Path` to a workspace where `agnes init` has
-  run with `test_pat_no_grants` (no parquets, no rules).
-- `NONEXISTENT_TABLE` — module constant for Task 21's smoke matrix.
-"""
-
 from __future__ import annotations
 
 import os
