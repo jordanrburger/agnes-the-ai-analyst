@@ -101,6 +101,7 @@ MAX_CONTENT_CHARS = 256 * 1024
 
 _lock = threading.Lock()
 _provider: Any = None
+_shared_provider: Any = None
 _injected = False
 _warned: set[str] = set()
 
@@ -324,13 +325,17 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
     synchronous processor with no endpoint gate and NOT registered as the
     global API provider, so a test never leaks a provider into the process.
     """
-    global _provider, _injected
+    global _provider, _injected, _shared_provider
     with _lock:
         if _provider is not None:
             return True
         if not _OTEL_API:
             return False
         injected = exporter is not None
+        if not injected and _shared_provider is not None:
+            _provider = _shared_provider
+            _injected = False
+            return True
         try:
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
@@ -354,6 +359,7 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
         _provider = provider
         _injected = injected
         if not injected:
+            _shared_provider = provider
             try:
                 trace.set_tracer_provider(provider)
             except Exception:
@@ -409,16 +415,22 @@ def tracer() -> Any:
 
 
 def shutdown_otel(timeout_ms: int = 5000) -> None:
-    """Flush and drop the provider. Safe to call when export was never on."""
+    """Flush and detach the provider. Safe to call when export was never on.
+
+    The collector-backed provider is flushed but kept alive and reused by the
+    next :func:`configure_otel`, so one batch processor (and its fork hook)
+    exists per process. A test-injected provider is shut down outright."""
     global _provider, _injected
     with _lock:
         provider, _provider = _provider, None
+        was_injected = _injected
         _injected = False
     if provider is None:
         return
     try:
         provider.force_flush(timeout_ms)
-        provider.shutdown()
+        if was_injected:
+            provider.shutdown()
     except Exception:
         logger.debug("otel: provider shutdown failed", exc_info=True)
 
