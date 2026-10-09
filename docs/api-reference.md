@@ -6716,6 +6716,8 @@ metered server-side.
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
   citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
+  carry `revision`.
   Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
@@ -7121,6 +7123,10 @@ the page is `/me/profile`.
 - /api/memory/admin/revoke
 - /api/memory/admin/{item_id}
 - /api/memory/bundle
+  With `corporate_memory_v2.enabled` on (Postgres), the bundle and the
+  per-domain variant are selected from memory items — see
+  `docs/corporate-memory-v2.md` → *Delivery (M3)*; `mandatory` is then always
+  empty and each `approved` entry carries `revision`.
 - /api/memory/domains
 - /api/memory/domains/{slug}
 - /api/memory/items
@@ -8032,7 +8038,8 @@ Postgres app-state backend (`501 requires_postgres_backend` on DuckDB). With
 the switch on but no Gemini key in the vault (or, for phone calls, no Twilio
 credentials), calls are refused with `503 voice_not_configured`. A call and
 its transcript are private to the caller; after it ends the caller gets a chat
-session `voice-<call_id>` with the transcript and, from the `voice-call-post`
+session with the transcript (its id, a UUID derived from the call id, is the
+call's `chat_session_id`) and, from the `voice-call-post`
 worker job, a summary.
 
 `GET /api/v1/agents/{agent_id}/voice-settings` — owner or admin. → `200

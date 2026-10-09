@@ -123,7 +123,7 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
@@ -349,6 +349,7 @@ __all__ = [
     "MemoryItem",
     "MemoryItemDomain",
     "MemoryItemRevision",
+    "MemoryItemUsage",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
