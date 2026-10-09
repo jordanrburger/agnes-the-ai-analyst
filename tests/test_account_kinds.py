@@ -67,7 +67,7 @@ def test_none_is_nobody():
 def test_the_seeded_addresses_match_the_modules_that_create_them():
     """``src.service_accounts`` owns the list so the repositories and
     migration 0098 can read it without importing app code. If a seed moves
-    or a fourth appears, this is what notices."""
+    or another one appears, this is what notices."""
     from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
     from app.auth.system_users import (
         MEMORY_CHECK_RUNNER_USER_EMAIL,
@@ -85,7 +85,8 @@ def test_the_seeded_addresses_match_the_modules_that_create_them():
 
 def test_the_migration_inlines_the_same_addresses():
     """0098 inlines the constants rather than importing them — a migration
-    describes the schema it shipped against. Inlined still has to agree."""
+    describes the schema it shipped against. Its list stays a subset of the
+    current one; an identity seeded later is marked at creation, not backfilled."""
     import importlib.util
     import pathlib
 

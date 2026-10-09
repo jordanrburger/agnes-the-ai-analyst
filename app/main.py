@@ -1699,13 +1699,18 @@ async def lifespan(app):
             logger.warning("Could not seed memory-curator agent profile: %s", e)
 
         try:
-            from app.auth.system_users import ensure_memory_check_runner_user
             from app.services.memory_improvement_profile import ensure_memory_improvement_agent_profile
 
             ensure_memory_improvement_agent_profile()
-            ensure_memory_check_runner_user()
         except Exception as e:
             logger.warning("Could not seed memory-improvement agent profile: %s", e)
+
+        try:
+            from app.auth.system_users import ensure_memory_check_runner_user
+
+            ensure_memory_check_runner_user()
+        except Exception as e:
+            logger.warning("Could not seed memory-check-runner user: %s", e)
 
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`

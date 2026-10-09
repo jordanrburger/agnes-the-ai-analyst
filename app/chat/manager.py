@@ -3926,7 +3926,7 @@ class ChatManager:
 
         from app.chat.memory_rules import record_session_memory_delivery, render_check_session_rules
 
-        check_files = render_check_session_rules(session)
+        check_files = await asyncio.to_thread(render_check_session_rules, session)
         if check_files is not None:
             self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)

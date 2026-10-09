@@ -55,7 +55,7 @@ COMPLETION_PURPOSE = "completion"
 
 
 def turn_labels(surface: Optional[str], user_email: Optional[str]) -> tuple[str, str]:
-    from src.corporate_memory.check_sessions import is_check_runner
+    from app.auth.system_users import is_check_runner
 
     if is_check_runner(user_email):
         return CHECK_RUN_LABELS

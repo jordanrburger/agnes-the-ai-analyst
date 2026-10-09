@@ -116,6 +116,10 @@ MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
 MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
 
 
+def is_check_runner(email: Optional[str]) -> bool:
+    return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
+
+
 def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
     from src.repositories import users_repo
 

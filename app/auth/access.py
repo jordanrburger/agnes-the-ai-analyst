@@ -170,9 +170,10 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
     row = users_repo().get_by_id(user_id)
     if not row:
         return True
-    from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
+    from app.auth.system_users import is_check_runner
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
 
-    if (row.get("email") or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL:
+    if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
         return True
     return is_person(row)
 

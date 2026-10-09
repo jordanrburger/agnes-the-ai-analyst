@@ -4,7 +4,7 @@ import hashlib
 import logging
 from collections.abc import Mapping
 
-from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
+from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
 from src.corporate_memory.overlay import CheckDelivery, OverlayError, build_overlay
 
@@ -15,14 +15,21 @@ CANDIDATE_ARM = "candidate"
 BASELINE_ARM = "baseline"
 
 
-def is_check_runner(email: str | None) -> bool:
-    return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
+def runner_domain_ids() -> frozenset[str]:
+    from app.auth.access import _allowed_ids_for_user
+    from app.resource_types import ResourceType
+    from src.repositories import users_repo
+
+    runner = users_repo().get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+    if not runner:
+        return frozenset()
+    return frozenset(_allowed_ids_for_user(runner["id"], ResourceType.MEMORY_DOMAIN.value))
 
 
-def check_audience(payload: Mapping) -> DeliveryAudience | None:
+def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
     if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return None
-    return DeliveryAudience(groups=frozenset(), domain_ids=None)
+    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids))
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:
@@ -49,7 +56,7 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     subject = proposals.get(evaluation["proposal_id"]) if evaluation else None
     if subject is None or (subject.get("target_kind") or MEMORY) != MEMORY:
         return None
-    audience = check_audience(subject.get("payload") or {})
+    audience = check_audience(subject.get("payload") or {}, domain_ids=runner_domain_ids())
     if audience is None:
         return None
     if attempt["arm"] != CANDIDATE_ARM:

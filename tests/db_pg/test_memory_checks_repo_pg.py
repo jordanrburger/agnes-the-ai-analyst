@@ -346,6 +346,27 @@ def test_attempts_round_trip_and_mark_materialised(checks, run):
     assert [a["session_id"] for a in checks.attempts_for_run(run["id"])] == ["sess_1"]
 
 
+def test_the_first_materialisation_is_kept_and_a_differing_one_is_flagged(checks, run):
+    _add(checks, run, "sess_m")
+    checks.mark_materialised("sess_m", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
+    first = checks.attempt_for_session("sess_m")
+    assert (first["rules_fingerprint"], first["overlay_fingerprint"]) == ("rf1", "of1")
+    assert first["detail"] == {"delivered_ids": ["mem_1"]}
+
+    checks.mark_materialised("sess_m", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
+    assert checks.attempt_for_session("sess_m") == first
+
+    checks.mark_materialised("sess_m", rules_fingerprint="rf2", overlay_fingerprint=None, delivered_ids=["mem_2"])
+    changed = checks.attempt_for_session("sess_m")
+    assert (changed["rules_fingerprint"], changed["overlay_fingerprint"]) == ("rf1", "of1")
+    assert changed["detail"] == {"delivered_ids": ["mem_1"], "rematerialised_mismatch": True}
+
+
+def test_materialising_an_unknown_session_does_nothing(checks):
+    checks.mark_materialised("sess_none", rules_fingerprint="rf", overlay_fingerprint=None, delivered_ids=[])
+    assert checks.attempt_for_session("sess_none") is None
+
+
 def test_attempts_for_a_run_come_back_in_ordinal_order(checks, run):
     _add(checks, run, "sess_b", ordinal=2)
     _add(checks, run, "sess_a", ordinal=1)

@@ -17,7 +17,15 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
     w = memory_world(pg_engine_with_schema, monkeypatch, tmp_path)
     ensure_memory_check_runner_user()
     w.add_domain("md_company", "md_company", "md_company")
+    _grant_everyone("md_company")
     return w
+
+
+def _grant_everyone(domain_id):
+    from src.grant_scopes import EVERYONE, carrier_group_id
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().create(carrier_group_id(), "memory_domain", domain_id, assigned_by="admin1", scope=EVERYONE)
 
 
 def _evaluating_update(world, statement="BENCH-NEW Bench is the is_bench flag."):
@@ -236,6 +244,19 @@ def test_the_runner_reaches_the_everyone_scope_and_other_system_identities_do_no
     assert _reaches_everyone_scope(world.add_user("fin1")["id"]) is True
 
 
+def test_a_human_row_with_the_runner_address_does_not_widen(world):
+    import sqlalchemy as sa
+
+    from app.auth.access import _reaches_everyone_scope
+    from src.db_pg import get_engine
+    from src.repositories import users_repo
+
+    runner = users_repo().get_by_email(RUNNER)
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE users SET kind = 'human' WHERE id = :id"), {"id": runner["id"]})
+    assert _reaches_everyone_scope(runner["id"]) is False
+
+
 def test_the_runner_is_a_system_identity_and_never_admin(world):
     from app.auth.access import is_user_admin
     from app.auth.system_users import ensure_memory_check_runner_user
@@ -250,6 +271,31 @@ def test_the_runner_is_a_system_identity_and_never_admin(world):
 def test_only_an_everyone_audience_is_checkable():
     from src.corporate_memory.check_sessions import check_audience
 
-    assert check_audience({"audience": "group:Finance"}) is None
-    everyone = check_audience({"audience": "all"})
-    assert everyone.groups == frozenset() and everyone.domain_ids is None
+    granted = frozenset({"md_company"})
+    assert check_audience({"audience": "group:Finance"}, domain_ids=granted) is None
+    everyone = check_audience({"audience": "all"}, domain_ids=granted)
+    assert everyone.groups == frozenset() and everyone.domain_ids == granted and not everyone.restricted
+
+
+def test_a_check_sees_only_the_domains_everyone_reaches(world):
+    from app.chat.memory_rules import render_check_session_rules
+    from src.corporate_memory.check_sessions import check_delivery_for_session, runner_domain_ids
+
+    world.add_domain("md_finance", "finance", "Finance")
+    world.add_group("Finance", ["fin1"], ["md_finance"])
+    world.approve("FIN-ONLY Margin excludes intercompany revenue.", domains=["md_finance"])
+    proposal, check, evaluation = _evaluating_update(world)
+    _attempt("s-scope", proposal, check, evaluation, "candidate")
+    assert runner_domain_ids() == frozenset({"md_company"})
+    assert check_delivery_for_session("s-scope", RUNNER).audience.domain_ids == frozenset({"md_company"})
+    text = "\n".join(render_check_session_rules(_session("s-scope")).values())
+    assert "BENCH-NEW" in text
+    assert "FIN-ONLY" not in text
+
+
+def test_without_a_runner_row_a_check_reaches_no_domain(world):
+    from src.corporate_memory.check_sessions import runner_domain_ids
+    from src.repositories import users_repo
+
+    users_repo().delete(users_repo().get_by_email(RUNNER)["id"])
+    assert runner_domain_ids() == frozenset()

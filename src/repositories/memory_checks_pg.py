@@ -22,6 +22,7 @@ ATTEMPT_RUNNING = "running"
 ATTEMPT_ERROR = "error"
 ATTEMPT_FINISHED_STATUSES = frozenset({"passed", "failed", "error"})
 LEASE_LOST = {"reason": "lease_lost"}
+REMATERIALISED_MISMATCH = "rematerialised_mismatch"
 
 
 def _new_id(prefix: str) -> str:
@@ -451,16 +452,26 @@ class MemoryChecksPgRepository:
         attempts = self._attempts
         with self._engine.begin() as conn:
             current = conn.execute(
-                sa.select(attempts.c.detail).where(attempts.c.session_id == session_id).with_for_update()
-            ).scalar()
+                sa.select(attempts.c.detail, attempts.c.rules_fingerprint, attempts.c.overlay_fingerprint)
+                .where(attempts.c.session_id == session_id)
+                .with_for_update()
+            ).first()
             if current is None:
                 return
-            detail = {**current, "delivered_ids": list(delivered_ids)}
-            conn.execute(
-                sa.update(attempts)
-                .where(attempts.c.session_id == session_id)
-                .values(rules_fingerprint=rules_fingerprint, overlay_fingerprint=overlay_fingerprint, detail=detail)
-            )
+            stored = dict(current.detail or {})
+            if current.rules_fingerprint is None:
+                values = {
+                    "rules_fingerprint": rules_fingerprint,
+                    "overlay_fingerprint": overlay_fingerprint,
+                    "detail": {**stored, "delivered_ids": list(delivered_ids)},
+                }
+            elif (current.rules_fingerprint, current.overlay_fingerprint) == (rules_fingerprint, overlay_fingerprint):
+                return
+            elif stored.get(REMATERIALISED_MISMATCH):
+                return
+            else:
+                values = {"detail": {**stored, REMATERIALISED_MISMATCH: True}}
+            conn.execute(sa.update(attempts).where(attempts.c.session_id == session_id).values(**values))
 
     def finish_attempt(self, session_id: str, *, status: str, detail: dict, cost_usd: float) -> None:
         if status not in ATTEMPT_FINISHED_STATUSES:
