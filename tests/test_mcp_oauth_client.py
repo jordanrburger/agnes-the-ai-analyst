@@ -1183,3 +1183,44 @@ def test_a_refresh_error_never_echoes_the_form_encoded_refresh_token():
     assert "live%2Brefresh%2Ftoken%3D" not in message
     assert "live%2Brefresh/token%3D" not in message
     assert "***" in message
+
+
+def test_a_lowercase_percent_encoded_echo_is_masked():
+    def handler(request):
+        echoed = request.content.decode().replace("%2B", "%2b").replace("%2F", "%2f").replace("%3D", "%3d")
+        return httpx.Response(400, json={"error": "invalid_request", "error_description": echoed})
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="live+refresh/token=",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    message = str(exc.value)
+    assert "live%2brefresh%2ftoken%3d" not in message.lower()
+    assert "***" in message
+
+
+def test_a_short_submitted_value_does_not_mangle_the_server_error_code():
+    def handler(request):
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    async def _impl():
+        async with _client(handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="grant",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "invalid_grant" in str(exc.value)
