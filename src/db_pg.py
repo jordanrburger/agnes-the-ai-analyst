@@ -314,11 +314,21 @@ def _alembic_config():
     return cfg
 
 
+_SCRIPT_DIRECTORY_LOCK = threading.Lock()
+
+
 @functools.lru_cache(maxsize=1)
-def _script_directory():
+def _build_script_directory():
     from alembic.script import ScriptDirectory
 
     return ScriptDirectory.from_config(_alembic_config())
+
+
+def _script_directory():
+    if _build_script_directory.cache_info().currsize:
+        return _build_script_directory()
+    with _SCRIPT_DIRECTORY_LOCK:
+        return _build_script_directory()
 
 
 def _pg_revisions() -> tuple[Optional[str], Optional[str], bool]:
