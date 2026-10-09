@@ -6199,9 +6199,9 @@ function _paintSharedAgentLine(host, agent) {
   return true;
 }
 
-const _agentReach = new Map();
-const _agentReachPending = new Set();
-let _agentReachGen = 0;
+const _sharedAgentReach = new Map();
+const _sharedAgentReachPending = new Set();
+let _sharedAgentReachGen = 0;
 
 function _agentPaused(agent) {
   return !!agent && agent.mine === false && _agentOwnership(agent).owner_active === false;
@@ -6241,23 +6241,23 @@ function _paintTrustLine(host, agent) {
     host.hidden = false;
     return;
   }
-  const reach = _agentReach.get(agent.id);
+  const reach = _sharedAgentReach.get(agent.id);
   const retryUnresolved = !!reach && reach.unresolved && Date.now() - reach.at > 60000;
-  if ((!reach || reach.gen !== _agentReachGen || retryUnresolved) && !_agentReachPending.has(agent.id)) {
+  if ((!reach || reach.gen !== _sharedAgentReachGen || retryUnresolved) && !_sharedAgentReachPending.has(agent.id)) {
     if (retryUnresolved) reach.at = Date.now();
-    _agentReachPending.add(agent.id);
-    const gen = _agentReachGen;
+    _sharedAgentReachPending.add(agent.id);
+    const gen = _sharedAgentReachGen;
     fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((d) => {
         const summary = _summarizeReach(d);
-        _agentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen, at: Date.now() });
+        _sharedAgentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen, at: Date.now() });
       })
       .catch(() => {})
       .finally(() => {
-        _agentReachPending.delete(agent.id);
+        _sharedAgentReachPending.delete(agent.id);
         const cur = _selectedAgent();
-        const got = _agentReach.get(agent.id);
+        const got = _sharedAgentReach.get(agent.id);
         if (cur && cur.id === agent.id && got && got.gen === gen) _paintTrustLine(host, cur);
       });
   }
@@ -6487,7 +6487,7 @@ async function _refreshAgents() {
     const usable = (res.data || []).filter(
       a => a.slug && (a.status === "ready" || a.is_default)
     );
-    _agentReachGen += 1;
+    _sharedAgentReachGen += 1;
     _runnableAgents = usable;
     _knownAgents = (res.data || []).filter(a => a.slug);
     _agentsCache = usable.filter(a => a.mine);
