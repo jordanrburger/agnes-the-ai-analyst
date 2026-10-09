@@ -229,9 +229,11 @@ startup script starts Redis as the coordination backend and the
 How to check whether an instance serves the lane:
 
 - From outside, as an admin: `GET /api/admin/sharepoint/extraction/runs`
-  returns `jobs` as `{kind: {queued, running}}`. A `corpus-extraction` job that
-  stays queued for more than a few minutes while `running` is `0` means no
-  worker serves the lane.
+  returns `jobs` as `{kind: {queued, running}}` for `corpus-extraction` and
+  `sharepoint-facts-extraction`. A job that stays queued for more than a few
+  minutes while both show `running: 0` points to a missing worker. It does not
+  prove it: the lane's slots can be busy with `corpus-extraction-shard` jobs,
+  which this count leaves out. Confirm on the VM.
 - On the VM: `docker ps` lists an `extraction-worker` container and Redis, and
   `docker inspect <container> --format '{{.Config.Env}}'` shows
   `AGNES_WORKER_LANES=extraction`.
