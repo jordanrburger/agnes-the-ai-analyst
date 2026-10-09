@@ -124,3 +124,24 @@ def test_only_rows_from_the_current_notebook_are_reported(tmp_path: Path) -> Non
     headline = report.build(settings, [item], None)["arms"]["b1"]["locomo"]["headline"]
     assert headline["n"] == 1
     assert headline["j"] == 100.0
+
+
+def test_a_stale_row_written_after_the_current_one_does_not_hide_it(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    item = Item(
+        dataset="locomo",
+        item_id="conv-x",
+        sessions=(),
+        questions=(Question("q1", "What did Ana adopt?", "a cat", "single-hop", "today"),),
+        owner="Ana",
+        partner="Ben",
+    )
+    notebook_dir = settings.run_dir / "b1" / "items" / "locomo" / "conv-x"
+    notebook_dir.mkdir(parents=True)
+    (notebook_dir / "notebook.json").write_text(json.dumps({"shadowed_notes": 0, "notebook_id": "current"}))
+    current = _row("q1", "single-hop", True) | {"notebook_id": "current"}
+    stale = _row("q1", "single-hop", False) | {"notebook_id": "older"}
+    _write(settings.run_dir / "b1" / "judged.jsonl", [current, stale])
+    headline = report.build(settings, [item], None)["arms"]["b1"]["locomo"]["headline"]
+    assert headline["n"] == 1
+    assert headline["j"] == 100.0

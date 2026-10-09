@@ -126,11 +126,13 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
     }
     for arm in ALL_ARMS:
         by_id = {item.item_id: item for item in items}
-        judged = [
-            r
-            for r in latest(read_jsonl(settings.run_dir / arm / "judged.jsonl"))
-            if r["item_id"] in by_id and current_for(settings, arm, by_id[r["item_id"]], r)
-        ]
+        judged = latest(
+            [
+                r
+                for r in read_jsonl(settings.run_dir / arm / "judged.jsonl")
+                if r["item_id"] in by_id and current_for(settings, arm, by_id[r["item_id"]], r)
+            ]
+        )
         if not judged:
             continue
         keys = {r["question_id"]: verdict_key(r) for r in judged}
