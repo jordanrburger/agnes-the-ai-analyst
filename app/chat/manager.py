@@ -8926,6 +8926,9 @@ class ChatManager:
         release from here frees the session's concurrency slot."""
         return chat_id in self._live
 
+    def archive_abandoned_session(self, chat_id: str) -> None:
+        self._repo.archive_session(chat_id)
+
     async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
 

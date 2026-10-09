@@ -318,7 +318,7 @@ async def run_one_shot(
         try:
             start_guard(chat_id)
         except (Exception, asyncio.CancelledError):
-            await _kill_abandoned(manager, chat_id, "one_shot_start_refused")
+            await _kill_abandoned(manager, chat_id, "one_shot_start_refused", archive=True)
             raise
     if mandate is not None:
         await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
@@ -330,7 +330,7 @@ async def run_one_shot(
     try:
         await manager.attach(chat_id, sink, is_primary=True)
     except (Exception, asyncio.CancelledError):
-        await _kill_abandoned(manager, chat_id, "one_shot_attach_failed")
+        await _kill_abandoned(manager, chat_id, "one_shot_attach_failed", archive=True)
         raise
     turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
     expect_run = getattr(manager, "expect_run", None)
@@ -373,11 +373,16 @@ async def run_one_shot(
     }
 
 
-async def _kill_abandoned(manager, chat_id: str, reason: str) -> None:
+async def _kill_abandoned(manager, chat_id: str, reason: str, *, archive: bool = False) -> None:
     try:
         await manager.kill(chat_id, reason=reason, revoke_preview_tokens=False)
     except Exception:
         logger.exception("headless: kill of an abandoned one-shot session failed for %s", chat_id)
+    if archive:
+        try:
+            manager.archive_abandoned_session(chat_id)
+        except Exception:
+            logger.exception("headless: archiving an abandoned one-shot session failed for %s", chat_id)
 
 
 async def _bind_run_or_kill(manager, chat_id: str, turn_id: str, bind_run: Callable[[str, str], str]) -> None:
