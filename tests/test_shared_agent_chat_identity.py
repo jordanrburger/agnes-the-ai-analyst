@@ -188,7 +188,7 @@ class TestChatIdentity:
         src = CHAT_JS.read_text(encoding="utf-8")
         script = "\n".join(
             [
-                "let _agentsCache = []; let _runnableAgents = []; let _knownAgents = []; const paths = [];",
+                "let _agentsCache = []; let _runnableAgents = []; let _knownAgents = []; let _agentReachGen = 0; const paths = [];",
                 f"async function api(path) {{ paths.push(path); return {{ data: {json.dumps(AGENT_ROWS)} }}; }}",
                 _slice(src, "async function _refreshAgents()"),
                 _slice(src, "function _agentById(id)"),
