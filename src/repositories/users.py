@@ -458,13 +458,18 @@ class UserRepository:
         ).fetchone()
         return row[0] if row else None
 
-    def consume_setup_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
+    def consume_setup_token(
+        self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
+    ) -> str | None:
+        name_clause = ", name = ?" if name else ""
+        name_params = [name] if name else []
         try:
             self.conn.execute(
-                "UPDATE users SET setup_token = ?, setup_token_created = NULL "
+                "UPDATE users SET password_hash = ?, setup_token = NULL, setup_token_created = NULL, "
+                f"must_change_password = FALSE, updated_at = ?{name_clause} "
                 "WHERE lower(email) = lower(?) AND setup_token = ? AND setup_token_created IS NOT NULL "
                 "AND setup_token_created >= ? AND active = TRUE",
-                [consume_id, email, token, cutoff],
+                [password_hash, datetime.now(timezone.utc), *name_params, email, token, cutoff],
             )
         except Exception as exc:
             err = str(exc).lower()
@@ -472,8 +477,8 @@ class UserRepository:
                 return None
             raise
         row = self.conn.execute(
-            "SELECT id FROM users WHERE lower(email) = lower(?) AND setup_token = ?",
-            [email, consume_id],
+            "SELECT id FROM users WHERE lower(email) = lower(?) AND password_hash = ?",
+            [email, password_hash],
         ).fetchone()
         return row[0] if row else None
 

@@ -352,20 +352,33 @@ class UsersPgRepository:
             ).fetchone()
         return row[0] if row else None
 
-    def consume_setup_token(self, *, email: str, token: str, cutoff, consume_id: str) -> str | None:
+    def consume_setup_token(
+        self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
+    ) -> str | None:
+        name_clause = ", name = :name" if name else ""
+        params = {
+            "ph": password_hash,
+            "now": datetime.now(timezone.utc),
+            "email": email,
+            "token": token,
+            "cutoff": cutoff,
+        }
+        if name:
+            params["name"] = name
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE users SET setup_token = :cid, setup_token_created = NULL "
+                    "UPDATE users SET password_hash = :ph, setup_token = NULL, setup_token_created = NULL, "
+                    f"must_change_password = FALSE, updated_at = :now{name_clause} "
                     "WHERE lower(email) = lower(:email) AND setup_token = :token "
                     "AND setup_token_created IS NOT NULL AND setup_token_created >= :cutoff "
                     "AND active = TRUE"
                 ),
-                {"cid": consume_id, "email": email, "token": token, "cutoff": cutoff},
+                params,
             )
             row = conn.execute(
-                sa.text("SELECT id FROM users WHERE lower(email) = lower(:email) AND setup_token = :cid"),
-                {"email": email, "cid": consume_id},
+                sa.text("SELECT id FROM users WHERE lower(email) = lower(:email) AND password_hash = :ph"),
+                {"email": email, "ph": password_hash},
             ).fetchone()
         return row[0] if row else None
 

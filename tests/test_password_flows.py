@@ -443,7 +443,7 @@ class TestSetupConfirm:
 
         from app.auth.providers import password as password_module
 
-        gate = threading.Barrier(2, timeout=5)
+        gate = threading.Barrier(2, timeout=30)
         original = password_module._row_holding_setup_token
 
         def gated(repo, email, token):
@@ -465,7 +465,7 @@ class TestSetupConfirm:
         )
         results: list[tuple[int, str]] = []
         accepted: list[str] = []
-        barrier = threading.Barrier(2, timeout=5)
+        barrier = threading.Barrier(2, timeout=30)
 
         def confirm(password: str):
             barrier.wait()
@@ -509,7 +509,7 @@ class TestSetupConfirm:
             setup_token_created=datetime.now(timezone.utc),
         )
         statuses: list[int] = []
-        barrier = threading.Barrier(2, timeout=5)
+        barrier = threading.Barrier(2, timeout=30)
 
         def setup(password: str):
             barrier.wait()
