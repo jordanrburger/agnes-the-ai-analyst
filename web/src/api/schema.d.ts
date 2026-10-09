@@ -30822,6 +30822,12 @@ export interface components {
              */
             edit: boolean;
             /**
+             * Public Links
+             * @description The instance allows public links; false when artifacts.external_access is deny.
+             * @default true
+             */
+            public_links: boolean;
+            /**
              * Share
              * @description The caller may change who can open it (owner or admin).
              */

@@ -228,9 +228,9 @@ def test_rows_carry_the_callers_capabilities(state_backend, seeded_app_both, mon
         rows = c.get("/api/artifacts", params={"id": mine["id"]}, headers=headers).json()["data"]
         return rows[0]["capabilities"]
 
-    assert caps(me) == {"edit": True, "share": True, "ask_agnes": False}
-    assert caps(other) == {"edit": False, "share": False, "ask_agnes": False}
-    assert caps(admin) == {"edit": True, "share": True, "ask_agnes": False}
+    assert caps(me) == {"edit": True, "share": True, "ask_agnes": False, "public_links": True}
+    assert caps(other) == {"edit": False, "share": False, "ask_agnes": False, "public_links": True}
+    assert caps(admin) == {"edit": True, "share": True, "ask_agnes": False, "public_links": True}
 
     monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
     assert caps(me)["ask_agnes"] is True
@@ -249,4 +249,4 @@ def test_editor_grant_edits_but_does_not_share(state_backend, seeded_app_both):
     )
     assert shared.status_code == 200, shared.text
     row = c.get("/api/artifacts", params={"id": mine["id"]}, headers=other).json()["data"][0]
-    assert row["capabilities"] == {"edit": True, "share": False, "ask_agnes": False}
+    assert row["capabilities"] == {"edit": True, "share": False, "ask_agnes": False, "public_links": True}

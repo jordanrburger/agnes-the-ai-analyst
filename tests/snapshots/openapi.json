@@ -4094,6 +4094,12 @@
             "title": "Edit",
             "type": "boolean"
           },
+          "public_links": {
+            "default": true,
+            "description": "The instance allows public links; false when artifacts.external_access is deny.",
+            "title": "Public Links",
+            "type": "boolean"
+          },
           "share": {
             "description": "The caller may change who can open it (owner or admin).",
             "title": "Share",

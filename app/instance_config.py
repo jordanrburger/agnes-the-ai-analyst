@@ -3264,6 +3264,16 @@ def _artifacts_env(name: str) -> str | None:
     return os.environ.get(f"AGNES_ARTIFACTS_{name}")
 
 
+ARTIFACTS_EXTERNAL_ACCESS_ENV = "AGNES_ARTIFACTS_EXTERNAL_ACCESS"
+
+
+def artifacts_external_access_pin() -> str | None:
+    """The ``allow``/``deny`` value ``AGNES_ARTIFACTS_EXTERNAL_ACCESS`` pins,
+    or ``None`` when the variable is unset or holds anything else."""
+    value = _artifacts_env("EXTERNAL_ACCESS")
+    return value if value in ("allow", "deny") else None
+
+
 def _positive_int(value: Any, default: int) -> int:
     """``value`` as an int >= 1, else ``default`` (a typo never becomes 0)."""
     try:
@@ -3383,12 +3393,14 @@ def artifacts_config() -> dict:
     env_host = _artifacts_env("HOST")
     if env_host is not None:
         cfg["host"] = env_host.strip().lower().rstrip(".")
-    env_ext = _artifacts_env("EXTERNAL_ACCESS")
-    if env_ext in ("allow", "deny"):
+    env_ext = artifacts_external_access_pin()
+    if env_ext is not None:
         cfg["external_access"] = env_ext
     if cfg["external_access"] not in ("allow", "deny"):
         cfg["external_access"] = "allow"
     if cfg["default_visibility"] not in ("instance", "public"):
+        cfg["default_visibility"] = "instance"
+    if cfg["external_access"] == "deny":
         cfg["default_visibility"] = "instance"
     return cfg
 
