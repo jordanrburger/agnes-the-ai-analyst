@@ -1,6 +1,6 @@
 ---
 name: agnes-reviewer-rules
-description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, issue economy, clean commits, the C4 model following the code (with the architecture delta of the PR). Fast, runs on every PR.
+description: Use at the end of PR work to enforce Agnes conventions — CHANGELOG fragment (smart, not blind), no customer-specific content in shipped files, no AI authorship outside the accepted trailer/footer, no comments in code, no unapproved cloud-provider dependency, config/secrets through the overlay and vault, the test policy, issue economy, clean commits, the C4 model following the code (with the architecture delta of the PR). Fast, runs on every PR.
 tools: Read, Bash
 model: haiku
 ---
@@ -312,6 +312,33 @@ does, and `python3 scripts/c4.py show <id>` prints one:
   relationship label that the change made untrue.
 - **Done:** the delta matches the change, or the diff touches nothing
   architectural — say which.
+
+### 13. Test policy
+
+`CLAUDE.md` → *Tests are the exception, not the default*. A missing test is
+never a finding.
+
+    git diff --name-only --diff-filter=A <base>...HEAD -- tests connectors web \
+        | grep -E '^tests/|/tests/|\.test\.tsx?$|\.spec\.ts$'
+    git diff -U0 <base>...HEAD -- tests connectors web \
+        | grep -E '^\+\+\+ b/|^\+' \
+        | grep -nE '^\+[[:space:]]*(async )?def test_|^\+[[:space:]]*(it|test)\(|subprocess.*node|"node"|app/web/(templates|static)|web/src/|perf_counter|monotonic\(|\.read_text\(|patch\("(app|src|cli|connectors)\.'
+
+- **Recommend:** a new test file or function whose PR body names no exception,
+  or one it does not fit; a banned kind (markup/copy/CSS assertion, source-text
+  read, JS under `node`, timing, hardcoded list, existence-only, mock of our
+  own code, one test per field or variant, a docstring narrating the test's
+  history); an unprotected test rewritten for a non-bug change.
+- **Recommend:** more than a handful of new tests for one feature, or a test
+  per line, field or variant; a second test beside an existing one for the
+  same use case.
+- **Done:** no new tests, or each is basic coverage of a new or uncovered
+  feature or fits a named exception.
+
+Not a finding: a missing test, a deleted test, a test updated because its use
+case's expected outcome changed on purpose, a new case in an existing
+contract or parametrized test that fits an exception, a `tests/remote` test for
+a confirmed RC finding, a detector test for `scripts/verify_syncmap.py`.
 
 ## Output format
 
