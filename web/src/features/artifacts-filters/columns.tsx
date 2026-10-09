@@ -310,9 +310,14 @@ const ACCESS_SHORT = {
 } as const
 
 export function accessHint(row: ArtifactRowData, me: string | null): string {
+  const hint = grantHint(row, me)
+  return row.visibility === 'public' && !publicLinksOn(row)
+    ? `Public links are turned off on this instance. ${hint}`
+    : hint
+}
+
+function grantHint(row: ArtifactRowData, me: string | null): string {
   const label = row.access_label
-  if (row.visibility === 'public' && !publicLinksOn(row))
-    return 'Public links are turned off on this instance, so only the people and groups it is shared with can open it'
   if (label === 'only_owner')
     return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
   if (label === 'selected') return 'Only the people and groups it is shared with can open it'

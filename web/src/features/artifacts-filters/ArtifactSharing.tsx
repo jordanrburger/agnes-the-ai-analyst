@@ -64,7 +64,7 @@ const REACH_HELP: Record<Reach, string> = {
 }
 
 const PUBLIC_OFF_HELP =
-  'Public links are turned off on this instance. Only the people and groups below, signed in, can open it.'
+  'Public links are turned off on this instance. Only signed-in people can open it, as set below.'
 
 export function reachHelp(reach: Reach, publicOn: boolean): string {
   return reach === 'public' && !publicOn ? PUBLIC_OFF_HELP : REACH_HELP[reach]

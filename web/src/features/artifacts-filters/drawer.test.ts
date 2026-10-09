@@ -299,6 +299,22 @@ describe('public links turned off on the instance', () => {
     expect(accessHint(publicRow, 'u-me')).toContain('Public links are turned off')
   })
 
+  it('describes the grants in the hint of a stored public row', () => {
+    const ownerOnly = accessHint(publicRow, 'u-me')
+    expect(ownerOnly).toContain('Public links are turned off')
+    expect(ownerOnly).not.toContain('people and groups')
+    const everyone = accessHint(
+      row({ visibility: 'public', access_label: 'everyone', capabilities: off }),
+      'u-me',
+    )
+    expect(everyone).toContain('Everyone signed in can open it')
+    const selected = accessHint(
+      row({ visibility: 'public', access_label: 'selected', capabilities: off }),
+      'u-me',
+    )
+    expect(selected).toContain('people and groups it is shared with')
+  })
+
   it('keeps the public label while public links are on', () => {
     const on = row({ visibility: 'public', access_label: 'public' })
     expect(publicLinksOn(on)).toBe(true)
