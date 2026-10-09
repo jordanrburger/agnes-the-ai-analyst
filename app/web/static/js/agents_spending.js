@@ -175,14 +175,17 @@
   }
 
   function loadPurchases(g) {
-    var url = '/api/v1/wallet/my/purchases?limit=10&agent=' + encodeURIComponent(S.agent.id);
+    var url = '/api/v1/wallet/my/purchases?limit=50&agent=' + encodeURIComponent(S.agent.id);
     return api(url).then(function (res) {
       if (g !== gen || !S) return;
-      S.purchases = { rows: (res && res.purchases) || [], totals: (res && res.totals) || null };
+      var rows = ((res && res.purchases) || []).filter(function (p) {
+        return p.payer && p.spent_by && p.payer.id !== p.spent_by.id;
+      });
+      S.purchases = { rows: rows.slice(0, 10) };
       refresh();
     }).catch(function () {
       if (g !== gen || !S) return;
-      S.purchases = { rows: [], totals: null };
+      S.purchases = { rows: [] };
       refresh();
     });
   }
@@ -250,14 +253,7 @@
   function purchasesHtml() {
     var pu = S.purchases;
     if (!pu) return '<p class="ag-row-desc">Loading your purchases…</p>';
-    var totals = pu.totals || {};
-    var settled = amountText(totals.settled_usd);
-    var outstanding = amountText(totals.outstanding_usd);
-    var facts = [];
-    if (settled) facts.push('Paid so far ' + esc(settled));
-    if (outstanding) facts.push('On its way ' + esc(outstanding));
     return '<div class="ag-row-name">Your purchases from this budget</div>' +
-      (facts.length ? '<div class="ag-row-desc" data-sp-totals>' + facts.join(' · ') + '</div>' : '') +
       (pu.rows.length ? pu.rows.map(purchaseRowHtml).join('') : '<div class="ag-row-desc">Nothing bought yet.</div>');
   }
 
@@ -536,7 +532,7 @@
     if (!(e instanceof ApiError) || e.code !== 'mandate_revision_conflict') return false;
     var message = MESSAGES.mandate_revision_conflict;
     S.edit = null;
-    if (e.mandate) {
+    if (e.mandate && Array.isArray(e.mandate.spenders)) {
       S.mandate = e.mandate;
       S.err = message;
       refresh();
@@ -593,7 +589,10 @@
     S.busy = true; S.err = ''; refresh();
     api('/api/v1/wallet/mandates/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
       if (g !== gen || !S) return;
-      S.busy = false; S.mandate = null; refresh();
+      S.busy = false; S.mandate = null;
+      if (isOwner(S.agent)) { refresh(); return; }
+      S.funding = undefined; S.purchases = null; S.useOwn = false; refresh();
+      return loadFunding(g);
     }).catch(function (e) {
       if (g !== gen || !S) return;
       S.busy = false; S.err = errMsg(e); refresh();

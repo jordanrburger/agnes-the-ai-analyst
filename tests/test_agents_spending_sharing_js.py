@@ -155,8 +155,8 @@ def test_spender_on_a_shared_budget_sees_the_payer_and_only_their_own_purchases_
     out = _go(
         "funding = { source: 'shared', payer_name: 'Ada <Owner>', mandate_id: null };"
         "purchases = { purchases: [{ purchase_id: 'p1', merchant: { display_name: 'Weather Co', origin: 'https://w.example' },"
-        " amount_usd: '0.25', payment_state: 'settled', reserved_at: '2026-10-02T10:00:00Z', resource_url: 'https://w.example/x' },"
-        " { purchase_id: 'p2', merchant: null, amount_usd: null, payment_state: 'reserved', reserved_at: null, resource_url: 'https://z.example/y' }],"
+        " payer: { id: 'u1' }, spent_by: { id: 'u2' }, amount_usd: '0.25', payment_state: 'settled', reserved_at: '2026-10-02T10:00:00Z', resource_url: 'https://w.example/x' },"
+        " { purchase_id: 'p2', payer: { id: 'u1' }, spent_by: { id: 'u2' }, merchant: null, amount_usd: null, payment_state: 'reserved', reserved_at: null, resource_url: 'https://z.example/y' }],"
         " totals: { settled_usd: null, outstanding_usd: null, remaining_usd: null } };"
         "out.html = await render(agent({ mine: false }));"
         "out.urls = calls.map((c) => c.url);"
@@ -169,6 +169,7 @@ def test_spender_on_a_shared_budget_sees_the_payer_and_only_their_own_purchases_
     for banned in ("$null", "NaN", "$0.00", "undefined", "null"):
         assert banned not in html
     assert "data-sp-totals" not in html
+    assert html.count("data-sp-purchase") == 2
     assert any("/wallet/my/purchases" in u and "agent=ag1" in u for u in out["urls"])
 
 
@@ -249,3 +250,47 @@ def test_null_balances_never_render_as_money(mine):
     )
     for banned in ("$null", "NaN", "$undefined", "$0.00"):
         assert banned not in out["html"]
+
+
+def test_spender_history_omits_purchases_paid_from_their_own_budget():
+    out = _go(
+        "funding = { source: 'shared', payer_name: 'Ada' };"
+        "purchases = { purchases: ["
+        "{ purchase_id: 'p1', payer: { id: 'u2' }, spent_by: { id: 'u2' }, merchant: { display_name: 'Old Own' }, amount_usd: '2', payment_state: 'settled' },"
+        "{ purchase_id: 'p2', payer: { id: 'u1' }, spent_by: { id: 'u2' }, merchant: { display_name: 'Shared Buy' }, amount_usd: '1', payment_state: 'settled' }],"
+        " totals: { settled_usd: '3', outstanding_usd: '0' } };"
+        "out.html = await render(agent({ mine: false }));"
+    )
+    assert "Shared Buy" in out["html"]
+    assert "Old Own" not in out["html"]
+    assert "Paid so far" not in out["html"]
+
+
+def test_conflict_without_spenders_reloads_instead_of_trusting_the_partial_mandate():
+    out = _go(
+        "mandates = [Object.assign({}, MAND, { spenders: [{ type: 'user', id: 'u2', name: 'Bob', email: null, added_by: 'u1', added_at: 'x' }] })];"
+        "patch = () => ({ ok: false, status: 409, body: { detail: { code: 'mandate_revision_conflict', mandate: Object.assign({}, MAND, { revision: 9, spenders: undefined }) } } });"
+        "const a = agent(); await render(a);"
+        "fire('input', { 'data-sp-share': 'email' }, 'carol@example.com');"
+        "fire('click', { 'data-sp-spender-add-user': '' }); await tick(); await tick(); await tick();"
+        "patch = echo;"
+        "fire('input', { 'data-sp-share': 'email' }, 'carol@example.com');"
+        "fire('click', { 'data-sp-spender-add-user': '' }); await tick(); await tick();"
+        "out.last = calls.filter((c) => c.method === 'PATCH').pop().body;"
+        "out.reads = calls.filter((c) => c.method === 'GET' && c.url.indexOf('/wallet/mandates') > 0).length;"
+    )
+    assert out["reads"] == 2
+    assert out["last"]["spenders"] == [{"type": "user", "id": "u2"}, {"type": "user", "id": "carol@example.com"}]
+
+
+def test_revoking_own_budget_re_reads_funding_and_shows_the_shared_one():
+    out = _go(
+        "funding = { source: 'own', mandate_id: 'm1' }; mandates = [MAND];"
+        "const a = agent({ mine: false }); await render(a);"
+        "funding = { source: 'shared', payer_name: 'Ada' };"
+        "reply = ((inner) => (url, init) => init.method === 'DELETE' ? { ok: true, status: 204, body: null } : inner(url, init))(reply);"
+        "fire('click', { 'data-sp-revoke': 'm1' }); await tick(); await tick(); await tick(); await tick();"
+        "out.html = window.AgentSpending.sectionHtml(a, 7, false);"
+    )
+    assert "data-sp-shared" in out["html"]
+    assert "No budget" not in out["html"]
