@@ -1,6 +1,6 @@
 # Corporate memory, rebuilt on session analysis
 
-**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367 and was tightened after its first pilot run (signals prompt version 3, #3649); the rest is unbuilt. Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12). Milestones are sub-issues of #3258: M2a #3833, M2b #3834, M3 #3835, M4 #3836, M5 #3326, M6 #3837, M7 #3838 (legacy clean-up), semantic annotations #3839, memory benchmarks #3840.
+**Status:** Approved for phase 1. Milestone M1 (signals, §5.1–5.2) shipped in #3367 and was tightened after its first pilot run (signals prompt version 3, #3649); the rest is unbuilt. Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12). Milestones are sub-issues of #3258: M2a #3833, M2b #3834, M3 #3835, M4 #3836, M5 #3326 (M5a capture and Kai notes; M5c, after M6, the other sources), M6 #3837, M7 #3838 (legacy clean-up), semantic annotations #3839, memory benchmarks #3840.
 **Date:** 2026-10-01
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
@@ -287,12 +287,12 @@ Other signal sources write the same `memory_signals` row shape directly:
 
 | Source | Kind | Notes |
 |---|---|---|
-| Session annotation (`session_annotations`) with a note | `user_corrected` or `knowledge_missing` | An admin's note on a transcript ("should have used the assignments table") is the strongest single signal. |
-| Thumbs-down with a free-text reason | `knowledge_missing` | Via the facet reconcile rules; Rule 1 already outranks the model. |
-| `CLAUDE.local.md` change | `user_taught` | Diff-based: only changed sections produce signals. Replaces the whole-catalogue collector. |
+| Session annotation (`session_annotations`) with a note | `user_corrected` or `knowledge_missing` | An admin's note on a transcript ("should have used the assignments table") is the strongest single signal. Delayed to M5c, after M6: most of it is `knowledge_missing`, which nothing consumes before M6. |
+| Thumbs-down with a free-text reason | `knowledge_missing` | Via the facet reconcile rules; Rule 1 already outranks the model. Delayed to M5c, after M6, for the same reason. |
+| `CLAUDE.local.md` change | `user_taught` | Diff-based: only changed sections produce signals. Replaces the whole-catalogue collector. Delayed to M5c, after M6, not dropped: it needs a per-user baseline of the file and its own rule for what is personal and what is organisational. |
 | Explicit capture during a chat | `user_taught` | `remember` with `scope: organization` (§5.8): the agent offers to record a fact the user stated, the user chooses **Suggest for everyone** on the line, a signal is written and fast-tracked. The same tool saves personal notes (#3113), so it is also the bridge from personal to organisation. It never writes an item. |
 | An external knowledge base: Kai's approved notes | `user_taught` | Read from the Keboola Metastore by the Keboola connector (§5.9), marked as approved upstream. |
-| Next-action chip mining | `user_taught` | `kinds_next_action_mining.py` writes signals instead of pending items. |
+| Next-action chip mining | — | Dropped (2026-10-09): `kinds_next_action_mining.py` is deleted with the legacy store in M7 (#3838). |
 
 ### 5.2 The signal pass
 
@@ -522,8 +522,9 @@ not built.
   #3113 says it does: the default agent in a plain solo session.
 - `organization` writes a `user_taught` memory signal (§5.1). Until this phase
   ships it, the route answers `501 organization_scope_unavailable`; phase 1
-  replaces that answer with the signal write. It works on every surface that
-  calls the tool. Whether the fact corrects an existing item is not the tool's
+  replaces that answer with the signal write. On a chat surface it works where
+  the confirm line works (see the known limit below); elsewhere it works on the
+  in-sandbox REST route. Whether the fact corrects an existing item is not the tool's
   call: the improvement agent decides `create`, `update` or `resolve_conflict`
   when it compares the signal with existing items (§5.3).
 
@@ -545,18 +546,35 @@ preferences and working context go to `personal`.
 **Provenance is the server's.** The tool takes no session, user or thread
 argument. They come from the authenticated request: the server-minted
 `chat_session_id` claim that #3113 relies on, the caller's user id, the turn
-id and the tool call's own id. A model cannot forge which conversation a signal came from, and the signal
+id and the server's own id for the call, `capture_id` (§6): the pending note's
+id on the line path, a fresh UUID on the REST path. The engine's tool-use id
+never reaches the server, so it is not used. A model cannot forge which conversation a signal came from, and the signal
 links to that conversation as evidence.
 
 **The user confirms first, and chooses the scope.** The call renders as the
 line #3113 shipped under the answer, which offers **Save for me** and
 **Suggest for everyone**, worded so the difference is plain: a personal note
 applies on the click, a suggestion goes to review. The scope the model passed
-only preselects one. Nothing is written until the user chooses. On a surface
-with no such line (the one-shot agent API), an `organization` call writes the
-signal with `confirmed_by_user = false` and the reviewer sees that. The agent
+only preselects one. The draft the line holds is the pending personal note
+#3352 already writes, so nothing reaches `memory_signals` until the user
+chooses. **Suggest for everyone** writes the signal and moves the note to status
+`suggested` in one transaction; **Save for me** keeps it as a personal note and
+writes no signal. On a surface with no such line (the in-sandbox REST route:
+the native runner and the one-shot agent API), an `organization` call writes
+the signal with `confirmed_by_user = false`. The reviewer sees that, and the
+proposal's evidence row carries the flag, so an unconfirmed signal never counts
+toward `support_distinct_users`. The agent
 tells the user an organisation fact is **queued for review**, never that it is
 saved or known to everyone.
+
+**Known limit (phase 1).** Because the draft is a pending personal note, a
+chat surface can only suggest an organisation fact where a personal note can
+be written: the default agent in a solo session, with the person's notebook
+not switched `off`. Someone who turns off memory about themselves therefore
+also loses the line's **Suggest for everyone**, and a named agent or a shared
+chat has no line. Accepted for phase 1 on 2026-10-09 (row 19); the fix is a
+draft store of its own for organisation suggestions, separate from the
+notebook.
 
 **Fast path.** The statement is already distilled, so an explicit signal skips
 the facet field and the excerpt pass. Writing it enqueues an improvement-agent
@@ -588,8 +606,10 @@ the semantic layer from it.
   skipped, named in the pipeline view and never treated as approved. A 404 for an
   unregistered schema means no notes.
 - **Signal.** Each approved note becomes a `user_taught` signal with source
-  `keboola_kai_memory`, `source_ref` the connection id, and the object's UUID as
-  its external id. It is idempotent on that pair. The evidence is the upstream
+  `keboola_kai_memory`, keyed by thread id `<connection_id>/<uuid>` (the
+  connection and the object's UUID). It is idempotent on that key. One project
+  registered under two connections therefore keeps two evidence trails, one per
+  connection. The evidence is the upstream
   approval (project id, `createdBy` when present, `lastUpdated`), not a
   conversation: the Kai chat it came from is not in Agnes.
 - **Proposal.** The improvement agent treats it like any other signal, so a
@@ -610,7 +630,10 @@ the semantic layer from it.
     page and the item's checks are re-run (§5.7), whose failure is what opens a
     `retire` or `update`;
   - the note had refined an item into its current revision: an `update`
-    proposal back to the revision the remaining evidence supports, for a person.
+    proposal back to the revision the remaining evidence supports, for a person;
+  - the note supported only an open proposal, not an item: the proposal stays
+    open with its support recomputed. Retirement proposals are opened only for
+    items.
 
   As everywhere, a retirement is never automatic, and a `200` with an empty list
   is not a removal of everything (the `safe_prune` rule the semantic sync
@@ -691,7 +714,7 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 
 | Table | Purpose |
 |---|---|
-| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, tool_call_id)` for an explicit capture (§5.8), so two facts taught in one turn are two signals, and on `(source, source_ref, external_id)` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
+| `memory_signals` | One row per signal (§5.1, §5.2). Keyed on `(source, thread_id, signal_ordinal, prompt_version)` for session-analysis signals, on `(source, thread_id, turn_id, capture_id)` for an explicit capture (§5.8), where `capture_id` is the server's own id for the call, so two facts taught in one turn are two signals, and on `(source, thread_id)` with thread id `<connection_id>/<uuid>` for an external knowledge base (§5.9); carries `confirmed_by_user`, `approved_upstream` and `consumed_by_proposal_id`. |
 | `improvement_proposals` | `target_kind` (`memory` and `semantic_model` in phase 1; the semantic object type lives in the address, not in further kinds), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → approved / rejected → applied`), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
 | `memory_signal_captures` | Shipped in #3367. Per `(source, thread_id, prompt_version)`: the `conversation_end` the last completed signal capture covered (including one that found nothing), or a `pending` capture with the lesson references a retry needs, and its attempt count. It is what stops a slower capture of an older state from writing over a newer one, and what lets a failed capture be retried without repeating the facet call. |
@@ -873,7 +896,7 @@ over `/api/kai/mcp` like the other foundation tools.
 | `services/session_pipeline/` | **Keep** | Shared with the usage and facets processors. |
 | `knowledge_search` knowledge leg, FTS index | **Keep**, re-point at `memory_items` | Retrieval for the long tail. |
 | `memory-curator` seeded profile | **Replace** with the improvement agent | Same pattern, wider job. |
-| Next-action chip mining | **Change**: write signals, not items | Keeps the signal; drops the second write path. |
+| Next-action chip mining | **Delete** (M7 #3838) | Dropped as a signal source on 2026-10-09; the explicit `remember` capture covers what it was for. |
 | `knowledge_item_follow_ups` | **Keep** if chips stay item-backed; re-point at `memory_items` | Recent, clean, Postgres-only. |
 | `services/corporate_memory/collector.py` | **Delete**; replaced by diff-based `CLAUDE.local.md` signals | Whole-catalogue LLM rewrite, ids left to the model. |
 | `services/verification_detector/*`, `services/session_processors/verification.py` | **Delete** | Replaced by the facet field and the signal pass. |
@@ -930,7 +953,10 @@ judgement.
    view.
 9. **Explicit capture is fast and honest.** An end-to-end test: a `remember`
    call that the user sends with **Suggest for everyone** produces a proposal
-   with a run check in the review queue within five minutes, and the same call
+   with a run check in the review queue within five minutes (M5a delivers the
+   proposal, `unverified`, and hands its id to one named hook,
+   `request_memory_checks`; the run check, and with it this criterion, is met
+   when M4 fills that hook), and the same call
    sent with **Save for me** writes no signal. The signal's session, user and thread come from the
    request, never from tool arguments. An unconfirmed call writes nothing on a
    surface with a confirm line. The labelled corpus (criterion 2) gains cases
@@ -1003,14 +1029,14 @@ can regress anything.
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09.
 
 | # | Question | Decision |
 |---|---|---|
 | 1 | Is the knowledge signal a facet field (one prompt-version bump) or a separate classifier pass? | Facet field, in a second prompt version used only where `corporate_memory_v2` is on (revised in #3367 after review, 2026-10-04): an instance re-extracts once when it turns memory on, and never otherwise. It keeps one reader. |
 | 2 | Default approval policy, and auto-approval thresholds for instances that opt in. | Both `review` and `auto` exist; `review` is the default. Under `auto`: `min_distinct_users: 2`, check `verified`, `max_auto_audience` = a single domain. |
 | 3 | Who may curate a domain without being an admin, and how it is granted. | A resource grant on the domain, managed in `/admin/access`. |
-| 4 | Keep `CLAUDE.local.md` as a signal source? | Yes, diff-based. It is the only source that has produced items in practice. |
+| 4 | Keep `CLAUDE.local.md` as a signal source? | Yes, diff-based. It is the only source that has produced items in practice. Delayed to M5c, after M6, on 2026-10-09 (row 20); kept, not dropped. |
 | 5 | Daily check budget default. | A conservative USD cap per instance; unverified proposals still reach review. |
 | 6 | What happens to legacy items that never get a passing check. | Moot since 2026-10-08: legacy items are not imported (§6), and the legacy store is deleted right after M2 (§12). |
 | 7 | Should a user see why an item reached them (evidence count, source)? | Yes; it is also how flagging (a `user_corrected` signal) becomes natural. |
@@ -1025,3 +1051,5 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
 | 17 | How does an approved fix reach agents when a source owns the semantic model? | Through a semantic annotation merged into the effective document; the source wins on change, and the PR or feedback row is the handoff, not the apply step. Data facts are verified by a data probe before a proposal opens, one `semantic_model` target kind covers datasets, fields, metrics and glossary terms, and reviewers can retarget between semantic and memory (§5.3, §5.10, §7; adopted from #3821's amendments, 2026-10-08). Amendment 1 changes how source-owned models behave; signed off by Jordan Burger as the semantic layer owner on 2026-10-08. |
 | 18 | When is legacy corporate memory removed? | Right after M2, with no import (§6, §12; M7 #3838). Decided 2026-10-08: the legacy store came from the defective detector, the pilot's items are being wiped, and turning v2 on already stops every legacy job (#3827). |
+| 19 | Where does an unconfirmed organisation suggestion wait, and what does that cost? | In the pending personal note #3352 already writes; **Suggest for everyone** writes the signal and marks the note `suggested` in one transaction. Cost, accepted for phase 1: a chat surface can suggest only where a personal note can be written (default agent, solo session, notebook not `off`). The fix is a separate draft store (§5.8; 2026-10-09). |
+| 20 | Which other capture sources ship with M5? | M5a ships explicit capture and Kai's notes. Chip mining is dropped (deleted in M7). Session annotations, thumbs-down reasons and `CLAUDE.local.md` diffs move to M5c, after M6, because the first two produce mostly `knowledge_missing`, which nothing consumes before M6, and the third needs its own baseline and personal/organisational rule (§5.1; 2026-10-09). |
