@@ -261,6 +261,31 @@ class TestTriggerClassification:
         assert plan.sidecars == []
         assert plan.failed == [entry]
 
+    def test_a_converted_sidecar_never_takes_the_name_of_another_sidecar_from_this_same_call(
+        self, objects_dir, monkeypatch
+    ):
+        other_dir = objects_dir.parent / "other_upload"
+        other_dir.mkdir()
+        converting_entry = _entry(objects_dir, "old.doc")
+        derived = _entry(objects_dir, "old.doc.pdf")
+        direct_entry = _entry(other_dir, "old.doc.pdf", payload=b"y" * 2048)
+        monkeypatch.setattr(
+            sandbox_uploads,
+            "_document_text",
+            lambda path: "converted text" if path == derived.path else "direct text",
+        )
+
+        plan = text_sidecars(
+            [converting_entry, direct_entry],
+            _room(),
+            frozenset(),
+            conversions=_Conversions(ConversionOutcome("ready", derived)),
+        )
+
+        assert len(plan.sidecars) == 1
+        assert len({s.name for s in plan.sidecars}) == len(plan.sidecars)
+        assert len(plan.sidecars) + len(plan.failed) == 2
+
     def test_a_ready_conversion_with_no_text_is_unreadable(self, objects_dir, monkeypatch):
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")

@@ -753,7 +753,7 @@ def text_sidecars(
         capped = new_offset < total_bytes and part >= max_parts
         has_more = new_offset < total_bytes and not capped
         name = f"{base_name}.txt" if part == 1 and not has_more else _sidecar_part_name(base_name, part)
-        if name in taken_names or (entry.path.parent / name).exists():
+        if name in taken_names or (entry.path.parent / name).exists() or any(s.name == name for s in sidecars):
             failed.append(entry)
             if resuming:
                 progress_updates[entry.name] = None
