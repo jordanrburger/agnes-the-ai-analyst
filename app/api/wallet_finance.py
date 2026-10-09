@@ -145,6 +145,7 @@ class ReconciliationState(BaseModel):
     halted_reason: str | None
     checked_through: datetime | None
     failure: ScanFailure | None
+    failure_detail: str | None
     failed_at: datetime | None
 
 
@@ -1058,9 +1059,11 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
     `reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`
     when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
-    (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `not_configured`, `other`)
-    for why the last scan failed, with `failed_at` the first failure of the streak; both are null after a scan
-    succeeds, which alone does not mean reconciliation has caught up. `balance_check` compares the chain balance
+    (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`,
+    `not_configured`, `other`) for why the last scan failed, with `failure_detail` the provider's sanitized answer
+    (plain text, for example `eth_getLogs: HTTP 429; RPC -32011; request limit reached`) and `failed_at` the first
+    failure of the streak; all three are null after a scan succeeds, which alone does not mean reconciliation has
+    caught up. `balance_check` compares the chain balance
     at one recent block with what the ledger can account for (the ledger balance minus every signed Wallet Purchase)
     and does not depend on reconciliation having caught up: `shortfall` means the wallet holds less than that, with
     `shortfall_usd` the gap, `block` the block read and `observed_at` the time; `unknown` (with `unknown_reason`)
@@ -1096,6 +1099,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
         checked_through=snapshot.cursor_time,
         failure=snapshot.scan_failure,
         started_at=snapshot.wallet_created_at,
+        failure_detail=snapshot.scan_failure_detail,
     )
     stall_point = snapshot.cursor_time or snapshot.wallet_created_at
     conditions = live_conditions(
@@ -1151,6 +1155,7 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
             "halted_reason": snapshot.halted_reason,
             "checked_through": snapshot.cursor_time,
             "failure": snapshot.scan_failure,
+            "failure_detail": snapshot.scan_failure_detail,
             "failed_at": snapshot.scan_failed_at,
         },
         "settled_today_usd": atomic_to_usd(snapshot.settled_today),

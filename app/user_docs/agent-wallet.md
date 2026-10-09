@@ -171,8 +171,10 @@ The Overview separates what needs a person from what only informs.
 - **While reconciliation is delayed or halted** there is one item for it, not
   one per consequence: it says how long {{ brand }} has not checked the
   wallet's payments, how many signed purchases (and how much) it cannot
-  confirm in the meantime, why the last check failed when it knows, and that
-  an {{ brand }} administrator must restore checking. Not being able to
+  confirm in the meantime, why the last check failed when it knows (with the
+  provider's own answer in plain text under the cause), and that an
+  {{ brand }} administrator must restore checking, except when the provider is
+  only limiting requests: then {{ brand }} retries by itself. Not being able to
   confirm a payment says nothing about whether it succeeded or failed. The
   item turns urgent once the delay exceeds
   `wallet.reconciliation_urgent_minutes` (240 by default) or when a purchase
@@ -360,9 +362,14 @@ the last block it has read, is older than `wallet.reconciliation_stale_minutes`,
 block: a check that runs but is still catching up with the chain is delayed,
 not current. When the last check failed, the page says why in plain words:
 the blockchain data provider refuses the queries as too large, accepts
-queries too small to catch up, is not answering, is not configured, or the
-job failed internally. These are causes for an {{ brand }} administrator to
-fix on the server, not something to change in the wallet.
+queries too small to catch up, is not answering, is limiting the number of
+requests, is not configured, or the job failed internally, and shows the
+provider's own answer (for example "HTTP 429; request limit reached") on a
+line of its own. While a provider limits requests, {{ brand }} reads the chain
+block by block instead, a bounded number of blocks per run, and retries the
+normal way on the next run, so a long backlog shows as delayed until it is
+caught up. These are causes for an {{ brand }} administrator to fix on the
+server, not something to change in the wallet.
 
 The unreconciled difference (chain minus ledger) is shown only while the
 status is current. A non-zero difference then usually means movements

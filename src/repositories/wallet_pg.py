@@ -1938,17 +1938,24 @@ class WalletPgRepository:
         return result.rowcount == 1
 
     def record_scan_failure(
-        self, wallet_id: str, code: str, now: datetime, block_number: int | None, block_hash: str | None
+        self,
+        wallet_id: str,
+        code: str,
+        now: datetime,
+        block_number: int | None,
+        block_hash: str | None,
+        detail: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_failure = :code, scan_failed_at = COALESCE(scan_failed_at, :now)"
+                    "UPDATE wallets SET scan_failure = :code, scan_failure_detail = :detail,"
+                    " scan_failed_at = COALESCE(scan_failed_at, :now)"
                     " WHERE id = :id AND scan_cursor_block IS NOT DISTINCT FROM :b"
                     " AND scan_cursor_hash IS NOT DISTINCT FROM CAST(:h AS varchar)"
                     " AND (scan_checked_at IS NULL OR scan_checked_at <= :now)"
                 ),
-                {"code": code, "now": now, "id": wallet_id, "b": block_number, "h": block_hash},
+                {"code": code, "detail": detail, "now": now, "id": wallet_id, "b": block_number, "h": block_hash},
             )
         return result.rowcount == 1
 
@@ -1956,7 +1963,7 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_failure = NULL, scan_failed_at = NULL"
+                    "UPDATE wallets SET scan_failure = NULL, scan_failure_detail = NULL, scan_failed_at = NULL"
                     " WHERE id = :id AND scan_failure IS NOT NULL"
                     " AND (scan_checked_at IS NULL OR scan_checked_at <= :now)"
                 ),
