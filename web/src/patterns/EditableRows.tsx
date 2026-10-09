@@ -130,7 +130,7 @@ export function EditableRows<R>({
     return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
   })
   useReportDirty(dirty, onDirtyChange)
-  if (rows.length === 0) return <>{empty}</>
+  if (rows.length === 0) return <div className="editable-rows__empty">{empty}</div>
   const shown = errors && errorsOf(columns, entries, rowKey)
   const setCell = (row: R, values: RowValues, column: string, value: string) => {
     setEdits((prev) => ({ ...prev, [rowKey(row)]: { ...values, [column]: value } }))

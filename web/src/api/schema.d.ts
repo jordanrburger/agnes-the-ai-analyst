@@ -37980,6 +37980,38 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** LinkedProjectionSummary */
+        LinkedProjectionSummary: {
+            /**
+             * Columns
+             * @default []
+             */
+            columns: string[];
+            /**
+             * Created
+             * @default 0
+             */
+            created: number;
+            /**
+             * Hidden
+             * @default 0
+             */
+            hidden: number;
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Updated
+             * @default 0
+             */
+            updated: number;
+        };
         /**
          * LintAuditBody
          * @description Body for ``POST /lint-audit``. ``force`` bypasses the self-guard.
@@ -38201,6 +38233,62 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["MCPCatalogEntryResponse"][];
         };
+        /** MCPClassifyResponse */
+        MCPClassifyResponse: {
+            /**
+             * Proposals
+             * @default []
+             */
+            proposals: components["schemas"]["MCPToolProposal"][];
+        };
+        /**
+         * MCPConnectResult
+         * @description The outcome of an OAuth connect round trip that redirected back to the
+         *     detail page: ``error`` is the readable message for ``?connect_error=``,
+         *     ``connected`` is true only when the caller now holds a token.
+         */
+        MCPConnectResult: {
+            /**
+             * Connected
+             * @default false
+             */
+            connected: boolean;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /**
+         * MCPMaterializeResult
+         * @description The extractor's run summary, plus the linked-app projection when one ran.
+         */
+        MCPMaterializeResult: {
+            /**
+             * Carried Forward
+             * @default []
+             */
+            carried_forward: string[];
+            /**
+             * Errors
+             * @default []
+             */
+            errors: components["schemas"]["MaterializeError"][];
+            /** Extract Duckdb */
+            extract_duckdb?: string | null;
+            linked_projection?: components["schemas"]["LinkedProjectionSummary"] | null;
+            /** Note */
+            note?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Source Name */
+            source_name?: string | null;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: components["schemas"]["MaterializedTable"][];
+        };
         /** MCPOAuthClient */
         MCPOAuthClient: {
             /** Authorization Endpoint */
@@ -38244,6 +38332,123 @@ export interface components {
             kind: string;
             /** Label */
             label?: string | null;
+        };
+        /**
+         * MCPSourceDetail
+         * @description ``get_mcp_source``'s shape: the summary plus tools, per-user coverage,
+         *     the OAuth client registration and the source-level grants.
+         */
+        MCPSourceDetail: {
+            /**
+             * Args
+             * @default []
+             */
+            args: string[];
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Auth Secret Env */
+            auth_secret_env?: string | null;
+            /** Catalog Icon Name */
+            catalog_icon_name?: string | null;
+            /** Catalog Slug */
+            catalog_slug?: string | null;
+            /** Command */
+            command?: string | null;
+            /** Connect Hint */
+            connect_hint?: string | null;
+            connect_result?: components["schemas"]["MCPConnectResult"] | null;
+            /** Created At */
+            created_at?: string | null;
+            created_by?: components["schemas"]["MCPSourceCreator"] | null;
+            /**
+             * Editable
+             * @default true
+             */
+            editable: boolean;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Enabled Tool Count
+             * @default 0
+             */
+            enabled_tool_count: number;
+            /**
+             * Env
+             * @default {}
+             */
+            env: {
+                [key: string]: string;
+            };
+            /**
+             * Grants
+             * @default []
+             */
+            grants: string[];
+            /**
+             * Has Credential
+             * @default false
+             */
+            has_credential: boolean;
+            /**
+             * Has Env Secret
+             * @default false
+             */
+            has_env_secret: boolean;
+            /**
+             * Has Vault Secret
+             * @default false
+             */
+            has_vault_secret: boolean;
+            /** Id */
+            id: string;
+            last_check?: components["schemas"]["MCPSourceLastCheck"];
+            /** Name */
+            name?: string | null;
+            oauth_client?: components["schemas"]["MCPOAuthClient"] | null;
+            /**
+             * Partial Grants
+             * @default []
+             */
+            partial_grants: string[];
+            /**
+             * Per User Secrets
+             * @default []
+             */
+            per_user_secrets: components["schemas"]["PerUserSecretCoverage"][];
+            /**
+             * Possible Duplicate
+             * @default false
+             */
+            possible_duplicate: boolean;
+            /** Purchased Access Id */
+            purchased_access_id?: string | null;
+            /**
+             * Scope
+             * @default shared
+             */
+            scope: string;
+            /**
+             * Tool Count
+             * @default 0
+             */
+            tool_count: number;
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["MCPToolSummary"][];
+            /** Transport */
+            transport?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            url_policy_verdict?: components["schemas"]["UrlPolicyVerdict"] | null;
+            /** Vault Secret Updated At */
+            vault_secret_updated_at?: string | null;
         };
         /**
          * MCPSourceFunder
@@ -38511,6 +38716,77 @@ export interface components {
             group_id: string;
             /** Tool Id */
             tool_id: string;
+        };
+        /**
+         * MCPToolProposal
+         * @description One introspected tool with the classifier's suggested mode.
+         */
+        MCPToolProposal: {
+            /** Description */
+            description?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Read Only */
+            read_only?: boolean | null;
+            /** Reason */
+            reason?: string | null;
+            /** Suggested Mode */
+            suggested_mode: string;
+        };
+        /**
+         * MCPToolSummary
+         * @description ``_serialize_tool``'s shape — the tool list and update ``response_model``.
+         */
+        MCPToolSummary: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Exposed Name */
+            exposed_name?: string | null;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Mutating
+             * @default false
+             */
+            mutating: boolean;
+            /** Original Name */
+            original_name?: string | null;
+            /**
+             * Pii Fields
+             * @default []
+             */
+            pii_fields: string[];
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /** Rate Limit Pm */
+            rate_limit_pm?: number | null;
+            /** Schedule */
+            schedule?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Table Id */
+            table_id?: string | null;
+            /** Tool Id */
+            tool_id: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** MagicLinkRequest */
         MagicLinkRequest: {
@@ -38830,6 +39106,15 @@ export interface components {
             /** Plugin Count */
             plugin_count: number;
         };
+        /** MaterializeError */
+        MaterializeError: {
+            /** Code */
+            code?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Tool */
+            tool?: string | null;
+        };
         /** MaterializeRequest */
         MaterializeRequest: {
             /**
@@ -38839,6 +39124,23 @@ export interface components {
             lister: boolean;
             /** Tool Id */
             tool_id?: string | null;
+        };
+        /** MaterializedTable */
+        MaterializedTable: {
+            /**
+             * Empty Upstream
+             * @default false
+             */
+            empty_upstream: boolean;
+            /**
+             * Rows
+             * @default 0
+             */
+            rows: number;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /** Table */
+            table: string;
         };
         /** McpConnectConfig */
         McpConnectConfig: {
@@ -40659,6 +40961,20 @@ export interface components {
             tags?: string[] | null;
             /** Title */
             title?: string | null;
+        };
+        /**
+         * PerUserSecretCoverage
+         * @description One analyst who connected their own credential — identity and time only.
+         */
+        PerUserSecretCoverage: {
+            /** Email */
+            email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /** PersonRef */
         PersonRef: {
@@ -54575,7 +54891,10 @@ export interface operations {
     };
     get_mcp_source_api_admin_mcp_sources__source_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                connect_error?: string | null;
+                connected?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -54592,7 +54911,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPSourceDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -54735,7 +55054,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPClassifyResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -54930,7 +55249,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPMaterializeResult"];
                 };
             };
             /** @description Not authenticated */
@@ -55363,7 +55682,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolSummary"][];
                 };
             };
             /** @description Not authenticated */
@@ -55510,7 +55829,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolSummary"];
                 };
             };
             /** @description Not authenticated */

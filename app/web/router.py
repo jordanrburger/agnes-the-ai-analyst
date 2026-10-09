@@ -10085,6 +10085,11 @@ async def admin_initial_workspace_page(
 # REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
 # parallel; contract pinned in the RFC §5). Keeping the server side this
 # thin means a contract drift only requires touching the templates' JS.
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/{{source_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
 async def admin_mcp_source_detail_page(
     source_id: str,
@@ -10092,20 +10097,14 @@ async def admin_mcp_source_detail_page(
     user: dict = Depends(require_admin),
 ):
     """Detail page for a single MCP source — config, introspect, curation."""
-    from app.api.mcp_oauth_connect import CONNECT_ERROR_FALLBACK, CONNECT_ERROR_MESSAGES
+    from app.api.mcp_oauth_connect import admin_connect_error_message
 
-    error_code = request.query_params.get("connect_error") or ""
+    connect_error = admin_connect_error_message(request.query_params.get("connect_error") or "")
     just_connected = False
     if request.query_params.get("connected"):
         from src.repositories import mcp_user_oauth_tokens_repo
 
         just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
-    if error_code == "client_registration_missing":
-        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
-    elif error_code == "public_url_unset":
-        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
-    else:
-        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
     from src import mcp_source_health
     from src.repositories import mcp_sources_repo
 
