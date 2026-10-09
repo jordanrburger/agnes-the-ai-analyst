@@ -1018,12 +1018,6 @@
     font-size: 11px; color: var(--ds-text-muted);
   }
 
-  /* Specificity note: the winning rule is `[data-theme="paper"] .data-table
-     th` in paper-skin.css — an attribute selector, so a plain class chain
-     cannot reach it. Scoped on `[data-theme]` (any theme, not just paper) so
-     this holds in every palette. The column header must NOT land on
-     11px/700: that is the family label's treatment, and the two reading as
-     one level is the collision this pass exists to remove. */
   [data-theme] table.ax-rows thead th {
     font-size: 12px; font-weight: 500;
     color: var(--ds-text-muted);
