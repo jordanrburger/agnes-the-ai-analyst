@@ -1401,6 +1401,9 @@
       return '<div class="ag-card-role ag-row-desc--warn">Passthrough tools, checked at run start: the check failed, ' +
         'so which tools work is unknown.</div>';
     }
+    if (a.tools_check === 'not_supported' && !(a.tools_unavailable || []).length) {
+      return '<div class="ag-card-role ag-row-desc--warn">Tool availability not checked for this engine</div>';
+    }
     var n = (a.tools_unavailable || []).length;
     var limited = (a.tools_limited || []).length;
     var hidden = a.tools_hidden_unavailable || 0;

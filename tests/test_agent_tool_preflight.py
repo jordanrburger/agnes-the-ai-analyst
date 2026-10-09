@@ -159,10 +159,6 @@ def test_the_agent_detail_names_the_withheld_tools_for_the_grantee_only(seeded_a
     assert body["tools_unavailable"][0]["reason"] == "no_grant"
     assert body["tools_unavailable"][0]["name"] is None and body["tools_unavailable"][0]["tool_id"] is None
 
-    listed = client.get("/api/v1/agents", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
-    row = next(r for r in listed.json()["data"] if r["id"] == seed["agent"]["id"])
-    assert [t["source_id"] for t in row["tools_unavailable"]] == [seed["source_id"]]
-
 
 def test_the_persona_tells_the_model_up_front(seeded_app, monkeypatch):
     monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
@@ -315,7 +311,7 @@ def test_the_docker_engine_shows_nothing_new_for_an_owner(seeded_app, monkeypatc
     snapshot = run_start_toolset(seed["agent"], seed["owner_id"], "api")
     assert snapshot["tools_check"] == "not_supported"
     assert snapshot["tools_unavailable"] == [] and snapshot["tools_limited"] == []
-    assert toolset_lines(snapshot) == []
+    assert toolset_lines(snapshot) == ["Tool availability not checked for this engine"]
     assert toolset_prompt_section(snapshot) == ""
 
 
@@ -443,7 +439,7 @@ def test_the_cli_says_so_when_the_check_failed_and_stays_quiet_when_not_supporte
 
     failed = toolset_lines({"tools_check": "failed", "tools_check_message": "The tools could not be checked"})
     assert failed and "check failed" in failed[0]
-    assert toolset_lines({"tools_check": "not_supported"}) == []
+    assert toolset_lines({"tools_check": "not_supported"}) == ["Tool availability not checked for this engine"]
     assert toolset_lines({"tools_check": "ok"}) == []
 
 
@@ -457,3 +453,16 @@ def test_the_cli_names_neither_a_tool_nor_a_connection_the_caller_cannot_see():
         }
     )
     assert "    - a tool (a connection you cannot see): hidden" in lines
+
+
+def test_the_list_never_resolves_a_snapshot_per_row(seeded_app, monkeypatch):
+    seed = _seed()
+    calls = []
+    monkeypatch.setattr("app.api.agents_admin.run_start_toolset", lambda *a, **k: calls.append(a) or {"tools_check": "ok"})
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    listed = client.get("/api/v1/agents", headers=headers)
+    row = next(r for r in listed.json()["data"] if r["id"] == seed["agent"]["id"])
+    assert calls == [] and "tools_check" not in row
+    detail = client.get(f"/api/v1/agents/{seed['agent']['id']}", headers=headers)
+    assert detail.json()["tools_check"] == "ok" and len(calls) == 1

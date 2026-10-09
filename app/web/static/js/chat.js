@@ -1262,6 +1262,13 @@ const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
 function _toolsNoteLines(snapshot) {
   if (!snapshot || !snapshot.tools_check) return [];
   const label = snapshot.tools_label || TOOLS_NOTE_LABEL;
+  if (snapshot.tools_check === "not_supported") {
+    const lines = ["Tool availability not checked for this engine"];
+    for (const t of snapshot.tools_unavailable || []) {
+      lines.push(`Not available: ${t.name || "a tool"} (${t.source_name || "a connection you cannot see"}) - ${t.detail || t.reason || ""}`);
+    }
+    return lines;
+  }
   if (snapshot.tools_check === "failed") {
     return [`${label}: the check failed, so which of this agent's tools work is unknown.`];
   }

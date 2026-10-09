@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 DEFAULT_LABEL = "Passthrough tools, checked at run start"
+NOT_CHECKED_TEXT = "Tool availability not checked for this engine"
 
 
 def _name(row: dict) -> str:
@@ -21,6 +22,10 @@ def toolset_lines(row: dict) -> list[str]:
             "  Which of this agent's passthrough tools work is unknown; this is not the same as having none.",
         ]
     unavailable = row.get("tools_unavailable") or []
+    if check == "not_supported":
+        return [NOT_CHECKED_TEXT] + [
+            f"  - {_name(t)} ({_source(t)}): {t.get('detail') or t.get('reason')}" for t in unavailable
+        ]
     limited = row.get("tools_limited") or []
     hidden = int(row.get("tools_hidden_unavailable") or 0)
     if not (unavailable or limited or hidden):

@@ -388,6 +388,7 @@ def _serialize(
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
     voice_enabled_ids: set[str] | None = None,
+    with_toolset: bool = True,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -495,7 +496,8 @@ def _serialize(
     if uid is not None:
         mine = row.get("owner_user_id") == uid
         out["mine"] = mine
-        out.update(run_start_toolset(row, uid) or {})
+        if with_toolset:
+            out.update(run_start_toolset(row, uid) or {})
         # A row the caller does NOT own says whose it is, so the /agents page
         # can label a shared card ("Owned by …") instead of rendering it
         # indistinguishable from the caller's own — with a Delete button that
@@ -893,6 +895,7 @@ async def list_agents(
                 schedule_counts=schedules_by_agent,
                 sign_in_modes=modes_by_agent,
                 voice_enabled_ids=voice_enabled_ids,
+                with_toolset=False,
             )
             for r in rows
         ],
