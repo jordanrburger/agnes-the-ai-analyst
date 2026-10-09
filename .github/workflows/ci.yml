@@ -538,6 +538,9 @@ jobs:
           mkdir -p .ci-host-config
           export AGNES_IMAGE_REPO=agnes-ci-local
           export AGNES_TAG=ci-pr
+          JWT_SECRET_KEY="$(openssl rand -hex 32)"
+          SESSION_SECRET="$(openssl rand -hex 32)"
+          export JWT_SECRET_KEY SESSION_SECRET
           POSTGRES_PASSWORD="$(openssl rand -hex 16)"
           export POSTGRES_PASSWORD
           compose="docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml"
