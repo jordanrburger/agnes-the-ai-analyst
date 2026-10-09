@@ -38,7 +38,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
+from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.resource_types import ResourceType
 from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
@@ -129,7 +129,9 @@ def admin_agent_tools(
     if not bool(row.get("active", True)):
         _audit_tools_inspection(admin["id"], agent_id, person_id, surface, None, "user_inactive")
         raise HTTPException(status_code=409, detail={"code": "user_inactive", "message": "that user is deactivated"})
-    if agents_repo().get_runnable_by_slug(person_id, agent_id) is None:
+    if agents_repo().get_runnable_by_slug(person_id, agent_id) is None or not can_access(
+        person_id, ResourceType.CHAT.value, "chat"
+    ):
         _audit_tools_inspection(admin["id"], agent_id, person_id, surface, None, "agent_not_runnable_by_user")
         raise HTTPException(
             status_code=409,

@@ -224,3 +224,14 @@ def test_the_admin_view_does_not_change_the_admins_own_authority(seeded_app):
     r = env["client"].get(f"/api/admin/agents/{env['agent_id']}/tools?user={env['owner_id']}", headers=env["admin"])
     assert r.status_code == 200
     assert is_user_admin("admin1") is True
+
+
+def test_the_admin_view_refuses_a_person_without_chat_access(seeded_app):
+    env = _seed(seeded_app)
+    _user("nochat")
+    share = user_groups_repo().create(name=f"nochat-{uuid.uuid4().hex[:6]}", description="agent share")
+    user_group_members_repo().add_member("nochat", share["id"], source="admin")
+    resource_grants_repo().create(share["id"], "agent", env["agent_id"], assigned_by=env["owner_id"])
+    r = env["client"].get(f"/api/admin/agents/{env['agent_id']}/tools?user=nochat", headers=env["admin"])
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "agent_not_runnable_by_user"

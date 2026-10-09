@@ -528,6 +528,7 @@
          may have opened another one meanwhile. */
       if (current() === a) baseline = sentSnap;
       toolsetState = { agentId: null, state: null, body: null };
+      if (current() === a) loadToolset(a);
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -1810,6 +1811,7 @@
   }
 
   var toolsetState = { agentId: null, state: null, body: null };
+  var toolsetGen = 0;
 
   function loadToolset(a) {
     if (!a || !a.id || isNewAgent) {
@@ -1818,16 +1820,17 @@
     }
     if (toolsetState.agentId === a.id) return;
     toolsetState = { agentId: a.id, state: 'loading', body: null };
+    var gen = ++toolsetGen;
     fetch('/api/v1/agents/' + encodeURIComponent(a.id) + '/tools', { credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
       .then(function (d) {
-        if (toolsetState.agentId !== a.id) return;
+        if (toolsetState.agentId !== a.id || gen !== toolsetGen) return;
         toolsetState.state = 'ok';
         toolsetState.body = d;
         renderBuilder();
       })
       .catch(function () {
-        if (toolsetState.agentId !== a.id) return;
+        if (toolsetState.agentId !== a.id || gen !== toolsetGen) return;
         toolsetState.state = 'error';
         renderBuilder();
       });
