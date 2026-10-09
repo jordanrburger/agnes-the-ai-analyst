@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -132,7 +133,6 @@ __all__ = [
     # Data packages / memory / recipes / subscriptions
     "data_packages_repo",
     "authoring_suggestions_repo",
-    "memory_mining_consent_repo",
     "memory_domain_suggestions_repo",
     "memory_domains_repo",
     "recipes_repo",
@@ -215,9 +215,14 @@ __all__ = [
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
     "chat_uploads_repo",
+    "chat_upload_conversions_repo",
+    "chat_turns_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "memory_items_repo",
+    "memory_item_usage_repo",
+    "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -273,6 +278,7 @@ __all__ = [
     # Unattended tool approvals per agent (0149_agent_tool_approvals) — Postgres-only
     "agent_tool_approvals_repo",
     "mcp_source_member_access_repo",
+    "mcp_source_status_repo",
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -285,6 +291,13 @@ __all__ = [
     # Session-analysis clustering (0146_session_topics) — Postgres-only
     "session_facet_embeddings_repo",
     "session_topics_repo",
+    "voice_calls_repo",
+    "user_phone_numbers_repo",
+    "agent_voice_settings_repo",
+    "user_preferences_repo",
+    "agent_voice_extensions_repo",
+    "user_phone_pins_repo",
+    "voice_dtmf_failures_repo",
 ]
 
 
@@ -539,10 +552,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "authoring_suggestions": {
         DUCKDB: ("src.repositories.authoring_suggestions", "AuthoringSuggestionsRepository"),
         PG: ("src.repositories.authoring_suggestions_pg", "AuthoringSuggestionsPgRepository"),
-    },
-    "memory_mining_consent": {
-        DUCKDB: ("src.repositories.memory_mining_consent", "MemoryMiningConsentRepository"),
-        PG: ("src.repositories.memory_mining_consent_pg", "MemoryMiningConsentPgRepository"),
     },
     "recipes": {
         DUCKDB: ("src.repositories.recipes", "RecipesRepository"),
@@ -812,6 +821,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
+    "chat_upload_conversions": {
+        PG: ("src.repositories.chat_upload_conversions_pg", "ChatUploadConversionsPgRepository"),
+    },
+    "chat_turns": {
+        PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
+    },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
     # a separate, finer-grained table, not a second backend for it.
@@ -857,6 +872,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
+    "memory_items": {
+        PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
+    },
+    "memory_item_usage": {
+        PG: ("src.repositories.memory_item_usage_pg", "MemoryItemUsagePgRepository"),
+    },
+    "improvement_proposals": {
+        PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
     },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
@@ -961,6 +985,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
     },
+    "admin_queue_items": {
+        PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
@@ -1022,6 +1049,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "mcp_source_member_access": {
         PG: ("src.repositories.mcp_source_member_access_pg", "MCPSourceMemberAccessPgRepository"),
     },
+    "mcp_source_status": {
+        PG: ("src.repositories.mcp_source_status_pg", "MCPSourceStatusPgRepository"),
+    },
     # Per-agent execution profiles (0151_agent_execution_profiles) —
     # POSTGRES-ONLY under the A3 ratchet.
     "agent_execution_profiles": {
@@ -1059,6 +1089,27 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "session_topics": {
         PG: ("src.repositories.session_topics_pg", "SessionTopicsPgRepository"),
+    },
+    "voice_calls": {
+        PG: ("src.repositories.voice_calls_pg", "VoiceCallsPgRepository"),
+    },
+    "user_phone_numbers": {
+        PG: ("src.repositories.user_phone_numbers_pg", "UserPhoneNumbersPgRepository"),
+    },
+    "agent_voice_settings": {
+        PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "user_preferences": {
+        PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
+    },
+    "agent_voice_extensions": {
+        PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
+    },
+    "user_phone_pins": {
+        PG: ("src.repositories.user_phone_pins_pg", "UserPhonePinsPgRepository"),
+    },
+    "voice_dtmf_failures": {
+        PG: ("src.repositories.voice_dtmf_failures_pg", "VoiceDtmfFailuresPgRepository"),
     },
 }
 
@@ -1271,10 +1322,6 @@ def memory_domain_suggestions_repo() -> Any:
 
 def authoring_suggestions_repo() -> Any:
     return _build("authoring_suggestions")
-
-
-def memory_mining_consent_repo() -> Any:
-    return _build("memory_mining_consent")
 
 
 def recipes_repo() -> Any:
@@ -1567,6 +1614,14 @@ def chat_uploads_repo() -> Any:
     return _build("chat_uploads")
 
 
+def chat_turns_repo() -> Any:
+    return _build("chat_turns")
+
+
+def chat_upload_conversions_repo() -> Any:
+    return _build("chat_upload_conversions")
+
+
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; callers write
 # through src.memory_detection_logging.record_detection_run, which catches
@@ -1578,6 +1633,18 @@ def memory_detection_runs_repo() -> Any:
 
 def memory_signals_repo() -> Any:
     return _build("memory_signals")
+
+
+def memory_items_repo() -> Any:
+    return _build("memory_items")
+
+
+def memory_item_usage_repo() -> Any:
+    return _build("memory_item_usage")
+
+
+def improvement_proposals_repo() -> Any:
+    return _build("improvement_proposals")
 
 
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
@@ -1719,6 +1786,11 @@ def admin_queue_notification_state_repo() -> Any:
     return _build("admin_queue_notification_state")
 
 
+def admin_queue_items_repo() -> Any:
+    """Read-only view of the items waiting in each admin decision queue (PG-only)."""
+    return _build("admin_queue_items")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1800,6 +1872,10 @@ def mcp_source_member_access_repo() -> Any:
     return _build("mcp_source_member_access")
 
 
+def mcp_source_status_repo() -> Any:
+    return _build("mcp_source_status")
+
+
 # Per-agent execution profiles (0151_agent_execution_profiles) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; enforcement
 # points read it through app.agent_execution_policy.load_effective_profile,
@@ -1844,3 +1920,31 @@ def session_facet_embeddings_repo() -> Any:
 
 def session_topics_repo() -> Any:
     return _build("session_topics")
+
+
+def voice_calls_repo() -> Any:
+    return _build("voice_calls")
+
+
+def user_phone_numbers_repo() -> Any:
+    return _build("user_phone_numbers")
+
+
+def agent_voice_settings_repo() -> Any:
+    return _build("agent_voice_settings")
+
+
+def user_preferences_repo() -> Any:
+    return _build("user_preferences")
+
+
+def agent_voice_extensions_repo() -> Any:
+    return _build("agent_voice_extensions")
+
+
+def user_phone_pins_repo() -> Any:
+    return _build("user_phone_pins")
+
+
+def voice_dtmf_failures_repo() -> Any:
+    return _build("voice_dtmf_failures")

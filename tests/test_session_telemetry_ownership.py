@@ -107,3 +107,15 @@ def test_claims_pick_the_strongest_identity_and_the_management_attribute():
     assert claims[("claude_code", "s1")].management_email == "jane@example.com"
     assert claims[("claude_code", "s1")].client_email == "anna@example.com"
     assert claims[("codex", "c1")].identity == ClientIdentity("email", "jane@example.com")
+
+
+def test_desktop_code_tab_sessions_are_claimed_as_claude_code():
+    claims = claims_from_logs(
+        [
+            _record(
+                {"session.id": "s1", "event.name": "user_prompt", "user.email": "anna@example.com"},
+                service="claude-code-desktop",
+            )
+        ]
+    )
+    assert claims[("claude_code", "s1")].identity == ClientIdentity("email", "anna@example.com")

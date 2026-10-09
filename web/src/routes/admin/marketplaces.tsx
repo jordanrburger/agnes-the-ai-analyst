@@ -96,7 +96,6 @@ function MarketplacesRoute() {
       setCreating(false)
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Register failed: ' + e.message, 'error'),
   })
 
   const update = useMutation({
@@ -106,7 +105,6 @@ function MarketplacesRoute() {
       setEditing(null)
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Save failed: ' + e.message, 'error'),
   })
 
   const remove = useMutation({
@@ -203,7 +201,7 @@ function MarketplacesRoute() {
     <IndexPage
       notice={<UngrantedNote count={ungranted} />}
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Marketplaces',
         subtitle:
           'Admin-managed git repos cloned nightly. Synced plugins surface in the Claude Code marketplace feed.',
@@ -256,11 +254,7 @@ function MarketplacesRoute() {
       }}
     >
       <SidePanel open={creating} onOpenChange={setCreating} title="Add marketplace">
-        <CreateSheetBody
-          submitting={create.isPending}
-          onSubmit={(payload) => create.mutate(payload)}
-          onValidationError={(m) => toast(m, 'error')}
-        />
+        <CreateSheetBody onSubmit={(payload) => create.mutateAsync(payload)} />
       </SidePanel>
 
       <SidePanel
@@ -271,10 +265,9 @@ function MarketplacesRoute() {
       >
         {editing && (
           <EditSheetBody
+            key={editing.id}
             marketplace={editing}
-            submitting={update.isPending}
-            onSubmit={(payload) => update.mutate(payload)}
-            onValidationError={(m) => toast(m, 'error')}
+            onSubmit={(payload) => update.mutateAsync(payload)}
           />
         )}
       </SidePanel>

@@ -26,6 +26,8 @@ import re
 
 from starlette.datastructures import MutableHeaders
 
+from app.middleware.frame_embedding import embedded_page
+
 # Non-breaking CSP subset — see module docstring.
 _CSP = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
 
@@ -45,6 +47,8 @@ _FRAMING_HEADERS = {
     "x-frame-options": "DENY",
     "content-security-policy": _CSP,
 }
+
+_EMBEDDED_CSP = _CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
 
 _HSTS = "max-age=31536000; includeSubDomains"
 
@@ -94,6 +98,9 @@ class SecurityHeadersMiddleware:
                 # in-place rewrite done by DataAppSubdomainMiddleware on the way
                 # in — subdomain-routed apps are matched here too.
                 if not _DATA_APP_PROXY_PATH_RE.match(scope.get("path", "")):
+                    if embedded_page(scope) is not None and "content-security-policy" not in headers:
+                        headers["content-security-policy"] = _EMBEDDED_CSP
+                        frame_allowlisted = True
                     for key, value in _FRAMING_HEADERS.items():
                         if frame_allowlisted and key == "x-frame-options":
                             continue

@@ -29,8 +29,11 @@ from conftest import (
     partition_fast_lane,
 )
 from scripts.dev.impacted_tests import (
+    ALWAYS_RUN,
     MAX_FILES_PER_TOKEN,
     MERGE_MAGNETS,
+    REPO_WIDE_GATES,
+    SMOKE_TESTS,
     is_test_path,
     search_tokens,
     select_for_paths,
@@ -48,6 +51,8 @@ FAST_LANE_RECORDED_BUDGET_SECONDS = 400.0
 # durations regeneration shifted the scale the other way, the lane would go
 # green having run almost nothing.
 FAST_LANE_MIN_SHARE = 0.30
+
+SMOKE_LANE_RECORDED_BUDGET_SECONDS = 400.0
 
 
 class TestFastLanePartition:
@@ -198,6 +203,23 @@ class TestFastLaneStaysFast:
         )
 
 
+class TestSmokeLane:
+    def test_the_smoke_set_fits_its_recorded_budget(self):
+        smoke = {*ALWAYS_RUN, *REPO_WIDE_GATES, *SMOKE_TESTS}
+        durations = load_recorded_durations(REPO_ROOT / ".test_durations")
+        cost = sum(seconds for nodeid, seconds in durations.items() if nodeid.split("::")[0] in smoke)
+        assert cost < SMOKE_LANE_RECORDED_BUDGET_SECONDS
+
+    def test_the_smoke_lane_collects_only_the_smoke_files(self, tmp_path, monkeypatch):
+        (tmp_path / "tests").mkdir()
+        for name in ("test_smoke.py", "test_other.py"):
+            (tmp_path / "tests" / name).write_text("")
+        monkeypatch.setattr(root_conftest, "_smoke_files", lambda config: ["tests/test_smoke.py"])
+        config = _LaneConfig("smoke", tmp_path)
+        assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_other.py", config) is True
+        assert root_conftest.pytest_ignore_collect(tmp_path / "tests" / "test_smoke.py", config) is None
+
+
 class TestImpactedSelection:
     def test_a_changed_test_file_selects_itself(self):
         paths, _ = select_for_paths(REPO_ROOT, ["tests/test_test_lanes.py"])
@@ -320,3 +342,114 @@ class TestImpactedLaneSkipsUnselectedFilesAtCollection:
         root_conftest.pytest_ignore_collect(tree / "tests" / "test_selected.py", config)
         assert root_conftest._impacted_files(config) == (["tests/test_selected.py"], "1 file")
         assert len(calls) == 1
+
+
+class _InvocationConfig(_LaneConfig):
+    def __init__(
+        self, lane: str, root: Path, args: list[str], *, broad_local: bool = False, collect_only: bool = False
+    ):
+        super().__init__(lane, root)
+        self.options["--broad-local"] = broad_local
+        self.options["collectonly"] = collect_only
+        self.options["keyword"] = ""
+        self.args = args
+        self.invocation_params = pytest.Config.InvocationParams(args=args, plugins=None, dir=root)
+
+
+class TestBroadLocalRunIsRefused:
+    @pytest.fixture(autouse=True)
+    def _outside_ci(self, monkeypatch):
+        monkeypatch.delenv("CI", raising=False)
+
+    @pytest.fixture
+    def root(self, tmp_path):
+        for name in ("tests", "connectors", "tests/db_pg"):
+            (tmp_path / name).mkdir(parents=True, exist_ok=True)
+        return tmp_path
+
+    @pytest.mark.parametrize(
+        "args",
+        [["tests/", "connectors/"], ["tests"], ["."], ["connectors"]],
+    )
+    def test_the_whole_suite_is_refused(self, root, args):
+        with pytest.raises(pytest.UsageError, match="--lane impacted"):
+            root_conftest.pytest_configure(_InvocationConfig("full", root, args))
+
+    def test_the_fast_lane_is_refused(self, root):
+        with pytest.raises(pytest.UsageError, match="--lane fast"):
+            root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/", "connectors/"]))
+
+    def test_an_impacted_lane_that_would_degrade_is_refused(self, root, monkeypatch):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "src/db.py is a merge magnet"))
+        with pytest.raises(pytest.UsageError, match="merge magnet"):
+            root_conftest.pytest_configure(_InvocationConfig("impacted", root, ["tests/", "connectors/"]))
+
+    def test_the_smoke_lane_runs(self, root):
+        root_conftest.pytest_configure(_InvocationConfig("smoke", root, ["tests/", "connectors/"]))
+
+    def test_an_impacted_lane_that_targets_runs(self, root, monkeypatch):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (["tests/test_x.py"], "1 file"))
+        root_conftest.pytest_configure(_InvocationConfig("impacted", root, ["tests/", "connectors/"]))
+
+    @pytest.mark.parametrize("args", [["tests/test_x.py"], ["tests/db_pg"], ["tests/test_x.py::test_y"]])
+    def test_a_targeted_run_is_allowed(self, root, args):
+        root_conftest.pytest_configure(_InvocationConfig("full", root, args))
+
+    def test_the_explicit_flag_allows_a_broad_run(self, root):
+        root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"], broad_local=True))
+
+    def test_collect_only_is_allowed(self, root):
+        root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"], collect_only=True))
+
+    def test_ci_is_allowed(self, root, monkeypatch):
+        monkeypatch.setenv("CI", "true")
+        root_conftest.pytest_configure(_InvocationConfig("fast", root, ["tests/"]))
+
+    @pytest.mark.parametrize("lane", ["fast", "full"])
+    def test_a_keyword_filter_is_allowed(self, root, lane):
+        config = _InvocationConfig(lane, root, ["tests/"])
+        config.options["keyword"] = "slack"
+        root_conftest.pytest_configure(config)
+
+    @pytest.mark.parametrize("lane", ["fast", "impacted"])
+    def test_a_lane_over_named_files_is_allowed(self, root, monkeypatch, lane):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
+        root_conftest.pytest_configure(_InvocationConfig(lane, root, ["tests/test_x.py", "tests/db_pg"]))
+
+    @pytest.mark.parametrize("lane", ["fast", "impacted"])
+    def test_a_lane_over_a_shard_list_is_allowed(self, root, monkeypatch, lane):
+        monkeypatch.setattr(root_conftest, "_impacted_files", lambda config: (None, "too broad"))
+        config = _InvocationConfig(lane, root, ["tests/", "connectors/"])
+        config.options["--shard-files"] = "shard.txt"
+        root_conftest.pytest_configure(config)
+
+    def test_a_shard_list_is_allowed(self, root):
+        config = _InvocationConfig("full", root, ["tests/", "connectors/"])
+        config.options["--shard-files"] = "shard.txt"
+        root_conftest.pytest_configure(config)
+
+
+_AGENT_INSTRUCTION_FILES = [
+    REPO_ROOT / "CLAUDE.md",
+    REPO_ROOT / "README.md",
+    REPO_ROOT / "CONTRIBUTING.md",
+    REPO_ROOT / "REVIEW.md",
+    *sorted((REPO_ROOT / ".claude").rglob("*.md")),
+    *sorted((REPO_ROOT / ".agents").rglob("*.md")),
+    *sorted((REPO_ROOT / ".codex").rglob("*.toml")),
+]
+
+
+def test_no_instruction_runs_the_fast_lane_without_the_broad_flag():
+    offenders = [
+        f"{path.relative_to(REPO_ROOT)}:{number}"
+        for path in _AGENT_INSTRUCTION_FILES
+        if path.is_file()
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+        if "--lane fast" in line and "--broad-local" not in line
+    ]
+    assert not offenders, (
+        "The fast lane is not a local gate: CI runs the impacted lane on the PR and the full suite in the "
+        "merge queue. Point these lines at `--lane impacted`, or add `--broad-local` where a broad run is "
+        "the deliberate exception: " + ", ".join(offenders)
+    )

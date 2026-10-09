@@ -421,110 +421,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-text-primary);
 }
 
-/* ── Overflow menu ────────────────────────────────────────────────────
-   Secondary actions live here, not in the header row. Built on
-   <details>/<summary> so it opens with no JavaScript and closes on Esc
-   for free; `.detail-menu` is `position: relative` and the panel is
-   absolutely placed, so it never reflows the header when it opens. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu {
-    position: relative;
-    flex: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    color: var(--ds-text-muted);
-    cursor: pointer;
-    list-style: none;
-    transition: border-color var(--rdet-motion), color var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary::-webkit-details-marker { display: none; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary::marker { content: ""; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary:hover,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu[open] > summary {
-    border-color: var(--ds-text-muted);
-    color: var(--ds-text-primary);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary svg {
-    width: 16px;
-    height: 16px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__panel {
-    position: absolute;
-    z-index: 40;
-    top: calc(100% + 6px);
-    right: 0;
-    min-width: 208px;
-    padding: 6px;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 12px;
-    box-shadow: var(--ds-shadow-md);
-    animation: rdet-menu-in var(--ds-motion-fast, .16s) var(--ds-ease-enter, ease) both;
-}
-
-@keyframes rdet-menu-in {
-    from { opacity: 0; transform: translateY(-4px); }
-    to   { opacity: 1; transform: none; }
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 8px 10px;
-    border: 0;
-    border-radius: 8px;
-    background: none;
-    color: var(--ds-text-primary);
-    font: inherit;
-    font-size: 13.5px;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
-    transition: background var(--rdet-motion), color var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item svg {
-    width: 15px;
-    height: 15px;
-    flex: none;
-    color: var(--ds-text-muted);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item:hover {
-    background: var(--ds-surface-dim);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger { color: var(--ds-accent-danger-ink); }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger svg { color: var(--ds-accent-danger-ink); }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger:hover { background: var(--ds-accent-danger-bg); }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item[disabled],
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item[aria-disabled="true"] {
-    color: var(--ds-text-disabled);
-    cursor: default;
-    pointer-events: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__sep {
-    height: 1px;
-    margin: 5px 4px;
-    background: var(--ds-border-light);
-}
-
 /* ══════════════════════════════════════════════════════════════════════
    Marketplace heroes — skill/agent (`.item-detail`) + plugin
    (`.plugin-detail`)
@@ -1493,10 +1389,9 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: none;
     border-bottom: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td,

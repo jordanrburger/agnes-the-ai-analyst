@@ -357,6 +357,47 @@ def test_list_rows_carry_the_shared_sharing_badge(web_client, owner_headers, fak
     assert "js/components/share_dialog.js" in text
 
 
+def _stub_covers(monkeypatch):
+    import sys
+    import types
+
+    def cover_fields(row):
+        return {"cover_source": "author", "cover_url": f"/api/artifacts/{row['id']}/cover?h=abc"}
+
+    monkeypatch.setitem(sys.modules, "src.artifacts.covers", types.SimpleNamespace(cover_fields=cover_fields))
+
+
+def test_list_page_offers_a_list_tiles_toggle(web_client, owner_headers, fake_service, monkeypatch):
+    _stub_covers(monkeypatch)
+    _make_pub(fake_service, "Toggle doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'aria-label="Layout"' in text
+    assert 'data-art-layout-btn="list"' in text and 'data-art-layout-btn="tiles"' in text
+    assert 'aria-pressed="true"' in text
+    assert "agnes.artifacts.layout" in text
+
+
+def test_list_page_renders_a_cover_tile_per_row(web_client, owner_headers, fake_service, monkeypatch):
+    _stub_covers(monkeypatch)
+    pub = _make_pub(fake_service, "Tile doc")
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert 'class="art-tiles"' in text
+    assert f'src="/api/artifacts/{pub["id"]}/cover?h=abc"' in text
+    assert 'alt="Tile doc"' in text
+    assert 'loading="lazy"' in text
+    assert 'decoding="async"' in text
+    assert 'width="1200" height="630"' in text
+    assert (
+        f'srcset="/api/artifacts/{pub["id"]}/cover?h=abc&amp;w=480 480w, /api/artifacts/{pub["id"]}/cover?h=abc 1200w"'
+        in text
+    )
+    assert 'sizes="(max-width: 640px) 100vw, 33vw"' in text
+    assert f'data-tile-artifact-id="{pub["id"]}"' in text
+    assert 'class="art-tile__title"' in text
+    assert 'data-cover-source="author"' in text
+    assert 'class="data-table-wrap art-rows-wrap"' in text
+
+
 def test_new_artifact_dialog_uses_design_system_components(web_client, owner_headers):
     """The three things the PO named: a raw file input, an unstyled mode
     toggle, and native selects."""
@@ -2804,3 +2845,71 @@ def test_import_button_is_admin_only_and_only_while_examples_are_missing(
     for example in shipped_examples():
         _import_example(fake_service, fake_imports, example.slug)
     assert 'id="cs-import-examples"' not in web_client.get("/artifacts/content-systems", headers=admin).text
+
+
+def _make_public_pub(fake_service, title="Public doc"):
+    return fake_service.create(
+        actor={"id": "analyst1"},
+        title=title,
+        content={"markdown": "# Hi"},
+        visibility="public",
+        instance_audience="shared",
+        reader_menu=True,
+        password=None,
+        design_system_ref=None,
+    )
+
+
+PUBLIC_DRAWER_OPTION = "Public — anyone with the link"
+
+
+def test_new_artifact_drawer_offers_the_public_option_while_links_are_allowed(web_client, owner_headers):
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert PUBLIC_DRAWER_OPTION in text
+
+
+def test_new_artifact_drawer_omits_the_public_option_when_links_are_denied(web_client, owner_headers, fake_config):
+    fake_config["external_access"] = "deny"
+    fake_config["default_visibility"] = "instance"
+    text = web_client.get("/artifacts", headers=owner_headers).text
+    assert PUBLIC_DRAWER_OPTION not in text
+    assert "Instance — everyone signed in (per sharing)" in text
+
+
+def test_list_does_not_call_a_stored_public_artifact_open_to_anyone_when_links_are_denied(
+    web_client, owner_headers, fake_service, fake_config
+):
+    _make_public_pub(fake_service)
+    allowed = web_client.get("/artifacts", headers=owner_headers).text
+    assert "anyone with the URL can open it" in allowed
+    fake_config["external_access"] = "deny"
+    denied = web_client.get("/artifacts", headers=owner_headers).text
+    assert "anyone with the URL can open it" not in denied
+    assert "Anyone with the URL can open it" not in denied
+    assert "public links are turned off on this instance" in denied.lower()
+
+
+def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(
+    web_client, owner_headers, fake_service, fake_config
+):
+    pub = _make_pub(fake_service, "Private-ish doc")
+    allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'data-reach-card="public"' in allowed
+    fake_config["external_access"] = "deny"
+    denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'data-reach-card="public"' not in denied
+    assert 'data-reach-card="everyone"' in denied
+
+
+def test_detail_page_explains_a_stored_public_artifact_when_links_are_denied(
+    web_client, owner_headers, fake_service, fake_config
+):
+    pub = _make_public_pub(fake_service)
+    allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-access-public-off"' not in allowed
+    fake_config["external_access"] = "deny"
+    denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-access-public-off"' in denied
+    assert "only signed-in people it is shared with can open it" in denied
+    assert 'data-reach-card="public"' not in denied
+    assert 'data-reach="public"' in denied

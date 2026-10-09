@@ -328,7 +328,8 @@ class TestEveryChatRouteRefusesARestrictedPrincipal:
             if "async def " not in body:
                 continue
             name = body.split("async def ", 1)[-1].split("(", 1)[0]
-            if 'user["' in body and "_reject_restricted_principal(user" not in body:
+            guarded = "_reject_restricted_principal(user" in body or "_hide_restricted_principal(user" in body
+            if 'user["' in body and not guarded:
                 missing.add(name)
         new_gaps = missing - self.UNRESOLVED
         assert not new_gaps, (
@@ -976,7 +977,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # call, and a naive substring search finds that instead of a real call.
         code = "\n".join(ln for ln in choose.splitlines() if not ln.lstrip().startswith("//"))
         assert "newChat(" not in code, "picking an agent still spends a session"
-        assert "_pendingAgentSlug = a.slug || null;" in choose
+        assert "_pendingAgentSlug = _agentPostKey(a);" in choose
         assert "_renderAgentHero({ animate: true })" in choose, (
             "the empty state does not recompose for the agent that was picked"
         )

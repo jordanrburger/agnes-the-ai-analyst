@@ -19,6 +19,32 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _seed_system_agent() -> dict:
+    from app.auth.system_users import ensure_memory_curator_user
+    from src.repositories import agents_repo
+
+    owner = ensure_memory_curator_user()
+    existing = agents_repo().get_by_slug(owner["id"], "memory-curator")
+    if existing is not None:
+        return existing
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id=owner["id"],
+        name="Memory Curator",
+        slug="memory-curator",
+        description="system-owned profile",
+        system_prompt="a system policy",
+        plugins_mode="selected",
+        connections_mode="selected",
+        tables_mode="selected",
+        memory_mode="selected",
+        memory_write_mode="off",
+        status="ready",
+    )
+    return agents_repo().get_by_id(agent_id)
+
+
 def _make_agent(client, token: str, name: str) -> dict:
     resp = client.post("/api/v1/agents", json={"name": name}, headers=_auth(token))
     assert resp.status_code == 201, resp.text
@@ -144,10 +170,8 @@ class TestSaveGate:
         assert resp.json()["detail"]["message"] == "Admins may inspect but not modify another user's agent"
 
     def test_an_admin_still_manages_the_system_agent_but_cannot_run_it(self, seeded_app):
-        from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
         client = seeded_app["client"]
-        agent = ensure_memory_curator_agent_profile()
+        agent = _seed_system_agent()
 
         resp = client.put(
             f"/api/v1/agents/{agent['id']}", json={"role": "Curates memory"}, headers=_auth(seeded_app["admin_token"])
@@ -188,7 +212,7 @@ class TestChatIdentity:
         src = CHAT_JS.read_text(encoding="utf-8")
         script = "\n".join(
             [
-                "let _agentsCache = []; let _runnableAgents = []; const paths = [];",
+                "let _agentsCache = []; let _runnableAgents = []; let _knownAgents = []; let _sharedAgentReachGen = 0; const paths = [];",
                 f"async function api(path) {{ paths.push(path); return {{ data: {json.dumps(AGENT_ROWS)} }}; }}",
                 _slice(src, "async function _refreshAgents()"),
                 _slice(src, "function _agentById(id)"),
@@ -196,7 +220,8 @@ class TestChatIdentity:
                 "  await _refreshAgents();",
                 "  const shared = _agentById('shr');",
                 "  console.log(JSON.stringify({ paths, picker: _agentsCache.map(a => a.id),",
-                "    shared: shared && shared.name, draft: _agentById('drf') }));",
+                "    shared: shared && shared.name, draft: (_agentById('drf') || {}).name,",
+                "    runnable: _runnableAgents.map(a => a.id) }));",
                 "})();",
             ]
         )
@@ -204,7 +229,9 @@ class TestChatIdentity:
         assert got["paths"] == ["/api/v1/agents?runnable=true"]
         assert got["picker"] == ["d", "own"]
         assert got["shared"] == "Pricing Desk"
-        assert got["draft"] is None
+        # a shared draft stays out of the picker lists but identity can find it
+        assert got["draft"] == "Half Built"
+        assert "drf" not in got["runnable"]
 
     def _hero(self, agent: dict | None) -> dict:
         src = CHAT_JS.read_text(encoding="utf-8")
@@ -220,6 +247,9 @@ class TestChatIdentity:
                 "const _paintReach = (_el, block) => calls.reach.push(block ? 'painted' : 'null');",
                 "const _paintSkills = (_el, data) => calls.skills.push(data);",
                 "const _syncAgentSelect = () => {};",
+                "const _paintSharedAgentLine = () => false;",
+                "const _paintTrustLine = () => {};",
+                "const _paintPausedComposer = () => {};",
                 "const AGENT_CANNOT_REACH_DATA = new Set();",
                 "const updateDashboardSuggestions = (_s, starters) => { calls.starters = starters.map(s => s.text); };",
                 _slice(src, "function _renderAgentHero("),

@@ -1,9 +1,9 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 
-type BadgeColor = ComponentProps<typeof Badge>['color']
+export type BadgeColor = ComponentProps<typeof Badge>['color']
 
-const STATE_COLOR: Record<string, BadgeColor> = {
+export const STATE_COLOR: Record<string, BadgeColor> = {
   active: 'green-inverse',
   frozen: 'blue-inverse',
   settled: 'green-inverse',

@@ -35,8 +35,9 @@
     extra_scripts     deferred module scripts (e.g. chip-input)
     scripts           inline page scripts (last in <body>)
 #}
+{% set embed = embedded_view(request) %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail">
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -108,6 +109,7 @@
        data-theme=paper — and it must load BEFORE head_extra, because each
        detail page's own detail.styles() block is what it overrides. #}
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/detail_menu.css') }}">
     <!-- v113: one trust vocabulary (Organization / Verified / Community) for the
          Library table + grid, catalog cards and every detail hero. Replaced four
          separate spellings, two of which read from different data. -->
@@ -141,6 +143,7 @@
        loaded there cannot be guaranteed to exist when an inline page
        script calls it. See _shared_globals.html. #}
     {% include "_shared_globals.html" %}
+    {% if embed %}{% include "_embedded_pane.html" %}{% endif %}
     {% block head_extra %}{% endblock %}
     {% include '_theme.html' ignore missing %}
     {# Operator-injected scripts (placement=head_end, the default) —
@@ -151,7 +154,7 @@
     {% endfor %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
-    {% include '_skip_link.html' %}
+    {% if not embed %}{% include '_skip_link.html' %}{% endif %}
 
     {# Read-only view-as banner — FIRST in <body>, before the rail and any
        page chrome, so the mode is the first thing on the page in the source
@@ -167,12 +170,12 @@
     {# Production nav — the fixed left sidebar. The topnav chrome
        (`_app_header.html`) was retired in Wave 0 (2026-08); rail is the
        only layout now. #}
-    {% include '_app_rail.html' %}
+    {% if not embed %}{% include '_app_rail.html' %}{% endif %}
 
     {# "Report a problem" dialog — hidden by default, opened by
        #rail-report-issue / #rail-report-issue-menu (issue_report.js). Same
        gate as the rail entries and the <head> stylesheets above. #}
-    {% if can_report_issue %}
+    {% if can_report_issue and not embed %}
     {% include '_issue_dialog.html' %}
     {% endif %}
 
@@ -217,7 +220,7 @@
            block drags the column up over its last stretch (see
            `page_footer` in base_admin.html). Chromes that relocate it
            override this block to empty and include the partial themselves. #}
-        {% block page_footer %}{% include '_footer.html' %}{% endblock %}
+        {% block page_footer %}{% if not embed %}{% include '_footer.html' %}{% endif %}{% endblock %}
     </div>
     {% endblock %}
 
@@ -240,6 +243,7 @@
        which is the signal to offer nothing at all (an unconfigured instance
        would otherwise send people to "@your-bot"). `default('', true)` keeps
        pages whose context builder skips `config` from raising in `tojson`. #}
+    {% if not embed %}
     <script type="module">
       (function () {
         const tourUrl = "{{ static_url('js/tour.js') }}";
@@ -256,6 +260,7 @@
           .catch(() => { /* tour is additive — never block the page */ });
       })();
     </script>
+    {% endif %}
     {% block scripts %}{% endblock %}
     {# Operator-injected scripts (placement=body_end) — for vendors that
        explicitly want bottom placement. Admin-only, see
@@ -268,7 +273,9 @@
        BASE so it is on every screen — it was previously inline on /chat, and
        following a link off that page silently dropped the preview. Renders
        nothing unless LOCAL_DEV_MODE is on. #}
+    {% if not embed %}
     {% include "_dev_preview.html" %}
     <script src="{{ static_url('js/components/dev_preview.js') }}" defer></script>
+    {% endif %}
 </body>
 </html>

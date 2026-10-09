@@ -4174,7 +4174,7 @@ async function registerSelected(connId, errElId) {
           source_table: cb.dataset.tableBare || cb.dataset.tableName,
           query_mode: modeSel ? modeSel.value : "materialized",
           connection_id: connId,
-          description: `Added via the Data sources wizard (#755)`,
+          description: `Added via the Data sources wizard`,
         }),
       });
       if (r.ok || r.status === 201) {

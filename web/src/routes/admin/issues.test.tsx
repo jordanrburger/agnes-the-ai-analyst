@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import { dropOn, typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/admin/issues'
@@ -192,7 +193,7 @@ describe('AdminIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).getByText('Reported by ada@example.com')).toBeInTheDocument()
-    expect(within(panel).getByLabelText('Reply')).toBeInTheDocument()
+    expect(await within(panel).findByLabelText('Reply')).toBeInTheDocument()
     expect(within(panel).getByRole('button', { name: 'Send reply' })).toBeInTheDocument()
   })
 
@@ -247,13 +248,36 @@ describe('AdminIssuesPage', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Reply'), 'Any update?')
+    typeComment(await within(panel).findByLabelText('Reply'), 'Any update?')
     await userEvent.click(within(panel).getByRole('button', { name: 'Send reply' }))
     await within(panel).findByText(
       'This report is closed in the support tracker, so replies are turned off.',
     )
     expect(within(panel).queryByLabelText('Reply')).toBeNull()
     expect(toasts.at(-1)?.kind).toBe('error')
+  })
+
+  it('attaches nothing dropped on a closed report and keeps the browser from opening it', async () => {
+    mount(
+      { 'GET /api/issues/i1': () => json({ ...DETAIL, external_replies_closed: true }) },
+      PILOT + '?report=i1',
+    )
+    const panel = await screen.findByRole('dialog')
+    const notice = await within(panel).findByText(
+      'This report is closed in the support tracker, so replies are turned off.',
+    )
+    expect(dropOn(notice, { files: [new File(['png'], 'shot.png', { type: 'image/png' })] })).toBe(
+      true,
+    )
+    expect(within(panel).queryByText('shot.png')).toBeNull()
+    expect(document.getElementById('iss-attach-chips')).toBeNull()
+  })
+
+  it('leaves a text drop on the resolution note to the browser', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    const note = await within(panel).findByLabelText('Resolution note (optional)')
+    expect(dropOn(note, { text: 'moved words' })).toBe(false)
   })
 
   it('starts the resolve note and the clear reason empty on another report', async () => {

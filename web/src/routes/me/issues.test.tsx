@@ -5,6 +5,13 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
+import {
+  dragOn,
+  dropOn,
+  pasteInto,
+  placeCaretAtEnd,
+  typeComment,
+} from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
 
 const PILOT = '/me/issues'
@@ -322,6 +329,17 @@ describe('MyIssuesPage', () => {
     await within(panel).findByText('Clicking Export shows a spinner forever.')
   })
 
+  it('blocks Post comment while the draft is over the character limit', async () => {
+    mount(DETAIL_HANDLERS, PILOT + '?report=i1')
+    const panel = await screen.findByRole('dialog')
+    await within(panel).findByText('Clicking Export shows a spinner forever.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'x'.repeat(8001))
+    await vi.waitFor(() =>
+      expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled(),
+    )
+    expect(within(panel).getByText('8001 / 8000')).toBeInTheDocument()
+  })
+
   it('posts a comment and refreshes the thread', async () => {
     let posted: unknown = null
     mount({
@@ -336,13 +354,15 @@ describe('MyIssuesPage', () => {
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     const before = calls.filter((c) => c.path === '/api/issues/i1').length
-    await userEvent.type(within(panel).getByLabelText('Add a comment'), 'It is the orders table.')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'It is the orders table.')
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await vi.waitFor(() =>
       expect(calls.filter((c) => c.path === '/api/issues/i1').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ body: 'It is the orders table.', attachment_count: 0 })
-    expect(within(panel).getByLabelText('Add a comment')).toHaveValue('')
+    await vi.waitFor(() =>
+      expect(within(panel).getByLabelText('Add a comment').textContent).toBe(''),
+    )
   })
 
   it('reports a load failure through the shared toast', async () => {
@@ -406,7 +426,7 @@ describe('MyIssuesPage closed report', () => {
       PILOT + '?report=i1',
     )
     const panel = await screen.findByRole('dialog')
-    await userEvent.type(await within(panel).findByLabelText('Add a comment'), 'Still broken')
+    typeComment(await within(panel).findByLabelText('Add a comment'), 'Still broken')
     await userEvent.upload(
       document.getElementById('iss-attach-input') as HTMLInputElement,
       new File(['d'], 'draft.txt', { type: 'text/plain' }),
@@ -583,6 +603,179 @@ describe('MyIssuesPage attachments', () => {
     expect(within(panel).queryByText('a.txt')).toBeNull()
     expect(within(panel).getByRole('button', { name: 'Post comment' })).toBeDisabled()
     expect(postsAndUploads()).toEqual([])
+  })
+
+  describe('dropped and pasted files', () => {
+    const SHOT = () => new File(['png'], 'shot.png', { type: 'image/png' })
+    const LOG = () => new File(['line one'], 'trace.log', { type: 'text/plain' })
+
+    async function editorIn(panel: HTMLElement) {
+      const box = await within(panel).findByLabelText('Add a comment')
+      typeComment(box, 'Half a sentence')
+      await within(panel).findByText('15 / 8000')
+      return box
+    }
+
+    function chipNames() {
+      const chips = document.getElementById('iss-attach-chips')
+      return chips
+        ? within(chips)
+            .queryAllByText(/\.(png|log)$/)
+            .map((n) => n.textContent)
+        : []
+    }
+
+    it('attaches an image dropped on the editor and leaves the text alone', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      expect(dropOn(box, { files: [SHOT()] })).toBe(true)
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+      expect(postsAndUploads()).toEqual([])
+    })
+
+    it('attaches a text file dropped on the editor instead of inserting its contents', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      dropOn(box, { files: [LOG()] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+      expect(box.textContent).toBe('Half a sentence')
+      expect(within(panel).getByText('15 / 8000')).toBeInTheDocument()
+    })
+
+    it('attaches a file dropped anywhere on the reply area', async () => {
+      const panel = await openPanel()
+      await editorIn(panel)
+      dropOn(within(panel).getByRole('button', { name: 'Post comment' }), { files: [LOG()] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+    })
+
+    it('attaches a file dropped on the drop zone once', async () => {
+      const panel = await openPanel()
+      const zone = panel.querySelector('[data-slot="file-upload-dropzone"]') as HTMLElement
+      dropOn(zone, { files: [LOG()] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+    })
+
+    it('attaches the files of a drop and skips a folder in it', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      dropOn(box, { files: [LOG()], folders: ['logs'] })
+      await within(panel).findByText('trace.log')
+      expect(chipNames()).toEqual(['trace.log'])
+    })
+
+    it('attaches and inserts nothing for a folder dropped on its own', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      expect(dropOn(box, { folders: ['logs'] })).toBe(true)
+      expect(chipNames()).toEqual([])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('leaves a text drop to the editor', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      expect(dropOn(box, { text: 'moved words' })).toBe(false)
+      expect(chipNames()).toEqual([])
+    })
+
+    it('keeps the browser from opening a file dragged over the reply area', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      expect(dragOn(box, 'dragover', { files: [SHOT()] })).toBe(true)
+    })
+
+    it('marks the reply area while a file is dragged over it', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const form = box.closest('form') as HTMLElement
+      const button = within(panel).getByRole('button', { name: 'Post comment' })
+      expect(form).not.toHaveAttribute('data-dropping')
+      dragOn(box, 'dragenter', { files: [SHOT()] })
+      expect(form).toHaveAttribute('data-dropping')
+      dragOn(button, 'dragenter', { files: [SHOT()] })
+      dragOn(box, 'dragleave', { files: [SHOT()] })
+      expect(form).toHaveAttribute('data-dropping')
+      dragOn(button, 'dragleave', { files: [SHOT()] })
+      expect(form).not.toHaveAttribute('data-dropping')
+      dragOn(box, 'dragenter', { files: [SHOT()] })
+      dropOn(box, { files: [SHOT()] })
+      expect(form).not.toHaveAttribute('data-dropping')
+    })
+
+    it('clears the mark when an element the drag entered is removed', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      const form = box.closest('form') as HTMLElement
+      dropOn(box, { files: [LOG()] })
+      const remove = await within(panel).findByRole('button', { name: 'Remove trace.log' })
+      dragOn(box, 'dragenter', { files: [SHOT()] })
+      dragOn(remove, 'dragenter', { files: [SHOT()] })
+      await userEvent.click(remove)
+      expect(within(panel).queryByText('trace.log')).toBeNull()
+      dragOn(box, 'dragleave', { files: [SHOT()] })
+      expect(form).not.toHaveAttribute('data-dropping')
+    })
+
+    it('does not mark the reply area for a text drag', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      dragOn(box, 'dragenter', { text: 'words' })
+      expect(box.closest('form')).not.toHaveAttribute('data-dropping')
+    })
+
+    it('attaches a pasted screenshot once', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      expect(pasteInto(box, { files: [SHOT()] })).toBe(true)
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('attaches an image copied from a page without inserting its markup', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      pasteInto(box, { files: [SHOT()], html: '<p>shot caption</p>' })
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('attaches a pasted image whose plain text is empty', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      expect(pasteInto(box, { files: [SHOT()], text: '' })).toBe(true)
+      await within(panel).findByText('shot.png')
+      expect(chipNames()).toEqual(['shot.png'])
+      expect(box.textContent).toBe('Half a sentence')
+    })
+
+    it('pastes the text of a clipboard that also carries an image of it', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      pasteInto(box, { files: [SHOT()], text: ' cells' })
+      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence cells'))
+      expect(chipNames()).toEqual([])
+    })
+
+    it('leaves a plain text paste to the editor', async () => {
+      const panel = await openPanel()
+      const box = await editorIn(panel)
+      placeCaretAtEnd(box)
+      pasteInto(box, { text: ' and more' })
+      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
+      expect(chipNames()).toEqual([])
+    })
   })
 
   it('refuses a file over the limit the server reports for this instance', async () => {
@@ -836,7 +1029,7 @@ describe('MyIssuesPage thread', () => {
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
       const panel = await screen.findByRole('dialog')
       await within(panel).findByText('Clicking Export shows a spinner forever.')
-      await user.type(within(panel).getByLabelText('Add a comment'), 'Half a sentence')
+      typeComment(await within(panel).findByLabelText('Add a comment'), 'Half a sentence')
       await user.upload(
         document.getElementById('iss-attach-input') as HTMLInputElement,
         new File(['x'], 'pending.txt', { type: 'text/plain' }),
@@ -845,7 +1038,7 @@ describe('MyIssuesPage thread', () => {
       await vi.advanceTimersByTimeAsync(10_000)
       await within(panel).findByText('A new answer from support.')
       expect(served).toBeGreaterThan(1)
-      expect(within(panel).getByLabelText('Add a comment')).toHaveValue('Half a sentence')
+      expect(within(panel).getByLabelText('Add a comment').textContent).toBe('Half a sentence')
       expect(within(panel).getByText('pending.txt')).toBeInTheDocument()
     } finally {
       vi.useRealTimers()

@@ -5,6 +5,7 @@ See tests/test_chat_subprocess_provider.py for precedent.
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import logging
@@ -864,6 +865,45 @@ def test_kill_revokes_broker_tickets(manager: ChatManager):
     asyncio.run(_run())
 
 
+@pytest.mark.parametrize("outlives", [True, False])
+def test_kill_destroys_a_sandbox_only_when_it_outlives_its_handle(manager: ChatManager, outlives: bool):
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        manager._provider.destroy = AsyncMock()
+        manager._provider.sandbox_outlives_handle = outlives
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: s.id in manager._live)
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+        if outlives:
+            manager._provider.destroy.assert_awaited_once_with(sandbox_id=handle.sandbox_id)
+        else:
+            manager._provider.destroy.assert_not_called()
+
+    asyncio.run(_run())
+
+
+def test_kill_survives_a_destroy_that_fails(manager: ChatManager):
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        manager._provider.destroy = AsyncMock(side_effect=RuntimeError("engine down"))
+        manager._provider.sandbox_outlives_handle = True
+        s = await manager.create_session(user_email="u@x", surface=Surface.API)
+        attach_task = asyncio.create_task(manager.attach(s.id, FakeWS()))
+        await _wait_until(lambda: s.id in manager._live)
+        await manager.kill(s.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+        manager._provider.destroy.assert_awaited_once()
+        assert manager._repo.get_session(s.id).sandbox_id is None
+
+    asyncio.run(_run())
+
+
 def test_send_writes_to_stdin(manager: ChatManager):
     async def _run():
         handle = FakeHandle()
@@ -1647,6 +1687,7 @@ def test_active_count_for_user_matches_private(monkeypatch):
     from app.chat.types import SessionState
 
     mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
+    mgr._resuming_chat_ids = set()
     # turn_id=None on each: none of these has ever had a turn, so
     # session_counts_toward_cap short-circuits to True regardless of state —
     # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer
@@ -1947,6 +1988,78 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
         interrupted = [tc for tc in notice.tool_calls if isinstance(tc, dict) and tc.get("interrupted") is True]
         assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
         assert interrupted[0].get("reason") == "human_input_timeout"
+
+    asyncio.run(_run())
+
+
+def _paused_turn_frames(answer: str) -> list[dict]:
+    return [
+        {"type": "token", "text": answer},
+        {"type": "assistant_message", "content": answer, "interrupted_reason": "turn_paused"},
+        {"type": "error", "kind": "turn_paused", "message": "Paused.", "resumable": True},
+        {"type": "done"},
+    ]
+
+
+async def _run_paused_turn(manager: ChatManager, messages: list[str], answer: str):
+    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    for text in messages:
+        await manager.send_user_message(s.id, text)
+    executing_turn = live.turns_undone[0] if live.turns_undone else live.turn_id
+    pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+    with patch.object(manager._repo, "append_message", wraps=manager._repo.append_message) as append:
+        for frame in _paused_turn_frames(answer):
+            live.handle.emit(frame)
+        await _wait_until(lambda: not live.turn_in_flight and live.turn_error_kind == "turn_paused")
+        await asyncio.sleep(0.05)
+    pump_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await pump_task
+    assistant_writes = [c.kwargs for c in append.call_args_list if c.kwargs.get("role") == "assistant"]
+    return s, live, executing_turn, assistant_writes
+
+
+def test_a_turn_paused_for_spend_is_one_answer_row_marked_as_paused(manager: ChatManager):
+    async def _run():
+        s, _, _, writes = await _run_paused_turn(manager, ["analyse everything"], "Launching the agents.")
+
+        assert len(writes) == 1
+        assert writes[0]["content"] == "Launching the agents."
+        assert writes[0]["tool_calls"][0] == {"interrupted": True, "reason": "turn_paused"}
+        assistant_rows = [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+        assert [m.content for m in assistant_rows] == ["Launching the agents."]
+
+    asyncio.run(_run())
+
+
+def test_a_paused_turn_closes_as_an_error_not_a_success(manager: ChatManager):
+    async def _run():
+        closed_with: list[tuple[str, str | None]] = []
+        real_close = ChatManager._close_turn
+
+        def _close(self, live, frame, *args, **kwargs):
+            closed_with.append((frame.get("type"), live.turn_error_kind))
+            return real_close(self, live, frame, *args, **kwargs)
+
+        with patch.object(ChatManager, "_close_turn", _close):
+            _, live, _, _ = await _run_paused_turn(manager, ["analyse everything"], "Launching the agents.")
+
+        assert live.last_turn_outcome == "error"
+        assert [kind for frame_type, kind in closed_with if frame_type == "assistant_message"] == ["turn_paused"]
+
+    asyncio.run(_run())
+
+
+def test_a_paused_turn_is_recorded_under_its_own_turn_when_a_message_waits_behind_it(manager: ChatManager):
+    async def _run():
+        _, live, executing_turn, writes = await _run_paused_turn(
+            manager, ["analyse everything", "and then this"], "Launching the agents."
+        )
+
+        assert executing_turn is not None
+        assert executing_turn != live.turn_id
+        assert [w["turn_id"] for w in writes] == [executing_turn]
 
     asyncio.run(_run())
 
@@ -5241,6 +5354,107 @@ def test_shutdown_leaves_an_already_paused_session_alone(tmp_path):
             await attach_task
         except (asyncio.CancelledError, Exception):
             pass
+
+    asyncio.run(_run())
+
+
+def test_shutdown_pause_releases_the_routing_lease(tmp_path):
+    from app.chat import routing
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        assert routing.owner_of(s.id) == routing.this_gateway_id()
+
+        await mgr.shutdown()
+
+        assert mgr._live[s.id].state == SessionState.PAUSED
+        assert routing.owner_of(s.id) is None
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
+def test_shutdown_releases_the_lease_of_an_already_paused_session(tmp_path):
+    from app.chat import routing
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        await mgr._pause_live(mgr._live[s.id])
+        assert routing.owner_of(s.id) == routing.this_gateway_id()
+
+        await mgr.shutdown()
+
+        assert routing.owner_of(s.id) is None
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
+def test_shutdown_leaves_a_lease_another_gateway_took_over(tmp_path):
+    from app.chat import routing
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        routing.release_session(s.id, routing.this_gateway_id())
+        assert routing.claim_session(s.id, "gw-other", ttl_s=60)
+
+        await mgr.shutdown()
+
+        assert routing.owner_of(s.id) == "gw-other"
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
+def test_shutdown_pause_waits_for_the_session_lock(tmp_path):
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        lock = mgr._get_session_lock(s.id)
+        await lock.acquire()
+
+        drain = asyncio.create_task(mgr.shutdown())
+        await asyncio.sleep(0.05)
+        assert not mgr._provider.paused
+        assert mgr._live[s.id].state == SessionState.ACTIVE
+
+        lock.release()
+        await drain
+
+        assert mgr._provider.paused
+        assert mgr._repo.get_session(s.id).sandbox_paused_at is not None
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
 
     asyncio.run(_run())
 

@@ -1004,11 +1004,19 @@ class KnowledgeRepository:
             [a, b, relation_type, score],
         )
 
+    _OPEN_ITEMS_ONLY_SQL = (
+        " AND EXISTS (SELECT 1 FROM knowledge_items a"
+        " WHERE a.id = knowledge_item_relations.item_a_id AND a.status IN ('pending', 'approved'))"
+        " AND EXISTS (SELECT 1 FROM knowledge_items b"
+        " WHERE b.id = knowledge_item_relations.item_b_id AND b.status IN ('pending', 'approved'))"
+    )
+
     def list_relations(
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
         limit: int = 100,
+        open_items_only: bool = False,
     ) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM knowledge_item_relations WHERE 1=1"
         params: List[Any] = []
@@ -1018,6 +1026,8 @@ class KnowledgeRepository:
         if resolved is not None:
             sql += " AND resolved = ?"
             params.append(resolved)
+        if open_items_only:
+            sql += self._OPEN_ITEMS_ONLY_SQL
         sql += " ORDER BY created_at DESC LIMIT ?"
         params.append(limit)
         return self._rows_to_dicts(self.conn.execute(sql, params).fetchall())
@@ -1026,6 +1036,7 @@ class KnowledgeRepository:
         self,
         relation_type: Optional[str] = None,
         resolved: Optional[bool] = None,
+        open_items_only: bool = False,
     ) -> int:
         """Count relation rows matching the given filters.
 
@@ -1040,6 +1051,8 @@ class KnowledgeRepository:
         if resolved is not None:
             sql += " AND resolved = ?"
             params.append(resolved)
+        if open_items_only:
+            sql += self._OPEN_ITEMS_ONLY_SQL
         return self.conn.execute(sql, params).fetchone()[0]
 
     def resolve_relation(
@@ -1396,10 +1409,7 @@ class KnowledgeRepository:
     ) -> List[Dict[str, Any]]:
         """Same-domain candidates for LLM-based contradiction judgment.
 
-        Domain is the only narrowing applied at the SQL layer. Topic / content
-        matching is delegated to the LLM judge in
-        services.corporate_memory.contradiction.find_and_judge() — see ADR
-        Decision 4. The brittle keyword-substring layer that used to live here
+        Domain is the only narrowing applied at the SQL layer. The brittle keyword-substring layer that used to live here
         was removed; it had recall holes (synonyms, paraphrases) and the
         domain conjunct alone is enough as a hard ACL.
 

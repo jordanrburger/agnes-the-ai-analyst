@@ -297,8 +297,8 @@ def test_the_inbox_item_is_written_before_a_failing_email_and_quotes_nothing(env
         return [r for r in notifications_inbox_repo().list_for_user("bob1") if r["kind"] == "artifact_mention"]
 
     [item] = mentions()
-    assert " mentioned you in “" in item["title"]
-    assert item["body"] is None and "42" not in item["title"]
+    assert item["body"] == "Mentioned you · Analyst"
+    assert "42" not in item["title"] + item["body"]
     assert "/review#rv-thread-" in item["url"]
     assert item["target_type"] == "artifact" and item["target_id"] == env["id"]
 

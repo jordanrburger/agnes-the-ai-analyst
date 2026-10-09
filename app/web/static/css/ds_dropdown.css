@@ -38,7 +38,7 @@
     color: var(--ds-text-primary);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 9px;
+    border-radius: var(--ds-radius-btn);
     cursor: pointer;
     transition:
         border-color var(--ds-motion-fast, 120ms) var(--ds-ease-standard, ease),

@@ -17,10 +17,11 @@ TOP level and ``detail`` is a plain string (``app/main.py``'s
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 import typer
@@ -152,6 +153,41 @@ def _print_publish_result(row: dict, *, as_json: bool) -> None:
         typer.echo(url)
 
 
+_COVER_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _cover_mime(data: bytes) -> str | None:
+    for signature, mime in _COVER_SIGNATURES:
+        if data.startswith(signature):
+            return mime
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _cover_data_url(path: Path) -> str:
+    data = path.read_bytes()
+    mime = _cover_mime(data)
+    if mime is None:
+        typer.echo("Cover image must be a PNG, JPEG, WebP or GIF file.", err=True)
+        raise typer.Exit(2)
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def _print_cover_result(body: dict, *, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"cover_source={body.get('cover_source')}")
+    if body.get("cover_url"):
+        typer.echo(body["cover_url"])
+
+
 def _queries_body(queries: Path | None) -> list[dict] | None:
     """Read ``--queries FILE.json`` — ``{"schema": 1, "queries": [...]}`` per
     spec §2.2 — and return the list the REST body's ``queries`` field wants.
@@ -244,10 +280,15 @@ def create(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
     ),
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    cover: Path | None = typer.Option(
+        None, "--cover", exists=True, dir_okay=False, help="Cover image (PNG, JPEG, WebP or GIF) for link previews"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
     body = _content_body(html, markdown, markdown_source)
+    if cover is not None:
+        body["cover"] = _cover_data_url(cover)
     if title is not None:
         body["title"] = title
     if visibility is not None:
@@ -797,6 +838,8 @@ def show(
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
     typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    if row.get("cover_source"):
+        typer.echo(f"cover={row.get('cover_source')}")
     if row.get("head_summary"):
         typer.echo(f"summary={row.get('head_summary')!r}")
     if row.get("head_keywords"):
@@ -856,6 +899,129 @@ def _echo_artifact_header(body: dict, *, version: int | None = None, err: bool =
 
 
 _READ_LIMIT_MAX = 200_000
+_READ_LIMIT_DEFAULT = 40_000
+_READ_ALL_MAX_CHARS = 5_000_000
+_READ_ALL_IDENTITY = ("version", "representation", "sha256", "total_chars")
+
+
+def _read_all_refuse(code: str, message: str, *, exit_code: int = 1) -> NoReturn:
+    typer.echo(f"Error: {code}: {message}", err=True)
+    raise typer.Exit(exit_code)
+
+
+def _read_all_pages(
+    artifact_id: str,
+    *,
+    version: int | None,
+    representation: str,
+    start: int,
+    page_size: int,
+    max_chars: int,
+    raw: bool,
+    as_json: bool,
+) -> None:
+    import hashlib
+
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+    pinned = version
+    first: dict = {}
+    pages: list[str] = []
+    received = 0
+    expected = start
+    while True:
+        params: dict = {"representation": representation, "offset": expected, "limit": page_size}
+        if pinned is not None:
+            params["version"] = pinned
+        resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        body = resp.json()
+        content = body.get("content") or ""
+        if body.get("offset", expected) != expected:
+            _read_all_refuse(
+                "offset_mismatch",
+                f"asked for the page at offset {expected}, the server returned offset {body.get('offset')}",
+            )
+        if not pages:
+            first = body
+            if pinned is None and isinstance(body.get("version"), int):
+                pinned = body["version"]
+            total = body.get("total_chars")
+            if isinstance(total, int) and total - start > max_chars:
+                _read_all_refuse(
+                    "too_large",
+                    f"the text has {total} characters, {total - start} of them from offset {start}, "
+                    f"over --max-chars {max_chars}; raise --max-chars or start later with --offset",
+                    exit_code=2,
+                )
+        else:
+            changed = [key for key in _READ_ALL_IDENTITY if body.get(key) != first.get(key)]
+            if changed:
+                _read_all_refuse(
+                    "content_changed",
+                    f"the text changed while it was being read ({', '.join(changed)} differ between pages); "
+                    "run the command again",
+                )
+        pages.append(content)
+        received += len(content)
+        if received > max_chars:
+            _read_all_refuse(
+                "too_large",
+                f"more than --max-chars {max_chars} characters arrived; raise --max-chars or start later with --offset",
+                exit_code=2,
+            )
+        if not body.get("truncated"):
+            break
+        next_offset = body.get("next_offset")
+        if next_offset is None:
+            next_offset = expected + len(content)
+        if not content or not isinstance(next_offset, int) or next_offset <= expected:
+            _read_all_refuse(
+                "no_progress",
+                f"the page at offset {expected} did not move the read forward (next offset {next_offset})",
+            )
+        if next_offset != expected + len(content):
+            _read_all_refuse(
+                "cursor_mismatch",
+                f"the page at offset {expected} holds {len(content)} characters "
+                f"but the server says the next page starts at {next_offset}",
+            )
+        expected = next_offset
+    joined = "".join(pages)
+    total = first.get("total_chars")
+    if isinstance(total, int) and len(joined) != max(0, total - start):
+        _read_all_refuse(
+            "incomplete",
+            f"received {len(joined)} characters from offset {start}, the text has {max(0, total - start)}",
+        )
+    expected_hash = first.get("sha256")
+    if (
+        start == 0
+        and isinstance(expected_hash, str)
+        and expected_hash
+        and hashlib.sha256(joined.encode("utf-8")).hexdigest() != expected_hash
+    ):
+        _read_all_refuse("hash_mismatch", "the joined text does not match the checksum the server reported")
+    if as_json:
+        payload = {
+            **first,
+            "content": joined,
+            "offset": start,
+            "truncated": False,
+            "next_offset": None,
+            "untrusted": True,
+            "notice": UNTRUSTED_CONTENT_NOTICE,
+            "pages": len(pages),
+        }
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    if raw:
+        typer.echo(joined, nl=False)
+        return
+    _echo_artifact_header(first, version=first.get("version"))
+    typer.echo(UNTRUSTED_CONTENT_NOTICE)
+    typer.echo(fence_untrusted(joined))
 
 
 @artifact_app.command("read")
@@ -864,12 +1030,12 @@ def read(
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
     source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
     offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
-    limit: int = typer.Option(
-        40000,
+    limit: int | None = typer.Option(
+        None,
         "--limit",
         min=1,
         max=_READ_LIMIT_MAX,
-        help=f"Max characters per page (1-{_READ_LIMIT_MAX})",
+        help=f"Max characters per page (1-{_READ_LIMIT_MAX}; default {_READ_LIMIT_DEFAULT}, or {_READ_LIMIT_MAX} with --all)",
     ),
     raw: bool = typer.Option(
         False,
@@ -877,6 +1043,20 @@ def read(
         help="Print the content byte-exact, with no untrusted-content notice or fence (for `> file`)",
     ),
     as_json: bool = typer.Option(False, "--json"),
+    read_all: bool = typer.Option(
+        False,
+        "--all",
+        help=(
+            "Read every page from --offset to the end and print the whole text once it is complete and verified. "
+            "The export limit counts one read per version per UTC hour, so a read crossing the hour counts twice."
+        ),
+    ),
+    max_chars: int = typer.Option(
+        _READ_ALL_MAX_CHARS,
+        "--max-chars",
+        min=1,
+        help="With --all: refuse a text longer than this many characters",
+    ),
 ):
     """Read one version's text, paged — the same read an agent answers a question from.
 
@@ -888,14 +1068,29 @@ def read(
     body (raw ``content``) plus ``untrusted``, ``notice`` and
     ``next_offset``. ``--source`` needs at least Editor access. When the
     result is truncated, re-run with ``--offset <printed next offset>``
-    to keep reading.
+    to keep reading, or pass ``--all`` to read every page in one go: the
+    pages are joined only after each one is checked to continue the same
+    version of the same text, and nothing is printed unless the whole text
+    arrives (``--max-chars`` caps it, default 5,000,000).
     """
     from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
 
+    if read_all:
+        _read_all_pages(
+            artifact_id,
+            version=version,
+            representation="source" if source else "agent",
+            start=offset,
+            page_size=limit or _READ_LIMIT_MAX,
+            max_chars=max_chars,
+            raw=raw,
+            as_json=as_json,
+        )
+        return
     params: dict = {
         "representation": "source" if source else "agent",
         "offset": offset,
-        "limit": limit,
+        "limit": limit or _READ_LIMIT_DEFAULT,
     }
     if version is not None:
         params["version"] = version
@@ -1185,8 +1380,13 @@ def share(
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
         people = state.get("users") or []
+        audience = state.get("audience")
         typer.echo(f"visibility={state.get('visibility')}")
-        if not group_ids and not people:
+        if audience == "everyone":
+            typer.echo("Every signed-in user can open this artifact.")
+        elif audience == "public_link":
+            typer.echo("Anyone with the link can open this artifact (see its password and external-access settings).")
+        if not group_ids and not people and audience is None:
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
@@ -1584,6 +1784,35 @@ def link_remove(artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF):
     if resp.status_code != 204:
         _fail(resp, ref=artifact_id)
     typer.echo(f"Unlinked {target}")
+
+
+cover_app = typer.Typer(help="Set or clear an artifact's cover image", no_args_is_help=True)
+artifact_app.add_typer(cover_app, name="cover")
+
+
+@cover_app.command("set")
+def cover_set(
+    artifact_id: str = _ARTIFACT_REF,
+    image: Path = typer.Argument(..., exists=True, dir_okay=False, help="PNG, JPEG, WebP or GIF file"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set ARTIFACT's cover image (Editor). It shows in link previews and library tiles."""
+    resp = api_put(f"{_BASE}/{artifact_id}/cover", json={"image": _cover_data_url(image)})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    _print_cover_result(resp.json(), as_json=as_json)
+
+
+@cover_app.command("clear")
+def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Remove ARTIFACT's uploaded cover image; the extracted or generated one takes over."""
+    resp = api_delete(f"{_BASE}/{artifact_id}/cover")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    if as_json:
+        typer.echo(json.dumps({"cleared": True}))
+        return
+    typer.echo(f"{artifact_id} cover cleared")
 
 
 @artifact_app.command("visibility")

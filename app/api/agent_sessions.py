@@ -89,7 +89,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from app.api.agent_runtime import AgentRuntimePrincipal, require_agent_runtime_principal
+from app.api.agent_runtime import AgentRuntimePrincipal, concurrency_cap_detail, require_agent_creation_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
 from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user, refuse_driving_another_session
@@ -121,6 +121,7 @@ from src.source_access.session_origin import (
     mark_driven_by_foreign_principal,
     origin_for_request,
 )
+from src.voice.instructions import InstructionAccessDenied, InstructionsUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -504,7 +505,7 @@ async def create_agent_session(
     slug: str,
     body: CreateAgentSessionBody,
     request: Request,
-    principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
+    principal: AgentRuntimePrincipal = Depends(require_agent_creation_principal),
 ) -> dict:
     user, agent = principal.user, principal.agent
     manager = get_current_chat_manager()
@@ -526,7 +527,11 @@ async def create_agent_session(
             origin=await asyncio.to_thread(origin_for_request, request, user),
         )
     except ConcurrencyCapHit as exc:
-        raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+        raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+    except InstructionAccessDenied as exc:
+        raise HTTPException(status_code=403, detail={"code": exc.code, "message": str(exc)}) from exc
+    except InstructionsUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}) from exc
     except RuntimeError as exc:
         # `ChatManager.create_session` raises this specific message when
         # `chat.enabled` is false at the config level — normally unreachable
@@ -865,6 +870,9 @@ async def post_session_message(
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> StreamingResponse:
+    from app.api.agent_runtime import refuse_paused_agent
+
+    refuse_paused_agent(getattr(principal, "agent", None), (getattr(principal, "user", None) or {}).get("id"))
     _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
@@ -938,7 +946,7 @@ async def post_session_message(
             await manager.detach_sink(session_id, sink)
         finally:
             await _release_lease()
-        raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
+        raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
         # already returned successfully) — leaving it attached would leak it
@@ -1354,6 +1362,7 @@ async def download_session_artifact(
     belongs to a different session — same non-leaking posture
     `require_session_principal` already applies at the session level (a
     cross-agent PAT never even resolves a `principal` to get this far)."""
+    from app.api.chat_session_files import _ACTIVE_CONTENT_TYPES, _attachment_headers
     from app.chat.artifact_harvest import sanitize_filename
 
     row = agent_artifacts_repo().get(artifact_id)
@@ -1366,6 +1375,8 @@ async def download_session_artifact(
 
     safe_filename = sanitize_filename(row["filename"] or "")
     content_type = row.get("content_type") or "application/octet-stream"
+    if content_type.split(";")[0].strip().lower() in _ACTIVE_CONTENT_TYPES:
+        content_type = "application/octet-stream"
 
     if redirect and hasattr(store, "presign_get"):
         try:
@@ -1377,7 +1388,7 @@ async def download_session_artifact(
         else:
             return RedirectResponse(url=url, status_code=307)
 
-    headers = {"content-disposition": f'attachment; filename="{safe_filename}"'}
+    headers = _attachment_headers(safe_filename)
 
     # Off the event loop AND out of memory (Devin review round 5). The store's
     # reads are blocking network calls, so running them inline stalled every

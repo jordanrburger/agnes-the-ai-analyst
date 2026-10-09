@@ -1,0 +1,32 @@
+{
+  "path": "/admin/users",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Users",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_users.html",
+        "app/web/static/css/drawer.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/filter_toolbar.css"
+      ],
+      "react": [
+        "web/src/routes/admin/users.tsx",
+        "web/src/features/admin-users/"
+      ]
+    },
+    "shared": []
+  }
+}

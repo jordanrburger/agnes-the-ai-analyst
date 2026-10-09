@@ -9,6 +9,7 @@ import yaml
 from app.chat.types import Surface
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.source_access.test_query_passthrough import _BoomClientBqAccess, _RecordingAnalytics, _UserRunner
+from tests.helpers.analytics_catalog import GateCatalog
 
 SLUG = "viewer-app"
 TABLE_ID = "bq.fin.ue"
@@ -76,7 +77,7 @@ def world(tmp_path, monkeypatch, pg_engine):
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr(sa_bq, "get_bq_access", lambda: service)
     monkeypatch.setattr(sa_bq, "get_valid_access_token", lambda user_id, *, connection_key: (f"tok-{user_id}", 1))
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: _RecordingAnalytics(), raising=False)
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_RecordingAnalytics()), raising=False)
     runner = _UserRunner()
     monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", runner)
     upstream = _Upstream()

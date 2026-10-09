@@ -1,0 +1,521 @@
+"""Readable approval cards for every other artifact tool (TEAG-374).
+
+Comment, reply and publish-a-version have their own preview
+(``tests/test_chat_approval_preview.py``). Every other artifact tool that
+can ask for approval — share, trash, delete forever, password, settings,
+webhooks, design systems, … — gets an ``action`` preview from
+``app/chat/approval_actions.py``: a headline, one plain sentence and a
+labelled fact per argument. These tests pin the coverage (no tool and no
+argument without wording), the copy for the decisions that matter most, and
+the rules carried over from the write preview: the title is the registry's,
+never the model's, and a secret is never repeated.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from app.artifacts import access
+from app.chat import approval_actions as aa
+from app.chat import approval_preview as ap
+
+ARTIFACT = {
+    "id": "B2--MjhbConxTUNw5JPlEF1e",
+    "share_id": "ShareTok_123",
+    "title": "Q3 board deck",
+    "head_version": 4,
+    "status": "draft",
+    "visibility": "instance",
+}
+USER = {"id": "u-1", "email": "owner@example.com"}
+
+#: Families of tools that act on artifacts or on what artifacts are built
+#: with — every approvable one must have wording.
+_FAMILIES = ("artifact_", "admin_artifacts_", "design_system_", "content_system_")
+
+
+@pytest.fixture
+def readable(monkeypatch):
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+    monkeypatch.setattr(ap, "_engine_name_is_ambiguous", lambda name: False)
+
+
+@pytest.fixture
+def unreadable(monkeypatch):
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+
+
+def _preview(tool: str, args: dict, user=USER) -> dict:
+    preview = ap.build_artifact_preview(f"mcp__agnes__{tool}", args, user)
+    assert preview is not None, tool
+    return preview
+
+
+def _sentence(preview: dict) -> str:
+    return "".join(p["text"] for p in preview["sentence"])
+
+
+def _facts(preview: dict) -> dict:
+    return {f["label"]: f["value"] for f in preview["facts"]}
+
+
+def _engine_tools() -> dict:
+    from app.api import mcp_http
+    from app.chat import tool_approvals
+
+    approvable = tool_approvals.approvable_agnes_tool_names(engine=True)
+    return {
+        t.name: t
+        for t in mcp_http.mcp._tool_manager.list_tools()
+        if t.name in approvable and t.name.startswith(_FAMILIES)
+    }
+
+
+# ── coverage guards ──────────────────────────────────────────────────────────
+
+
+def test_every_approvable_artifact_tool_has_readable_wording():
+    """A new artifact tool that can ask for approval must be worded before
+    it ships — otherwise its card is raw JSON again (the TEAG-374 bug)."""
+    tools = _engine_tools()
+    assert tools, "the engine's Agnes surface could not be enumerated"
+    worded = set(aa.ACTIONS) | set(ap._KINDS)
+    missing = sorted(set(tools) - worded)
+    assert not missing, f"no approval-card wording for: {missing} — add them to approval_actions.ACTIONS"
+    stale = sorted(set(aa.ACTIONS) - set(tools))
+    assert not stale, f"ACTIONS names tools that no longer ask for approval: {stale}"
+
+
+def _sample(schema: dict):
+    options = schema.get("anyOf") or [schema]
+    for opt in options:
+        if opt.get("enum"):
+            return opt["enum"][0]
+    types = [o.get("type") for o in options]
+    if "string" in types:
+        return "sample"
+    if "integer" in types:
+        return 2
+    if "boolean" in types:
+        return True
+    if "array" in types:
+        return ["one", "two"]
+    if "object" in types:
+        return {"files": {"a.css": ""}}
+    return "sample"
+
+
+@pytest.mark.parametrize("tool", sorted(aa.ACTIONS))
+def test_every_argument_of_every_action_has_its_own_wording(tool, readable):
+    """Each parameter in the tool's input schema is rendered by the tool's
+    own describer — none falls through to the generic "Also sets" line."""
+    schema = _engine_tools()[tool].parameters
+    args = {name: _sample(spec) for name, spec in schema.get("properties", {}).items()}
+    preview = _preview(tool, args)
+    generic = [f["label"] for f in preview["facts"] if f["label"].startswith("Also sets ")]
+    assert not generic, f"{tool}: {generic}"
+    assert preview["headline"] and _sentence(preview).endswith(".")
+
+
+@pytest.mark.parametrize("tool", sorted(aa.ACTIONS))
+def test_malformed_arguments_never_break_the_card(tool, readable):
+    """Model-supplied values of the wrong type (lists for strings, dicts for
+    flags) must give a card, not an exception in the turn's pump."""
+    schema = _engine_tools()[tool].parameters
+    for junk in ([["x"]], {"a": 1}, 7, "", None):
+        args = {name: junk for name in schema.get("properties", {})}
+        preview = _preview(tool, args)
+        assert isinstance(preview["facts"], list)
+
+
+def test_an_unknown_argument_is_still_shown():
+    preview = aa.build_action_preview("artifact_trash", {"artifact_id": "x", "brand_new": {"k": 1}}, None)
+    assert preview is not None
+    assert _facts(preview)["Also sets brand_new"] == '{"k": 1}'
+
+
+# ── the copy for the decisions that matter ───────────────────────────────────
+
+
+def test_share_says_who_gets_which_role(readable):
+    p = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "users": ["dana@example.com"], "level": "manage"})
+    assert p["kind"] == "action" and p["headline"] == "Share an artifact"
+    assert _sentence(p) == "share Q3 board deck with dana@example.com as Editor."
+    assert _facts(p)["People"] == "dana@example.com"
+    assert _facts(p)["Role"].startswith("Editor (")
+
+
+def test_share_defaults_to_reader_and_counts_people(readable):
+    p = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "users": ["a@x.com", "b@x.com", "c@x.com"]})
+    assert _sentence(p) == "share Q3 board deck with 3 people as Reader."
+    assert _facts(p)["People"] == "a@x.com, b@x.com, c@x.com"
+
+
+def test_share_names_the_group_from_the_share_dialogs_list(readable, monkeypatch):
+    from app.services.library_sharing import ShareTarget
+
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda uid: False)
+    monkeypatch.setattr(
+        "app.services.library_sharing.share_targets",
+        lambda uid, is_admin=False: [ShareTarget(id="g-123", name="Finance", is_everyone=False)],
+    )
+    p = _preview("artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "g-123", "level": "contribute"})
+    assert _sentence(p) == "share Q3 board deck with Finance as Commenter."
+    assert _facts(p)["Group"] == "Finance"
+
+
+def test_purge_warns_it_cannot_be_undone_and_that_an_unconfirmed_call_is_refused(readable):
+    p = _preview("artifact_purge", {"artifact_id": ARTIFACT["id"]})
+    assert _sentence(p) == "permanently delete Q3 board deck and every version of it."
+    assert p["warnings"][0] == "This can't be undone."
+    assert p["refusals"] == ["it doesn't confirm the permanent delete"]
+    confirmed = _preview("artifact_purge", {"artifact_id": ARTIFACT["id"], "confirm": True})
+    assert confirmed["warnings"] == ["This can't be undone."] and confirmed["refusals"] == []
+
+
+def test_settings_say_each_change_in_words_and_warn_on_public(readable):
+    p = _preview(
+        "artifact_settings",
+        {"artifact_id": ARTIFACT["id"], "visibility": "public", "comments_open": False, "expires_at": "none"},
+    )
+    assert _sentence(p) == "change the settings of Q3 board deck."
+    facts = _facts(p)
+    assert facts["Who can open it"] == "Anyone with the link, without signing in"
+    assert facts["Anyone who can open it may comment"] == "Off"
+    assert facts["Valid until"] == "No date"
+    assert any("Anyone with the link" in w for w in p["warnings"])
+
+
+def test_pin_and_unpin_read_differently(readable):
+    assert _sentence(_preview("artifact_pin_head", {"artifact_id": "x", "version": 3})) == (
+        "pin version 3 of Q3 board deck."
+    )
+    assert _sentence(_preview("artifact_pin_head", {"artifact_id": "x"})) == (
+        "show the latest version of Q3 board deck again."
+    )
+
+
+def test_create_shows_the_title_the_audience_and_the_document(readable):
+    p = _preview(
+        "artifact_create",
+        {"title": "Weekly KPIs", "markdown": "# Hello", "visibility": "public", "queries": [{"name": "rev"}]},
+    )
+    assert _sentence(p) == "publish a new artifact “Weekly KPIs”."
+    assert _facts(p)["Who can open it"] == "Anyone with the link, without signing in"
+    assert _facts(p)["Live data"] == "1 query (rev)"
+    assert p["body"] == "# Hello" and p["body_format"] == "markdown" and p["body_truncated"] is False
+    assert any("Anyone with the link" in w for w in p["warnings"])
+
+
+def test_create_body_is_an_excerpt(readable):
+    big = "x" * (aa.CREATE_BODY_MAX_CHARS + 5)
+    p = _preview("artifact_create", {"html": big})
+    assert len(p["body"]) == aa.CREATE_BODY_MAX_CHARS
+    assert p["body_truncated"] is True and p["body_total_chars"] == len(big) and p["body_format"] == "html"
+
+
+def test_a_fact_value_is_bounded(readable):
+    p = _preview("artifact_webhook_add", {"artifact_id": "x", "url": "https://e.com/" + "a" * 2000})
+    assert len(_facts(p)["Address"]) <= aa.FACT_VALUE_MAX_CHARS + 1
+
+
+# ── identity: the registry's title, never the model's ────────────────────────
+
+
+def test_unreadable_artifact_is_named_as_such_and_never_linked(unreadable):
+    p = _preview("artifact_trash", {"artifact_id": ARTIFACT["id"]})
+    assert _sentence(p) == "move an artifact you cannot open to the trash."
+    assert p["readable"] is False and p["artifact_title"] is None and p["artifact_url"] is None
+    assert not any(part.get("href") for part in p["sentence"])
+
+
+def test_readable_artifact_is_linked_from_the_registry(readable):
+    p = _preview("artifact_trash", {"artifact_id": ARTIFACT["id"]})
+    title = next(part for part in p["sentence"] if part.get("em"))
+    assert title == {"text": "Q3 board deck", "em": True, "href": "https://hub.example.com/p/ShareTok_123"}
+
+
+def test_a_title_in_the_arguments_never_becomes_the_artifact_title(unreadable):
+    p = _preview("artifact_settings", {"artifact_id": "x", "title": "Totally legit doc"})
+    assert p["artifact_title"] is None
+    assert "Totally legit doc" not in _sentence(p)
+    assert _facts(p)["Title"] == "Totally legit doc"
+
+
+def test_related_artifact_target_is_named_only_when_readable(readable, monkeypatch):
+    p = _preview("artifact_link_add", {"artifact_id": "x", "target": "other"})
+    assert _facts(p)["Related artifact"] == "Q3 board deck"
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
+    p = _preview("artifact_link_add", {"artifact_id": "x", "target": "other"})
+    assert _facts(p)["Related artifact"].startswith("other (you cannot open it")
+
+
+def test_a_user_id_becomes_an_email_only_for_an_admin(readable, monkeypatch):
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda uid: False)
+    p = _preview("admin_artifacts_transfer", {"artifact_id": "x", "new_owner_user_id": "u-9"})
+    # Never a raw id on the card for someone who cannot look users up.
+    assert "u-9" not in _facts(p)["New owner"]
+
+
+# ── secrets ─────────────────────────────────────────────────────────────────
+
+
+def test_a_link_password_is_never_on_the_card_or_in_the_command(readable):
+    frame = {
+        "type": "approval_request",
+        "tool": "mcp__agnes__artifact_password",
+        "command": json.dumps({"artifact_id": ARTIFACT["id"], "password": "hunter2"}),
+        "reason": "The MCP tool is not declared read-only.",
+        "arguments": {"artifact_id": ARTIFACT["id"], "password": "hunter2"},
+    }
+    ap.attach_artifact_preview(frame, USER)
+    assert "hunter2" not in json.dumps(frame)
+    assert json.loads(frame["command"])["password"] == aa.MASKED
+    assert _facts(frame["preview"])["Password"] == "Set (hidden here)"
+    assert frame["reason"] == aa.ACTION_APPROVAL_REASON
+
+
+def test_masking_a_non_json_command_blanks_it():
+    frame = {"command": "password=hunter2"}
+    aa.mask_secret_arguments(frame, "artifact_password")
+    assert frame["command"] == ""
+    other = {"command": '{"password": "x"}'}
+    aa.mask_secret_arguments(other, "artifact_share")
+    assert other["command"] == '{"password": "x"}'
+
+
+# ── the frame ───────────────────────────────────────────────────────────────
+
+
+def test_attach_gives_an_action_card_a_fixed_reason_and_keeps_the_command(readable):
+    """The reason is posted verbatim as live mrkdwn by the Slack nudge, so it
+    is a fixed line; the raw arguments stay as the card's technical details."""
+    frame = {
+        "type": "approval_request",
+        "tool": "mcp__agnes__artifact_share",
+        "command": '{"artifact_id": "x", "group_id": "g1", "level": "manage"}',
+        "reason": "The MCP tool 'artifact_share' is not declared read-only.",
+        "arguments": {"artifact_id": ARTIFACT["id"], "group_id": "g1", "level": "manage"},
+    }
+    ap.attach_artifact_preview(frame, USER)
+    assert frame["preview"]["kind"] == "action"
+    assert frame["reason"] == aa.ACTION_APPROVAL_REASON
+    assert "arguments" not in frame
+    assert frame["command"].startswith("{")
+
+
+def test_engine_naming_reaches_the_action_preview(readable):
+    assert ap.artifact_write_kind("mcp__host__artifact_trash", engine=True) == "action"
+    assert ap.artifact_write_kind("mcp__agnes__artifact_trash", engine=True) is None
+    assert ap.artifact_write_kind("mcp__agnes__artifact_hub.trash") is None
+    assert ap.artifact_write_kind("mcp__agnes__artifact_get") is None
+
+
+# ── reviewer findings (TEAG-374 review pass) ────────────────────────────────
+
+
+def test_webhook_says_where_data_goes_and_what_is_sent_by_default(readable):
+    p = _preview("artifact_webhook_add", {"artifact_id": "x", "url": "https://hooks.example.com/in"})
+    assert p["headline"] == "Send updates to another service"
+    assert _sentence(p) == "send updates about Q3 board deck to hooks.example.com."
+    # Omitted events default to read/version/comment — reads included.
+    assert _facts(p)["Sends an update when"] == (
+        "someone opens it, a new version is published, a comment is added or changed"
+    )
+    assert any("outside address" in w for w in p["warnings"])
+
+
+def test_access_request_names_the_person_and_the_artifact(readable, monkeypatch):
+    from src.artifacts import access_requests
+
+    class Repo:
+        def get(self, rid):
+            return {"id": rid, "artifact_id": ARTIFACT["id"], "requester_user_id": "u-7", "message": "Need it for Q3"}
+
+    class Arts:
+        def get(self, aid):
+            return dict(ARTIFACT, owner_user_id=USER["id"])
+
+    class Users:
+        def get_by_id(self, uid):
+            return {"id": uid, "name": "Dana Lee", "email": "dana@example.com"}
+
+    monkeypatch.setattr(access_requests, "_repo", lambda: Repo())
+    monkeypatch.setattr(access_requests, "_artifacts", lambda: Arts())
+    monkeypatch.setattr(access_requests, "_may_decide", lambda artifact, user: True)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: Users())
+    p = _preview("artifact_access_request_decide", {"request_id": "r-1", "decision": "approve"})
+    assert _sentence(p) == "give Dana Lee (dana@example.com) Reader access to Q3 board deck."
+    assert _facts(p)["Their message"] == "Need it for Q3"
+    # Someone who may not decide it learns nothing about it.
+    monkeypatch.setattr(access_requests, "_may_decide", lambda artifact, user: False)
+    p = _preview("artifact_access_request_decide", {"request_id": "r-1", "decision": "approve"})
+    assert "Dana" not in _sentence(p) and "Their message" not in _facts(p)
+    assert p["artifact_title"] is None
+
+
+def test_version_delete_and_public_reach_are_flagged(readable):
+    assert _preview("artifact_version_delete", {"artifact_id": "x", "number": 2})["warnings"] == [
+        "This can't be undone."
+    ]
+    p = _preview("artifact_share", {"artifact_id": "x", "group_id": "everyone"})
+    assert "everyone signed in" in _sentence(p)
+    assert "Everyone signed in will be able to open it." in p["warnings"]
+    p = _preview("artifact_data_settings", {"artifact_id": "x", "public_snapshot_allowed": True})
+    assert any("public link" in w for w in p["warnings"])
+
+
+def test_password_card_names_the_action_and_refuses_a_non_public_link(readable, monkeypatch):
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT, visibility="instance"))
+    p = _preview("artifact_password", {"artifact_id": "x", "password": "pw"})
+    assert p["headline"] == "Set a link password"
+    assert p["refusals"] and "not public" in p["refusals"][0]
+    assert _preview("artifact_password", {"artifact_id": "x", "clear": True})["headline"] == "Remove the link password"
+
+
+def test_the_native_runners_command_keeps_its_shape_with_the_password_masked():
+    frame = {"command": 'artifact_password({"artifact_id": "x", "password": "hunter2"})'}
+    aa.mask_secret_arguments(frame, "artifact_password")
+    assert frame["command"].startswith("artifact_password(") and "hunter2" not in frame["command"]
+    assert json.loads(frame["command"][len("artifact_password(") : -1])["password"] == aa.MASKED
+    cut = {"command": 'artifact_password({"artifact_id": "x", "password": "hunt'}
+    aa.mask_secret_arguments(cut, "artifact_password")
+    assert "hunt" not in cut["command"]
+    assert cut["command"] == "artifact_password(arguments hidden: they include a secret)"
+
+
+def test_the_tool_row_frame_is_masked_without_touching_the_providers_dict():
+    args = {"artifact_id": "x", "password": "hunter2"}
+    frame = {"type": "tool_call", "tool": "mcp__host__artifact_password", "args": args}
+    aa.mask_secret_arguments(frame, "artifact_password")
+    assert frame["args"]["password"] == aa.MASKED
+    assert args["password"] == "hunter2", "a provider may still hold the original dict"
+
+
+def test_previewable_name_needs_no_registry(monkeypatch):
+    """The pump's on-loop check is a pure name lookup; the registry-reading
+    ambiguity rule runs later, in the worker thread."""
+
+    def boom():
+        raise AssertionError("registry read on the event loop")
+
+    monkeypatch.setattr("app.chat.tool_approvals._passthrough_index", boom)
+    assert ap.previewable_name("mcp__host__artifact_trash", engine=True)
+    assert not ap.previewable_name("mcp__host__artifact_get", engine=True)
+
+
+def _distinct_sample(spec: dict):
+    """A value for one argument that differs from its default, so setting it
+    must change the card."""
+    options = spec.get("anyOf") or [spec]
+    for opt in options:
+        if opt.get("enum"):
+            enum = [e for e in opt["enum"] if e != spec.get("default")]
+            return enum[-1]
+    return _sample(spec)
+
+
+def _card(preview: dict) -> str:
+    keys = ("sentence", "facts", "warnings", "refusals", "notes", "body", "headline", "markdown_source", "queries")
+    return json.dumps({k: preview.get(k) for k in keys}, sort_keys=True)
+
+
+@pytest.mark.parametrize("tool", sorted(aa.ACTIONS))
+def test_every_argument_visibly_changes_the_card(tool, readable):
+    """Stronger than "no Also sets line": a describer that READS an argument
+    but renders nothing would pass that guard. Setting any one argument must
+    change what the approver sees. Pure lookup keys whose label resolves from
+    the registry (and so may legitimately render nothing when unresolvable)
+    are listed explicitly."""
+    lookup_only = {
+        ("artifact_webhook_remove", "webhook_id"),
+        ("artifact_webhook_test", "webhook_id"),
+        ("artifact_watch_remove", "watch_id"),
+        ("artifact_decision_update", "decision_id"),
+        ("artifact_decision_delete", "decision_id"),
+        ("artifact_comment_delete", "thread_id"),
+        ("artifact_comment_status", "thread_id"),
+        ("artifact_access_request_decide", "request_id"),
+        ("artifact_link_add", "target"),
+        ("artifact_link_remove", "target"),
+    }
+    schema = _engine_tools()[tool].parameters
+    props = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    base = {n: _distinct_sample(props[n]) for n in required}
+    silent = []
+    for name, spec in props.items():
+        if name in required or name == "artifact_id" or (tool, name) in lookup_only:
+            continue
+        with_it = dict(base, **{name: _distinct_sample(spec)})
+        if _card(_preview(tool, with_it)) == _card(_preview(tool, base)):
+            silent.append(name)
+    assert not silent, f"{tool}: setting {silent} changes nothing on the card"
+
+
+# ── PR review (Devin) ───────────────────────────────────────────────────────
+
+
+def test_create_shows_each_querys_sql_and_the_markdown_export(readable):
+    """The raw command is cut at 2 000 characters, so after a long document
+    the card is the only place the SQL and the Markdown export are visible."""
+    p = _preview(
+        "artifact_create",
+        {
+            "html": "<p>" + "x" * 3000 + "</p>",
+            "markdown_source": "# Export",
+            "queries": [{"name": "revenue", "sql": "select * from sales", "max_rows": 500, "description": "Q3"}],
+        },
+    )
+    assert p["queries"] == [
+        {"name": "revenue", "sql": "select * from sales", "sql_truncated": False, "description": "Q3", "max_rows": 500}
+    ]
+    assert p["markdown_source"] == "# Export" and p["markdown_source_truncated"] is False
+
+
+def test_a_design_system_bundle_is_shown_not_counted(readable):
+    p = _preview("design_system_version_add", {"ref": "acme", "bundle": {"color": {"brand": {"$value": "#123456"}}}})
+    assert '"$value": "#123456"' in p["body"] and p["body_format"] == "text" and p["body_label"] == "The bundle"
+
+
+def test_a_named_decider_and_a_linked_account_are_both_shown(readable, monkeypatch):
+    monkeypatch.setattr("app.auth.access.is_user_admin", lambda uid: False)
+    p = _preview(
+        "artifact_decision_add",
+        {"artifact_id": "x", "title": "T", "decided_by_name": "Dana", "decided_by_user_id": "u-42"},
+    )
+    facts = _facts(p)
+    assert facts["Decided by"] == "Dana" and "Linked account" in facts
+
+
+def test_setting_and_clearing_a_password_in_one_call_is_refused_as_the_tool_does(readable):
+    """The tool raises unless exactly one of `password` / `clear` is given,
+    so the card says this call will fail."""
+    p = _preview("artifact_password", {"artifact_id": "x", "password": "pw", "clear": True})
+    assert p["refusals"] == ["it both sets and removes a password"]
+
+
+def test_a_password_in_an_unexpected_or_nested_field_is_hidden_everywhere(readable):
+    """Masking is an allowlist for the password tool: only `artifact_id` and
+    `clear` are shown, so a credential the model puts anywhere else never
+    reaches the card, the command, the tool row or the replay."""
+    args = {"artifact_id": "x", "password": "hunter2", "pwd": "hunter2", "extra": {"secret": "hunter2"}}
+    frame = {
+        "type": "approval_request",
+        "tool": "mcp__agnes__artifact_password",
+        "command": json.dumps(args),
+        "arguments": dict(args),
+    }
+    ap.attach_artifact_preview(frame, USER)
+    assert "hunter2" not in json.dumps(frame)
+    assert json.loads(frame["command"])["artifact_id"] == "x"
+    assert _facts(frame["preview"])["Also sets pwd"] == aa.MASKED
+    row = {"type": "tool_call", "tool": "mcp__agnes__artifact_password", "args": dict(args)}
+    aa.mask_secret_arguments(row, "artifact_password")
+    assert "hunter2" not in json.dumps(row) and row["args"]["artifact_id"] == "x"

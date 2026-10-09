@@ -4,7 +4,7 @@ Structural and pixel parity (``structure.spec.ts``, ``parity.spec.ts``) both
 render as an authenticated admin. Neither exercises what a role actually gets
 back — an anonymous 401, a non-admin 403, an admin's real 302 when a switch
 is off — for the SPA shell handler versus the Jinja handler it mirrors. This
-suite forces EVERY route in ``web/spa-routes.json`` to ``spa: True`` (most are
+suite forces EVERY registered SPA route to ``spa: True`` (most are
 ``spa: False`` on ``main`` today; forcing means the check runs ahead of the
 next flip, not only on the one route already live) and asserts the status
 code — and, for a redirect, the ``Location`` — comes back identical for both
@@ -32,9 +32,6 @@ from tests.test_admin_mcp_tool_grants_page import mk_mcp_tool
 from tests.test_web_admin_package_detail import _mk_pkg
 from tests.test_web_semantic_layer_browse import _seed_model
 
-# The single-param path template contract `web/spa-routes.json` documents
-# (FastAPI's own `{name}` spelling) — mirrors `app/web/spa.py::_PARAM_RE`
-# without reaching into that module's private symbol.
 _PARAM_RE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 _ROUTES = load_spa_routes()
@@ -57,9 +54,6 @@ def _forced_spa_app(tmp_path_factory):
     mp.setenv("DATA_DIR", str(data_dir))
     mp.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
 
-    # `create_app()` resolves the module-level `spa_router` name at CALL
-    # time, so patching it here — before calling `create_app()` — is enough
-    # to force every route without touching `web/spa-routes.json` itself.
     forced_routes = [dataclasses.replace(route, spa=True) for route in _ROUTES]
     mp.setattr(main_module, "spa_router", build_spa_router(forced_routes))
 
@@ -148,3 +142,22 @@ def _normalize_location(location: str) -> str:
     first, then drop every occurrence of the prefix substring — safe because nothing
     else this suite's routes redirect to legitimately contains ``/_legacy``."""
     return unquote(location).replace(LEGACY_MIRROR_PREFIX, "")
+
+
+_STORE_EXAMPLES = next(r for r in _ROUTES if r.path == "/store/examples")
+
+
+@pytest.mark.parametrize("role", _ROLES)
+def test_store_examples_serves_the_shell_to_every_signed_in_role(_forced_spa_app, role):
+    client = _forced_spa_app["client"]
+    resp = client.get(_STORE_EXAMPLES.path, headers=_headers(_forced_spa_app, role), follow_redirects=False)
+    if role == "anonymous":
+        assert resp.status_code == 302, resp.status_code
+        assert _normalize_location(resp.headers["location"]).startswith("/login"), resp.headers["location"]
+        return
+    assert resp.status_code == 200, resp.text
+    assert 'id="agnes-spa"' in resp.text
+    assert (
+        client.get(f"{LEGACY_MIRROR_PREFIX}{_STORE_EXAMPLES.path}", headers=_headers(_forced_spa_app, role)).status_code
+        == 404
+    )

@@ -26,10 +26,16 @@ LONG_URL_NAME = "https://example.com/" + "a" * 180
 _SCROLL_OVERFLOW = "document.documentElement.scrollWidth - window.innerWidth"
 
 
+def _no_browser(reason: str) -> None:
+    if os.environ.get("AGNES_REQUIRE_BROWSER"):
+        pytest.fail(f"{reason} (AGNES_REQUIRE_BROWSER is set)")
+    pytest.skip(reason)
+
+
 @pytest.fixture(scope="module")
 def browser():
     if not PLAYWRIGHT_AVAILABLE:
-        pytest.skip("playwright not installed")
+        _no_browser("playwright not installed")
     pw = sync_playwright().start()
     try:
         launched = pw.chromium.launch(
@@ -38,7 +44,7 @@ def browser():
         )
     except PlaywrightError as exc:
         pw.stop()
-        pytest.skip(f"chromium not available: {exc}")
+        _no_browser(f"chromium not available: {exc}")
     yield launched
     launched.close()
     pw.stop()
@@ -49,8 +55,8 @@ def open_page(browser, seeded_app):
     client = seeded_app["client"]
     contexts = []
 
-    def open_at(path: str, viewport: dict, token: str | None):
-        context = browser.new_context(viewport=viewport)
+    def open_at(path: str, viewport: dict, token: str | None, **context_options):
+        context = browser.new_context(viewport=viewport, **context_options)
         contexts.append(context)
 
         def serve(route):
@@ -229,10 +235,10 @@ DESKTOP = {"width": 1440, "height": 900}
 
 _CHAT_TABLE_ANSWER = """Documents that cover sponsor diligence:
 
-| Document | What it covers | Status |
-|---|---|---|
-| Sponsor diligence checklist 2026 | Every question we ask a sponsor before an LOI, grouped by workstream | Approved by the IC |
-| Technology due diligence template | The scoring rubric for tech DD, with weights per area and the red flags | Draft, under review |
+| Document | What it covers | Status | Owner | Last reviewed |
+|---|---|---|---|---|
+| Sponsor diligence checklist 2026 | Every question we ask a sponsor before an LOI, grouped by workstream | Approved by the IC | Deal team | 2026-03-14 |
+| Technology due diligence template | The scoring rubric for tech DD, with weights per area and the red flags | Draft, under review | Tech DD lead | 2026-04-02 |
 """
 
 _CHAT_GEOMETRY = """() => {
@@ -260,7 +266,7 @@ def _enable_chat(seeded_app):
     state.chat_repo = ChatRepository(None) if use_pg() else chat_session_repo()
 
 
-def _open_chat_thread(open_page, seeded_app, viewport):
+def _open_chat_thread(open_page, seeded_app, viewport, **context_options):
     from app.chat.types import Surface
     from src.repositories import chat_message_repo, chat_session_repo
 
@@ -274,7 +280,7 @@ def _open_chat_thread(open_page, seeded_app, viewport):
     messages.append_message(session_id=session.id, role="user", content="which documents cover sponsor diligence?")
     messages.append_message(session_id=session.id, role="assistant", content=_CHAT_TABLE_ANSWER)
 
-    page = open_page(f"/chat?session={session.id}", viewport, seeded_app["admin_token"])
+    page = open_page(f"/chat?session={session.id}", viewport, seeded_app["admin_token"], **context_options)
     page.wait_for_selector(".cloud-chat-table-wrap[data-cue-bound='1']")
     page.wait_for_selector("#chat-thread-agent:not([hidden])")
     return page
@@ -411,9 +417,8 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
     [
         ("/library", "analyst_token", "#lib-search"),
         ("/semantic-layer", "analyst_token", "#sl-search"),
-        ("/documentation", "analyst_token", ".search-input"),
     ],
-    ids=["toolbar-search", "semantic-layer-search", "search-input"],
+    ids=["toolbar-search", "semantic-layer-search"],
 )
 def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_app, path, token_key, selector):
     page = open_page(path, PHONE, seeded_app[token_key])
@@ -422,6 +427,17 @@ def test_text_fields_are_16px_on_a_phone_so_ios_does_not_zoom(open_page, seeded_
         "(sel) => [...document.querySelectorAll(sel)].map(e => getComputedStyle(e).fontSize)", selector
     )
     assert sizes and all(size == "16px" for size in sizes), sizes
+
+
+@pytest.mark.parametrize(
+    ("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"]
+)
+def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(
+    open_page, seeded_app, touch, composer_focused
+):
+    page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
+    focused = page.evaluate("() => document.activeElement && document.activeElement.id")
+    assert (focused == "chat-input") is composer_focused, focused
 
 
 def test_chat_phone_header_stays_hidden_without_a_thread(open_page, seeded_app):

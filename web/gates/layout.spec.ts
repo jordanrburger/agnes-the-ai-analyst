@@ -66,14 +66,17 @@ test.describe('layout: detection', () => {
 
 test.describe('layout: React pages have no stacked frames, padding or unstyled links', () => {
   if (spaRoutes.length === 0) {
-    test('no spa:true route in web/spa-routes.json yet', () => {
+    test('no spa:true route in web/pages yet', () => {
       test.skip(true, 'nothing has been flipped to React')
     })
   }
   for (const route of spaRoutes) {
     const entry = manifest.pages.find((p) => p.path === route.path)
     test(route.path, async ({ page }) => {
-      test.skip(!entry, `${route.path} is not in web/gates/pages.json — the parity gate reports it`)
+      test.skip(
+        !entry,
+        `${route.path} has no gate record in web/pages — the parity gate reports it`,
+      )
       test.skip(Boolean(entry!.skip), entry!.skip)
       const path = await runSeed(page, entry!, manifest)
       await installClock(page, entry!, manifest)

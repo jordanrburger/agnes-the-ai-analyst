@@ -39,6 +39,11 @@ features in future versions.
 
 ## How Candidates Are Detected
 
+> **Removed (#3838, M7 part A).** The `CLAUDE.local.md` collector, the transcript
+> verification detector, the `memory-curator` policy profile and the detection dry run
+> described in this section no longer exist. The rest of this document describes the
+> legacy item store and delivery, which the corporate memory rebuild replaces.
+
 Two extraction paths feed the review queue:
 
 - **Session transcripts** — the verification detector
@@ -73,6 +78,11 @@ both editable at `/admin/server-config`:
 ---
 
 ## Detection as an editable, observable "agent" (issue #1971)
+
+> **Removed (#3838, M7 part A).** The `CLAUDE.local.md` collector, the transcript
+> verification detector, the `memory-curator` policy profile and the detection dry run
+> described in this section no longer exist. The rest of this document describes the
+> legacy item store and delivery, which the corporate memory rebuild replaces.
 
 The session-transcript detector's DETECTION POLICY — what counts as a
 correction/confirmation/unprompted definition, and what counts as reusable
@@ -653,7 +663,7 @@ corporate_memory:
   # Items past this date appear in "Needs re-review" queue
   review_period_months: 6
 
-  # Keep one Notifications item for every admin while items wait for review
+  # Send every admin a Notifications item for each new item that waits for review
   notify_on_new_items: true
 
 # User groups for audience targeting

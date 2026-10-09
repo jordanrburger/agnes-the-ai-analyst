@@ -252,12 +252,11 @@ def test_cli_auth_http_round_trip_via_kv_redis(seeded_app, redis_coordination):
 
     r = client.post(
         "/cli/auth/start",
-        data={"port": 54322, "state": "s" * 24},
+        json={"port": 54322, "state": "s" * 24},
         headers={"Authorization": f"Bearer {token}"},
-        follow_redirects=False,
     )
-    assert r.status_code == 303, r.text
-    q = parse_qs(urlparse(r.headers["location"]).query)
+    assert r.status_code == 200, r.text
+    q = parse_qs(urlparse(r.json()["redirect_url"]).query)
     code = q["code"][0]
 
     first = client.post("/cli/auth/exchange", json={"code": code})

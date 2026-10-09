@@ -15,6 +15,7 @@ loosen the guard.
 from __future__ import annotations
 
 import pytest
+from tests.helpers.analytics_catalog import GateCatalog
 
 
 # ---------------------------------------------------------------------------
@@ -877,7 +878,7 @@ def test_endpoint_executes_rewritten_sql_against_analytics(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -924,7 +925,7 @@ def test_endpoint_passes_original_sql_when_no_bq_table(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -969,7 +970,7 @@ def test_endpoint_wraps_rewritten_sql_with_outer_limit(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -1026,7 +1027,7 @@ def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -1244,7 +1245,7 @@ def test_fallback_does_not_trigger_on_user_column_typo(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -1287,7 +1288,7 @@ def test_endpoint_does_not_fall_back_on_non_parse_errors(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -1335,7 +1336,7 @@ def test_endpoint_backtick_only_path_wraps_not_local_parse(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 
@@ -1395,7 +1396,7 @@ def test_endpoint_accepts_leading_comment_and_wraps_bq_remote(
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: _StubAnalytics(),
+        lambda: GateCatalog(_StubAnalytics()),
         raising=False,
     )
 

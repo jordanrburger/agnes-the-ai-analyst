@@ -1,9 +1,11 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
 import { PageHeader } from './PageHeader'
+import { PaneHostContext } from './PaneHost'
 import { SectionTabs } from './SectionTabs'
 import type { QueryLike } from './IndexPage'
 
@@ -153,6 +155,43 @@ describe('IndexPage — filter slot', () => {
     expect(filter.closest('.index-toolbar')).not.toBeNull()
     expect(end).not.toBeNull()
     expect(end).not.toContainElement(filter)
+  })
+})
+
+describe('IndexPage — hosted in a pane', () => {
+  const hosted = (ui: ReactElement) =>
+    render(<PaneHostContext.Provider value={{ element: null }}>{ui}</PaneHostContext.Provider>)
+
+  it('drops the hero and its intro but keeps the page notice and the header actions', () => {
+    hosted(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        header={{
+          title: 'Studio suggestions',
+          subtitle: 'Hero line',
+          actions: <button type="button">Act</button>,
+        }}
+        intro={<p>Hero intro</p>}
+        notice={<p>Setup callout</p>}
+      />,
+    )
+    expect(screen.queryByRole('heading', { name: 'Studio suggestions' })).toBeNull()
+    expect(screen.queryByText('Hero line')).toBeNull()
+    expect(screen.queryByText('Hero intro')).toBeNull()
+    expect(screen.getByText('Setup callout')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Act' })).toBeInTheDocument()
+  })
+
+  it('opens in the cards layout when the page offers one', () => {
+    window.localStorage.clear()
+    hosted(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'rows-test' }}
+      />,
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
   })
 })
 

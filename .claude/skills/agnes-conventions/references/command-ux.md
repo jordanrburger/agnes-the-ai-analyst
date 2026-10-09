@@ -43,7 +43,9 @@ work — that is worse than not having the flag.
 | `agnes docs list` | the user documentation ships inside the server image (`app/user_docs/`) and is filtered by which features that instance has on; there is no local copy. Output ends with `source: server`. |
 | `agnes changelog` | the product changelog is the server's own shipped `CHANGELOG.md` + pending fragments, never pulled locally; output ends with `source: server`. |
 | `agnes notifications list` | the notification inbox is per-user server app-state, never pulled locally; output ends with `source: server`. |
-| `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the snapshot's refresh time and ends with `source: server`. |
+| `agnes wallet discover` | the x402 discovery catalog is mirrored into server app-state on a schedule and searched there, never pulled locally; output names the server searched and the snapshot's refresh time, warns on stderr when the snapshot is stale, and ends with `source: server`. |
+| `agnes admin wallet catalog status\|refresh` | the catalog copy and its sync state are server app-state and the refresh is a server job; `status` ends with `source: server`. |
+| `agnes admin kai e2b-key status` | the key's presence lives in the server's secrets vault and the domain in its config overlay, never pulled locally; output ends with `source: server`. |
 | `agnes admin wallet overview\|purchases\|purchase\|reconciliation\|ledger\|exposure\|mandates\|mandate show\|funding-users\|people\|agents\|allowance list\|merchants\|trend\|top\|notice show\|notice-settings` | Agent Wallet records, ledger and controls are server app-state, never pulled locally; text output ends with `source: server`. |
 
 Reference implementations: `cli/commands/query.py` (`--scope auto` with
@@ -68,6 +70,27 @@ already exist but are never added to new commands.
 
 Dependent flags must not be silently ignored — either make the implied flag
 implicit (`catalog --show` implies `--metrics`) or error loudly.
+
+## `--json` list shapes
+
+Existing `--json` list shapes are a compatibility promise and do not change:
+some commands print the server body verbatim (a bare array, `{"data": …}`,
+`{"sessions": …, "next_cursor"}`), some unwrap an envelope to a bare array,
+and some build their own (`{"items", "count"}`, `{"allowances", "total",
+"complete"}`). Scripts read them with `jq '.[]'` or `.items`, so unifying them
+would break those scripts.
+
+- A **new** REST list contract returns the standard envelope
+  `{"data": [...], "has_more": bool, "next_cursor": str | null}` (the shape of
+  `AgentRunListOut` in `app/api/agent_runtime.py`), and a new CLI list
+  command's `--json` passes that body through unchanged.
+- Changing an existing shape is a deliberate `**BREAKING**` changelog entry,
+  never a side effect of another change.
+- Adding a field to an existing row is not a shape change. A row that names
+  something the web app can open carries a relative `url` (conversations and
+  agent runs: `/chat?session=<id>`, `null` when there is none); `--json`
+  keeps it relative and human output prints the absolute link
+  (`cli.config.conversation_link`).
 
 ## Error hints ("not found" must point forward)
 
@@ -115,6 +138,9 @@ next correct step, not just echo the server error:
 - [ ] Output labels result origin; degraded scope prints a warning.
 - [ ] Flags: positional term, `--limit`, `--json`; no new `--k`/`--q`/boolean
       scope flags.
+- [ ] A new list contract uses the `{"data", "has_more", "next_cursor"}`
+      envelope; no existing `--json` shape changed without a `**BREAKING**`
+      changelog entry.
 - [ ] "Not found" paths hint the next step (shared helpers where they exist).
 - [ ] MCP: foundation tool added via `foundation_tools.py` +
       `FOUNDATION_TOOL_NAMES`; parity test green; docstring documents scope.

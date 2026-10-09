@@ -581,6 +581,8 @@ def is_admin_session(user) -> bool:
     """
     if not user or isinstance(user, PRINCIPAL_TYPES):
         return False
+    if isinstance(user, dict) and user.get("admin_gate_closed"):
+        return False
     if not is_user_admin(user["id"]):
         return False
     from app.auth.elevation import elevation_paused
@@ -738,6 +740,13 @@ def require_wallet_spending_enabled() -> None:
 
     if not switch_value("wallet"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
+
+
+def require_voice_calls_enabled() -> None:
+    from src.voice.config import voice_config
+
+    if not voice_config().enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "voice_calls_disabled"})
 
 
 WALLET_READ_IDS: tuple[str, ...] = ("default", "finance-investigate", "finance-read")

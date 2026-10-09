@@ -2,7 +2,8 @@ import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
-import { ProseView, type ProseNav } from './ProseView'
+import { DetailPage } from './DetailPage'
+import { ProseBlock, ProseView, type ProseNav } from './ProseView'
 
 interface Doc {
   title: string
@@ -199,7 +200,14 @@ describe('ProseView — document', () => {
   })
 })
 
-describe('ProseView — untrusted Markdown', () => {
+function block(markdown: string) {
+  return render(<ProseBlock source={markdown} />)
+}
+
+describe.each([
+  ['ProseView', view],
+  ['ProseBlock', block],
+])('%s — untrusted Markdown', (_name, renderMarkdown) => {
   const ATTACK = [
     'before',
     '<script>window.__pwned = 1</script>',
@@ -218,7 +226,7 @@ describe('ProseView — untrusted Markdown', () => {
   ].join('\n\n')
 
   it('renders no script, frame, handler or image element from raw HTML or an unsafe image source', () => {
-    const { container } = view(ATTACK)
+    const { container } = renderMarkdown(ATTACK)
     expect(container.querySelector('script')).toBeNull()
     expect(container.querySelector('iframe')).toBeNull()
     expect(container.querySelector('img[src]')).toBeNull()
@@ -228,7 +236,7 @@ describe('ProseView — untrusted Markdown', () => {
   })
 
   it('never emits a link or source whose scheme is javascript or data', () => {
-    const { container } = view(ATTACK)
+    const { container } = renderMarkdown(ATTACK)
     const targets = [...container.querySelectorAll('[href], [src]')].map(
       (el) => el.getAttribute('href') ?? el.getAttribute('src') ?? '',
     )
@@ -238,7 +246,7 @@ describe('ProseView — untrusted Markdown', () => {
   })
 
   it('still renders the safe text around the attack', () => {
-    view(ATTACK)
+    renderMarkdown(ATTACK)
     expect(screen.getByText('before')).toBeInTheDocument()
     expect(screen.getByText('after')).toBeInTheDocument()
   })
@@ -281,5 +289,42 @@ describe('ProseView — cards layout', () => {
     const { container } = view(GUIDE, { layout: 'cards', toc: true })
     expect(container.querySelector('#install')).not.toBeNull()
     expect(container.querySelector('#detail')).not.toBeNull()
+  })
+})
+
+describe('ProseBlock', () => {
+  it('renders a Markdown block with the same headings, callouts and steps as ProseView', () => {
+    block('## Install\n\n> [!WARNING]\n> Needs admin.\n\n1. Sign in\n2. Pull\n')
+    expect(screen.getByRole('heading', { level: 2, name: 'Install' }).id).toBe('install')
+    expect(screen.getByText('Needs admin.').closest('.note--warn')).not.toBeNull()
+    expect(screen.getByRole('list')).toHaveClass('prose-view__steps')
+  })
+
+  it('renders no page chrome of its own', () => {
+    const { container } = block('Just text.')
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
+    expect(container.querySelector('.prose-view, article, nav')).toBeNull()
+    expect(screen.getByText('Just text.')).toBeInTheDocument()
+  })
+
+  it('renders a Markdown section body on a DetailPage', () => {
+    render(
+      <DetailPage<{ name: string; readme: string }>
+        query={{
+          data: { name: 'Plugin', readme: '## Usage\n\nRun `agnes pull`.' },
+          isPending: false,
+          isError: false,
+        }}
+        header={(item) => ({ eyebrow: 'Plugin', title: item.name })}
+        sections={(item) => [
+          { id: 'readme', title: 'README', body: <ProseBlock source={item.readme} /> },
+        ]}
+        loading={<p>Loading</p>}
+        notFound={<p>Missing</p>}
+      />,
+    )
+    const section = document.getElementById('readme')!
+    expect(within(section).getByRole('heading', { name: 'Usage' })).toHaveAttribute('id', 'usage')
+    expect(within(section).getByText('agnes pull')).toBeInTheDocument()
   })
 })

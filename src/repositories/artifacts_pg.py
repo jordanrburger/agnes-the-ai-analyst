@@ -21,7 +21,6 @@ public for exactly that reason.
 from __future__ import annotations
 
 import json
-import secrets
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -31,6 +30,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts import ids
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
@@ -43,7 +43,8 @@ _PUB_COLS = (
     "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, chat_suggested_questions, created_at, updated_at"
+    "chat_enabled, chat_agent_id, chat_suggested_questions, cover_key, cover_sha256, cover_updated_at, "
+    "created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -220,15 +221,21 @@ _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AN
 
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
-_ACCESS_LABEL = """CASE
-  WHEN p.visibility = 'public' THEN 'public'
-  WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
+_ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
   WHEN EXISTS (SELECT 1 FROM resource_grants eg WHERE eg.resource_type = 'artifact' AND eg.resource_id = p.id AND eg.scope = 'everyone') THEN 'everyone'
   WHEN NOT EXISTS (SELECT 1 FROM resource_grants lg WHERE lg.resource_type = 'artifact' AND lg.resource_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM artifact_grants lag WHERE lag.artifact_id = p.id)
    AND NOT EXISTS (SELECT 1 FROM artifact_user_grants lug WHERE lug.artifact_id = p.id)
   THEN 'only_owner'
-  ELSE 'selected'
+  ELSE 'selected'"""
+
+_ACCESS_LABEL = f"""CASE
+  WHEN p.visibility = 'public' THEN 'public'
+  {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
+END"""
+
+_ACCESS_LABEL_SIGNED_IN = f"""CASE
+  {_ACCESS_LABEL_SIGNED_IN_BRANCHES}
 END"""
 
 _TOPIC_SQL = "lower(btrim(regexp_replace(kw.k, '\\s+', ' ', 'g')))"
@@ -312,6 +319,7 @@ class ArtifactsPgRepository:
         title: str,
         visibility: str,
         instance_audience: str,
+        artifact_id: str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu: bool,
@@ -328,7 +336,7 @@ class ArtifactsPgRepository:
         not the other: the id is the stable handle every internal reference
         uses, the share id is the part of the public URL a rotation burns.
         """
-        pub_id = secrets.token_urlsafe(18)
+        pub_id = artifact_id or ids.new_id()
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -557,8 +565,11 @@ class ArtifactsPgRepository:
                    hv.summary AS head_summary,
                    hv.keywords AS head_keywords,
                    hv.summary_source AS head_summary_source,
+                   hv.cover_key AS head_cover_key,
+                   hv.cover_sha256 AS head_cover_sha256,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
+                   {_ACCESS_LABEL_SIGNED_IN} AS signed_in_access_label,
                    {_I_WATCH} AS i_watch,
                    (SELECT COUNT(*) FROM artifact_webhooks wh WHERE wh.artifact_id = p.id AND wh.active) AS webhook_count,
                    {rank_col}
@@ -975,6 +986,24 @@ class ArtifactsPgRepository:
         statement, params = _settings_update(fields)
         conn.execute(statement, {**params, "__id": artifact_id})
 
+    def replace_cover(
+        self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None
+    ) -> tuple[dict[str, Any], str | None]:
+        with self._engine.begin() as conn:
+            previous = conn.execute(
+                sa.text("SELECT cover_key FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id}
+            ).scalar_one_or_none()
+            conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET cover_key = :key, cover_sha256 = :sha, "
+                    "cover_updated_at = current_timestamp WHERE id = :id"
+                ),
+                {"key": cover_key, "sha": cover_sha256, "id": artifact_id},
+            )
+            if previous and previous != cover_key:
+                self.enqueue_blob_deletions(conn, artifact_id, [previous])
+        return self.get(artifact_id), previous  # type: ignore[return-value]
+
     def clear_chat_agent(self, agent_id: str) -> int:
         """Unpin ``agent_id`` from every artifact whose ``chat_agent_id`` names
         it; returns how many rows moved.
@@ -996,7 +1025,7 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = secrets.token_urlsafe(18)
+        share_id = ids.new_id()
         with self._engine.begin() as conn:
             # The generation moves in the SAME statement: rotation exists to
             # cut off everyone holding the old URL, and a data token minted
@@ -1249,6 +1278,8 @@ class ArtifactsPgRepository:
         html_bytes: int,
         source_bytes: int,
         html_sha256: str | None,
+        cover_key: str | None = None,
+        cover_sha256: str | None = None,
     ) -> None:
         """Flip a ``reserved`` row to ``live`` once the blob is up.
 
@@ -1263,6 +1294,7 @@ class ArtifactsPgRepository:
                 """
                 UPDATE artifact_versions
                    SET state = :state, html_bytes = :hb, source_bytes = :sb, html_sha256 = :sha,
+                       cover_key = :cover_key, cover_sha256 = :cover_sha256,
                        finalized_at = current_timestamp
                  WHERE artifact_id = :pid AND number = :n AND state = 'reserved'
                 """
@@ -1272,6 +1304,8 @@ class ArtifactsPgRepository:
                 "hb": html_bytes,
                 "sb": source_bytes,
                 "sha": html_sha256,
+                "cover_key": cover_key,
+                "cover_sha256": cover_sha256,
                 "pid": artifact_id,
                 "n": number,
             },
@@ -1691,13 +1725,27 @@ class ArtifactsPgRepository:
                     # unioned in even though another repository owns the last
                     # table, because leaving them out would have the GC delete
                     # live data.
-                    "SELECT html_key AS k FROM artifact_versions "
+                    "SELECT cover_key AS k FROM artifact_versions WHERE cover_key IS NOT NULL "
+                    "UNION SELECT cover_key AS k FROM artifacts WHERE cover_key IS NOT NULL "
+                    "UNION SELECT html_key AS k FROM artifact_versions "
                     "UNION SELECT source_key AS k FROM artifact_versions WHERE source_key IS NOT NULL "
                     "UNION SELECT queries_key AS k FROM artifact_versions WHERE queries_key IS NOT NULL "
                     "UNION SELECT object_key AS k FROM artifact_data_snapshots"
                 )
             ).scalars()
             return {k for k in rows if k}
+
+    def card_inputs(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.title, v.summary AS head_summary, COALESCE(u.name, u.email) AS owner_name "
+                    "FROM artifacts p "
+                    "LEFT JOIN artifact_versions v ON v.artifact_id = p.id AND v.number = p.head_version "
+                    "LEFT JOIN users u ON u.id = p.owner_user_id"
+                )
+            ).mappings()
+            return [dict(r) for r in rows]
 
     def data_generations(self) -> dict[str, int]:
         """``{artifact id: latest committed live-data generation}`` for every
@@ -2897,12 +2945,19 @@ class ArtifactsPgRepository:
 
     def _version_keys(self, conn: Connection, artifact_id: str) -> list[str]:
         rows = conn.execute(
-            sa.text("SELECT html_key, source_key, queries_key FROM artifact_versions WHERE artifact_id = :id"),
+            sa.text(
+                "SELECT html_key, source_key, queries_key, cover_key FROM artifact_versions WHERE artifact_id = :id"
+            ),
             {"id": artifact_id},
         ).all()
         keys: list[str] = []
-        for html_key, source_key, queries_key in rows:
-            for key in (html_key, source_key, queries_key):
+        for html_key, source_key, queries_key, cover_key in rows:
+            for key in (html_key, source_key, queries_key, cover_key):
                 if key:
                     keys.append(key)
+        artifact_cover = conn.execute(
+            sa.text("SELECT cover_key FROM artifacts WHERE id = :id"), {"id": artifact_id}
+        ).scalar_one_or_none()
+        if artifact_cover:
+            keys.append(artifact_cover)
         return keys

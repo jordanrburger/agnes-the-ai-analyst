@@ -139,7 +139,6 @@ class TestRegistration:
             "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
-            "corporate-memory",
             "jira-refresh",
             "jira-org-refresh",
             "ducklake-maintenance",
@@ -158,6 +157,8 @@ class TestRegistration:
             "wallet-catalog-sync",
             "agent-job-deliveries",
             "agent-job-sweep",
+            "voice-call-post",
+            "voice-call-sweep",
             "artifacts-refresh",
             "artifact-webhook-deliver",
             "artifact-watch-deliver",
@@ -174,11 +175,13 @@ class TestRegistration:
             "corpus-extraction-shard",
             "sharepoint-acl-sync",
             "sharepoint-subtree-sweep",
+            "sharepoint-folder-reindex",
             "sharepoint-facts-extraction",
-            "next-action-mining",
+            "corporate-memory-improve",
             "support-sync",
             "session-topics-assign",
             "session-topics-fit",
+            "chat-upload-pdf-convert",
         }
 
 

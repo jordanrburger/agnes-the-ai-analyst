@@ -2,6 +2,8 @@
   "routes": {
     "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses",
     "artifacts-filters.tsx": "Artifacts list with saved-view tabs, a Display menu that groups and picks row properties, and a server-searched table with client-side facets, which IndexPage's toolbar, client-side search and facet model do not express",
-    "artifacts-access.tsx": "Single-purpose request form whose states (form, pending, declined) are server-computed and whose textarea needs a length cap with a live counter, which FormPage's field kinds do not carry"
+    "artifacts-access.tsx": "Single-purpose request form whose states (form, pending, declined) are server-computed and whose textarea needs a length cap with a live counter, which FormPage's field kinds do not carry",
+    "inbox.tsx": "List beside a pane that hosts the selected item's own page, with keyboard selection and a phone list-then-full-screen flow, which no IndexPage or DetailPage layout expresses",
+    "privacy.tsx": "Signed-out static page in the bare chrome that reuses the pv-* markup of the in-app privacy modal; no archetype renders without the app chrome"
   }
 }

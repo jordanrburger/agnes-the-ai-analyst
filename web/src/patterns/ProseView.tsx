@@ -202,7 +202,13 @@ function ScrollToHash({ source }: { source: string }) {
 
 const MIN_TOC_ENTRIES = 2
 
-function Prose({ source, toc, layout }: { source: string; toc: boolean; layout: ProseLayout }) {
+export interface ProseBlockProps {
+  source: string
+  toc?: boolean
+  layout?: ProseLayout
+}
+
+export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlockProps) {
   const outline = useMemo(() => outlineOf(source), [source])
   const plugins = useMemo(
     () =>
@@ -255,8 +261,8 @@ export function ProseView<T>({
       {sibling && <SiblingNav nav={sibling} />}
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
-        {notes?.(entity)}
-        <Prose source={source(entity)} toc={toc} layout={layout} />
+        {notes && <div className="prose-view__notes">{notes(entity)}</div>}
+        <ProseBlock source={source(entity)} toc={toc} layout={layout} />
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
     </div>

@@ -68,7 +68,7 @@ export interface FacetFilterProps<T> {
   /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
   menu?: FacetMenu
   counts?: boolean
-  trigger?: 'filter' | 'add'
+  trigger?: 'filter' | 'add' | 'icon'
 }
 
 interface Box {
@@ -299,7 +299,12 @@ export function FacetFilter<T>({
   trigger = 'filter',
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
-  const { open, setOpen, openCat, setOpenCat, single } = menu ?? own
+  const { open, setOpen, openCat, setOpenCat, single, openAt } = menu ?? own
+  const onlyFacet = facets.length === 1 ? facets[0] : undefined
+  const toggleMenu = () => {
+    if (open || !onlyFacet) setOpen(!open)
+    else openAt(onlyFacet.key)
+  }
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
@@ -439,7 +444,7 @@ export function FacetFilter<T>({
           aria-expanded={open}
           aria-label={n > 0 ? 'Add filter' : undefined}
           title={n > 0 ? 'Add filter' : undefined}
-          onClick={() => setOpen(!open)}
+          onClick={toggleMenu}
         >
           <svg
             viewBox="0 0 24 24"
@@ -453,6 +458,33 @@ export function FacetFilter<T>({
           </svg>
           {n > 0 ? null : 'Add filter'}
         </button>
+      ) : trigger === 'icon' ? (
+        <button
+          ref={button}
+          type="button"
+          className={
+            n > 0
+              ? 'fbar-filter__btn fbar-filter__btn--icon is-active'
+              : 'fbar-filter__btn fbar-filter__btn--icon'
+          }
+          aria-haspopup="true"
+          aria-expanded={open}
+          aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
+          title="Filter"
+          onClick={toggleMenu}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 5h16M7 12h10M10 19h4" />
+          </svg>
+        </button>
       ) : (
         <button
           ref={button}
@@ -460,7 +492,7 @@ export function FacetFilter<T>({
           className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
           aria-haspopup="true"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          onClick={toggleMenu}
         >
           <svg
             viewBox="0 0 24 24"

@@ -1,10 +1,37 @@
 import './patterns.css'
 
-export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage', 'ProseView'] as const
+export const ARCHETYPES = [
+  'IndexPage',
+  'DetailPage',
+  'FormPage',
+  'ProseView',
+  'SettingsOverview',
+  'SettingsArea',
+] as const
 
+export {
+  CollapsibleList,
+  type CollapsibleListItem,
+  type CollapsibleListProps,
+} from './CollapsibleList'
+export { AppLink } from './AppLink'
+export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
-export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
+export {
+  DetailPage,
+  type DetailHeader,
+  type DetailPageProps,
+  type DetailSection,
+} from './DetailPage'
+export {
+  EditableRows,
+  type EditableChoice,
+  type EditableColumn,
+  type EditableRowEntry,
+  type EditableRowsProps,
+  type RowValues,
+} from './EditableRows'
 export {
   ExclusiveFacetFilter,
   FacetChips,
@@ -29,11 +56,14 @@ export {
   type FacetSelection,
 } from './facets'
 export { FactList, type Fact, type FactListProps } from './FactList'
+export { FitGuide, type FitGuideProps } from './FitGuide'
+export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
   IndexBody,
   type ActionsColumn,
   type Column,
   type IndexBodyProps,
+  type IndexGroup,
   type IndexView,
 } from './IndexBody'
 export {
@@ -47,14 +77,35 @@ export {
   type QueryLike,
 } from './IndexPage'
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
-export { IndexSection, type IndexSectionProps } from './IndexSection'
+export { IndexSection, type IndexSectionProps, type ServerSearch } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { KindTile, type KindTileProps } from './KindTile'
+export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export { Note, type NoteProps } from './Note'
-export { PageHeader, type PageHeaderProps } from './PageHeader'
+export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
+export {
+  PageHeader,
+  type PageHeaderFact,
+  type PageHeaderMedia,
+  type PageHeaderProps,
+  type PageHeaderStatus,
+} from './PageHeader'
 export { PanelSteps, type PanelStepsProps } from './PanelSteps'
+export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { ReadMore, type ReadMoreProps } from './ReadMore'
+export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
+export {
+  SideNav,
+  SideNavPage,
+  type SideNavItem,
+  type SideNavPageProps,
+  type SideNavProps,
+} from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { useNarrow } from './useNarrow'

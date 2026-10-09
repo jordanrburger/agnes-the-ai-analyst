@@ -8,6 +8,7 @@ import pytest
 from connectors.bigquery.delegated import run_user_query_to_arrow as _REAL_USER_RUNNER
 from src.source_access.refusals import SourceAccessRefusal
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
+from tests.helpers.analytics_catalog import GateCatalog
 from tests.source_access.passthrough_fixture import (  # noqa: F401
     DEFAULT_CAP,
     UE_ROW,
@@ -283,7 +284,7 @@ def test_service_mode_unchanged(seeded_app, monkeypatch):
     service = BqAccess(BqProjects(billing="test-billing-prj", data="test-data-prj"), client_factory=lambda p: object())
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     analytics = _RecordingAnalytics()
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: analytics, raising=False)
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(analytics), raising=False)
     _register("bq.fin.ue", name="ue", source_table="ue")
 
     r = seeded_app["client"].post(
@@ -591,6 +592,7 @@ def test_http_error_audit_carries_the_delegated_credential(passthrough):
 
     audit = _AuditRecorder()
     passthrough.monkeypatch.setattr("app.api.query.audit_repo", lambda: audit)
+    passthrough.monkeypatch.setattr("app.api.query.log_safe", lambda **kw: audit.log(**kw))
     passthrough.runner.exc = BadRequest(
         "Query exceeded limit for bytes billed",
         errors=[{"reason": "bytesBilledLimitExceeded", "message": "Query exceeded limit for bytes billed"}],
@@ -608,6 +610,7 @@ def test_bigquery_failure_audit_is_remote_and_delegated(passthrough):
 
     audit = _AuditRecorder()
     passthrough.monkeypatch.setattr("app.api.query.audit_repo", lambda: audit)
+    passthrough.monkeypatch.setattr("app.api.query.log_safe", lambda **kw: audit.log(**kw))
     passthrough.runner.exc = BadRequest("Syntax error: Unexpected token at [1:42]")
     r = passthrough.client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=_auth(passthrough.token))
 

@@ -45,10 +45,6 @@ dependencies = [
     # Data processing
     "pyarrow>=12.0.0",
     "numpy>=1.24.0",
-    # LLM provider SDKs — core (not dev) because connectors/llm/*_provider.py
-    # is imported by services/{corporate_memory, verification_detector} which
-    # the scheduler drives in production. Promoted from [dev] in #176 to fix
-    # ModuleNotFoundError boot loops on default Compose deploys.
     "anthropic[vertex]>=0.30.0",
     "openai>=1.30.0",
     # CommonMark markdown renderer. Already pulled in transitively via `rich`
@@ -138,6 +134,8 @@ server = [
     # ``connectors.snowflake.attach.install_snowflake_adbc_driver`` copies it from
     # the installed package at runtime, but the package must be on disk.
     "adbc-driver-snowflake>=1.0.0",
+    "soxr>=0.5",
+    "websockets>=13",
     "opentelemetry-sdk>=1.27.0",
     "opentelemetry-exporter-otlp-proto-http>=1.27.0",
     # Web framework (FastAPI). Upper-bounded below 0.137.0: that release

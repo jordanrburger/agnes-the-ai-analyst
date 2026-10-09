@@ -180,7 +180,7 @@ def test_unknown_slug_returns_404(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 404
-    assert r.json()["detail"]["code"] == "agent_not_found"
+    assert r.json()["detail"] == {"code": "agent_not_found"}
 
 
 def test_agent_pat_for_different_agent_returns_403(env, monkeypatch):
@@ -394,7 +394,9 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
     from app.chat.manager import ConcurrencyCapHit
 
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
-        raise ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        raise ConcurrencyCapHit(
+            "user owner@test.com has 3 active sessions; cap = 3", active=3, cap=3, session_ids=("s1", "s2", "s3")
+        )
 
     from app.api import agent_runtime
 
@@ -407,7 +409,10 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 429
-    assert r.json()["detail"]["code"] == "concurrency_cap"
+    detail = r.json()["detail"]
+    assert detail["code"] == "concurrency_cap"
+    assert (detail["open"], detail["cap"], detail["sessions"]) == (3, 3, ["s1", "s2", "s3"])
+    assert "Retry-After" not in r.headers
 
 
 # ---------------------------------------------------------------------------

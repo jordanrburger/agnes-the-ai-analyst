@@ -137,7 +137,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
   const pairs = loadSpaRoutes().filter((r) => r.spa && r.legacy)
   test.skip(
     pairs.length === 0,
-    'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
+    'no spa:true route in web/pages yet — nothing has been flipped to React',
   )
   for (const route of pairs) {
     const entry = manifest.pages.find((p) => p.path === route.path)
@@ -146,7 +146,7 @@ test.describe('parity: legacy (React page against its Jinja mirror)', () => {
     }, testInfo) => {
       expect(
         entry,
-        `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
+        `${route.path} is spa:true but has no gate record in web/pages — run scripts/list_web_routes.py --write`,
       ).toBeDefined()
       test.skip(Boolean(entry!.skip ?? entry!.skipParity), entry!.skip ?? entry!.skipParity)
       test.slow() // renders twice plus warm-up per path, same budget as the selftest above

@@ -98,6 +98,9 @@ export function NowFacts({ now }: { now: ReconciliationNow }) {
     chainFact(now),
     differenceFact(now),
     reconciliationFact(now),
+    ...(now.scan_failure_detail
+      ? [{ label: 'Last scan error', value: now.scan_failure_detail, tone: 'warn' as const }]
+      : []),
   ]
   return (
     <section aria-label="Now" className="tw:flex tw:flex-col tw:gap-3">

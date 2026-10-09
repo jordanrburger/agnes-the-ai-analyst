@@ -381,7 +381,11 @@ def test_chat_draws_chips_on_open_and_clears_them_once_started():
 
 def _run_chat_with_starter(script: str) -> dict:
     return _run_chat(
-        _fn("_prefillArtifactStarter") + "\n}\n" + _fn("_sessionCarriesSuggestedQuestions") + "\n}\n" + script
+        _fn("_prefillArtifactStarter")
+        + "\n}\n"
+        + _fn("_sessionCarriesSuggestedQuestions")
+        + "\n}\nfunction _composerFocusRaisesKeyboard() { return false; }\n"
+        + script
     )
 
 
@@ -449,7 +453,7 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     )
     assert "_starterPrefillGen = commentId ? null : _composerInputGen;" in _fn("_prefillArtifactStarter")
     # The composer's input listener is what advances the generation.
-    listener = _slice(src, '$("chat-input").addEventListener("input", () => {', "\n});\n")
+    listener = _slice(src, '$("chat-input").addEventListener("input", (e) => {', "\n});\n")
     assert "_composerInputGen += 1;" in listener
 
 

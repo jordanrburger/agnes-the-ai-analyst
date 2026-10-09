@@ -136,9 +136,9 @@ def test_retired_wallet_with_signed_purchase_is_still_scanned(repo, wallet):
     with repo._engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state)"
-                " VALUES ('p1', :w, :m, 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
+                " VALUES ('p1', :w, :m, 'u1', 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
             ),
             {"w": wallet["id"], "m": mandate["id"]},
         )

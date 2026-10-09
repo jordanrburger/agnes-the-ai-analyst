@@ -42,6 +42,10 @@ const WithShell: Decorator = (Story, context) => {
     document.documentElement.dataset.theme = theme
     document.documentElement.dataset.uiLayout = 'rail'
   }, [theme])
+  const sheet = context.parameters.sheet === true
+  useLayoutEffect(() => {
+    document.body.classList.toggle('page-sheet', sheet)
+  }, [sheet])
   const [queryClient] = useState(
     () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   )

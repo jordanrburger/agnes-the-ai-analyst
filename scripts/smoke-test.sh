@@ -249,26 +249,6 @@ else
     echo "  SKIP metrics (no token)"
 fi
 
-# 11. /home renders, and the connector manifest is served (regression
-#     guard for the install-prompt renderer in
-#     app/web/setup_instructions.py). A blank /home — empty body,
-#     renderer crash — is the worst-case failure here: the setup prompt
-#     is the primary onboarding surface.
-#
-#     Contract note (0.83.86, "thin install prompt"): /home no longer
-#     renders connector tiles or a finale roll-call of connector display
-#     names. That work moved into `agnes onboard`, whose step 6 reads
-#     GET /api/connectors/manifest and prints "Available connectors on
-#     this instance:". The removal is deliberate and is pinned by
-#     tests/test_web_home_page.py::test_connectors_section_removed_from_home,
-#     which asserts `class="connector-tiles"` and
-#     `data-section="connectors"` are ABSENT while "Asana" and "Google
-#     Workspace" still appear in the page copy — i.e. exactly the
-#     opposite of what this check used to require. This check was left
-#     behind by that change and failed every release until it was
-#     updated; it now asserts the surviving contract (the page renders
-#     and still names the connector families) plus the endpoint the
-#     coverage moved to, so nothing is merely deleted.
 if [ -n "$TOKEN" ]; then
     HOME_BODY=$(curl -s "$HOST/home" \
       -H "Authorization: Bearer $TOKEN" \
@@ -292,13 +272,10 @@ if [ -n "$TOKEN" ]; then
     fi
     check "/home renders" "$HOME_OK"
 
-    # An admin page: the admin chrome and its settings panel are a render
-    # path /login and /home do not exercise. The marker is the page shell's
-    # own attribute, so an error body served with 200 still fails.
     ADMIN_HTTP=$(curl -s -o /tmp/smoke_admin.html -w "%{http_code}" "$HOST/admin/server-config" \
       -H "Authorization: Bearer $TOKEN" -H "Accept: text/html" \
       -b "access_token=$TOKEN" 2>/dev/null || echo "000")
-    if [ "$ADMIN_HTTP" = "200" ] && grep -qF 'data-page="server-config"' /tmp/smoke_admin.html; then
+    if [ "$ADMIN_HTTP" = "200" ] && grep -qF 'id="agnes-spa"' /tmp/smoke_admin.html; then
         check "/admin/server-config renders (HTTP $ADMIN_HTTP)" "true"
     else
         check "/admin/server-config renders (HTTP $ADMIN_HTTP — expected 200 with the page shell)" "false"
@@ -361,6 +338,16 @@ except Exception:
     fi
 else
     echo "  SKIP initial-workspace sync (no token)"
+fi
+
+if [ "$BOOT_HTTP" = "200" ] && [ -n "$TOKEN" ]; then
+    if SMOKE_ADMIN_TOKEN="$TOKEN" python3 "$(dirname "$0")/smoke_route_sweep.py" "$HOST" --app-state-backend "$BACKEND"; then
+        check "route sweep (parameter-free OpenAPI and SPA GET routes, admin and analyst)" "true"
+    else
+        check "route sweep (parameter-free OpenAPI and SPA GET routes, admin and analyst)" "false"
+    fi
+else
+    echo "  SKIP route sweep (only on an instance this run bootstrapped: the sweep creates an analyst account)"
 fi
 
 # Results

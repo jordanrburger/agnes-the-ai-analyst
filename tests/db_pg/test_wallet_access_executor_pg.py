@@ -105,7 +105,7 @@ def _open(repo, *, everyone=False, groups=(), renew=None):
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id="ag_x",
-        funding_user_id="ua",
+        manager_user_id="ua",
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -142,7 +142,7 @@ def _caller(user_id, agent_id):
     return WalletCaller(
         user_id=user_id,
         agent_id=agent_id,
-        funding_user_id=user_id,
+        spender_user_id=user_id,
         human=False,
         session_id="sess-1",
         turn_id="turn-1",
@@ -253,7 +253,7 @@ def test_finance_test_refuses_mutating_tool_itself(env):
     tester = WalletCaller(
         user_id="fin",
         agent_id=None,
-        funding_user_id="fin",
+        spender_user_id="fin",
         human=True,
         session_id=None,
         turn_id=None,

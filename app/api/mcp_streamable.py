@@ -32,13 +32,6 @@ so OAuth issuance, expiry and RFC 7009 revocation are unaffected. It accepts
 ``typ="pat"`` and nothing else; that function documents why the line is drawn
 there (a session JWT, including an OAuth token this server itself minted, must
 not ride in on it).
-
-Tools
------
-Registers the same 24 foundation tools as the SSE server (mcp_http.py) via
-the shared ``app.api.mcp.foundation_tools.register_foundation_tools`` — the
-single source of truth for tool definitions, so the two transports cannot
-drift out of parity again.
 """
 
 from __future__ import annotations
@@ -724,41 +717,22 @@ def _make_streamable_app() -> ASGIApp:
 
 
 def _register_dynamic_tools(mcp: MCPServer) -> None:
-    """Best-effort registration of passthrough tools from tool_registry."""
     try:
-        from app.api.mcp.tools_generator import (
-            install_grant_filtered_list_tools,
-            install_tool_call_audit,
-            register_passthrough_tools,
-        )
+        from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
     except Exception:
         logger.exception("Streamable MCP: dynamic tool imports unavailable")
         return
-    names: list[str] = []
     try:
-        names = register_passthrough_tools(
-            mcp, caller_id_fn=_current_passthrough_caller, caller_agent_fn=_current_caller_agent_id
-        )
-        if names:
-            logger.info("Streamable MCP: registered %d passthrough tools", len(names))
-    except Exception:
-        logger.exception("Streamable MCP: passthrough tool registration failed")
-    # Hide passthrough tools the caller isn't granted from tools/list (their
-    # invocation is already gated; this matches the REST listing's visibility).
-    # Pass the registered names so the filter's hide-set is fixed at install
-    # time and a runtime grant-resolution error fails closed (see the helper).
-    try:
-        install_grant_filtered_list_tools(
+        install_passthrough(
             mcp,
             caller_id_fn=_current_caller_id,
-            passthrough_names=names,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
         )
     except Exception:
-        logger.exception("Streamable MCP: grant-filtered tools/list install failed")
+        logger.exception("Streamable MCP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool call,
     # shared with the SSE transport via the same wrapper — see its docstring.
     try:

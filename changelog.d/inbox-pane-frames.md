@@ -1,0 +1,2 @@
+### Added
+- The Inbox opens older pages in its panel too: an artifact's page (straight at its access requests, expiry or live-data review), store submissions and a submission, Corporate Memory, and a store entry. They show without the sidebar, their buttons work, Esc closes the panel, and **Open full page** follows you if you move from a list to an item. A page that cannot be shown there, for example after you were signed out, falls back to the item's summary. Each notification now carries a `frame_url` in `GET /api/notifications` when its page can be shown this way.

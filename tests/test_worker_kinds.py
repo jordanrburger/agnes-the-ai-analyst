@@ -80,7 +80,6 @@ class TestRegisterAllKinds:
         "data-refresh",
         "marketplaces-sync",
         "session-collector",
-        "corporate-memory",
         "jira-refresh",
         "jira-org-refresh",
         "ducklake-maintenance",
@@ -100,6 +99,7 @@ class TestRegisterAllKinds:
         "corpus-extraction-shard",
         "sharepoint-acl-sync",
         "sharepoint-subtree-sweep",
+        "sharepoint-folder-reindex",
         "sharepoint-facts-extraction",
         "conversation-export",
         "artifacts-blob-delete",
@@ -114,10 +114,13 @@ class TestRegisterAllKinds:
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",
+        "voice-call-post",
+        "voice-call-sweep",
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",
-        "next-action-mining",
+        "chat-upload-pdf-convert",
+        "corporate-memory-improve",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",
@@ -145,7 +148,6 @@ class TestRegisterAllKinds:
         assert JOB_KINDS["jira-refresh"].lane == HEAVY_LANE
         assert JOB_KINDS["marketplaces-sync"].lane == LIGHT_LANE
         assert JOB_KINDS["session-collector"].lane == LIGHT_LANE
-        assert JOB_KINDS["corporate-memory"].lane == LIGHT_LANE
         assert JOB_KINDS["ducklake-maintenance"].lane == LIGHT_LANE
         assert JOB_KINDS["analytics-migrate"].lane == HEAVY_LANE
         assert JOB_KINDS["distribution-mirror"].lane == LIGHT_LANE
@@ -490,106 +492,6 @@ class TestSessionCollectorHandler:
         JOB_KINDS["session-collector"].handler({})
 
         assert calls == [(False, False)]
-
-
-class TestCorporateMemoryHandler:
-    def test_delegates_to_collect_all(self, monkeypatch):
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-
-        register_all_kinds()
-
-        calls = []
-        monkeypatch.setattr(
-            "services.corporate_memory.collector.collect_all",
-            lambda dry_run=False: calls.append(dry_run) or {},
-        )
-        monkeypatch.setattr("src.memory_detection_logging.record_detection_run", lambda **kwargs: None)
-
-        JOB_KINDS["corporate-memory"].handler({})
-
-        assert calls == [False]
-
-    def test_records_a_detection_run_from_the_collector_stats(self, monkeypatch):
-        """issue #1971 Part 3: the scheduled collector wrapper used to
-        discard collect_all()'s return value entirely. Now it must record a
-        memory_detection_runs row from those stats."""
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-
-        register_all_kinds()
-
-        monkeypatch.setattr(
-            "services.corporate_memory.collector.collect_all",
-            lambda dry_run=False: {
-                "users_scanned": 4,
-                "items_extracted": 6,
-                "items_filtered": 2,
-                "items_db_inserted": 3,
-                "errors": [],
-            },
-        )
-        recorded = []
-        monkeypatch.setattr(
-            "src.memory_detection_logging.record_detection_run",
-            lambda **kwargs: recorded.append(kwargs) or "mdr_fake",
-        )
-
-        JOB_KINDS["corporate-memory"].handler({})
-
-        assert len(recorded) == 1
-        call = recorded[0]
-        assert call["source"] == "claude_local_md"
-        assert call["sessions_scanned"] == 4
-        assert call["items_proposed"] == 6
-        assert call["items_filtered"] == 2
-        assert call["items_inserted"] == 3
-        assert call["items_routed_side_domain"] == 0
-        assert call["dry_run"] is False
-        assert call["error"] is None
-        assert call["started_at"] is not None
-        assert call["finished_at"] is not None
-
-    def test_never_raises_when_collect_all_returns_an_empty_dict(self, monkeypatch):
-        """The pre-existing mock in test_delegates_to_collect_all returns
-        `{}` — the handler must degrade gracefully, never crash on a
-        missing key."""
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-
-        register_all_kinds()
-
-        monkeypatch.setattr("services.corporate_memory.collector.collect_all", lambda dry_run=False: {})
-        recorded = []
-        monkeypatch.setattr(
-            "src.memory_detection_logging.record_detection_run",
-            lambda **kwargs: recorded.append(kwargs) or "mdr_fake",
-        )
-
-        JOB_KINDS["corporate-memory"].handler({})  # must not raise
-
-        assert recorded[0]["sessions_scanned"] == 0
-        assert recorded[0]["error"] is None
-
-    def test_records_errors_from_the_stats_dict(self, monkeypatch):
-        from app.worker.kinds import register_all_kinds
-        from app.worker.registry import JOB_KINDS
-
-        register_all_kinds()
-
-        monkeypatch.setattr(
-            "services.corporate_memory.collector.collect_all",
-            lambda dry_run=False: {"errors": ["LLM error: LLMTimeoutError"]},
-        )
-        recorded = []
-        monkeypatch.setattr(
-            "src.memory_detection_logging.record_detection_run",
-            lambda **kwargs: recorded.append(kwargs) or "mdr_fake",
-        )
-
-        JOB_KINDS["corporate-memory"].handler({})
-
-        assert recorded[0]["error"] == "LLM error: LLMTimeoutError"
 
 
 class TestJiraRefreshHandler:
@@ -1284,3 +1186,23 @@ class TestJiraWebhookEnqueues:
 
         rows = jobs_repo().list(kind="jira-refresh")
         assert len(rows) == 2  # still exactly 1 running + 1 queued follow-up
+
+
+def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own_authority(monkeypatch):
+    from app.worker import kinds
+
+    seen: dict = {}
+    monkeypatch.setattr("app.instance_config.feature_enabled", lambda *a, **k: True)
+    monkeypatch.setattr(
+        "src.agent_scope_intersection.resolve_agent_authority", lambda agent_id: {"collection": frozenset({"col1"})}
+    )
+
+    def _run(payload, *, can_access):
+        seen["col1"], seen["col2"] = can_access("col1"), can_access("col2")
+        return {}
+
+    monkeypatch.setattr("connectors.sharepoint.folder_reindex.run_folder_reindex", _run)
+
+    kinds._run_sharepoint_folder_reindex({"requested_by": "u1", "requested_by_agent": "agent_1"})
+
+    assert seen == {"col1": True, "col2": False}

@@ -25,8 +25,6 @@ GET /api/admin/doctor/support
 GET /api/admin/groups/member-search
 GET /api/admin/groups/reach
 GET /api/admin/knowledge-packaging/status
-GET /api/admin/mcp-sources/{source_id}
-GET /api/admin/mcp-tools
 GET /api/admin/memory-domain-suggestions
 GET /api/admin/memory-domain-suggestions/count-pending
 GET /api/admin/memory-domains
@@ -89,12 +87,10 @@ GET /api/admin/sharepoint/connections/{connection_id}/split-plan
 GET /api/admin/sharepoint/connections/{connection_id}/tree
 GET /api/admin/sharepoint/connections/{connection_id}/tree/search
 GET /api/admin/sharepoint/extraction/runs
-GET /api/admin/slack-secrets
 GET /api/admin/source-connections
 GET /api/admin/source-connections/{connection_id}
 GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
-GET /api/admin/sso/config
 GET /api/admin/sso/identities
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost
@@ -108,8 +104,6 @@ GET /api/admin/telemetry/next-actions
 GET /api/admin/telemetry/query
 GET /api/admin/telemetry/summary
 GET /api/admin/telemetry/web-journeys
-GET /api/admin/users/{user_id}/activity
-GET /api/admin/users/{user_id}/sessions
 GET /api/admin/users/{user_id}/sessions/download-all
 GET /api/admin/users/{user_id}/sessions/{session_file}/download
 GET /api/attachments/{source}/{attachment_id}/download
@@ -251,12 +245,8 @@ POST /api/admin/initial-workspace/sync
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
-POST /api/admin/keboola/test-connection
 POST /api/admin/mcp-sources/builder/turn
 POST /api/admin/mcp-sources/preview-introspect
-POST /api/admin/mcp-sources/{source_id}/classify
-POST /api/admin/mcp-sources/{source_id}/materialize
-POST /api/admin/mcp-sources/{source_id}/test
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
@@ -289,7 +279,6 @@ POST /api/admin/registry/{table_id}/policy/preview-matrix
 POST /api/admin/run-audit-prune
 POST /api/admin/run-blocked-purge
 POST /api/admin/run-bq-metadata-refresh
-POST /api/admin/run-corporate-memory
 POST /api/admin/run-jira-consistency-check
 POST /api/admin/run-jira-sla-poll
 POST /api/admin/run-knowledge-digests
@@ -307,7 +296,6 @@ POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/server-config
 POST /api/admin/session-analysis/backfill/estimate
 POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 POST /api/admin/session-analysis/run
@@ -336,7 +324,6 @@ POST /api/admin/sharepoint/subscriptions/run-due
 POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
 POST /api/admin/source-connections/{connection_id}/test
-POST /api/admin/sso/test-config
 POST /api/admin/telemetry/ask
 POST /api/admin/telemetry/prune
 POST /api/admin/telemetry/reprocess
@@ -395,7 +382,6 @@ POST /api/memory/admin/bulk-reject
 POST /api/memory/admin/bulk-update
 POST /api/memory/admin/contradictions
 POST /api/memory/admin/contradictions/{contradiction_id}/resolve
-POST /api/memory/admin/detection-dry-run
 POST /api/memory/admin/duplicate-candidates/resolve
 POST /api/memory/admin/edit
 POST /api/memory/admin/mandate
@@ -433,7 +419,6 @@ POST /api/upload/audit-events
 POST /api/upload/local-md
 POST /api/upload/sessions
 POST /api/user/cowork-bundle
-POST /api/users/{user_id}/reset-password
 POST /api/v1/agents
 POST /api/v1/agents/run-due
 POST /api/v1/agents/{agent_id}/tokens
@@ -452,7 +437,6 @@ POST /api/v2/scan
 POST /api/v2/scan/estimate
 POST /api/webhooks/sharepoint/{connection_id}
 PUT /api/admin/data-packages/{pkg_id}
-PUT /api/admin/mcp-tools/{tool_id}
 PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}
 PUT /api/admin/news/draft
@@ -463,7 +447,6 @@ PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
 PUT /api/admin/sessions/{username}/{session_file}/annotation
 PUT /api/admin/source-connections/{connection_id}
-PUT /api/admin/sso/config
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
 PUT /api/chat/journey

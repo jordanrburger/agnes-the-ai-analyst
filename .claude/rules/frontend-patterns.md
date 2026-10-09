@@ -4,6 +4,9 @@ paths: ["web/src/**"]
 
 # Frontend patterns
 
+Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
+read it before asking one.
+
 ## Find the archetype first
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
@@ -12,13 +15,18 @@ primary action — e.g. an admin table like knowledge digests; a card that opens
 `IndexCardLink` plus `onRowActivate`, never a hand-styled `<a>`), `DetailPage`
 (a single record's fields plus its related-record tables) and `FormPage` (a
 settings or edit page that is not a modal over a list: declarative sections
-of text, number, multiline, toggle, select, secret and read-only fields,
-each saved on its own, server field errors mapped onto their fields, a leave
+of text, number, multiline, toggle, select, secret, file and read-only
+fields, each saved on its own, server field errors mapped onto their fields, a leave
 warning while any section is dirty, and a danger zone confirmed through
 `ConfirmAction`). A `secret` field is write-only: it starts empty, shows
 whether a value is stored (`set` / `unset`), is sent only when typed and is
 cleared after a save; `pinned` renders it read-only because an environment
-variable outranks it. A section can carry header `badges`, an `intro` above
+variable outranks it. A `file` field takes one file within `accept` and
+`maxSize`, names the `current` one and sends the `File` only when chosen.
+Text and multiline fields take `maxLength` (a live "N / max" counter) and a
+`pattern` with its message; any field can take `visibleWhen` (a hidden field
+is neither validated nor sent), and `help` or a read-only `value` can be a
+function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
 next to the buttons. Import
 `FormPage` from `patterns/FormPage`, not the `patterns` barrel — the barrel
@@ -29,9 +37,55 @@ optional "On this page" outline, `[!NOTE]`-style callouts, numbered steps and
 an optional sibling nav and footer. It renders through the design system's
 `Markdown`, which escapes raw HTML and drops unsafe URLs, so a document that
 reaches it from an author or an API is never a second sanitizer's job; it
-cannot express raw HTML, `<details>` or images from a trusted source. Import
+cannot express raw HTML or images from a trusted source. A list that shows
+only its first few items behind "Show N more", or whose items open from a
+one-line summary to their detail (what `<details>` would do in HTML), is
+`CollapsibleList` from the barrel, placed in a section body. A vertical list that picks one item beside its detail (the
+chosen item filled, opening its description; arrow keys move the choice) is
+`ChoiceList` from the barrel. A table whose
+rows are edited in place and saved together (a mode per row, a name, a
+schedule only some rows use) is `EditableRows` from the barrel: `choice` and
+`text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
+a clash between rows is caught before `onSubmit`; a disabled cell is sent
+as an empty string, edits reset when `rows` changes (pass query data, not a
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. A `FormPage` section inside
+another archetype (a settings form in a `DetailPage` section body) comes from
+`useFormSections()` in `patterns/FormPage`: `body(section, recordKey)` renders the form
+(a new `recordKey` starts it over from the new record's values), `onDirtyChange`
+takes any other editor's dirty state
+and `guard`, passed once as the archetype's children, keeps the leave warning.
+Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
-`FormPage`. The other
+`FormPage`. Its renderer is exported from the same module as `ProseBlock`:
+a Markdown block inside another archetype (a README in a `DetailPage`
+section body, for instance) goes through `ProseBlock`, never a second
+`Markdown` call or a sanitiser of its own. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+areas. `SettingsOverview` is the front page: what needs attention, setup progress,
+recent changes, and search
+across every area that can answer a question with a link to the right setting
+(`mode="history"` renders the full change history). `SettingsArea` is one area:
+its few essential settings on top as plain controls (choice cards, chips,
+segmented toggles, money and duration inputs, secrets, an SVG upload),
+connection cards for other services, and everything else folded into "Advanced
+settings" by group. Edits stay in a draft for that area only and are reviewed in
+a dialog before one save; a change marked `needsConfirmation` needs an
+acknowledgement and shows its consequence, and saved changes that wait for a
+restart show in a banner on both pages. Shared parts live in
+`patterns/settingsParts.tsx` (not an archetype). `ConnectionCard` (from
+`patterns/ConnectionCard`) is a connection to another service inside an area:
+a status in words, the address and key it needs (keys are write-only and never
+shown again), saving that runs the test by itself, and a Test button with a
+plain result; only a passing test may read as working. It can hold several
+keys under one status (`keyFields`), starts compact unless something needs
+fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
+`/admin/server-config` is the reference consumer; reach for `FormPage`
+first and these only when the settings outgrow it. Both sit in `SideNavPage`
+(`patterns/SideNavPage`), the layout for any page with a secondary sidebar: a
+`SideNav` column of sections that is part of the app chrome (full height, flush
+with the main menu, never scrolling with the content, a dropdown on phones), with
+the site footer moved into the content column while the page is shown. Use it for
+a surface of a handful of sections people move between; not for one long page
+or two or three views of one thing (`SectionTabs`). Its story explains the rules. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
@@ -41,7 +95,7 @@ component imported directly into a route.
 
 If a page needs something `web/src/patterns/` does not offer yet — a new
 column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story and its own test, never
+`web/src/patterns/` in its own PR, with its own story, never
 copied into a local, one-off component next to the route. The story is
 enforced by `web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
@@ -55,7 +109,7 @@ Inside `web/src/features/`, a page's parts are built from `@keboola/design`
 components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `Table`) — never a native `<select>`, `<input>`, `<button>`, `<table>` or
 `<textarea>`, never a `.css` import, never a new `stylesheets` entry in
-`web/spa-routes.json`. ESLint and `web/src/design-system-baseline.test.ts`
+`web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
 

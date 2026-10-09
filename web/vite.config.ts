@@ -26,6 +26,8 @@ export default defineConfig({
         main: 'src/main.tsx',
         // Widget islands (ADR-FE-7) — each also listed in app/web/spa.py::ISLAND_ENTRIES.
         'deck-preview': 'src/islands/deck-preview/main.tsx',
+        'share-request-review': 'src/islands/share-request-review/main.tsx',
+        'share-dialog': 'src/islands/share-dialog/main.tsx',
       },
     },
   },

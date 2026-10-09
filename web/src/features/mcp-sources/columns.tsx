@@ -1,7 +1,7 @@
 import { StatusDot } from '@keboola/design'
 import type { Column } from '../../patterns'
 import { McpIcon } from './McpIcon'
-import { sourceStatus } from './status'
+import { creatorLabel, lastCheckView, sourceStatus } from './status'
 import type { MCPSource } from './types'
 
 export function matchesFilter(s: MCPSource, filter: string): boolean {
@@ -91,6 +91,26 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
         ) : null}
       </>
     ),
+  },
+  {
+    id: 'last_check',
+    header: 'Last check',
+    headTitle: 'What the latest real call to this source observed, and how long ago',
+    cell: (s) => {
+      const view = lastCheckView(s)
+      return (
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5" title={view.title}>
+          <StatusDot status={view.dot} />
+          {view.text}
+        </span>
+      )
+    },
+  },
+  {
+    id: 'created_by',
+    header: 'Created by',
+    cell: (s) =>
+      s.created_by ? <>{creatorLabel(s)}</> : <span style={MUTED}>{creatorLabel(s)}</span>,
   },
 ]
 

@@ -1170,7 +1170,8 @@ class TestSubmitterNotifications:
         assert payload["submission_id"] == sid
         assert payload["name"] == "notify-me"
         assert payload["note"] == "false positive — internal-only constants"
-        assert payload["title"] == "An admin approved “notify-me”"
+        assert payload["title"] == "notify-me"
+        assert payload["body"] == "Approved by admin"
         assert payload["event_key"] == f"store_submission:{sid}:overridden"
         assert payload["target_type"] == "store_submission" and payload["target_id"] == sid
         assert payload["url"].startswith("/marketplace/flea/")
@@ -1227,7 +1228,8 @@ class TestSubmitterNotifications:
         assert user == user_id
         assert payload["decision"] == "deleted"
         assert payload["name"] == "deleted-thing"
-        assert payload["title"] == "An admin removed “deleted-thing”"
+        assert payload["title"] == "deleted-thing"
+        assert payload["body"] == "Removed by admin"
         assert payload["url"] is None
         assert payload["event_key"] == f"store_submission:{sid}:deleted"
 
@@ -1474,7 +1476,8 @@ class TestAdminDetailPage:
         assert r.status_code == 200
         body = r.text
         assert ids[0] in body
-        assert "Back to all submissions" in body
+        assert "All submissions" in body
+        assert "Back to all submissions" not in body
 
     @pytest.mark.parametrize("provider_ready", [False, True])
     def test_a_held_review_offers_retry_and_an_in_flight_one_does_not(self, web_client, monkeypatch, provider_ready):
@@ -2258,6 +2261,22 @@ class TestAdminBundleDownload:
         with zipfile.ZipFile(io.BytesIO(r.content)) as zf:
             assert any("SKILL.md" in n for n in zf.namelist())
             assert any("run.sh" in n for n in zf.namelist())
+
+    def test_download_bundle_with_diacritics_and_cjk_in_submission_name(self, web_client):
+        user_id, _ = _create_user(web_client, "u@x.com")
+        _entity_id, sub_id = _seed_quarantined_entity(
+            user_id,
+            "u@x.com",
+            skill_name="Zpráva čtvrtletí 報告書",
+        )
+
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.get(
+            f"/api/admin/store/submissions/{sub_id}/bundle.zip",
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200
+        assert "attachment" in r.headers["content-disposition"]
 
     def test_download_410_after_purge(self, web_client):
         from src.repositories.store_submissions import StoreSubmissionsRepository
@@ -3507,8 +3526,7 @@ class TestDetailPageEntityLifecycleRow:
             cookies=admin_cookies,
         )
         assert r.status_code == 200
-        # Both labels must coexist on the page.
-        assert "Status (verdict)" in r.text
+        assert 'id="det-verdict-badge"' in r.text
         assert "Entity lifecycle" in r.text
 
 

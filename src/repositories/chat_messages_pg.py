@@ -227,6 +227,26 @@ class ChatMessagePgRepository:
             )
 
     def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
+        return self._select_page(session_id, turn_id=None, after_id=after_id, limit=limit)
+
+    def list_messages_for_turn(
+        self, session_id: str, turn_id: str, *, after_id: str | None = None, limit: int = 500
+    ) -> list[ChatMessage]:
+        return self._select_page(session_id, turn_id=turn_id, after_id=after_id, limit=limit)
+
+    def turn_has_message(self, session_id: str, turn_id: str, message_id: str) -> bool:
+        if not session_id or not turn_id or not message_id:
+            return False
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT 1 FROM chat_messages WHERE id = :id AND session_id = :s AND turn_id = :t"),
+                {"id": message_id, "s": session_id, "t": turn_id},
+            ).first()
+        return row is not None
+
+    def _select_page(
+        self, session_id: str, *, turn_id: str | None, after_id: str | None, limit: int
+    ) -> list[ChatMessage]:
         with self._engine.connect() as conn:
             cutoff = None
             cutoff_id = None
@@ -248,6 +268,9 @@ class ChatMessagePgRepository:
                 "WHERE session_id = :session_id"
             )
             params: dict = {"session_id": session_id}
+            if turn_id is not None:
+                sql += " AND turn_id = :turn_id"
+                params["turn_id"] = turn_id
             if cutoff is not None:
                 # See the DuckDB sibling (app/chat/persistence.py::ChatRepository
                 # .list_messages) for why ``created_at`` alone is not enough: a

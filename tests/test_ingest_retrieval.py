@@ -757,3 +757,27 @@ def test_search_without_path_prefix_is_unscoped(e2e_env):
     res = search([cid], "statement of work")
 
     assert {r["filename"] for r in res} == {"a.md", "b.md"}
+
+
+def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
+    from collections import Counter
+
+    from src.ingest import retrieval
+
+    texts = [f"network routing note {i} about packet loss" for i in range(6)]
+    cid = _seed("rs-tokenize-once", [{"ordinal": i, "text": t} for i, t in enumerate(texts)])
+    monkeypatch.setattr(retrieval, "_VECTOR_SHORTLIST_SIZE", 2)
+    monkeypatch.setattr(retrieval, "embed_query", lambda q: [1.0] + [0.0] * 383)
+    real = retrieval._tokenize
+    calls: Counter[str] = Counter()
+
+    def _counting(text):
+        calls[text] += 1
+        return real(text)
+
+    monkeypatch.setattr(retrieval, "_tokenize", _counting)
+
+    meta = retrieval.search_with_meta([cid], "network latency budget")
+
+    assert meta["results"]
+    assert {t: calls[t] for t in texts} == {t: 1 for t in texts}
