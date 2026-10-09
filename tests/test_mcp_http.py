@@ -1136,6 +1136,33 @@ class TestStackTools:
         assert "/api/stack/subscription/data_package/pkg_a" in called_url
 
 
+class TestStoreStatusTool:
+    def test_returns_findings_and_quality_issues_from_the_status_payload(self):
+        mod = _import_mod()
+        data = {
+            "entity_id": "e1",
+            "submission": {
+                "status": "blocked_llm",
+                "findings": [{"severity": "high", "file": "run.sh", "message": "bad"}],
+                "content_quality": {"verdict": "fail", "issues": [{"file": "SKILL.md", "issue": "weak"}]},
+            },
+        }
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_get = AsyncMock(return_value=_mock_resp(data))
+            MC.return_value.__aenter__.return_value.get = mock_get
+            result = _run(mod.store_status("e1"))
+
+        assert result["submission"]["findings"][0]["message"] == "bad"
+        assert result["submission"]["content_quality"]["issues"][0]["issue"] == "weak"
+        assert "/api/store/entities/e1/status" in mock_get.call_args[0][0]
+
+    def test_docstring_tells_the_agent_findings_are_returned(self):
+        mod = _import_mod()
+        assert "findings" in (mod.store_status.__doc__ or "")
+
+
 class TestStorePublishMarkdownTool:
     def test_posts_full_payload(self):
         mod = _import_mod()

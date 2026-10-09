@@ -515,6 +515,86 @@ def test_store_status_review_error_nonzero_exit(monkeypatch):
     assert "timeout_or_crash" in _clean(result.output)
 
 
+def _blocked_body() -> dict:
+    body = _status_body("blocked_llm")
+    body["submission"]["summary"] = "Risky shell usage."
+    body["submission"]["findings"] = [
+        {
+            "severity": "high",
+            "category": "destructive_fs",
+            "file": "run.sh",
+            "message": "Deletes the home directory.",
+            "fix_hint": "Remove the rm -rf call.",
+        }
+    ]
+    body["submission"]["content_quality"] = {
+        "verdict": "fail",
+        "issues": [
+            {
+                "file": "SKILL.md",
+                "field": "frontmatter.description",
+                "issue": "Restates the name.",
+                "hint": "Say when to use it.",
+            }
+        ],
+    }
+    return body
+
+
+def test_store_status_blocked_renders_findings_and_quality_issues(monkeypatch):
+    import cli.commands.store as store_mod
+
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: _blocked_body())
+    result = runner.invoke(store_app, ["status", "e1"])
+    assert result.exit_code == 1
+    out = _clean(result.output)
+    assert "[high]" in out and "run.sh" in out and "Deletes the home directory." in out
+    assert "Remove the rm -rf call." in out
+    assert "content quality: fail" in out
+    assert "SKILL.md" in out and "Restates the name." in out and "Say when to use it." in out
+
+
+def test_store_status_without_findings_keys_still_renders(monkeypatch):
+    import cli.commands.store as store_mod
+
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: _status_body("blocked_llm"))
+    result = runner.invoke(store_app, ["status", "e1"])
+    assert result.exit_code == 1
+    assert "blocked_llm" in _clean(result.output)
+
+
+def test_store_status_json_includes_findings(monkeypatch):
+    import json
+
+    import cli.commands.store as store_mod
+
+    monkeypatch.setattr(store_mod, "api_get_json", lambda path: _blocked_body())
+    result = runner.invoke(store_app, ["status", "e1", "--json"])
+    assert json.loads(result.output)["submission"]["findings"][0]["file"] == "run.sh"
+
+
+def test_name_conflict_error_renders_entity_and_guidance():
+    from cli.v2_client import V2ClientError
+
+    err = V2ClientError(
+        status_code=409,
+        body={
+            "detail": {
+                "code": "conflict_owner_name",
+                "message": "You already have an item named 'dup-thing'.",
+                "entity_id": "abc123",
+                "name": "dup-thing",
+                "status": "pending",
+                "hint": "Pick another name, or work on the existing item abc123.",
+            }
+        },
+    )
+    text = str(err)
+    assert "conflict_owner_name" in text
+    assert "abc123" in text and "dup-thing" in text and "pending" in text
+    assert "Pick another name" in text
+
+
 def test_store_status_wait_polls_until_terminal(monkeypatch):
     import cli.commands.store as store_mod
 

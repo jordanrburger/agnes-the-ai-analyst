@@ -4642,7 +4642,9 @@ def register_foundation_tools(
 
         Returns the ``GET /api/store/entities/{id}/status`` payload:
         ``{entity_id, name, type, visibility_status, version_no, submission,
-        hint}``.
+        hint}``. A blocked ``submission`` carries ``findings`` (severity, file,
+        message, fix_hint) and ``content_quality`` (verdict plus issues with a
+        rewrite hint) — what to fix before submitting an update.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(

@@ -148,6 +148,28 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 MAX_ZIP_ENTRIES = 2000
 
 
+def _owner_name_conflict(existing: dict) -> HTTPException:
+    name = existing.get("name") or ""
+    entity_id = existing["id"]
+    status = existing.get("visibility_status") or "approved"
+    entity_type = existing.get("type") or "item"
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "conflict_owner_name",
+            "message": f"You already have a {entity_type} named '{name}' (id {entity_id}, status {status}).",
+            "entity_id": entity_id,
+            "name": name,
+            "type": entity_type,
+            "status": status,
+            "hint": (
+                f"Pick a different name, or work on the existing {entity_type} ({entity_id}) instead. "
+                f"`agnes store status {entity_id}` shows its review state; deleting it frees the name."
+            ),
+        },
+    )
+
+
 def _suffixed_already_taken(
     suffixed: str,
     *,
@@ -2112,6 +2134,52 @@ _STATUS_HINTS: dict = {
 }
 
 
+_STATUS_MAX_FINDINGS = 50
+
+
+def _status_text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _status_findings(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    findings: list[dict[str, str]] = []
+    for item in raw[:_STATUS_MAX_FINDINGS]:
+        if not isinstance(item, dict):
+            continue
+        findings.append(
+            {
+                "severity": _status_text(item.get("severity")),
+                "category": _status_text(item.get("category")),
+                "file": _status_text(item.get("file")),
+                "message": _status_text(item.get("explanation") or item.get("message") or item.get("reason")),
+                "fix_hint": _status_text(item.get("fix_hint")),
+            }
+        )
+    return findings
+
+
+def _status_content_quality(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    issues: list[dict[str, str]] = []
+    raw_issues = raw.get("issues")
+    for item in (raw_issues if isinstance(raw_issues, list) else [])[:_STATUS_MAX_FINDINGS]:
+        if not isinstance(item, dict):
+            continue
+        issues.append(
+            {
+                "file": _status_text(item.get("file")),
+                "field": _status_text(item.get("field")),
+                "issue": _status_text(item.get("issue")),
+                "hint": _status_text(item.get("hint")),
+            }
+        )
+    verdict = raw.get("verdict") if raw.get("verdict") in {"pass", "fail"} else "pass"
+    return {"verdict": verdict, "issues": issues}
+
+
 @router.get("/entities/{entity_id}/status")
 async def get_entity_status(
     entity_id: str,
@@ -2147,6 +2215,10 @@ async def get_entity_status(
             "error": findings.get("error") if isinstance(findings, dict) else None,
             "risk_level": findings.get("risk_level") if isinstance(findings, dict) else None,
             "summary": findings.get("summary") if isinstance(findings, dict) else None,
+            "findings": _status_findings(findings.get("findings") if isinstance(findings, dict) else None),
+            "content_quality": _status_content_quality(
+                findings.get("content_quality") if isinstance(findings, dict) else None
+            ),
             "created_at": _to_iso(sub.get("created_at")),
             "updated_at": _to_iso(sub.get("updated_at")),
         }
@@ -3495,8 +3567,9 @@ async def create_entity(
         # Skip archived rows: archive renames the row to free the slot,
         # so a same-name re-upload after archive succeeds. Active rows
         # (approved / pending / hidden) still 409 on collision.
-        if repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        conflicting = repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True)
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
 
         entity_id = uuid.uuid4().hex
         suffixed = suffixed_name(final_name, username)
@@ -3990,12 +4063,13 @@ async def _update_entity_locked(
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
         # Same-owner conflict (skip archived which already freed slot).
-        if repo.get_by_owner_and_name(
+        conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],
             new_name,
             exclude_archived=True,
-        ):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        )
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
         # Cross-owner suffix — must be globally unique post-rename.
         new_suffixed = suffixed_name(new_name, entity["owner_username"])
         if _suffixed_already_taken(

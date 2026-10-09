@@ -897,6 +897,7 @@ function humanizeError(detail) {
         + '(' + (detail.blocked_in_last_24h || '?') + '/' + (detail.limit || '?') + '). '
         + (detail.hint || 'Wait for the window to reset.');
     }
+    if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
     if (code) return 'Upload failed: ' + code;
     // Unknown object shape — last resort, JSON-stringify so the user
     // sees the raw payload instead of [object Object].
