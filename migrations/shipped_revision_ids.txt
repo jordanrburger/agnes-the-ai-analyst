@@ -303,4 +303,5 @@
 0239_wallet_scan_failure_detail
 0240_user_preferences
 0241_wallet_mandate_spenders
-0242_chat_upload_conversions
+0242_share_requests_owner_seen
+0243_chat_upload_conversions

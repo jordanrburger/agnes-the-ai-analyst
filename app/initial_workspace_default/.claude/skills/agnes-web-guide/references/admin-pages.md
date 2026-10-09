@@ -72,6 +72,10 @@ who receives it:
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has
   left; an admin can revoke an agent's tokens or delete it from here.
+  The Requests tab (`/admin/agents/requests`) lists agent share requests
+  waiting for a decision (Approve, or Decline with an optional reason); items
+  leave it once decided. An agent with a waiting request shows a "Share
+  pending" chip that leads there.
 - `/admin/store/lint` — advisory quality findings on published skills (body
   size, weak trigger phrasing, likely duplicates). Never blocks publication.
   No sidebar row — reached from the Submissions queue's toolbar.

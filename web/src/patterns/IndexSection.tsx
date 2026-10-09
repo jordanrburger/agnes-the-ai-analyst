@@ -2,7 +2,7 @@ import { SearchInput } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
 import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
-import { IndexBody, type IndexBodyProps } from './IndexBody'
+import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
 import type { ViewState } from './StateView'
 
@@ -33,7 +33,12 @@ export interface IndexSectionProps<T> {
       renders under the table, as the legacy `.adp-noresults`. Without it the
       body's `messages.nothingFound` fills a row inside the table. */
   nothingFound?: ReactNode
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
+  /** Controls beside Filter in the toolbar (a Display menu). */
+  toolbarExtra?: ReactNode
+  /** `groups` may be a function of the rows left after search and filters. */
+  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'groups'> & {
+    groups?: IndexGroup<T>[] | ((rows: T[]) => IndexGroup<T>[] | undefined)
+  }
 }
 
 function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
@@ -61,6 +66,7 @@ export function IndexSection<T>({
   toolbarLabel,
   empty,
   nothingFound,
+  toolbarExtra,
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
@@ -113,6 +119,7 @@ export function IndexSection<T>({
                     menu={menu}
                   />
                 )}
+                {toolbarExtra}
                 {count && (
                   <span className="fbar__end">
                     <span className="fbar__count" role="status" aria-live="polite">
@@ -133,6 +140,7 @@ export function IndexSection<T>({
           )}
           <IndexBody
             {...body}
+            groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
             rows={rows}
             state={belowTable ? 'ready' : state}
             footer={belowTable ? nothingFound : body.footer}

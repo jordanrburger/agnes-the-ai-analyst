@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { KindGlyph, type KindGlyphProps } from './KindGlyph'
 
-const KINDS: KindGlyphProps['kind'][] = ['group']
+const KINDS: KindGlyphProps['kind'][] = ['group', 'agent', 'data', 'library', 'memory', 'skill']
 
 const frame = { display: 'inline-flex', width: 24, height: 24, color: 'var(--ds-text-muted)' }
 
