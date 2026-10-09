@@ -3,12 +3,12 @@ import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApiClient } from '../api/client'
-import type { Bootstrap } from '../bootstrap'
-import { createAppRouter } from '../router'
+import { createApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { createAppRouter } from '../../router'
 
-const PAGE = '/metric-approvals'
-const LIST = 'GET /api/metric-approvals'
+const PAGE = '/metric-catalog/revenue/mrr'
+const DETAIL = 'GET /api/metrics/revenue%2Fmrr'
 const PREVIEW = 'GET /api/metric-approvals/revenue%2Fmrr/preview'
 const APPROVE = 'PUT /api/metric-approvals/revenue%2Fmrr'
 
@@ -26,11 +26,15 @@ function json(body: unknown, status = 200) {
 const OWNER = { user_id: 'u1', email: 'ada@example.com' }
 
 const ROW = {
-  metric_id: 'revenue/mrr',
+  id: 'revenue/mrr',
   name: 'mrr',
   display_name: 'MRR',
   category: 'revenue',
+  domain: 'revenue',
+  source: 'manual',
   table_name: 'subs',
+  sql: 'SELECT 1',
+  model: null,
   approval: { state: 'none', owner: OWNER, scope: 'contract' },
   capabilities: { can_manage: true, can_assign_owner: false },
 }
@@ -71,7 +75,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 function mount() {
-  handlers.set(LIST, () => json({ metrics: [ROW], count: 1 }))
+  handlers.set(DETAIL, () => json(ROW))
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -81,13 +85,9 @@ function mount() {
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: PAGE,
-    routes: [{ path: PAGE, spa: true }],
+    routes: [{ path: '/metric-catalog/$', spa: true }],
   }
-  const router = createAppRouter(
-    bootstrap,
-    api,
-    createMemoryHistory({ initialEntries: [`${PAGE}?metric=revenue%2Fmrr`] }),
-  )
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PAGE] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -104,7 +104,7 @@ async function reviewAndAcknowledge() {
   )
 }
 
-describe('Metric approvals', () => {
+describe('Metric detail', () => {
   it('approves an edited contract against the reviewed metric hash', async () => {
     handlers.set(PREVIEW, () => json(previewBody('metric-hash-1', 'SELECT 1')))
     handlers.set(APPROVE, () => json({ ...ROW.approval, state: 'approved', approval_id: 'a1' }))

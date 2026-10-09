@@ -1,0 +1,102 @@
+import { Alert } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Note } from '../../patterns'
+import type { metricsApi } from './api'
+import { ApprovalEditor } from './ApprovalEditor'
+import { OwnerAdmin } from './OwnerAdmin'
+import { SavedApproval } from './SavedApproval'
+import type { ApprovalBlock, Capabilities, EditorMetric } from './types'
+
+type Client = ReturnType<typeof metricsApi>
+
+export const QUERY_BASE = ['metrics'] as const
+
+export interface ApprovalSectionProps {
+  client: Client
+  metric: EditorMetric
+  approval: ApprovalBlock
+  capabilities: Capabilities
+  onDirtyChange: (dirty: boolean) => void
+  toast: (message: string, kind?: 'success' | 'error') => void
+}
+
+export function ApprovalSection({
+  client,
+  metric,
+  approval,
+  capabilities,
+  onDirtyChange,
+  toast,
+}: ApprovalSectionProps) {
+  const queryClient = useQueryClient()
+  const available = approval.state !== 'unavailable'
+  const canManage = available && capabilities.can_manage
+  const previewQuery = useQuery({
+    queryKey: [...QUERY_BASE, 'preview', metric.id],
+    queryFn: () => client.preview(metric.id),
+    enabled: canManage,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
+
+  if (!available) {
+    return (
+      <Note tone="neutral">
+        Approvals are not available on this instance: they need the Postgres app-state backend.
+      </Note>
+    )
+  }
+
+  const owner = capabilities.can_assign_owner ? (
+    <OwnerAdmin
+      client={client}
+      metricId={metric.id}
+      approval={approval}
+      onChanged={refresh}
+      toast={toast}
+    />
+  ) : null
+
+  if (!canManage) {
+    return (
+      <div className="tw:flex tw:flex-col tw:gap-4">
+        <SavedApproval approval={approval} />
+        {owner}
+      </div>
+    )
+  }
+
+  let editor
+  if (previewQuery.isPending) editor = <p>Loading…</p>
+  else if (previewQuery.isError) {
+    editor = (
+      <Alert variant="error">{`Failed to load the proposal: ${previewQuery.error.message}`}</Alert>
+    )
+  } else {
+    editor = (
+      <ApprovalEditor
+        key={`${metric.id}:${approval.approval_id ?? 'none'}`}
+        client={client}
+        metric={metric}
+        approval={approval}
+        preview={previewQuery.data}
+        refreshPreview={async () => (await previewQuery.refetch()).data}
+        onApproved={() => void refresh()}
+        onRevoked={() => void refresh()}
+        onDirtyChange={onDirtyChange}
+        toast={toast}
+      />
+    )
+  }
+
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      {owner}
+      {editor}
+    </div>
+  )
+}

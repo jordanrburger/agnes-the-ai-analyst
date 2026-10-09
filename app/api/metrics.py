@@ -3,9 +3,10 @@
 from typing import Any, List, Literal, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, model_validator
 
+from app.api.metric_catalog_models import MetricCatalog, MetricDetail
 from app.auth.access import require_admin
 from app.markdown_render import render_plain, stores_html
 from app.auth.dependencies import get_current_user, _get_db
@@ -115,9 +116,18 @@ class MetricCreate(BaseModel):
     validation: Optional[dict] = None
 
 
-@router.get("/api/metrics")
+@router.get("/api/metrics", response_model=MetricCatalog, response_model_exclude_unset=True)
 async def list_metrics(
+    request: Request,
     category: Optional[str] = None,
+    view: Literal["full", "summary"] = "full",
+    include: Optional[str] = None,
+    q: Optional[str] = None,
+    domain: Optional[str] = None,
+    source: Optional[str] = None,
+    owner: Optional[Literal["mine", "unassigned", "all"]] = None,
+    state: Optional[Literal["approved", "lapsed", "none"]] = None,
+    preset: Optional[Literal["attention"]] = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -127,7 +137,31 @@ async def list_metrics(
     table the caller can't access via their Data Package stack is silently
     omitted — same fail-closed filtering convention as the table catalog
     (see ``app/api/knowledge_search.py``). Admin sees everything.
+
+    Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
+    facet counts over the readable set; ``include=approval`` adds each row's
+    ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
+    ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+    the rows. Governance filters are ignored on the DuckDB backend, where rows
+    carry ``approval.state`` ``unavailable``.
     """
+    if view != "full" or include or any((q, domain, source, owner, state, preset)):
+        from app.api.metric_catalog import build_catalog
+
+        return build_catalog(
+            request,
+            user,
+            conn,
+            category=category,
+            view=view,
+            include={part.strip() for part in (include or "").split(",") if part.strip()},
+            q=q,
+            domain=domain,
+            source=source,
+            owner=owner,
+            state=state,
+            preset=preset,
+        )
     repo = metric_repo()
     metrics = repo.list(category=category)
     accessible_ids = get_accessible_tables(user, conn)
@@ -136,9 +170,10 @@ async def list_metrics(
     return {"metrics": metrics, "count": len(metrics)}
 
 
-@router.get("/api/metrics/{metric_id:path}")
+@router.get("/api/metrics/{metric_id:path}", response_model=MetricDetail, response_model_exclude_unset=True)
 async def get_metric(
     metric_id: str,
+    request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -158,7 +193,14 @@ async def get_metric(
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
-    return {**with_description_text(metric), "approval": approval_block(metric)}
+    from app.api.metric_catalog import detail_extras
+
+    block = approval_block(metric)
+    return {
+        **with_description_text(metric),
+        "approval": block,
+        **detail_extras(metric, block, request, user, conn),
+    }
 
 
 @router.post("/api/admin/metrics", status_code=201)

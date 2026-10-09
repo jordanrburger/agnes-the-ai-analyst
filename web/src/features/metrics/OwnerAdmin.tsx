@@ -1,22 +1,23 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useState } from 'react'
 import { Note } from '../../patterns'
-import type { metricApprovalsApi } from './api'
-import type { MetricApprovalRow } from './types'
+import type { metricsApi } from './api'
+import type { ApprovalBlock } from './types'
 
-type Client = ReturnType<typeof metricApprovalsApi>
+type Client = ReturnType<typeof metricsApi>
 
 export interface OwnerAdminProps {
   client: Client
-  row: MetricApprovalRow
+  metricId: string
+  approval: ApprovalBlock
   onChanged: () => Promise<unknown> | void
   toast: (message: string, kind?: 'success' | 'error') => void
 }
 
-export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
+export function OwnerAdmin({ client, metricId, approval, onChanged, toast }: OwnerAdminProps) {
   const [owner, setOwner] = useState('')
   const [busy, setBusy] = useState(false)
-  const current = row.approval.owner
+  const current = approval.owner
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true)
@@ -54,7 +55,7 @@ export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
           size="small"
           disabled={busy || owner.trim() === ''}
           onClick={() =>
-            void run(() => client.assignOwner(row.metric_id, owner.trim()), 'Owner assigned.')
+            void run(() => client.assignOwner(metricId, owner.trim()), 'Owner assigned.')
           }
         >
           Assign
@@ -65,7 +66,7 @@ export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
             size="small"
             variant="outline"
             disabled={busy}
-            onClick={() => void run(() => client.removeOwner(row.metric_id), 'Owner removed.')}
+            onClick={() => void run(() => client.removeOwner(metricId), 'Owner removed.')}
           >
             Remove
           </Button>

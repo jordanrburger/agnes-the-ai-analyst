@@ -20793,31 +20793,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/metric-approvals": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Metric Approvals
-         * @description List the metrics the caller can read with their approval state and what the caller may do to each.
-         *
-         *     ``owner=mine`` (default) keeps metrics the caller owns; ``owner=all`` every readable metric.
-         *     ``state`` narrows by approval state; ``attention`` is lapsed approvals plus metrics the caller
-         *     owns that were never approved (admins also see unassigned ones). Ownership never grants table
-         *     access: a metric on a table the caller cannot read is omitted.
-         */
-        get: operations["list_metric_approvals_api_metric_approvals_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/metric-approvals/{metric_id}": {
         parameters: {
             query?: never;
@@ -20903,6 +20878,13 @@ export interface paths {
          *     table the caller can't access via their Data Package stack is silently
          *     omitted — same fail-closed filtering convention as the table catalog
          *     (see ``app/api/knowledge_search.py``). Admin sees everything.
+         *
+         *     Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
+         *     facet counts over the readable set; ``include=approval`` adds each row's
+         *     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
+         *     ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+         *     the rows. Governance filters are ignored on the DuckDB backend, where rows
+         *     carry ``approval.state`` ``unavailable``.
          */
         get: operations["list_metrics_api_metrics_get"];
         put?: never;
@@ -40856,27 +40838,54 @@ export interface components {
              */
             updated_at: string;
         };
-        /** MetricApprovalList */
-        MetricApprovalList: {
+        /** MetricCatalog */
+        MetricCatalog: {
             /** Count */
             count: number;
+            /** Facets */
+            facets?: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            } | null;
+            /** Governance */
+            governance?: boolean | null;
             /** Metrics */
-            metrics: components["schemas"]["MetricApprovalRow"][];
+            metrics: components["schemas"]["MetricCatalogRow"][];
         };
-        /** MetricApprovalRow */
-        MetricApprovalRow: {
-            approval: components["schemas"]["ApprovalBlock"];
-            capabilities: components["schemas"]["ApprovalCapabilities"];
+        /** MetricCatalogRow */
+        MetricCatalogRow: {
+            approval?: components["schemas"]["ApprovalBlock"] | null;
+            capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;
+            /** Description Text */
+            description_text?: string | null;
             /** Display Name */
             display_name?: string | null;
-            /** Metric Id */
-            metric_id: string;
+            /** Domain */
+            domain?: string | null;
+            /** Grain */
+            grain?: string | null;
+            /** Id */
+            id: string;
+            model?: components["schemas"]["MetricModelRef"] | null;
             /** Name */
             name?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Synonyms */
+            synonyms?: unknown;
             /** Table Name */
             table_name?: string | null;
+            /** Tables */
+            tables?: unknown;
+            /** Type */
+            type?: string | null;
+            /** Unit */
+            unit?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** MetricCreate */
         MetricCreate: {
@@ -40929,6 +40938,40 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** MetricDetail */
+        MetricDetail: {
+            approval?: components["schemas"]["ApprovalBlock"] | null;
+            capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
+            /** Category */
+            category?: string | null;
+            /** Description Text */
+            description_text?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Domain */
+            domain?: string | null;
+            /** Grain */
+            grain?: string | null;
+            /** Id */
+            id: string;
+            model?: components["schemas"]["MetricModelRef"] | null;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Synonyms */
+            synonyms?: unknown;
+            /** Table Name */
+            table_name?: string | null;
+            /** Tables */
+            tables?: unknown;
+            /** Type */
+            type?: string | null;
+            /** Unit */
+            unit?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** MetricDraft */
         MetricDraft: {
             /**
@@ -40951,6 +40994,15 @@ export interface components {
              * @default
              */
             name: string;
+        };
+        /** MetricModelRef */
+        MetricModelRef: {
+            /** Href */
+            href: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
         };
         /**
          * MigrateRequest
@@ -88501,55 +88553,6 @@ export interface operations {
             };
         };
     };
-    list_metric_approvals_api_metric_approvals_get: {
-        parameters: {
-            query?: {
-                owner?: "mine" | "all";
-                state?: "all" | "approved" | "lapsed" | "none" | "unassigned" | "attention";
-                metric_id?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MetricApprovalList"];
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     approve_metric_api_metric_approvals__metric_id__put: {
         parameters: {
             query?: never;
@@ -88703,6 +88706,14 @@ export interface operations {
         parameters: {
             query?: {
                 category?: string | null;
+                view?: "full" | "summary";
+                include?: string | null;
+                q?: string | null;
+                domain?: string | null;
+                source?: string | null;
+                owner?: ("mine" | "unassigned" | "all") | null;
+                state?: ("approved" | "lapsed" | "none") | null;
+                preset?: "attention" | null;
             };
             header?: {
                 authorization?: string | null;
@@ -88718,7 +88729,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MetricCatalog"];
                 };
             };
             /** @description Not authenticated */
@@ -88765,7 +88776,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MetricDetail"];
                 };
             };
             /** @description Not authenticated */

@@ -1,8 +1,3 @@
 ### Added
-- **A Metric approvals page.** `/metric-approvals` lists the metrics you own (or every
-  metric you can read) with their approval state, and opens a panel where the owner or an
-  admin reviews the contract next to the canonical SQL, approves it, or revokes it; an
-  admin assigns or removes the owner there. `GET /api/metric-approvals`,
-  `agnes admin metrics approvals` and the read-only `metric_approvals_list` tool list the
-  same rows with what the caller may do to each. A metric's detail on the Definitions
-  page links to its approval. Needs the Postgres app-state backend.
+- **A Metrics page.** `/metric-catalog` lists every metric you can read with its domain, declaring model, source, owner and approval state; search and the Domain, Source, Owner and Approval filters live in the address, and "Mine" and "Needs attention" are one click away. Each metric has its own page with its definition and, for its owner or an admin, the approval contract to review next to the canonical SQL, approve or revoke; an admin assigns or removes the owner there. Needs the Postgres app-state backend for approvals; the list itself works everywhere.
+- `GET /api/metrics` takes opt-in `view=summary`, `include=approval`, `q`, `domain`, `source`, `owner`, `state` and `preset=attention`, and `agnes catalog --metrics` and the `metrics_list` tool pass them through. The default response is unchanged.

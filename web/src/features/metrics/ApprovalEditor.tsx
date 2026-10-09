@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { ConfirmAction, FactList, Note } from '../../patterns'
-import type { metricApprovalsApi } from './api'
+import type { metricsApi } from './api'
 import { StateBadge } from './columns'
 import { contractOf, draftFrom, fieldsOf, sameDraft, type Draft } from './draft'
 import { ListEditor } from './ListEditor'
@@ -30,13 +30,14 @@ import {
   previewChanges,
   unplacedFindings,
 } from './state'
-import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, MetricApprovalRow } from './types'
+import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, EditorMetric } from './types'
 
-type Client = ReturnType<typeof metricApprovalsApi>
+type Client = ReturnType<typeof metricsApi>
 
 export interface ApprovalEditorProps {
   client: Client
-  row: MetricApprovalRow
+  metric: EditorMetric
+  approval: ApprovalBlock
   preview: ApprovalPreview
   refreshPreview: () => Promise<ApprovalPreview | undefined>
   onApproved: (block: ApprovalBlock) => void
@@ -65,12 +66,12 @@ function detailOf(error: unknown): {
   return {}
 }
 
-function initialDraft(row: MetricApprovalRow, preview: ApprovalPreview): Draft {
-  const saved = asContractFields(row.approval.contract)
+function initialDraft(approval: ApprovalBlock, preview: ApprovalPreview): Draft {
+  const saved = asContractFields(approval.contract)
   const fields = saved ?? asContractFields(preview.contract)
   return draftFrom(
     fields ?? { time_column: '', required_predicates: [], dimensions: [], grains: [] },
-    row.approval.max_age_s ?? DEFAULT_MAX_AGE_S,
+    approval.max_age_s ?? DEFAULT_MAX_AGE_S,
   )
 }
 
@@ -81,7 +82,8 @@ function FieldProblems({ messages }: { messages: string[] }) {
 
 export function ApprovalEditor({
   client,
-  row,
+  metric,
+  approval,
   preview,
   refreshPreview,
   onApproved,
@@ -89,7 +91,7 @@ export function ApprovalEditor({
   onDirtyChange,
   toast,
 }: ApprovalEditorProps) {
-  const [start] = useState(() => initialDraft(row, preview))
+  const [start] = useState(() => initialDraft(approval, preview))
   const [draft, setDraft] = useState<Draft>(start)
   const [ack, setAck] = useState(false)
   const [predicatesDirty, setPredicatesDirty] = useState(false)
@@ -108,7 +110,7 @@ export function ApprovalEditor({
   }, [dirty])
   useEffect(() => () => report.current(false), [])
 
-  const hasSaved = row.approval.contract != null
+  const hasSaved = approval.contract != null
   const previewFields = asContractFields(preview.contract)
   const differing = hasSaved && previewFields ? differingFields(fieldsOf(draft), previewFields) : []
   const flag = (field: keyof typeof FIELD_LABELS) =>
@@ -120,7 +122,7 @@ export function ApprovalEditor({
   }
 
   const hasBlankRow = [...draft.predicates, ...draft.dimensions].some((r) => r.text.trim() === '')
-  const hasOwner = row.approval.owner != null
+  const hasOwner = approval.owner != null
   const canApprove =
     ack &&
     !busy &&
@@ -135,7 +137,7 @@ export function ApprovalEditor({
     setProblem(NO_PROBLEM)
     try {
       const block = await client.approve(
-        row.metric_id,
+        metric.id,
         contractOf(draft, contractTable(preview.contract), contractAggregate(preview.contract)),
         draft.maxAgeS,
         preview.metric_definition_hash,
@@ -186,7 +188,7 @@ export function ApprovalEditor({
   const revoke = async () => {
     setRevoking(true)
     try {
-      const block = await client.revoke(row.metric_id, reason.trim())
+      const block = await client.revoke(metric.id, reason.trim())
       setRevokeOpen(false)
       setReason('')
       toast('Approval revoked.', 'success')
@@ -213,16 +215,16 @@ export function ApprovalEditor({
           <h3>Saved approval</h3>
           <FactList
             facts={[
-              { label: 'State', value: <StateBadge state={row.approval.state} /> },
-              { label: 'Approved at', value: fmtTime(row.approval.approved_at) },
-              { label: 'Approved by', value: approverLabel(row.approval) },
+              { label: 'State', value: <StateBadge state={approval.state} /> },
+              { label: 'Approved at', value: fmtTime(approval.approved_at) },
+              { label: 'Approved by', value: approverLabel(approval) },
               {
                 label: 'Admin override',
-                value: row.approval.admin_override ? 'Yes, approved on the owner’s behalf' : 'No',
+                value: approval.admin_override ? 'Yes, approved on the owner’s behalf' : 'No',
               },
             ]}
           />
-          {row.approval.state === 'lapsed' && (
+          {approval.state === 'lapsed' && (
             <Note tone="warn">
               Lapsed means the metric definition changed since this approval. Review the proposal
               below and approve again, or revoke the old approval.
@@ -258,10 +260,6 @@ export function ApprovalEditor({
           <div className="tw:flex tw:flex-col tw:gap-3">
             <FactList
               facts={[
-                {
-                  label: 'Metric',
-                  value: `${row.display_name ?? row.name ?? ''} (${row.metric_id})`,
-                },
                 { label: 'Registered table', value: contractTable(preview.contract) },
                 { label: 'Aggregate', value: <code>{contractAggregate(preview.contract)}</code> },
                 { label: 'Timezone', value: 'UTC' },

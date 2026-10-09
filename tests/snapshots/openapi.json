@@ -33310,15 +33310,43 @@
         "title": "MerchantView",
         "type": "object"
       },
-      "MetricApprovalList": {
+      "MetricCatalog": {
         "properties": {
           "count": {
             "title": "Count",
             "type": "integer"
           },
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facets"
+          },
+          "governance": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Governance"
+          },
           "metrics": {
             "items": {
-              "$ref": "#/components/schemas/MetricApprovalRow"
+              "$ref": "#/components/schemas/MetricCatalogRow"
             },
             "title": "Metrics",
             "type": "array"
@@ -33328,16 +33356,31 @@
           "metrics",
           "count"
         ],
-        "title": "MetricApprovalList",
+        "title": "MetricCatalog",
         "type": "object"
       },
-      "MetricApprovalRow": {
+      "MetricCatalogRow": {
+        "additionalProperties": true,
         "properties": {
           "approval": {
-            "$ref": "#/components/schemas/ApprovalBlock"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "capabilities": {
-            "$ref": "#/components/schemas/ApprovalCapabilities"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "category": {
             "anyOf": [
@@ -33350,6 +33393,17 @@
             ],
             "title": "Category"
           },
+          "description_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Text"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -33361,9 +33415,41 @@
             ],
             "title": "Display Name"
           },
-          "metric_id": {
-            "title": "Metric Id",
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "id": {
+            "title": "Id",
             "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricModelRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "anyOf": [
@@ -33376,6 +33462,20 @@
             ],
             "title": "Name"
           },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "synonyms": {
+            "title": "Synonyms"
+          },
           "table_name": {
             "anyOf": [
               {
@@ -33386,14 +33486,37 @@
               }
             ],
             "title": "Table Name"
+          },
+          "tables": {
+            "title": "Tables"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
           }
         },
         "required": [
-          "metric_id",
-          "approval",
-          "capabilities"
+          "id"
         ],
-        "title": "MetricApprovalRow",
+        "title": "MetricCatalogRow",
         "type": "object"
       },
       "MetricCreate": {
@@ -33588,6 +33711,166 @@
         "title": "MetricCreate",
         "type": "object"
       },
+      "MetricDetail": {
+        "additionalProperties": true,
+        "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Text"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricModelRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "synonyms": {
+            "title": "Synonyms"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          },
+          "tables": {
+            "title": "Tables"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MetricDetail",
+        "type": "object"
+      },
       "MetricDraft": {
         "properties": {
           "description": {
@@ -33612,6 +33895,29 @@
           }
         },
         "title": "MetricDraft",
+        "type": "object"
+      },
+      "MetricModelRef": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "href"
+        ],
+        "title": "MetricModelRef",
         "type": "object"
       },
       "MigrateRequest": {
@@ -114817,110 +115123,6 @@
         ]
       }
     },
-    "/api/metric-approvals": {
-      "get": {
-        "description": "List the metrics the caller can read with their approval state and what the caller may do to each.\n\n``owner=mine`` (default) keeps metrics the caller owns; ``owner=all`` every readable metric.\n``state`` narrows by approval state; ``attention`` is lapsed approvals plus metrics the caller\nowns that were never approved (admins also see unassigned ones). Ownership never grants table\naccess: a metric on a table the caller cannot read is omitted.",
-        "operationId": "list_metric_approvals_api_metric_approvals_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "owner",
-            "required": false,
-            "schema": {
-              "default": "mine",
-              "enum": [
-                "mine",
-                "all"
-              ],
-              "title": "Owner",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "state",
-            "required": false,
-            "schema": {
-              "default": "all",
-              "enum": [
-                "all",
-                "approved",
-                "lapsed",
-                "none",
-                "unassigned",
-                "attention"
-              ],
-              "title": "State",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "metric_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Metric Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MetricApprovalList"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Metric Approvals",
-        "tags": [
-          "metrics"
-        ]
-      }
-    },
     "/api/metric-approvals/{metric_id}": {
       "put": {
         "description": "Approve a metric under an explicit contract (owner or admin).\n\nCreates a new immutable approval. Answers 409 ``definition_changed`` when\n``expected_definition_hash`` matches neither the hash of the live metric with\nthis contract nor the hash of the live metric alone, and 422 when the contract\nis invalid or does not compile against the metric's registered table.",
@@ -115138,7 +115340,7 @@
     },
     "/api/metrics": {
       "get": {
-        "description": "List all metric definitions, optionally filtered by category.\n\nRBAC-gated (#953): a metric whose ``table_name``/``tables`` reference a\ntable the caller can't access via their Data Package stack is silently\nomitted \u2014 same fail-closed filtering convention as the table catalog\n(see ``app/api/knowledge_search.py``). Admin sees everything.",
+        "description": "List all metric definitions, optionally filtered by category.\n\nRBAC-gated (#953): a metric whose ``table_name``/``tables`` reference a\ntable the caller can't access via their Data Package stack is silently\nomitted \u2014 same fail-closed filtering convention as the table catalog\n(see ``app/api/knowledge_search.py``). Admin sees everything.\n\nOpt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus\nfacet counts over the readable set; ``include=approval`` adds each row's\n``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,\n``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow\nthe rows. Governance filters are ignored on the DuckDB backend, where rows\ncarry ``approval.state`` ``unavailable``.",
         "operationId": "list_metrics_api_metrics_get",
         "parameters": [
           {
@@ -115155,6 +115357,143 @@
                 }
               ],
               "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "summary"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Domain"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "mine",
+                    "unassigned",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "approved",
+                    "lapsed",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preset",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "attention",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Preset"
             }
           },
           {
@@ -115178,7 +115517,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MetricCatalog"
+                }
               }
             },
             "description": "Successful Response"
@@ -115241,7 +115582,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MetricDetail"
+                }
               }
             },
             "description": "Successful Response"

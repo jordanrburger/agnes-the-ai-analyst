@@ -2,12 +2,11 @@ import { Badge, Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import type { Column } from '../../patterns'
 import { approverLabel, fmtTime, stateBadge } from './state'
-import type { MetricApprovalRow } from './types'
+import type { MetricRow } from './types'
+import { metricPath } from './url'
 
-const BASE_PATH = '/metric-approvals'
-
-export function metricTitle(row: MetricApprovalRow): string {
-  return row.display_name || row.name || row.metric_id
+export function metricTitle(row: MetricRow): string {
+  return row.display_name || row.name || row.id
 }
 
 export function StateBadge({ state }: { state: string }) {
@@ -24,15 +23,16 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 }
 
 export function metricColumns(
-  onOpen: (row: MetricApprovalRow) => void,
-): Column<MetricApprovalRow>[] {
-  return [
+  governance: boolean,
+  onOpen: (row: MetricRow) => void,
+): Column<MetricRow>[] {
+  const columns: Column<MetricRow>[] = [
     {
       id: 'metric',
       header: 'Metric',
       cell: (row) => (
         <Link
-          href={`${BASE_PATH}?metric=${encodeURIComponent(row.metric_id)}`}
+          href={metricPath(row.id)}
           onClick={(event) => {
             if (!isPlainClick(event)) return
             event.preventDefault()
@@ -44,20 +44,39 @@ export function metricColumns(
       ),
     },
     {
+      id: 'domain',
+      header: 'Domain',
+      cell: (row) => row.domain || '',
+    },
+    {
+      id: 'model',
+      header: 'Model',
+      cell: (row) => row.model?.title ?? 'Defined directly',
+    },
+    {
+      id: 'source',
+      header: 'Source',
+      cell: (row) => row.source ?? '',
+    },
+  ]
+  if (!governance) return columns
+  return [
+    ...columns,
+    {
       id: 'owner',
       header: 'Owner',
-      cell: (row) => row.approval.owner?.email ?? row.approval.owner?.user_id ?? 'No owner',
+      cell: (row) => row.approval?.owner?.email ?? row.approval?.owner?.user_id ?? 'No owner',
     },
     {
       id: 'state',
-      header: 'State',
-      cell: (row) => <StateBadge state={row.approval.state} />,
+      header: 'Approval',
+      cell: (row) => (row.approval ? <StateBadge state={row.approval.state} /> : null),
     },
     {
       id: 'approved',
       header: 'Approved by / at',
       cell: (row) =>
-        row.approval.approved_at
+        row.approval?.approved_at
           ? `${approverLabel(row.approval)} · ${fmtTime(row.approval.approved_at)}`
           : '',
     },

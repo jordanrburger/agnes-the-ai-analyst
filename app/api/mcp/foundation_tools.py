@@ -736,7 +736,6 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # never to invent.
     "metrics_list",
     "metric_get",
-    "metric_approvals_list",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -1456,6 +1455,9 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
         "synonyms",
         "table_name",
         "tables",
+        "domain",
+        "model",
+        "approval",
     }
 )
 
@@ -2130,7 +2132,16 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=True)
-    async def metrics_list(category: str = "", offset: int = 0) -> dict:
+    async def metrics_list(
+        category: str = "",
+        offset: int = 0,
+        query: str = "",
+        domain: str = "",
+        source: str = "",
+        owner: str = "",
+        state: str = "",
+        attention: bool = False,
+    ) -> dict:
         """List the registered business metrics you can see (RBAC-filtered).
 
         The metric REGISTRY — canonical definitions an admin imported
@@ -2162,12 +2173,32 @@ def register_foundation_tools(
                       (default) lists every category.
             offset:   Where to resume, from a previous response's
                       ``metrics_next_offset``. Default 0, the first page.
+            query:    Optional search over names, synonyms, descriptions and
+                      exact ids.
+            domain:   Optional business domain filter.
+            source:   Optional source filter (e.g. ``manual``).
+            owner:    Optional ``mine``, ``unassigned`` or ``all``; adds each
+                      metric's ``approval`` block.
+            state:    Optional approval state, ``approved``, ``lapsed`` or
+                      ``none``; adds each metric's ``approval`` block.
+            attention: Only metrics whose approval needs the caller.
 
         Mirrors ``GET /api/metrics`` and ``agnes catalog --metrics``.
         """
-        params = {"category": category} if category else None
+        params = {"category": category} if category else {}
+        narrowing = {
+            "q": query,
+            "domain": domain,
+            "source": source,
+            "owner": owner,
+            "state": state,
+            "preset": "attention" if attention else "",
+        }
+        narrowing = {k: v for k, v in narrowing.items() if v}
+        if narrowing:
+            params.update({"view": "summary", "include": "approval", **narrowing})
         async with httpx.AsyncClient() as c:
-            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params, timeout=30)
+            r = await c.get(f"{base_url}/api/metrics", headers=headers_fn(), params=params or None, timeout=30)
             _raise_for_status_with_detail(r)
             payload = r.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("metrics"), list):
@@ -2258,35 +2289,6 @@ def register_foundation_tools(
         quoted = "/".join(_path_segment(part) for part in metric_id.lstrip("/").split("/"))
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
-            _raise_for_status_with_detail(r)
-            return r.json()
-
-    @tool(read_only=True)
-    async def metric_approvals_list(owner: str = "mine", state: str = "all") -> dict:
-        """List metrics with their approval state (RBAC-filtered, read-only).
-
-        Each row carries the metric `metric_id`, its `approval` block (`state`
-        is `approved`, `lapsed` or `none`, plus `owner`, `approved_by`,
-        `approved_at` and the approved `contract`) and `capabilities`. You
-        cannot approve or revoke from here; an owner or an admin does that on
-        the Metric approvals page.
-
-        Args:
-            owner: ``mine`` (default) for metrics the caller owns, or ``all``
-                   for every metric the caller can read.
-            state: ``all`` (default), ``approved``, ``lapsed``, ``none``,
-                   ``unassigned`` or ``attention``.
-
-        Mirrors ``GET /api/metric-approvals`` and
-        ``agnes admin metrics approvals``.
-        """
-        async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/metric-approvals",
-                headers=headers_fn(),
-                params={"owner": owner, "state": state},
-                timeout=30,
-            )
             _raise_for_status_with_detail(r)
             return r.json()
 

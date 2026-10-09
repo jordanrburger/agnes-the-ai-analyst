@@ -3,24 +3,34 @@ import { unwrap } from '../../api/errors'
 import type {
   ApprovalBlock,
   ApprovalPreview,
+  CatalogSearch,
   Contract,
-  MetricApprovalRow,
-  OwnerFacet,
-  StateFacet,
+  MetricCatalog,
+  MetricRow,
 } from './types'
 
-export function metricApprovalsApi(api: ApiClient) {
+export function metricsApi(api: ApiClient) {
   return {
-    list: (owner: OwnerFacet, state: StateFacet): Promise<MetricApprovalRow[]> =>
-      unwrap(api.GET('/api/metric-approvals', { params: { query: { owner, state } } })).then(
-        (page) => page.metrics,
-      ),
-    one: (metricId: string): Promise<MetricApprovalRow | null> =>
+    list: (search: CatalogSearch): Promise<MetricCatalog> =>
       unwrap(
-        api.GET('/api/metric-approvals', {
-          params: { query: { owner: 'all', metric_id: metricId } },
+        api.GET('/api/metrics', {
+          params: {
+            query: {
+              view: 'summary',
+              include: 'approval',
+              q: search.q,
+              domain: search.domain,
+              source: search.source,
+              owner: search.owner,
+              state:
+                search.approval && search.approval !== 'attention' ? search.approval : undefined,
+              preset: search.approval === 'attention' ? 'attention' : undefined,
+            },
+          },
         }),
-      ).then((page) => page.metrics[0] ?? null),
+      ),
+    detail: (metricId: string): Promise<MetricRow> =>
+      unwrap(api.GET('/api/metrics/{metric_id}', { params: { path: { metric_id: metricId } } })),
     preview: (metricId: string): Promise<ApprovalPreview> =>
       unwrap(
         api.GET('/api/metric-approvals/{metric_id}/preview', {

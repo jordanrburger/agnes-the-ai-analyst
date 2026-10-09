@@ -1,41 +1,29 @@
 import type { ExclusiveFacet } from '../../patterns'
-import type {
-  ApprovalBlock,
-  ApprovalFinding,
-  ApprovalPreview,
-  ContractFields,
-  OwnerFacet,
-  StateFacet,
-} from './types'
+import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, ContractFields } from './types'
 
 export const OWNER_FACET: ExclusiveFacet = {
   key: 'owner',
   label: 'Filter by owner',
   options: [
+    { value: 'all', label: 'All' },
     { value: 'mine', label: 'Mine' },
-    { value: 'all', label: 'All readable' },
+    { value: 'unassigned', label: 'Unassigned' },
   ],
-  defaultValue: 'mine',
+  defaultValue: 'all',
 }
 
-export function stateFacet(isAdmin: boolean): ExclusiveFacet {
-  return {
-    key: 'state',
-    label: 'Filter by approval state',
-    options: [
-      { value: 'all', label: 'All' },
-      { value: 'attention', label: 'Needs attention' },
-      { value: 'approved', label: 'Approved' },
-      { value: 'lapsed', label: 'Lapsed' },
-      { value: 'none', label: 'Not approved' },
-      ...(isAdmin ? [{ value: 'unassigned', label: 'Unassigned' }] : []),
-    ],
-    defaultValue: 'all',
-  }
+export const APPROVAL_FACET: ExclusiveFacet = {
+  key: 'approval',
+  label: 'Filter by approval',
+  options: [
+    { value: 'all', label: 'All' },
+    { value: 'attention', label: 'Needs attention' },
+    { value: 'approved', label: 'Approved' },
+    { value: 'lapsed', label: 'Lapsed' },
+    { value: 'none', label: 'Not approved' },
+  ],
+  defaultValue: 'all',
 }
-
-export const DEFAULT_OWNER: OwnerFacet = 'mine'
-export const DEFAULT_STATE: StateFacet = 'all'
 
 export const GRAINS = ['day', 'week', 'month'] as const
 

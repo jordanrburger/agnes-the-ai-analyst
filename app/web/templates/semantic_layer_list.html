@@ -853,7 +853,7 @@
             {% if m.model_href %}
             <p class="sl-detail__model-link"><a href="{{ m.model_href }}">Open in the model &rarr;</a></p>
             {% endif %}
-            <p class="sl-detail__model-link"><a href="/metric-approvals?metric={{ m.id | urlencode }}">Review approval</a></p>
+            <p class="sl-detail__model-link"><a href="{{ m.catalog_href }}">Review approval</a></p>
             {% if m.filters %}<p><strong>Filters</strong></p><ul>{% for f in m.filters %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
             {% if m.notes %}<p><strong>Notes:</strong></p><ul>{% for n in m.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
             {% if m.validation %}<p><strong>Validation:</strong> <code>{{ m.validation }}</code></p>{% endif %}

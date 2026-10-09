@@ -7119,12 +7119,26 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 - /api/metrics
 - /api/metrics/{metric_id}
-- /api/metric-approvals
 - /api/metric-approvals/{metric_id}
 - /api/metric-approvals/{metric_id}/preview
 - /api/metric-approvals/{metric_id}/revoke
 
-`GET /api/metrics/{metric_id}` carries an `approval` block: `state` is `approved`
+`GET /api/metrics` keeps its default envelope (`{metrics, count}` with full rows).
+Two opt-ins turn it into the catalog the Metrics page reads: `view=summary` drops SQL
+and contract from each row, adds `domain` (empty for a metric projected from a semantic
+model, whose `category` is the model's name) and `model` (the declaring model with its
+object link, only when the caller can read it) and returns `facets` counted over the
+readable metrics matching `q`; `include=approval` adds each row's `approval` block and
+`capabilities` (`can_manage`: the owner or an admin with a person's own credential;
+`can_assign_owner`: an admin with one). `q` searches name, display name, synonyms,
+description and exact id; `domain`, `source`, `owner` (`mine`, `unassigned`, `all`)
+and `state` (`approved`, `lapsed`, `none`) narrow the rows; `preset=attention` keeps
+the metrics the caller must act on: their own `none` or `lapsed` metrics and, for an
+admin, also unassigned and every `lapsed` one. On the DuckDB app-state backend the
+catalog still answers: rows carry `approval.state` `unavailable`, capabilities are
+false, `governance` is false and the governance filters are ignored.
+
+`GET /api/metrics/{metric_id}` also carries `capabilities`, `domain` and `model`, and an `approval` block: `state` is `approved`
 (the live definition still hashes to a non-revoked approval), `lapsed` (an
 approval exists but the definition changed since) or `none`, with `approval_id`,
 `definition_hash`, `owner`, `approved_by`, `approved_at`, `admin_override`,
@@ -7148,13 +7162,6 @@ profiled columns (`unknown_column`); a table with no column metadata yet is not
 eligible (`columns_unknown`). Approval mutations need a person's own session or
 personal access token; sandbox and agent credentials get 403.
 
-- `GET /api/metric-approvals` lists the metrics the caller can read (a metric on a
-  table the caller cannot reach is omitted; owning a metric never grants table
-  access), each with its `approval` block and `capabilities`: `can_manage` (the
-  owner or an admin, with a person's own credential) and `can_assign_owner`
-  (admin). `owner=mine` (default) or `all` and `state=approved|lapsed|none|unassigned|attention`
-  narrow it; `attention` is lapsed approvals plus metrics the caller owns that
-  were never approved, and for admins unassigned ones. `metric_id` returns one row.
 - `GET /api/metric-approvals/{metric_id}/preview` (owner or admin) returns a
   contract prefilled from the metric row, its `definition_hash`, the
   `metric_definition_hash` of the row alone, `eligible`/`findings`, the metric's

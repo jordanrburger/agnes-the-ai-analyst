@@ -8,15 +8,13 @@ import {
   contractTable,
   fmtTime,
 } from './state'
-import type { MetricApprovalRow } from './types'
+import type { ApprovalBlock } from './types'
 
 const list = (values: readonly string[]) => (values.length > 0 ? values.join(', ') : 'None')
 
-export function SavedApproval({ row }: { row: MetricApprovalRow }) {
-  const { approval } = row
+export function SavedApproval({ approval }: { approval: ApprovalBlock }) {
   const contract = asContractFields(approval.contract)
   const facts: Fact[] = [
-    { label: 'Metric', value: `${row.display_name ?? row.name ?? ''} (${row.metric_id})` },
     { label: 'State', value: <StateBadge state={approval.state} /> },
     { label: 'Owner', value: approval.owner?.email ?? approval.owner?.user_id ?? 'No owner' },
   ]
