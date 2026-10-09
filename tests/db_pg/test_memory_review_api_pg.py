@@ -550,9 +550,10 @@ def test_a_reject_ignores_edits_and_does_not_record_them(api):
     assert params["edited"] == []
 
 
-def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(api, pg_engine_with_schema):
+def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(api, pg_engine_with_schema, monkeypatch):
     import sqlalchemy as sa
 
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     proposal = api["propose"]()
     c = api["client"]
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["target_kind"] == "memory"

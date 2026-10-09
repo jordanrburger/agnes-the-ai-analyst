@@ -505,9 +505,10 @@ def _insert_raw_proposal(engine, proposal_id, *, target_kind="memory", action="c
         )
 
 
-def test_a_semantic_proposal_stays_out_of_the_memory_queue_and_is_decided_as_semantic(store, pg_engine_with_schema):
+def test_a_semantic_proposal_stays_out_of_the_memory_queue_and_is_decided_as_semantic(store, pg_engine_with_schema, monkeypatch):
     from src.corporate_memory.review import ReviewError, decide
 
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     proposals, items = store
     _insert_raw_proposal(pg_engine_with_schema, "prop_semantic", target_kind="semantic_model")
     assert proposals.get("prop_semantic")["target_kind"] == "semantic_model"

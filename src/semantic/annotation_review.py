@@ -225,6 +225,8 @@ def decide_locked(
     note: str | None,
     edits: dict[str, Any] | None,
 ) -> SemanticOutcome:
+    if not annotations_enabled():
+        raise AnnotationReviewError("feature_disabled", 409)
     _, annotations, models = _repos()
     payload = dict(proposal.get("payload") or {})
     proposal_id = proposal.get("id")

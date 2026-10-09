@@ -423,3 +423,18 @@ def test_a_decision_reprojects_the_model_source_scope(tmp_path, monkeypatch, pg_
     proposal = _submit()
     _decide(proposal["id"], decision="approve", note="checked")
     assert calls == [("git", "repo-a")]
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_a_disabled_switch_leaves_a_proposal_pending(tmp_path, monkeypatch, pg_engine, decision):
+    from src.corporate_memory.review import ReviewError
+    from src.repositories import improvement_proposals_repo, semantic_annotations_repo
+
+    _setup(tmp_path, monkeypatch, pg_engine)
+    proposal = _submit()
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: False)
+    with pytest.raises(ReviewError) as exc:
+        _decide(proposal["id"], decision=decision, note="checked")
+    assert (exc.value.code, exc.value.status) == ("feature_disabled", 409)
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert semantic_annotations_repo().list(model_id=MODEL_ID) == []
