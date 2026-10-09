@@ -132,6 +132,14 @@ function AdminAgentsRoute() {
     document.querySelector('.is-target')?.scrollIntoView?.({ block: 'center' })
   }, [targetId, q.data])
 
+  // The deep link (#agent-<id>) opens that agent's drawer, once, when the row exists.
+  const [deepLinked, setDeepLinked] = useState('')
+  useEffect(() => {
+    if (!targetId || deepLinked === targetId || !q.data) return
+    setDeepLinked(targetId)
+    if (q.data.rows.some((r) => r.id === targetId)) setOpenId(targetId)
+  }, [targetId, deepLinked, q.data])
+
   const settle = (row: AdminAgentRow) => {
     endWrite(row.id)
     setPending((current) => (current?.row.id === row.id ? null : current))
