@@ -50,8 +50,9 @@ def compose_voice_instruction(*, resolved_text: str, agent_name: str, language: 
             "say so and suggest they continue in the text chat with this agent."
         ),
         (
-            f"When the caller ends the conversation or says goodbye, say a short goodbye, then call the "
-            f"{END_CALL_TOOL} function to hang up. Never call it while the caller still wants to talk."
+            f"When the caller ends the conversation or says goodbye, say a short goodbye, then hang up by invoking "
+            f"the {END_CALL_TOOL} function as a tool call. Never say the function's name out loud. Never invoke it "
+            "while the caller still wants to talk."
         ),
     ]
     return resolved_text.rstrip() + "\n" + "\n".join(appendix)

@@ -47,6 +47,7 @@ class Wallet(Base):
     scan_cursor_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scan_failure: Mapped[str | None] = mapped_column(String, nullable=True)
     scan_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 

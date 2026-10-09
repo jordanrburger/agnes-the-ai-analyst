@@ -65,7 +65,25 @@ def build_setup_message(cfg: ProviderSessionConfig) -> dict[str, Any]:
             "contextWindowCompression": {"slidingWindow": {}},
             "sessionResumption": resumption,
             "realtimeInputConfig": {"automaticActivityDetection": {}},
-            "tools": [{"functionDeclarations": [{"name": END_CALL_TOOL, "description": END_CALL_DESCRIPTION}]}],
+            "tools": [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": END_CALL_TOOL,
+                            "description": END_CALL_DESCRIPTION,
+                            "parameters": {
+                                "type": "OBJECT",
+                                "properties": {
+                                    "reason": {
+                                        "type": "STRING",
+                                        "description": "Why the call ends, for example: the caller said goodbye.",
+                                    }
+                                },
+                            },
+                        }
+                    ]
+                }
+            ],
         }
     }
 
