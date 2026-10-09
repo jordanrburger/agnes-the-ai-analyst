@@ -95,7 +95,7 @@ TLS termination, security headers and the reverse proxy, started by the tls comp
 
 *Container · React, TypeScript, Vite*
 
-React app running in the browser for every path web/spa-routes.json marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell.
+React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell.
 
 - Uses:
   - → `caddy` Caddy — Same-origin JSON REST [HTTPS]
@@ -109,7 +109,7 @@ React app running in the browser for every path web/spa-routes.json marks spa: t
 
 *Component · React, TanStack Router, openapi-fetch*
 
-Browser entry that reads the bootstrap JSON from the server-rendered shell, builds the file-route tree and one openapi-fetch client typed from the OpenAPI snapshot. web/spa-routes.json is the single source of truth for which paths are React, and the bootstrap JSON is the only server-to-client channel.
+Browser entry that reads the bootstrap JSON from the server-rendered shell, builds the file-route tree and one openapi-fetch client typed from the OpenAPI snapshot. web/pages is the single source of truth for which paths are React, and the bootstrap JSON is the only server-to-client channel.
 
 - Uses:
   - → `apiWeb` Web pages — Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]
@@ -1585,7 +1585,7 @@ Phone and browser voice sessions with an agent: bridges resampled audio to the G
 
 *Component · Jinja2, FastAPI*
 
-Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages listed in web/spa-routes.json and keeps the Jinja twin at /\_legacy\<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses.
+Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages marked spa: true in web/pages and keeps the Jinja twin at /\_legacy\<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses.
 
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the cookie session [in-process]

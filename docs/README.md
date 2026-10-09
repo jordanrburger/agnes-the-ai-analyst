@@ -113,10 +113,10 @@ Working on the Agnes codebase.
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
 - [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
 - [`local-development.md`](local-development.md) — `LOCAL_DEV_MODE` setup (what's mocked vs. real)
-- [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, `pages.json`, the shrink-only a11y allowlist, running them locally
+- [`frontend-gates.md`](frontend-gates.md) — the frontend parity and accessibility gates (`web/gates/`): the rendering contract, the gate manifest in `web/pages/`, the shrink-only a11y allowlist, running them locally
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
-- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/spa-routes.json`, the `/_legacy` twin, adding or flipping a page.
+- [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`clients.md`](clients.md) — local coding clients (Claude Code, Codex): capability table, what each adapter writes, hooks review, CLI access, sessions, adding a client

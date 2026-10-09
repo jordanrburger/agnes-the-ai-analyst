@@ -7,7 +7,7 @@ Deps:   fastapi, markupsafe, app.branding, app.instance_config, app.web.router
 Tested: tests/test_spa_shell.py
 
 Key responsibilities:
-- Load ``web/spa-routes.json`` and validate every entry (``SpaRoute``).
+- Load the route records of ``web/pages/*.json`` and validate every entry (``SpaRoute``).
 - Mount one GET handler per ``spa: true`` route that renders a Jinja *shell*
   (existing chrome + ``<div id="agnes-spa">`` + bootstrap JSON + bundle tags).
 - Read Vite's ``.vite/manifest.json`` to emit hashed ``<script>``/``<link>`` tags,
@@ -57,6 +57,7 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
+from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
     _build_context,
@@ -71,7 +72,6 @@ from app.web.router import (
 log = logging.getLogger(__name__)
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
-SPA_ROUTES_PATH: Final = REPO_ROOT / "web" / "spa-routes.json"
 STATIC_DIR: Final = Path(__file__).resolve().parent / "static"
 MANIFEST_PATH: Final = STATIC_DIR / "spa" / ".vite" / "manifest.json"
 SPA_ENTRY: Final = "src/main.tsx"
@@ -99,7 +99,6 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
-# name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -358,7 +357,6 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
     return True
 
 
-# name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
@@ -394,49 +392,54 @@ def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) 
         return default
     value = raw[key]
     if type(value) is not kind:
-        raise ValueError(f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
+        raise ValueError(f"web/pages: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
     return value
 
 
-def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
-    """Parse and validate the route list; a missing file means "no SPA routes".
+def load_spa_routes(pages_dir: Path = PAGES_DIR) -> list[SpaRoute]:
+    return parse_spa_routes(routes_document(pages_dir))
 
-    Strict on purpose. This file decides which paths React owns, and it is read
+
+def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
+    """Parse and validate the route list.
+
+    Strict on purpose. These records decide which paths React owns, and they are read
     once at import: a typo that coerces into a plausible route (``"spa": "no"``
     is truthy, a repeated path silently shadows the first) would surface as a
     page serving the wrong renderer, not as an error anyone can trace back here.
     """
-    if not path.exists():
-        return []
-    data = json.loads(path.read_text(encoding="utf-8"))
     routes: list[SpaRoute] = []
     seen: set[str] = set()
     for index, raw in enumerate(data.get("routes", [])):
-        where = f"routes[{index}]"
+        where = (
+            f"{fragment_name(raw['path'])}.json"
+            if isinstance(raw, dict) and type(raw.get("path")) is str
+            else f"routes[{index}]"
+        )
         if not isinstance(raw, dict):
-            raise ValueError(f"spa-routes.json: {where}: entry must be an object")  # noqa: TRY004
+            raise ValueError(f"web/pages: {where}: entry must be an object")  # noqa: TRY004
         if "path" not in raw:
-            raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+            raise ValueError(f"web/pages: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
             raise ValueError(
-                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
+                f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
             )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
-            raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+            raise ValueError(f"web/pages: {where}: guard must be str or null")
         access = raw.get("access")
         if access is not None and type(access) is not str:
-            raise ValueError(f"spa-routes.json: {where}: access must be str or null")
+            raise ValueError(f"web/pages: {where}: access must be str or null")
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
-            raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
+            raise ValueError(f"web/pages: {where}: entity must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
-            raise ValueError(f"spa-routes.json: {where}: detail_back must be str or null")
+            raise ValueError(f"web/pages: {where}: detail_back must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
-            raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
+            raise ValueError(f"web/pages: {where}: stylesheets must be a list of str")
         route = SpaRoute(
             path=_typed(raw, "path", str, "", where),
             spa=_typed(raw, "spa", bool, False, where),
@@ -456,34 +459,34 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
-            raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
+            raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
         if route.chrome not in CHROMES:
-            raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
-            raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown guard {route.guard!r} for {route.path}")
         if route.access is not None and route.access not in ACCESS:
-            raise ValueError(f"spa-routes.json: unknown access {route.access!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
-                f"spa-routes.json: {where}: at most one path parameter per SPA route until a "
+                f"web/pages: {where}: at most one path parameter per SPA route until a "
                 f"page needs two: {route.path!r}"
             )
         if params:
             if route.entity is None or route.entity not in ENTITIES:
                 raise ValueError(
-                    f"spa-routes.json: {where}: a parameterized route needs a registered "
+                    f"web/pages: {where}: a parameterized route needs a registered "
                     f"'entity' (got {route.entity!r}) for {route.path!r}"
                 )
         elif route.entity is not None:
-            raise ValueError(f"spa-routes.json: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
+            raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if is_splat(route.path) and (not params or ENTITIES[route.entity or ""].splat_exists is None):
             raise ValueError(
-                f"spa-routes.json: {where}: a trailing '/$' needs a path parameter and an entity "
+                f"web/pages: {where}: a trailing '/$' needs a path parameter and an entity "
                 f"with a splat lookup: {route.path!r}"
             )
         if route.path in seen:
-            raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
+            raise ValueError(f"web/pages: duplicate path {route.path!r}")
         seen.add(route.path)
         routes.append(route)
     return routes
