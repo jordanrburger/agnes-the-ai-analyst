@@ -279,7 +279,12 @@ describe('Agents → Requests tab', () => {
           why: null,
           summary: {
             who: { people: 12, group_name: 'Finance', is_everyone: false },
-            whose_login: { owner_connections: [], each_person: false, shared_connections: [], known: true },
+            whose_login: {
+              owner_connections: [],
+              each_person: false,
+              shared_connections: [],
+              known: true,
+            },
             can_change: [],
             new_access: {
               new_count: 0,

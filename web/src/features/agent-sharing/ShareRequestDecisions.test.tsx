@@ -1231,7 +1231,7 @@ describe('Review panel', () => {
         ...(reviewPreview() as object),
         severity: 'blocked',
         severity_reasons: ['unverified'],
-        why: 'Couldn\'t check what this agent can reach. Try again.',
+        why: "Couldn't check what this agent can reach. Try again.",
       })
     mount()
     await listRows()
