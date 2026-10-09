@@ -168,7 +168,7 @@ export function PageHeader({
             {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
           </div>
         </div>
-        {facts && facts.length > 0 && <FactStrip facts={facts} label="At a glance" />}
+        {facts && facts.length > 1 && <FactStrip facts={facts} label="At a glance" />}
       </section>
     )
   }
@@ -190,7 +190,7 @@ export function PageHeader({
         ) : (
           text
         )}
-        {facts && facts.length > 0 && (
+        {facts && facts.length > 1 && (
           <div className="page-header__facts">
             <FactStrip facts={facts} label="At a glance" />
           </div>
