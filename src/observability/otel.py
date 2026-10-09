@@ -102,6 +102,8 @@ MAX_CONTENT_CHARS = 256 * 1024
 _lock = threading.Lock()
 _provider: Any = None
 _shared_provider: Any = None
+_shared_pid: int | None = None
+_retired_providers: list[Any] = []
 _injected = False
 _warned: set[str] = set()
 
@@ -325,7 +327,7 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
     synchronous processor with no endpoint gate and NOT registered as the
     global API provider, so a test never leaks a provider into the process.
     """
-    global _provider, _injected, _shared_provider
+    global _provider, _injected, _shared_provider, _shared_pid
     with _lock:
         if _provider is not None:
             return True
@@ -333,9 +335,12 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
             return False
         injected = exporter is not None
         if not injected and _shared_provider is not None:
-            _provider = _shared_provider
-            _injected = False
-            return True
+            if _shared_pid == os.getpid():
+                _provider = _shared_provider
+                _injected = False
+                return True
+            _retired_providers.append(_shared_provider)
+            _shared_provider = None
         try:
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
@@ -360,6 +365,7 @@ def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
         _injected = injected
         if not injected:
             _shared_provider = provider
+            _shared_pid = os.getpid()
             try:
                 trace.set_tracer_provider(provider)
             except Exception:
@@ -415,11 +421,7 @@ def tracer() -> Any:
 
 
 def shutdown_otel(timeout_ms: int = 5000) -> None:
-    """Flush and detach the provider. Safe to call when export was never on.
-
-    The collector-backed provider is flushed but kept alive and reused by the
-    next :func:`configure_otel`, so one batch processor (and its fork hook)
-    exists per process. A test-injected provider is shut down outright."""
+    """Flush and drop the provider. Safe to call when export was never on."""
     global _provider, _injected
     with _lock:
         provider, _provider = _provider, None

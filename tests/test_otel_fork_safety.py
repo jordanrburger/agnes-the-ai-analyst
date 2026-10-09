@@ -18,6 +18,7 @@ def test_forked_child_survives_repeated_configure_shutdown_cycles():
     _cycle()
     _cycle()
     gc.collect()
+    otel.shutdown_otel()
     read_fd, write_fd = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -27,8 +28,13 @@ def test_forked_child_survives_repeated_configure_shutdown_cycles():
             unraisable = []
             sys.unraisablehook = lambda args: unraisable.append(args)
             gc.collect()
-            os.write(write_fd, b"ok" if not unraisable else b"unraisable")
-            status = 0 if not unraisable else 2
+            configured = otel.configure_otel(role="api")
+            instance_id = otel._provider.resource.attributes["service.instance.id"]
+            span = otel.tracer().start_span("child")
+            span.end()
+            healthy = configured and instance_id.endswith(f":{os.getpid()}") and not unraisable
+            os.write(write_fd, b"ok" if healthy else b"bad")
+            status = 0 if healthy else 2
         finally:
             os._exit(status)
     os.close(write_fd)
