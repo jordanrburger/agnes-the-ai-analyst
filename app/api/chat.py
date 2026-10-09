@@ -22,13 +22,13 @@ from app.api.chat_uploads import attach_uploads_to_new_chat, uploads_for_new_cha
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db, refuse_driving_another_session
 from app.chat import inbound
-from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.agent_display import (
     AgentDisplay,
     hidden_session_agent_ids,
     resolve_agent_display,
     unattended_session_ids,
 )
+from app.chat.agent_job_turns import JOB_SESSION_BUSY_MESSAGE, JobSessionBusy, TakeoverDeferred
 from app.chat.artifact_companion import CompanionRefused
 from app.chat.artifact_sources import (
     ARTIFACTS_WINDOW,
@@ -420,6 +420,23 @@ def _artifact_chat_binding_for_create(body: CreateSessionBody, user: dict):
         raise refused.http() from refused
 
 
+def _run_start_toolset(session: Any, user: dict) -> dict[str, Any] | None:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
+    from src.repositories import agents_repo
+
+    if not session.agent_id:
+        return None
+    try:
+        agent = agents_repo().get_by_id(session.agent_id)
+    except Exception:
+        logger.warning("tool snapshot: could not read agent %s", session.agent_id, exc_info=True)
+        return failed_snapshot()
+    if not agent:
+        return None
+    return snapshot_for_chat(session.id, agent, user["id"], session.surface)
+
+
 @router.post("/sessions", status_code=201)
 async def create_session(
     body: CreateSessionBody,
@@ -524,7 +541,9 @@ async def create_session(
     from app.chat.artifact_chat import is_artifact_profile
 
     artifact_chat = {"bound": bound is not None} if is_artifact_profile(body.profile) else None
+    toolset = None if bound is not None else await asyncio.to_thread(_run_start_toolset, s, user)
     return {
+        **(toolset or {}),
         "id": s.id,
         "surface": s.surface.value,
         "title": s.title,

@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from app.chat.types import Surface
+from app.coordination.base import CoordinationUnavailable
+from app.coordination.factory import coordination
+from src.agent_tool_preflight import failed_snapshot, run_start_toolset
+
+logger = logging.getLogger(__name__)
+
+TOOLSET_KV_PREFIX = "chat:toolset:"
+TOOLSET_KV_TTL_SEC = 24 * 3600
+
+
+def toolset_surface(surface: Any) -> str:
+    return "api" if str(getattr(surface, "value", surface)) == Surface.API.value else "interactive"
+
+
+def remember(chat_id: str, snapshot: dict[str, Any]) -> None:
+    try:
+        coordination().kv_set(TOOLSET_KV_PREFIX + chat_id, json.dumps(snapshot), ttl_s=TOOLSET_KV_TTL_SEC)
+    except CoordinationUnavailable:
+        logger.warning("chat: could not share the tool snapshot of session %s across gateways", chat_id)
+
+
+def recall(chat_id: str) -> dict[str, Any] | None:
+    try:
+        raw = coordination().kv_get(TOOLSET_KV_PREFIX + chat_id)
+    except CoordinationUnavailable:
+        return None
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def snapshot_for_chat(
+    chat_id: str, agent: dict[str, Any] | None, caller_user_id: str | None, surface: Any
+) -> dict[str, Any] | None:
+    recalled = recall(chat_id)
+    if recalled is not None:
+        return recalled
+    if not agent:
+        return None
+    snapshot = run_start_toolset(agent, caller_user_id, toolset_surface(surface))
+    if snapshot is not None:
+        remember(chat_id, snapshot)
+    return snapshot
+
+
+def snapshot_for_session(session: Any, agent: dict[str, Any] | None) -> dict[str, Any] | None:
+    recalled = recall(session.id)
+    if recalled is not None:
+        return recalled
+    if not agent:
+        return None
+    caller_id = None
+    try:
+        from src.repositories import users_repo
+
+        caller = users_repo().get_by_email(session.user_email) if session.user_email else None
+        caller_id = str(caller["id"]) if caller else None
+    except Exception:
+        logger.warning("tool snapshot: could not resolve %s to a user", session.user_email, exc_info=True)
+        return failed_snapshot(toolset_surface(session.surface))
+    return snapshot_for_chat(session.id, agent, caller_id, session.surface)

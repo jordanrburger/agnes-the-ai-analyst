@@ -1397,11 +1397,20 @@
   }
 
   function withheldCardLine(a) {
+    if (a.tools_check === 'failed') {
+      return '<div class="ag-card-role ag-row-desc--warn">Passthrough tools, checked at run start: the check failed, ' +
+        'so which tools work is unknown.</div>';
+    }
     var n = (a.tools_unavailable || []).length;
-    if (!n) return '';
-    return '<div class="ag-card-role ag-row-desc--warn">' +
-      (n === 1 ? '1 tool of this agent is not available to you' : n + ' tools of this agent are not available to you') +
-      '</div>';
+    var limited = (a.tools_limited || []).length;
+    var hidden = a.tools_hidden_unavailable || 0;
+    var parts = [];
+    if (n) parts.push(n + (n === 1 ? ' tool is' : ' tools are') + ' not available to you');
+    if (limited) parts.push(limited + (limited === 1 ? ' tool is' : ' tools are') + ' limited');
+    if (hidden) parts.push(hidden + ' more unavailable');
+    if (!parts.length) return '';
+    return '<div class="ag-card-role ag-row-desc--warn">Passthrough tools, checked at run start: ' +
+      esc(parts.join('; ')) + '</div>';
   }
 
   function unknownRow(id, attr) {

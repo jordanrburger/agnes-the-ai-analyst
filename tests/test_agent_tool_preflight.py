@@ -164,7 +164,8 @@ def test_the_agent_detail_names_the_withheld_tools_for_the_grantee_only(seeded_a
     assert [t["source_id"] for t in row["tools_unavailable"]] == [seed["source_id"]]
 
 
-def test_the_persona_tells_the_model_up_front(seeded_app):
+def test_the_persona_tells_the_model_up_front(seeded_app, monkeypatch):
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
     from app.chat.agent_profile import build_profile
     from app.chat.types import Surface
 
@@ -173,14 +174,15 @@ def test_the_persona_tells_the_model_up_front(seeded_app):
     for_caller = build_profile(seed["agent"], surface=Surface.API, user_email="analyst@test.com")
     for_owner = build_profile(seed["agent"], surface=Surface.API, user_email=f"{seed['owner_id']}@test.com")
     assert for_caller is not None and for_owner is not None
-    assert "Tools this agent lists that the current user cannot use" in for_caller.claude_md
+    assert "## Passthrough tools, checked at run start" in for_caller.claude_md
     assert seed["exposed"] not in for_caller.claude_md
     assert "- a tool (Runner " in for_caller.claude_md
-    assert "Do not call them" in for_caller.claude_md
-    assert "cannot use" not in for_owner.claude_md
+    assert "do not call them" in for_caller.claude_md
+    assert "not this agent's owner" not in for_caller.claude_md
+    assert "Passthrough tools, checked at run start" not in for_owner.claude_md
 
 
-def test_the_durable_response_and_the_polled_job_carry_the_list_from_the_worker_result():
+def test_the_durable_response_and_the_polled_job_carry_the_snapshot_from_the_worker_result():
     from fastapi import Response
 
     from app.api.agent_runtime import _durable_sync_response, _serialize_job
@@ -195,75 +197,263 @@ def test_the_durable_response_and_the_polled_job_carry_the_list_from_the_worker_
             "detail": "d",
         }
     ]
+    snapshot = {
+        "tools_label": "Passthrough tools, checked at run start",
+        "tools_check": "ok",
+        "tools_checked_at": "2026-10-09T10:00:00+00:00",
+        "tools_unavailable": withheld,
+        "tools_limited": [{"tool_id": "u", "name": "n", "code": "approval_required"}],
+        "tools_hidden_unavailable": 3,
+    }
     job = {
         "id": "job-1",
         "status": "done",
-        "payload_json": {"result": {"answer": "ok", "session_id": "c1", "usage": {}, "tools_unavailable": withheld}},
+        "payload_json": {"result": {"answer": "ok", "session_id": "c1", "usage": {}, **snapshot}},
         "error": None,
     }
     status, body = _durable_sync_response(job, {"id": "a", "slug": "x"}, "req", None, Response())
-    assert status == 200 and body["tools_unavailable"] == withheld
-    assert _serialize_job(job)["result"]["tools_unavailable"] == withheld
+    assert status == 200
+    assert {key: body[key] for key in snapshot} == snapshot
+    assert {key: _serialize_job(job)["result"][key] for key in snapshot} == snapshot
     bare = {**job, "payload_json": {"result": {"answer": "ok", "session_id": "c1", "usage": {}}}}
-    assert "tools_unavailable" not in _durable_sync_response(bare, {"id": "a", "slug": "x"}, "req", None, Response())[1]
+    bare_body = _durable_sync_response(bare, {"id": "a", "slug": "x"}, "req", None, Response())[1]
+    assert not any(key.startswith("tools_") for key in bare_body)
 
 
-def test_the_worker_attaches_the_list_for_the_caller(seeded_app):
-    from app.worker.kinds import _tools_unavailable_for_run
+def _kai(monkeypatch):
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "kai")
+
+
+def _toolset(**kwargs):
+    from src.agent_tool_preflight import ToolsetOut
+
+    base = {"engine": "kai", "surface": "api", "checked_at": "2026-10-09T10:00:00+00:00", "check": "ok"}
+    return ToolsetOut(**{**base, **kwargs})
+
+
+def _tool_row(status, code, name="t1"):
+    from src.agent_tool_preflight import ToolRowOut
+
+    return ToolRowOut(
+        tool_id=f"s.{name}",
+        name=name,
+        source_id="s",
+        source_name="Runner",
+        mutating=True,
+        status=status,
+        code=code,
+        message=f"message for {code}",
+        remedy=f"remedy for {code}",
+    )
+
+
+def test_the_snapshot_separates_limited_from_unavailable_and_carries_the_hidden_count():
+    from src.agent_tool_preflight import TOOLS_LABEL, snapshot_from_toolset
+
+    snapshot = snapshot_from_toolset(
+        _toolset(
+            tools=[
+                _tool_row("available", None, "ok_tool"),
+                _tool_row("limited", "approval_required", "write_tool"),
+                _tool_row("unavailable", "no_grant_for_you", "locked_tool"),
+            ],
+            hidden_unavailable=4,
+        )
+    )
+    assert snapshot["tools_label"] == TOOLS_LABEL == "Passthrough tools, checked at run start"
+    assert snapshot["tools_check"] == "ok" and snapshot["tools_checked_at"]
+    assert [t["name"] for t in snapshot["tools_limited"]] == ["write_tool"]
+    assert snapshot["tools_limited"][0]["code"] == "approval_required"
+    assert [t["name"] for t in snapshot["tools_unavailable"]] == ["locked_tool"]
+    assert snapshot["tools_unavailable"][0]["reason"] == "no_grant_for_you"
+    assert "message for no_grant_for_you" in snapshot["tools_unavailable"][0]["detail"]
+    assert snapshot["tools_hidden_unavailable"] == 4
+
+
+def test_the_owner_gets_a_snapshot_too_and_is_evaluated_as_the_owner(monkeypatch):
+    from src.agent_tool_preflight import run_start_toolset
+
+    seen = {}
+
+    def fake(agent, **kwargs):
+        seen.update(kwargs)
+        return _toolset(tools=[_tool_row("limited", "approval_required")])
+
+    monkeypatch.setattr("src.agent_tool_preflight.resolve_agent_toolset", fake)
+    snapshot = run_start_toolset({"id": "a", "owner_user_id": "u1"}, "u1", "api")
+    assert seen["viewer"] == "owner" and seen["surface"] == "api" and seen["evaluated_user_id"] == "u1"
+    assert [t["code"] for t in snapshot["tools_limited"]] == ["approval_required"]
+    run_start_toolset({"id": "a", "owner_user_id": "u1"}, "u2", "interactive")
+    assert seen["viewer"] == "person"
+    assert run_start_toolset({"id": "a", "owner_user_id": "u1"}, None) is None
+
+
+def test_a_failed_check_is_a_failed_snapshot_in_every_consumer(seeded_app, monkeypatch):
+    from app.chat.agent_profile import build_profile
+    from app.chat.types import Surface
+    from cli.tool_preflight_text import toolset_lines
+    from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
+
+    _kai(monkeypatch)
+    monkeypatch.setattr("src.agent_tool_preflight._resolve_kai", lambda *_a: 1 / 0)
+    seed = _seed()
+    snapshot = run_start_toolset(seed["agent"], seed["owner_id"], "api")
+    assert snapshot["tools_check"] == "failed"
+    assert snapshot["tools_unavailable"] == [] and snapshot["tools_limited"] == []
+    assert "check failed" in " ".join(toolset_lines(snapshot))
+    assert "unknown" in toolset_prompt_section(snapshot)
+    persona = build_profile(seed["agent"], surface=Surface.API, user_email=f"{seed['owner_id']}@test.com")
+    assert persona is not None and "failed when this conversation started" in persona.claude_md
+
+
+def test_the_docker_engine_shows_nothing_new_for_an_owner(seeded_app, monkeypatch):
+    from cli.tool_preflight_text import toolset_lines
+    from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
+
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+    seed = _seed()
+    snapshot = run_start_toolset(seed["agent"], seed["owner_id"], "api")
+    assert snapshot["tools_check"] == "not_supported"
+    assert snapshot["tools_unavailable"] == [] and snapshot["tools_limited"] == []
+    assert toolset_lines(snapshot) == []
+    assert toolset_prompt_section(snapshot) == ""
+
+
+def test_the_prompt_names_limited_and_unavailable_tools_apart():
+    from src.agent_tool_preflight import snapshot_from_toolset, toolset_prompt_section
+
+    text = toolset_prompt_section(
+        snapshot_from_toolset(
+            _toolset(
+                tools=[
+                    _tool_row("limited", "approval_required", "write_tool"),
+                    _tool_row("unavailable", "no_grant_for_you", "locked_tool"),
+                ],
+                hidden_unavailable=2,
+            )
+        )
+    )
+    unavailable_part, limited_part = text.split("Limited (listed, but a call may be refused):")
+    assert "locked_tool" in unavailable_part and "write_tool" not in unavailable_part
+    assert "write_tool" in limited_part and "do not call them" not in limited_part
+    assert "2 more tools are unavailable" in text
+    assert "not this agent's owner" not in text
+
+
+def test_the_section_is_empty_when_nothing_is_withheld():
+    from src.agent_tool_preflight import snapshot_from_toolset, toolset_prompt_section
+
+    assert toolset_prompt_section(None) == ""
+    assert toolset_prompt_section(snapshot_from_toolset(_toolset())) == ""
+
+
+def test_one_snapshot_is_taken_per_chat_and_reused(monkeypatch):
+    from app.chat.toolset_snapshot import snapshot_for_chat
+
+    calls = []
+
+    def fake(agent, **kwargs):
+        calls.append(kwargs)
+        return _toolset(tools=[_tool_row("limited", "approval_required")])
+
+    monkeypatch.setattr("src.agent_tool_preflight.resolve_agent_toolset", fake)
+    chat_id = f"chat-{uuid.uuid4().hex}"
+    agent = {"id": "a", "owner_user_id": "u1"}
+    first = snapshot_for_chat(chat_id, agent, "u1", "api")
+    second = snapshot_for_chat(chat_id, agent, "u1", "api")
+    assert first == second and len(calls) == 1
+    assert snapshot_for_chat(f"chat-{uuid.uuid4().hex}", None, "u1", "api") is None
+
+
+def test_the_worker_attaches_the_snapshot_for_the_caller(seeded_app, monkeypatch):
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+    from app.worker.kinds import _toolset_for_run
 
     seed = _seed()
-    (withheld,) = _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["caller_id"]})
-    assert withheld["source_id"] == seed["source_id"]
-    assert _tools_unavailable_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["owner_id"]}) == []
-    assert _tools_unavailable_for_run({}) == []
+    chat_id = f"chat-{uuid.uuid4().hex}"
+    result = _toolset_for_run({"agent_id": seed["agent"]["id"], "owner_user_id": seed["caller_id"]}, chat_id)
+    assert result["tools_check"] == "not_supported"
+    assert [t["source_id"] for t in result["tools_unavailable"]] == [seed["source_id"]]
+    assert _toolset_for_run({}, f"chat-{uuid.uuid4().hex}") == {}
 
 
-def test_a_failing_agent_lookup_never_fails_the_finished_run(monkeypatch):
-    from app.worker.kinds import _tools_unavailable_for_run
+def test_a_failing_agent_lookup_never_fails_the_finished_run_and_stays_visible(monkeypatch):
+    from app.worker.kinds import _toolset_for_run
 
     class Broken:
         def get_by_id(self, agent_id):
             raise RuntimeError("database away")
 
     monkeypatch.setattr("src.repositories.agents_repo", lambda: Broken())
-    assert _tools_unavailable_for_run({"agent_id": "a", "owner_user_id": "u"}) == []
+    result = _toolset_for_run({"agent_id": "a", "owner_user_id": "u"}, f"chat-{uuid.uuid4().hex}")
+    assert result["tools_check"] == "failed"
 
 
-def test_the_section_is_empty_when_nothing_is_withheld():
-    from src.agent_tool_preflight import unavailable_tools_section
+def test_the_session_create_response_carries_the_snapshot(seeded_app, monkeypatch):
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+    from types import SimpleNamespace
 
-    assert unavailable_tools_section([]) == ""
+    from app.api.chat import _run_start_toolset
+    from app.chat.types import Surface
+
+    seed = _seed()
+    session = SimpleNamespace(
+        id=f"chat-{uuid.uuid4().hex}", agent_id=seed["agent"]["id"], surface=Surface.WEB, user_email="analyst@test.com"
+    )
+    snapshot = _run_start_toolset(session, {"id": seed["caller_id"]})
+    assert snapshot["tools_label"] == "Passthrough tools, checked at run start"
+    assert [t["source_id"] for t in snapshot["tools_unavailable"]] == [seed["source_id"]]
+    assert _run_start_toolset(SimpleNamespace(id="c", agent_id=None, surface=Surface.WEB), {"id": "u"}) is None
 
 
-def test_the_cli_prints_the_warning_for_the_caller():
+def test_the_cli_prints_the_warning_with_the_label_and_the_hidden_count():
     import typer
 
-    from cli.commands.agent import _print_tools_unavailable
+    from cli.commands.agent import _print_toolset_warning
     from tests._cli import CliRunner
-
-    runner = CliRunner()
 
     app = typer.Typer()
 
     @app.command()
     def show():
-        _print_tools_unavailable(
+        _print_toolset_warning(
             {
+                "tools_label": "Passthrough tools, checked at run start",
+                "tools_check": "ok",
+                "tools_checked_at": "2026-10-09T10:00:00+00:00",
                 "tools_unavailable": [
                     {"name": "runner_create_run", "source_name": "Runner", "reason": "no_grant", "detail": "no grant"}
-                ]
+                ],
+                "tools_limited": [
+                    {"name": "write_tool", "source_name": "Runner", "code": "approval_required", "message": "m", "remedy": "r"}
+                ],
+                "tools_hidden_unavailable": 2,
             }
         )
 
-    out = runner.invoke(app, []).output
-    assert "Warning: 1 tool of this agent is not available to you:" in out
+    out = CliRunner().invoke(app, []).output
+    assert "Warning: Passthrough tools, checked at run start" in out
     assert "runner_create_run (Runner): no grant" in out
+    assert "write_tool (Runner): m r" in out
+    assert "2 more tools unavailable" in out
+
+
+def test_the_cli_says_so_when_the_check_failed_and_stays_quiet_when_not_supported():
+    from cli.tool_preflight_text import toolset_lines
+
+    failed = toolset_lines({"tools_check": "failed", "tools_check_message": "The tools could not be checked"})
+    assert failed and "check failed" in failed[0]
+    assert toolset_lines({"tools_check": "not_supported"}) == []
+    assert toolset_lines({"tools_check": "ok"}) == []
 
 
 def test_the_cli_names_neither_a_tool_nor_a_connection_the_caller_cannot_see():
-    from cli.tool_preflight_text import unavailable_tools_lines
+    from cli.tool_preflight_text import toolset_lines
 
-    (_, line) = unavailable_tools_lines(
-        [{"name": None, "source_name": None, "reason": "source_hidden", "detail": "hidden"}]
+    lines = toolset_lines(
+        {
+            "tools_check": "ok",
+            "tools_unavailable": [{"name": None, "source_name": None, "reason": "source_hidden", "detail": "hidden"}],
+        }
     )
-    assert line == "  - a tool (a connection you cannot see): hidden"
+    assert "    - a tool (a connection you cannot see): hidden" in lines
