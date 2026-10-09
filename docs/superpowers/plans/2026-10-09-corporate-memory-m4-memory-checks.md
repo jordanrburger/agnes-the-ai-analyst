@@ -24,7 +24,7 @@
 | **M3 delivery (#3835)**, branch `claude/corporate-memory-m3-delivery` | **open** | `delivery.select_items` / `agent_bundle` / `audience_for` / `DeliveryAudience`, `build_agent_bundle`'s v2 branch, `render_memory_rule_files`, `_narrow_session_memory_rules`, `kai._memory_rule_members`, `record_session_memory_delivery`, `search.search_items`, `memory_items_repo().list_active_for_delivery()` / `support_counts()`, migration `0244_memory_item_usage`, the regression slice and `tests/db_pg/_memory_delivery_util.py`. |
 | Semantic annotations slice 1 (#3839), branch `claude/semantic-annotations-slice-1` | open | `target_kind="semantic_model"` proposals. Slice 1 has no data probes, so they stay `unverified`. It edits `review.py`, `policy.py` and `improvement_proposals_pg.py`, the same files as Tasks 3 and 11. |
 
-**Prerequisite for Task 1: M3 is merged to `main`.** Start the branch from `main` after #3835's PR merges. Every task from Task 5 on edits M3 code, and none of it exists on `main` today. If semantic slice 1 merges first, follow the "if slice 1 is on main" steps in Tasks 3 and 11. If it merges after M4, its author applies them.
+**Prerequisite for Task 1: M3 is merged to `main`.** Start the branch from `main` after #3835's PR merges. Every task from Task 5 on edits M3 code, and none of it exists on `main` today. If semantic slice 1 (#3979) merges first, follow the "if slice 1 is on main" steps in Tasks 3 and 11. They match #3979's API: `create(target_kind=...)`, `get`/`lock` by id regardless of kind, and `decide` dispatching `semantic_model` to `_decide_semantic` / `src/semantic/annotation_review.py` and answering `422 unsupported_target_kind` for unknown kinds. If it merges after M4, its author applies them.
 
 ## Global Constraints
 
@@ -65,7 +65,7 @@
 - **On-prem parity.** No new cloud dependency. Checks run wherever chat runs; the job registers only on a process that has a `ChatManager`, like `agent_response`.
 - **No customer-specific content** in shipped files. Use neutral examples ("bench", "active customer").
 - **Migrations.**
-  - Check the head first: `ls migrations/versions | sort | tail -3`. M3 adds `0244_memory_item_usage`, and slice 1 adds a `0243`/`0245` that will be renumbered.
+  - Check the head first: `ls migrations/versions | sort | tail -3`. M3 adds `0244_memory_item_usage`, and semantic slice 1 (#3979) adds `0252_semantic_annotations`; both may be renumbered again before they land.
   - Name the revision `<head+1>_memory_checks`.
   - After any `main` merge, `alembic heads` must print exactly one head.
 - **Tests.** `source .venv/bin/activate` first. Per task, run the named tests. Before the PR, run `--lane impacted`, then the hand-run gates in Task 15.
@@ -3364,11 +3364,18 @@ This task gives it a body. The proposals it names are queued for checking ahead 
 
 **Interfaces:**
 - Consumes: Task 3's `claim_for_evaluation` and `requeue_for_evaluation`; Task 10's `run_checks` and job kind; `jobs_repo().enqueue(kind, payload, *, priority, max_attempts, idempotency_key, ...)` (`src/repositories/jobs_pg.py:172`); `app.worker.registry.job_max_attempts`.
-- Produces `request_memory_checks(proposal_ids: Sequence[str]) -> dict`. It never raises, because both M5 callers put its result straight into a job result. It returns one of:
+- Produces `request_memory_checks(proposal_ids: Sequence[str]) -> dict`. **It never raises; that is a contract, not a nicety.** M5a's call site (`app/worker/kinds_corporate_memory.py`, `run_corporate_memory_improve`, at `70632dd8d7` on `claude/corporate-memory-m5a-capture`) calls it unguarded, after `run_improvement` has already written its proposals:
+
+  ```python
+  return {"status": "ok", **stats, "checks": request_memory_checks(stats.get("proposal_ids") or [])}
+  ```
+
+  If the hook raised, the improve job would fail and be retried, even though its proposals already exist. Kai-note withdrawal (M5 Task B4) uses the result the same way. So every failure inside the hook becomes an `error` result: reading config, resolving the repository, the eligibility reads, the re-queue, and the enqueue. Its M4 imports are lazy, so a broken check module cannot even break the import of M5's job module. It returns one of:
   - `{"status": "queued", "proposal_ids": [eligible ids], "skipped": [ids], "job_id": str}`;
   - `{"status": "none", "proposal_ids": [], "skipped": [ids]}` when no named proposal is a memory proposal that is `drafted`, `unverified` or `verified`;
   - `{"status": "disabled", "reason": "corporate_memory_v2 disabled" | "requires the Postgres app-state backend" | "check budget is 0", "proposal_ids": [...]}`;
   - `{"status": "error", "reason": "enqueue_failed", "proposal_ids": [...]}`. The proposals still get checked by the next 10-minute tick.
+  - `{"status": "error", "reason": "internal_error", "proposal_ids": [...]}` for any other failure inside the hook. The call site still returns `status: ok` with its proposals written.
 - Produces `enqueue_memory_checks(proposals: Sequence[Mapping]) -> dict | None` in `app/worker/kinds_memory_checks.py`. It calls `jobs_repo().enqueue("corporate-memory-check", {"proposal_ids": sorted_ids}, priority=CHECK_REQUEST_PRIORITY, max_attempts=job_max_attempts(KIND), idempotency_key=request_key(proposals))` and returns the row.
 - Produces `request_key(proposals: Sequence[Mapping]) -> str`, which hashes the sorted `f"{id}@{updated_at.isoformat()}"` pairs into `f"corporate-memory-check:{digest}"`. The key names a **request generation**, not just the ids:
   - A second request for proposals still waiting in the same `drafted` state dedups against the queued or running job, which will claim them, so the two requests become one job.
@@ -3467,6 +3474,34 @@ def test_a_failed_enqueue_never_raises(ready, monkeypatch):
     }
 
 
+@pytest.mark.parametrize("stage", ["get_memory_config", "_require_postgres", "_eligible", "budget_left"])
+def test_a_failure_anywhere_inside_returns_error_and_never_raises(monkeypatch, stage):
+    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
+    monkeypatch.setattr(checks, "_require_postgres", lambda: None)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError(f"{stage} broke")
+
+    if stage == "budget_left":
+        monkeypatch.setattr("src.corporate_memory.check_budget.budget_left", boom)
+        monkeypatch.setattr(
+            checks, "_eligible", lambda ids, config: checks._rerun_allowed("prop_1", {"reason": "budget_exhausted"}, config, None)
+        )
+    else:
+        monkeypatch.setattr(checks, stage, boom)
+    out = checks.request_memory_checks(["prop_1"])
+    assert out["status"] == "error"
+    assert out["proposal_ids"] == ["prop_1"]
+
+
+@pytest.mark.parametrize("argument", [None, 42, [object.__new__(type("Unprintable", (), {"__str__": lambda self: 1 / 0}))]])
+def test_an_unreadable_argument_still_returns_a_result(monkeypatch, argument):
+    monkeypatch.setattr(checks, "get_memory_config", lambda: None)
+    assert checks.request_memory_checks(argument) == {
+        "status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": [],
+    }
+
+
 def test_the_job_is_prioritised_and_keyed_by_request_generation(monkeypatch):
     from datetime import UTC, datetime, timedelta
 
@@ -3515,7 +3550,7 @@ Add `_eligible` tests against real rows to `tests/db_pg/test_memory_check_runner
 
 Also add `test_a_requested_run_evaluates_only_those_proposals`: two drafted proposals, then `run_checks(..., proposal_ids=[second])` with the recorded executor; only the second has an evaluation.
 
-If M5a is on `main`, also change its `tests/test_corporate_memory_improve_job.py` assertion: with memory off in that test's fakes, `out["checks"]["status"] == "disabled"`.
+If M5a is on `main`, also change its `tests/test_corporate_memory_improve_job.py` assertion: with memory off in that test's fakes, `out["checks"]["status"] == "disabled"`. The caller's side of the contract is `test_a_failing_check_request_never_fails_the_improve_job` in `tests/test_corporate_memory_improve_job.py`. It already exists on `main` once M5a lands: M5a `a29cdee53f` guards the call in `kinds_corporate_memory.py` and the test patches `mod.request_memory_checks` to raise. Otherwise, add it with the call site: with M5a's `_ready` fakes and the hook patched to raise, `run_corporate_memory_improve({})` returns `status == "ok"` with its stats, and raises nothing. The hook's own never-raise tests above stay either way. Both sides now guard the boundary, so neither depends on the other alone.
 
 - [ ] **Step 2: Run to verify they fail**
 
@@ -3531,10 +3566,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from typing import Any
 
 from app.instance_config import get_memory_config
-from src.corporate_memory.check_budget import budget_left
-from src.corporate_memory.check_runner import MAX_EVALUATIONS_PER_PROPOSAL
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -3550,6 +3584,9 @@ def _require_postgres() -> None:
 
 
 def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, checks) -> bool:
+    from src.corporate_memory.check_budget import budget_left
+    from src.corporate_memory.check_runner import MAX_EVALUATIONS_PER_PROPOSAL
+
     if latest is None:
         return True
     reason = latest.get("reason")
@@ -3588,8 +3625,14 @@ def _enqueue(proposals: Sequence[Mapping]) -> dict | None:
     return enqueue_memory_checks(proposals)
 
 
-def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
-    ids = list(proposal_ids)
+def _ids(proposal_ids: Any) -> list[str]:
+    try:
+        return [str(i) for i in proposal_ids or []]
+    except Exception:
+        return []
+
+
+def _request(ids: list[str]) -> dict:
     config = get_memory_config()
     if config is None:
         return {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": ids}
@@ -3599,10 +3642,10 @@ def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
         return {"status": "disabled", "reason": "requires the Postgres app-state backend", "proposal_ids": ids}
     if float(config.get("check_daily_budget_usd") or 0.0) <= 0:
         return {"status": "disabled", "reason": "check budget is 0", "proposal_ids": ids}
+    eligible, skipped = _eligible(ids, config)
+    if not eligible:
+        return {"status": "none", "proposal_ids": [], "skipped": skipped}
     try:
-        eligible, skipped = _eligible(ids, config)
-        if not eligible:
-            return {"status": "none", "proposal_ids": [], "skipped": skipped}
         row = _enqueue(eligible)
     except Exception:
         logger.warning("memory checks: could not queue a requested run; the next tick picks it up", exc_info=True)
@@ -3613,6 +3656,15 @@ def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
         "skipped": skipped,
         "job_id": (row or {}).get("id"),
     }
+
+
+def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
+    ids = _ids(proposal_ids)
+    try:
+        return _request(ids)
+    except Exception:
+        logger.warning("memory checks: a check request failed inside the hook; the next tick picks it up", exc_info=True)
+        return {"status": "error", "reason": "internal_error", "proposal_ids": ids}
 ```
 
 `verified` is in the re-queue branch only so that a person's explicit re-queue route (Task 12) and this hook read the same state. `_rerun_allowed` never returns True for a latest reason of `verified`, so the hook never re-runs a verified proposal. The person's route bypasses `_rerun_allowed`, since a person asking is the change in inputs.
