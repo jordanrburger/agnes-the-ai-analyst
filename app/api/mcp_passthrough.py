@@ -29,6 +29,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -66,6 +67,7 @@ from app.auth.dependencies import get_current_user
 from connectors.mcp.client import call_tool_async, credential_origin
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
+from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -132,20 +134,6 @@ def source_sign_in(source: dict[str, Any] | None) -> str:
     return "personal_oauth" if (source.get("auth_method") or "").lower() == "oauth" else "personal"
 
 
-def _schema_is_valid(schema: Any) -> bool:
-    if schema is None:
-        return True
-    if not isinstance(schema, dict):
-        return False
-    properties = schema.get("properties")
-    required = schema.get("required")
-    if properties is not None and not isinstance(properties, dict):
-        return False
-    return required is None or (
-        isinstance(required, list) and all(isinstance(n, str) for n in required)
-    )
-
-
 def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> PassthroughToolDTO:
     input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
     return PassthroughToolDTO(
@@ -158,6 +146,43 @@ def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> 
         mutating=bool(tool.get("mutating")),
         sign_in=sign_in,
     )
+
+
+@dataclass(frozen=True)
+class DockerListing:
+    entries: list[PassthroughToolDTO] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+
+
+def _listing_order(tool: dict[str, Any]) -> tuple[str, str]:
+    return (str(tool.get("created_at") or ""), str(tool.get("tool_id") or ""))
+
+
+def docker_listing(authority: CallerAuthority) -> DockerListing:
+    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
+    entries: list[PassthroughToolDTO] = []
+    skipped: dict[str, str] = {}
+    taken: set[str] = set()
+    for tool in sorted(_visible_passthrough_tools(authority), key=_listing_order):
+        source = sources.get(tool["source_id"])
+        if source is None:
+            continue
+        schema_code = transport_schema_code(tool.get("input_schema"))
+        if schema_code:
+            logger.warning(
+                "passthrough tool %s omitted from catalog: %s",
+                tool.get("tool_id"),
+                schema_code,
+            )
+            skipped[tool["tool_id"]] = schema_code
+            continue
+        client_name = f"{source['name']}.{tool['exposed_name']}"
+        if client_name in taken:
+            skipped[tool["tool_id"]] = "name_collision"
+            continue
+        taken.add(client_name)
+        entries.append(_to_dto(tool, source["name"], source_sign_in(source)))
+    return DockerListing(entries=entries, skipped=skipped)
 
 
 def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> bool:
@@ -322,21 +347,7 @@ async def list_passthrough_tools(
     """
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
-    # Index sources once so each tool can resolve its source name cheaply.
-    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
-    out: list[PassthroughToolDTO] = []
-    for tool in _visible_passthrough_tools(authority):
-        source = sources.get(tool["source_id"])
-        if source is None:
-            continue
-        if not _schema_is_valid(tool.get("input_schema")):
-            logger.warning(
-                "passthrough tool %s omitted from catalog: input_schema is not a valid JSON Schema object",
-                tool.get("tool_id"),
-            )
-            continue
-        out.append(_to_dto(tool, source["name"], source_sign_in(source)))
-    return out
+    return docker_listing(authority).entries
 
 
 @router.get("/sources/{source_id}", response_model=SourceDetailDTO)

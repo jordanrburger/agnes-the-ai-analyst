@@ -114,7 +114,7 @@ def _issue_card(row: dict) -> dict:
     return {
         "title": row.get("title") or "Untitled report",
         "body": _join(f"{kind} #{row['number']}", _person(row.get("reporter"))),
-        "url": f"/admin/issues?report={row['number']}",
+        "url": f"/admin/issues?report={quote(str(row['id']), safe='')}",
     }
 
 

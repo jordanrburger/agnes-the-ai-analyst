@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef } from 'react'
 import { ApiError } from '../api/errors'
@@ -28,6 +28,7 @@ import {
 type Groups = NonNullable<IndexBodyProps<NotificationItem>['groups']>
 
 const NEEDS_YOU = ['notifications', 'needs_you'] as const
+const COUNTS = ['notifications', 'counts'] as const
 const UPDATES = ['notifications', 'updates'] as const
 const REFRESH_MS = 60_000
 
@@ -73,6 +74,12 @@ function NotificationsRoute() {
     queryFn: ({ pageParam }) => client.list('updates', pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+    refetchInterval: REFRESH_MS,
+  })
+
+  const counts = useQuery({
+    queryKey: COUNTS,
+    queryFn: () => client.unreadCount(),
     refetchInterval: REFRESH_MS,
   })
 
@@ -227,7 +234,13 @@ function NotificationsRoute() {
         <>
           <IndexSection
             title="Needs you"
-            meta={needsYou.data ? itemsLabel(needsRows.length, needsYou.hasNextPage) : undefined}
+            meta={
+              needsYou.data
+                ? counts.data && !counts.isError
+                  ? itemsLabel(counts.data.needs_you, false)
+                  : itemsLabel(needsRows.length, needsYou.hasNextPage)
+                : undefined
+            }
             query={{
               data: needsItems,
               isPending: needsYou.isPending,

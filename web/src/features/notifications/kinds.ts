@@ -39,6 +39,7 @@ const KINDS: Record<string, KindStyle> = {
   issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, verb: 'View' },
   agent_share_decision: { label: 'Agent sharing', Icon: Share2, verb: 'View agent' },
   agent_share_changed: { label: 'Agent sharing', Icon: Share2, verb: 'View agent' },
+  agent_shared_with_you: { label: 'Agent sharing', Icon: Share2, verb: 'View agent' },
 }
 
 const ADMIN_QUEUE_LABELS: Record<string, string> = {
@@ -57,7 +58,9 @@ const WALLET_PREFIXES = ['access.', 'purchase.', 'wallet.', 'allowance.', 'merch
 export function kindStyle(kind: string, targetType?: string | null): KindStyle {
   const known = KINDS[kind]
   const queueLabel =
-    kind === 'admin_queue' && targetType ? ADMIN_QUEUE_LABELS[targetType] : undefined
+    kind === 'admin_queue' && targetType && Object.hasOwn(ADMIN_QUEUE_LABELS, targetType)
+      ? ADMIN_QUEUE_LABELS[targetType]
+      : undefined
   if (known && queueLabel) return { ...known, label: queueLabel }
   if (known) return known
   if (WALLET_PREFIXES.some((prefix) => kind.startsWith(prefix))) return WALLET

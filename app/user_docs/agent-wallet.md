@@ -566,7 +566,14 @@ budget belongs to one agent and one task.
   shared theirs with you, a purchase is refused with `no_active_mandate`: create
   your own in Spending or ask the agent owner to share.
 - **Sharing your budget (agent owner).** On your standing budget for your own
-  agent you can list people and groups who may spend from it:
+  agent you can list people and groups who may spend from it. In
+  [Agents](/agents), open the agent's Spending section: under the budget,
+  "Others who may spend from this budget" lists them, with fields to add a
+  person by email or pick one of your groups, and a Remove button on each. Only
+  you, the agent's owner, see these controls. If the budget changed while you
+  were editing, the section reloads it and asks you to review and save again; if
+  a purchase is being paid, adding someone waits ("try again in a moment"),
+  while removing never does. From the CLI:
   `agnes wallet mandate update <id> --spender user:<email> --spender group:<group-id>`
   (`--no-spenders` empties the list; `create --spender ...` sets it up front).
   A group includes people who join it later and stops covering people who leave.
@@ -581,7 +588,11 @@ budget belongs to one agent and one task.
   `agnes wallet funding --agent <agent-id>` (or ask your chat agent, which uses
   `wallet_funding`).
 - **Spending from a budget shared with you.** You see your own purchases and
-  whose budget paid, but no balance and no list of other spenders.
+  whose budget paid, but no balance and no list of other spenders. In
+  [Agents](/agents), the agent's Spending section says it is paid from the owner's
+  budget and lists only your own purchases; "Use my own budget instead" opens
+  the form for a budget of your own. With no budget at all, the section says so
+  and points you to create your own or ask the agent's owner to share theirs.
 - **From the CLI.** `agnes wallet mandate create --agent <agent-id> --amount 5
   --task "buy the report the analysis needs" --expires-in-days 7`. Add `--cap`
   for a per-purchase ceiling, `--period monthly` for a budget that renews, and

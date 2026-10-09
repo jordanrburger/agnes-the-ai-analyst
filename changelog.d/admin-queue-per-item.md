@@ -5,7 +5,7 @@
 - `corporate_memory.notify_on_new_items` now controls one notification per new Corporate Memory item.
 
 ### Internal
-- Alembic revision `0243_admin_queue_per_item_since` adds `admin_queue_notification_state.per_item_since` (the per-queue rollout marker) and `0244_admin_queue_backlog` adds `admin_queue_backlog`, the ids summarised as backlog. A new Postgres-only `admin_queue_items` repository reads the waiting items of the six decision queues.
+- Alembic revision `0244_admin_queue_per_item_since` adds `admin_queue_notification_state.per_item_since` (the per-queue rollout marker) and `0245_admin_queue_backlog` adds `admin_queue_backlog`, the ids summarised as backlog. A new Postgres-only `admin_queue_items` repository reads the waiting items of the six decision queues.
 
 ### Fixed
 - A waiting admin notification now updates its title as the item changes state, without coming back as unread, and a store submission that passes a new review without an admin reads "Approved by the automatic review".

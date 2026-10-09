@@ -249,6 +249,10 @@ def test_a_failing_sub_read_degrades_instead_of_failing(world, monkeypatch):
     assert r.status_code == 200, r.text
     pkg = next(i for i in r.json()["items"] if i["type"] == "data_package")
     assert pkg["group_has"] is None
+    body = r.json()
+    assert body["severity"] == "blocked"
+    assert body["severity_reasons"] == ["unverified"]
+    assert "Couldn't check" in body["why"]
 
 
 def test_all_data_mode_lists_tables_outside_any_package(world):
@@ -294,6 +298,16 @@ def test_owner_only_connections_are_left_out_and_named(world, monkeypatch):
     assert body["owner_only_connections"] == ["Tracker"]
     assert "acts_as_owner" not in body["flags"]
     assert "can_change_data" not in body["flags"]
+
+
+def test_a_selected_connection_the_owner_can_no_longer_use_is_not_new_access(world, monkeypatch):
+    import app.api.mcp_passthrough as passthrough
+
+    assert [i for i in _get(world, world["sales"]).json()["items"] if i["type"] == "connection"]
+    monkeypatch.setattr(passthrough, "_visible_passthrough_tools", lambda _caller: [])
+    body = _get(world, world["sales"]).json()
+    assert not [i for i in body["items"] if i["type"] == "connection"]
+    assert "connections" not in body["area_counts"]
 
 
 def test_all_param_lifts_the_cap(world, monkeypatch):

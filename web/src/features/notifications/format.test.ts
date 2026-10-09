@@ -54,6 +54,7 @@ describe('kindLabel', () => {
   it('keeps the generic label for the summary row and for other kinds', () => {
     expect(kindLabel({ kind: 'admin_queue', target_type: 'admin_queue' })).toBe('Admin queue')
     expect(kindLabel({ kind: 'admin_queue', target_type: null })).toBe('Admin queue')
+    expect(kindLabel({ kind: 'admin_queue', target_type: 'constructor' })).toBe('Admin queue')
     expect(kindLabel({ kind: 'artifact_mention', target_type: 'memory_items' })).toBe('Mention')
   })
 })

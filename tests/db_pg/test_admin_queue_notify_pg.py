@@ -279,7 +279,7 @@ def test_every_queue_announces_its_own_items(env, queue_key, make, title, body, 
             number = str(
                 conn.execute(sa.text("SELECT number FROM issue_reports WHERE id = :id"), {"id": item_id}).scalar()
             )
-        assert row["url"] == f"/admin/issues?report={number}"
+        assert row["url"] == f"/admin/issues?report={item_id}"
     else:
         assert row["url"] == url(item_id)
     assert row["title"] == title.format(n=number)

@@ -148,3 +148,71 @@ def test_pg_revisions_emits_no_alembic_migration_log_noise(monkeypatch, caplog):
 
     noise = [r for r in caplog.records if r.name.startswith("alembic.runtime.migration")]
     assert not noise, f"health probe logged alembic migration noise: {[r.message for r in noise]}"
+
+
+def test_pg_revisions_builds_script_directory_once(monkeypatch):
+    import src.db_pg as db_pg
+    from alembic.script import ScriptDirectory
+
+    builds = []
+    original = ScriptDirectory.from_config
+
+    def counting(*args, **kwargs):
+        builds.append(1)
+        return original(*args, **kwargs)
+
+    reads = []
+
+    class _CountingEngine(_FakeEngine):
+        def connect(self):
+            reads.append(1)
+            return super().connect()
+
+    db_pg._build_script_directory.cache_clear()
+    monkeypatch.setattr(ScriptDirectory, "from_config", staticmethod(counting))
+    monkeypatch.setattr(db_pg, "get_engine", lambda: _CountingEngine("deadbeefcafe"))
+    try:
+        for _ in range(3):
+            db_pg._pg_revisions()
+    finally:
+        db_pg._build_script_directory.cache_clear()
+
+    assert len(builds) == 1
+    assert len(reads) == 3
+
+
+def test_concurrent_cold_calls_build_script_directory_once(monkeypatch):
+    import threading
+    import time
+
+    import src.db_pg as db_pg
+    from alembic.script import ScriptDirectory
+
+    builds = []
+    original = ScriptDirectory.from_config
+
+    def slow_counting(*args, **kwargs):
+        builds.append(1)
+        time.sleep(0.05)
+        return original(*args, **kwargs)
+
+    db_pg._build_script_directory.cache_clear()
+    monkeypatch.setattr(ScriptDirectory, "from_config", staticmethod(slow_counting))
+    start = threading.Barrier(6)
+    results = []
+
+    def probe():
+        start.wait()
+        results.append(db_pg._script_directory())
+
+    threads = [threading.Thread(target=probe) for _ in range(6)]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        db_pg._build_script_directory.cache_clear()
+
+    assert len(builds) == 1
+    assert len({id(r) for r in results}) == 1
