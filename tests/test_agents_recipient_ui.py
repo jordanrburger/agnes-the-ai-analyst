@@ -37,7 +37,7 @@ def _run(body: str, prelude: str = "") -> object:
     parts = [
         extract_var(SHELL, "ENTITIES"),
         extract_function(SHELL, "esc"),
-        "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '' };",
+        "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '', phone: '' };",
         "var SURFACE_DEFS = [];",
         "var AVA_SVG = '';",
         "var CHAT_ENABLED = true, CAN_CHAT = true, aboutPreview = false;",

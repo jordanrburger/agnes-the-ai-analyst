@@ -278,3 +278,12 @@ def test_save_agent_refreshes_the_card_alongside_the_slug(markup):
     # The card copy must happen on the same success path as the slug copy,
     # not merely somewhere in the file.
     assert body.index("a.slug = updated.slug;") < body.index("a.card = updated.card;")
+
+
+def test_card_call_button_is_icon_only_and_footer_cannot_overflow(seeded_app_fresh):
+    client = seeded_app_fresh["client"]
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    assert "aria-label=\"Call ' + esc(agentName(a)) + '\"" in resp.text
+    assert "FACT_ICONS.phone" in resp.text
+    assert ".ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }" in resp.text

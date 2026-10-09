@@ -156,7 +156,7 @@
   .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
   .ag-card-attn:hover, .ag-card-attn:focus-visible { color: var(--ds-text-primary); text-decoration: underline; }
   .ag-card-attn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-primary); flex: 0 0 auto; }
-  .ag-card-acts { display: flex; align-items: center; gap: 6px; }
+  .ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
@@ -855,7 +855,8 @@
     lock: {{ ico.icon('lock', 14) | tojson }},
     waiting: {{ ico.icon('clock', 14) | tojson }},
     warning: {{ ico.icon('warning', 14) | tojson }},
-    chat: {{ ico.icon('chat', 14) | tojson }}
+    chat: {{ ico.icon('chat', 14) | tojson }},
+    phone: {{ ico.icon('phone', 14) | tojson }}
   };
   function statusPill(a) {
     return cardOf(a).status === 'ready'
@@ -925,7 +926,8 @@
      can still take calls. */
   function callButtonHtml(a, key) {
     if (!(a && a.slug && CAN_CHAT && a.voice_enabled && typeof AgnesVoiceCall !== 'undefined' && AgnesVoiceCall.available())) return '';
-    return '<button type="button" class="cc-btn ag-chat" data-ag-call="' + esc(key) + '" data-ag-call-name="' + esc(agentName(a)) + '">Call</button>';
+    var label = esc('Call ' + agentName(a));
+    return '<button type="button" class="cc-btn ag-chat" data-ag-call="' + esc(key) + '" data-ag-call-name="' + esc(agentName(a)) + '" aria-label="' + label + '" title="' + label + '">' + FACT_ICONS.phone + '</button>';
   }
 
   function sharingSummary(a) {
