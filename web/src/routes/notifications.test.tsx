@@ -97,9 +97,10 @@ function mount(needsYou: Item[], updatePages: Item[][]) {
         next_cursor: index + 1 < updatePages.length ? String(index + 1) : null,
       })
     })
-  handlers.set(`GET ${COUNT}`, () =>
-    json({ count: 0, needs_you: needsYou.length, needs_you_new: 0, updates_unread: 0 }),
-  )
+  if (!handlers.has(`GET ${COUNT}`))
+    handlers.set(`GET ${COUNT}`, () =>
+      json({ count: 0, needs_you: needsYou.length, needs_you_new: 0, updates_unread: 0 }),
+    )
   if (!handlers.has(`POST ${READ_ALL}`)) handlers.set(`POST ${READ_ALL}`, () => json({ marked: 0 }))
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -297,11 +298,27 @@ describe('NotificationsPage', () => {
         ? json({ items: [request('r2', 'Marek wants access')], next_cursor: null })
         : json({ items: [request('r1', 'Lucie wants access')], next_cursor: 'c1' })
     })
+    handlers.set(`GET ${COUNT}`, () =>
+      json({ count: 0, needs_you: 2, needs_you_new: 0, updates_unread: 0 }),
+    )
     mount([], [[]])
-    expect(await screen.findByText('1+ items')).toBeInTheDocument()
+    expect(await screen.findByText('2 items')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('Marek wants access')).toBeInTheDocument()
     expect(screen.getByText('2 items')).toBeInTheDocument()
+  })
+
+  it('counts a backlog bundle by the work it holds', async () => {
+    handlers.set(`GET ${LIST}`, (req) => {
+      const params = new URL(req.url).searchParams
+      if (params.get('section') !== 'needs_you') return json({ items: [], next_cursor: null })
+      return json({ items: [request('b1', 'Pending memory items')], next_cursor: null })
+    })
+    handlers.set(`GET ${COUNT}`, () =>
+      json({ count: 0, needs_you: 120, needs_you_new: 0, updates_unread: 0 }),
+    )
+    mount([], [[]])
+    expect(await screen.findByText('99+ items')).toBeInTheDocument()
   })
 
   it('records a new look when a queue comes back while the page is open', async () => {
