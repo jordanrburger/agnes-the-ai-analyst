@@ -4572,6 +4572,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "started after the change; no effect on the docker provider."
             ),
         },
+        "chat_durable_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_durable_turns", False),
+            "hint": (
+                "Record each web chat turn and which server runs each conversation, so a restart "
+                "or a lost server ends a running answer as interrupted instead of leaving it "
+                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them."
+            ),
+        },
         "chat_user_memory": {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", False),

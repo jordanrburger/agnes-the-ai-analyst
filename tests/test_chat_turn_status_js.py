@@ -590,7 +590,7 @@ h.watcher.observe("c1", 1, {
 });
 h.watcher.stop();
 const carried = h.watcher.trackedIds("c1");
-h.watcher.observe("c1", 2, { state: "running", last_assistant_message_id: "a1" });
+h.watcher.observe("c1", 1, { state: "running", last_assistant_message_id: "a1" });
 await h.advance(3000);
 const asked = h.fetches[0].tracked;
 await h.answer({

@@ -60,7 +60,7 @@ def upgrade() -> None:
         "chat_turns",
         ["chat_id", "seq"],
         unique=False,
-        postgresql_where=sa.text("exec_state NOT IN ('ended', 'quiesced')"),
+        postgresql_where=sa.text("exec_state IN ('reserved', 'delivered', 'ambiguous')"),
     )
 
 

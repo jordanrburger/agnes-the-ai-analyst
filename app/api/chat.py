@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
 from starlette.websockets import WebSocketState
@@ -2452,7 +2452,7 @@ async def update_journey(
 async def reissue_ticket(
     chat_id: str,
     request: Request,
-    turn_ids: str | None = Query(default=None, max_length=1024),
+    turn_ids: str | None = Header(default=None, alias="X-Turn-Ids", max_length=1024),
     user: dict = Depends(require_chat_access),
 ):
     """Mint a fresh WS ticket for an EXISTING session.

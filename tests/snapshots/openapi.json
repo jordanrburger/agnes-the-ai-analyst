@@ -95897,8 +95897,8 @@
             }
           },
           {
-            "in": "query",
-            "name": "turn_ids",
+            "in": "header",
+            "name": "X-Turn-Ids",
             "required": false,
             "schema": {
               "anyOf": [
@@ -95910,7 +95910,7 @@
                   "type": "null"
                 }
               ],
-              "title": "Turn Ids"
+              "title": "X-Turn-Ids"
             }
           },
           {

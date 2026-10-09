@@ -34,7 +34,7 @@ class ChatTurn(Base):
             "idx_chat_turns_open",
             "chat_id",
             "seq",
-            postgresql_where=text("exec_state NOT IN ('ended', 'quiesced')"),
+            postgresql_where=text("exec_state IN ('reserved', 'delivered', 'ambiguous')"),
         ),
     )
 

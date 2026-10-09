@@ -147,7 +147,7 @@ class DurableTurns:
         self._owned: dict[str, int] = {}
         self._recovering: set[str] = set()
         self._tasks: set[asyncio.Task] = set()
-        self._last_purge = 0.0
+        self._last_purge = float("-inf")
         self._finalizing: dict[tuple[str, str], asyncio.Future] = {}
 
     @staticmethod
