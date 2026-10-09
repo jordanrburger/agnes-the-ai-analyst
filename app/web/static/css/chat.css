@@ -5489,6 +5489,29 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   color: var(--ds-text-secondary);
 }
 .cloud-chat-approval-preview-meta-label { font-weight: var(--font-semibold); }
+/* Every other artifact tool (share, settings, trash, … — TEAG-374) lists
+   what the call sets as label/value pairs: two columns where there is room,
+   stacked on a phone. */
+.cloud-chat-approval-preview-facts {
+  display: grid;
+  grid-template-columns: minmax(8rem, max-content) 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.cloud-chat-approval-preview-facts dt {
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-approval-preview-facts dd {
+  margin: 0;
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+@media (max-width: 640px) {
+  .cloud-chat-approval-preview-facts { grid-template-columns: 1fr; gap: 0; }
+  .cloud-chat-approval-preview-facts dd { margin-bottom: var(--space-1); }
+}
 .cloud-chat-approval-preview-card {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--ds-border);

@@ -1148,3 +1148,107 @@ def test_require_head_and_a_carried_forward_bundle_are_said():
     )
     src = _read(COMPONENT)
     assert 'el(doc, "p", prefix + "-meta", d.requireHeadNote)' in src
+
+
+# ── action cards: every other artifact tool (TEAG-374) ──────────────────────
+
+ACTION_PREVIEW = {
+    "kind": "action",
+    "tool": "artifact_share",
+    "headline": "Share an artifact",
+    "readable": True,
+    "artifact_title": "Q3 board deck",
+    "artifact_url": "https://hub.example.com/p/S1",
+    "sentence": [
+        {"text": "share", "strong": True},
+        {"text": " "},
+        {"text": "Q3 board deck", "em": True, "href": "https://hub.example.com/p/S1"},
+        {"text": " with dana@example.com as Editor."},
+    ],
+    "facts": [
+        {"label": "People", "value": "dana@example.com"},
+        {"label": "Role", "value": "Editor (can also publish versions, change settings and moderate comments)"},
+    ],
+    "warnings": [],
+    "notes": [],
+    "body": None,
+    "body_format": None,
+    "body_truncated": False,
+    "body_total_chars": None,
+}
+
+
+def test_action_card_reads_as_a_sentence_with_labelled_facts():
+    res = _describe({"a": ACTION_PREVIEW, "no_headline": {**ACTION_PREVIEW, "headline": ""}})
+    d = res["a"]
+    assert d["headline"] == "Share an artifact"
+    assert _sentence_text(d) == "Agnes wants to share Q3 board deck with dana@example.com as Editor."
+    assert d["facts"][0] == {"label": "People", "value": "dana@example.com"}
+    assert d["link"] == "https://hub.example.com/p/S1"
+    # Without the server's wording there is nothing readable to show: the
+    # plain card, never a made-up sentence.
+    assert res["no_headline"] is None
+
+
+def test_action_card_drops_malformed_parts_and_non_http_links():
+    preview = {
+        **ACTION_PREVIEW,
+        "sentence": [
+            {"text": "trash", "strong": True},
+            {"text": " "},
+            {"text": "Doc", "em": True, "href": "javascript:alert(1)"},
+            {"nope": 1},
+            "string part",
+            {"text": "."},
+        ],
+        "facts": [{"label": "Ok", "value": "v"}, {"label": "Bad", "value": 3}, None],
+        "warnings": ["This can't be undone.", 5],
+    }
+    d = _describe({"x": preview})["x"]
+    assert _sentence_text(d) == "Agnes wants to trash Doc."
+    assert all(p.get("href") is None for p in d["sentence"])
+    assert d["facts"] == [{"label": "Ok", "value": "v"}]
+    assert d["warnings"] == ["This can't be undone."]
+
+
+def test_action_card_render_keeps_every_string_a_text_node():
+    hostile = HOSTILE_TITLE
+    preview = {
+        **ACTION_PREVIEW,
+        "artifact_title": hostile,
+        "sentence": [{"text": "share", "strong": True}, {"text": hostile, "em": True, "href": "https://h/p"}],
+        "facts": [{"label": hostile, "value": hostile}],
+        "warnings": [hostile],
+        "notes": [hostile],
+        "body": "<img src=x onerror=alert(1)>",
+        "body_format": "html",
+    }
+    script = (
+        _DOM_STUB
+        + f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"const preview = {json.dumps(preview)};\n"
+        + "function walk(node, out) { out.push(node); (node.children || []).forEach(function (c) { walk(c, out); }); return out; }\n"
+        + "const root = api.render(preview, { brand: 'Acme', renderMarkdown: function () { return 'SANITISED'; } });\n"
+        + "const nodes = walk(root, []);\n"
+        + "process.stdout.write(JSON.stringify({\n"
+        + "  strings: nodes.map(function (n) { return n.text !== undefined ? n.text : n.textContent; }).filter(Boolean),\n"
+        + "  inner: nodes.filter(function (n) { return n.innerHTML; }).length,\n"
+        + "  tags: nodes.map(function (n) { return n.tagName; }).filter(Boolean),\n"
+        + "  kind: root.attrs['data-approval-preview-kind'],\n"
+        + "}));\n"
+    )
+    res = json.loads(_node(script))
+    assert res["kind"] == "action"
+    # title, fact label, fact value, warning, note — all verbatim text.
+    assert res["strings"].count(hostile) == 5, res["strings"]
+    assert "Acme wants to " in res["strings"]
+    # An HTML body is never handed to the Markdown renderer: no innerHTML.
+    assert res["inner"] == 0
+    assert "<img src=x onerror=alert(1)>" in res["strings"]
+    assert {"dl", "dt", "dd"} <= set(res["tags"])
+
+
+def test_chat_css_styles_the_action_facts():
+    css = _read(CHAT_CSS)
+    assert ".cloud-chat-approval-preview-facts {" in css
+    assert ".cloud-chat-approval-preview-facts dd" in css

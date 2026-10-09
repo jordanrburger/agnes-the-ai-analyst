@@ -22,7 +22,16 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_job_turns, agent_profile, agent_run_cancel, approval_preview, inbound, routing, runner
+from app.chat import (
+    agent_job_turns,
+    agent_profile,
+    agent_run_cancel,
+    approval_actions,
+    approval_preview,
+    inbound,
+    routing,
+    runner,
+)
 from app.chat.agent_run_chat import (
     ChatRun,
     chat_run_outcome,
@@ -5623,6 +5632,11 @@ class ChatManager:
                     except Exception:
                         logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                         frame.pop("arguments", None)
+                        # A plain card still never shows a secret (a link
+                        # password) in its visible command.
+                        approval_actions.mask_secret_arguments(
+                            frame, approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+                        )
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note

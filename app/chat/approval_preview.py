@@ -8,14 +8,18 @@ the comment text rendered, and keeps the raw arguments behind a "Technical
 details" disclosure. The ARGUMENTS stay the truth of what will run; this
 module only derives labels from them plus what the server can vouch for.
 
-Exactly three tools get a preview — ``artifact_comment``,
+Three tools get the full write preview here — ``artifact_comment``,
 ``artifact_comment_reply``, ``artifact_update`` — the writes whose whole
 decision is "is this text right" (for a version: the text, plus what it
-does to live data and the design system, both published with it). Every other ``artifact_*`` call (share,
-unshare, password, rotate link, trash, purge, delete a version, settings)
-keeps the engine's own reason and its visible arguments: the recipients,
-the level and the confirm flags ARE the decision there, and the push sinks
-(Slack, AG-UI) post the reason verbatim.
+does to live data and the design system, both published with it). Every
+other artifact tool that can ask for approval (share, unshare, password,
+rotate link, trash, purge, delete a version, settings, webhooks, design
+systems, …) gets the lighter ``action`` preview built in
+:mod:`app.chat.approval_actions` (TEAG-374): a plain sentence plus one
+labelled fact per argument — the recipients, the level and the confirm
+flags ARE the decision there, so each is said in words, never dropped. The
+reason the push sinks (Slack, AG-UI) post verbatim becomes a FIXED line,
+never anything model- or registry-derived.
 
 What the server vouches for is the artifact's identity: the title, the
 reader link and the version numbers come from the registry, resolved for
@@ -224,14 +228,18 @@ def _engine_name_is_ambiguous(name: str) -> bool:
 
 
 def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
-    """``comment`` / ``reply`` / ``version`` for exactly the three previewed
-    tools, ``None`` for anything else (see the module docstring)."""
+    """``comment`` / ``reply`` / ``version`` for the three previewed writes,
+    ``action`` for every other artifact tool in
+    :data:`app.chat.approval_actions.ACTIONS`, ``None`` for anything else
+    (see the module docstring)."""
+    from app.chat.approval_actions import ACTIONS
+
     name = bare_tool_name(tool, engine=engine)
-    if name is None or name not in _KINDS:
+    if name is None or (name not in _KINDS and name not in ACTIONS):
         return None
     if engine and _engine_name_is_ambiguous(name):
         return None
-    return _KINDS[name]
+    return _KINDS.get(name, "action")
 
 
 def _text(value: Any, limit: int) -> tuple[str | None, bool]:
@@ -829,6 +837,10 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
     kind = artifact_write_kind(tool, engine=engine)
     if kind is None:
         return None
+    if kind == "action":
+        from app.chat.approval_actions import build_action_preview
+
+        return build_action_preview(bare_tool_name(tool, engine=engine) or "", arguments, user)
     args = arguments if isinstance(arguments, dict) else {}
     artifact, level = _resolve_artifact(args.get("artifact_id"), user)
     readable = artifact is not None
@@ -1128,13 +1140,16 @@ def attach_artifact_preview(frame: dict, user: Any, *, engine: bool = False) -> 
     ``arguments`` either way. Mutates in place; any other tool keeps its
     reason and its visible ``command``. ``engine`` selects the kai engine's
     tool naming."""
+    from app.chat.approval_actions import ACTION_APPROVAL_REASON, mask_secret_arguments
+
     arguments = _arguments_of(frame)
     frame.pop("arguments", None)
+    mask_secret_arguments(frame, bare_tool_name(frame.get("tool"), engine=engine))
     preview = build_artifact_preview(frame.get("tool"), arguments, user, engine=engine)
     if preview is None:
         return
     frame["preview"] = preview
-    frame["reason"] = ARTIFACT_APPROVAL_REASON
+    frame["reason"] = ACTION_APPROVAL_REASON if preview["kind"] == "action" else ARTIFACT_APPROVAL_REASON
 
 
 __all__ = [
