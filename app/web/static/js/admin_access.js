@@ -1712,17 +1712,12 @@
       </div>`;
     }).join("");
 
-    /* Shares asked for this group, not granted yet. Last, because they are
-       not what the group HAS; filtered like every other row so the section
-       never claims rows a filter hid. */
+    /* Shares asked for this group, not granted yet. Deliberately NOT filtered
+       by the page facets or search: the group chip says "N waiting" and
+       clicking it scrolls here, so the block must always list all N. */
     const agentType = (overview.resources || []).find((t) => t.type_key === "agent")
       || { type_key: "agent", type_display: "Agents" };
-    // A request has no tier and no origin yet, so a tier or origin filter
-    // matches none of them.
     const waitingRows = waitingForGroup(selectedGroup)
-      .filter((r) => (!facetOn("kind") || facetHas("kind", "agent"))
-        && !facetOn("tier") && !facetOn("origin")
-        && hits(agentType, { name: r.resource_name, resource_id: r.resource_id, owner_email: r.requested_by_email }))
       .map((r) => `
       <div class="ax-r ax-r--waiting" data-type="agent" data-rid="${esc(r.resource_id)}">
         ${kindTag(agentType)}
