@@ -13316,6 +13316,14 @@ function _artifactChipsNode(items) {
   return chips;
 }
 
+const _sentConversions =
+  typeof ChatConversionBadge !== "undefined"
+    ? ChatConversionBadge.sentTracker({
+        fetchList: () => api("/api/chat/uploads"),
+        getChatId: () => currentChatId,
+      })
+    : null;
+
 function _uploadChipsNode(files) {
   const chips = document.createElement("div");
   chips.className = "msg-artifact-chips msg-upload-chips";
@@ -13327,6 +13335,7 @@ function _uploadChipsNode(files) {
     label.textContent = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
+    if (_sentConversions) _sentConversions.track(chip, file.name);
   }
   return chips;
 }

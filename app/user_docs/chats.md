@@ -268,10 +268,10 @@ Good to know:
   `.potx`), is converted to PDF by {{ brand }} in the background; smaller
   files are sent to the assistant as they are. Your original is never changed.
   The assistant receives the text of the PDF with your next message once the
-  conversion has finished, so send another message when the attachment picker
-  says Converted to PDF. The picker shows the state of each file: Converting to
-  PDF, Converted to PDF, or a note that the conversion failed, was refused or is
-  unavailable. A document whose contents expand to an unusually large size, or
+  conversion has finished, so send another message when the file in your sent
+  message says Converted to PDF. That label, and the one in the attachment
+  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
+  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
   that links to pictures or files stored elsewhere, is refused, and Excel files
   are not converted. On a server that cannot run the conversion without network
   access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
