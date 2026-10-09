@@ -863,7 +863,10 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
     status: str | None = typer.Option(
-        None, "--status", click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]), help="Only this status"
+        None,
+        "--status",
+        click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]),
+        help="Only this status",
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
@@ -1251,8 +1254,9 @@ def _view_lines(view: dict) -> list[str]:
     balance = f"${view['balance_usd']}" if view.get("balance_status") == "ok" else "unknown"
     lines = [
         (
-            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  funding_user={view['funding_user_id']}"
-            f"  agent={view['buying_agent_id']}  expires={view.get('expires_at') or '-'}  balance={balance}"
+            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  payer={view['funding_user_id']}"
+            f"  manager={view['manager_user_id']}  agent={view['buying_agent_id']}"
+            f"  expires={view.get('expires_at') or '-'}  balance={balance}"
         )
     ]
     sharing = view.get("sharing") or {}

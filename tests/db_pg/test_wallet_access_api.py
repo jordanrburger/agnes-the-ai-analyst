@@ -143,7 +143,7 @@ def _access(agent: str = "ag_x", funder: str = "ua", *, everyone: bool = False, 
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id=agent,
-        funding_user_id=funder,
+        manager_user_id=funder,
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=1_000_000,

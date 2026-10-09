@@ -107,9 +107,9 @@ def _purchase(
     with engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at, signed_at)"
-                " VALUES (:i, :w, :md, :m, :u, :a, :i, 'GET', 'https://m1.example/x', 'sha', :amt, :st, :r, :sa)"
+                " VALUES (:i, :w, :md, :m, :u, :u, :a, :i, 'GET', 'https://m1.example/x', 'sha', :amt, :st, :r, :sa)"
             ),
             {
                 "i": pid,
@@ -297,9 +297,9 @@ def test_export_streams_all_rows_from_one_snapshot(repo, seeded):
     with seeded.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, merchant_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, reserved_at)"
-                " SELECT 'p' || lpad(g::text, 5, '0'), :w, 'md1', 'm1', 'u1', 'a1', 'k' || g, 'GET', 'https://x',"
+                " SELECT 'p' || lpad(g::text, 5, '0'), :w, 'md1', 'm1', 'u1', 'u1', 'a1', 'k' || g, 'GET', 'https://x',"
                 " 'sha', g, 'signed', :r - make_interval(secs => g) FROM generate_series(1, 2500) AS g"
             ),
             {"w": WALLET, "r": NOW},
