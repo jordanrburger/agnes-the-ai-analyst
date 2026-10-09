@@ -86,7 +86,7 @@
    keyboard. Ownership segments + Sort stay inline (they're scope + ordering,
    not filters), so they are NOT folded into this menu. */
 .fbar-filter { flex: 0 0 auto; position: relative; }
-.fbar-filter__btn { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; cursor: pointer; white-space: nowrap; }
+.fbar-filter__btn { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); cursor: pointer; white-space: nowrap; }
 .fbar-filter__btn:hover { border-color: var(--ds-text-muted); }
 .fbar-filter__btn svg { width: 15px; height: 15px; color: var(--ds-text-secondary); }
 .fbar-filter__btn.is-active { border-color: var(--ds-primary); color: var(--ds-primary); }
