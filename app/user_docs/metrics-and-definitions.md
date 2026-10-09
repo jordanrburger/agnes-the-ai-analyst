@@ -42,6 +42,19 @@ A metric can be **approved**: its owner (or an admin) has signed off on the exac
 
 An approval also records a maximum age for a number, and whether an admin approved it in place of the owner.
 
+#### Approving a metric
+
+Open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. A metric's expanded detail on the Definitions page links to the same page with **Review approval**. An admin assigns the owner.
+
+Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
+
+- the registered table and the aggregate, which you cannot change
+- the time column, the grains (day, week, month) and the breakdown dimensions
+- the required predicates, which are combined with AND and apply to every number
+- the maximum age of a number: 1 hour, 6 hours, 24 hours or 7 days
+
+The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. Changing or removing a metric's owner keeps its existing approvals. On an instance without the Postgres app-state backend the list still works, but approvals show as unavailable.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

@@ -2127,6 +2127,8 @@ READ_POSTURE: dict[str, str] = {
     # the ALREADY-declared /api/issues* routes above, which carry their own
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
+    "GET /metric-catalog": "exempt:ui_support",
+    "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",

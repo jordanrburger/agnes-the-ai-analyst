@@ -5,6 +5,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.api.metric_catalog_models import ApprovalBlock, OwnerRef
 from app.api.metrics import _first_inaccessible_table
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
@@ -14,6 +15,7 @@ from src.rbac import get_accessible_tables, table_not_in_stack_message
 from src.repositories import metric_approvals_repo, metric_owners_repo, metric_repo, users_repo
 from src.semantic.metric_approval import (
     approval_block,
+    approver_emails,
     eligibility_findings,
     evaluate_approval,
     metric_table,
@@ -47,30 +49,11 @@ class RevokeBody(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-class OwnerRef(BaseModel):
-    user_id: str
-    email: str | None = None
-
-
 class OwnerAssignment(BaseModel):
     metric_id: str
     owner: OwnerRef
     assigned_by: str | None = None
     assigned_at: datetime
-
-
-class ApprovalBlock(BaseModel):
-    state: str
-    reason: str | None = None
-    approval_id: str | None = None
-    definition_hash: str | None = None
-    owner: OwnerRef | None = None
-    approved_by: str | None = None
-    approved_at: str | None = None
-    admin_override: bool | None = None
-    max_age_s: int | None = None
-    contract: dict[str, Any] | None = None
-    scope: str | None = None
 
 
 class ApprovalFinding(BaseModel):
@@ -299,7 +282,8 @@ def approve_metric(
         client_kind=client_kind_from_user(user),
     )
     fresh = metric_repo().get(metric_id) or metric
-    return evaluate_approval(fresh, approvals.list_active(metric_id), owner)
+    active = approvals.list_active(metric_id)
+    return evaluate_approval(fresh, active, owner, approver_emails(active))
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)

@@ -1,0 +1,70 @@
+import { createFileRoute, useRouterState } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useAppToast } from '../../components/Toaster'
+import { DetailPage, StateView, type DetailSection } from '../../patterns'
+import { metricsApi } from '../../features/metrics/api'
+import { ApprovalSection } from '../../features/metrics/ApprovalSection'
+import { StateBadge, metricTitle } from '../../features/metrics/columns'
+import { DefinitionSection } from '../../features/metrics/DefinitionSection'
+import { LeaveGuard } from '../../features/metrics/LeaveGuard'
+import type { MetricRow } from '../../features/metrics/types'
+import { METRICS_PATH, metricIdFromHref } from '../../features/metrics/url'
+
+export const Route = createFileRoute('/metric-catalog/$')({
+  component: MetricDetailRoute,
+})
+
+function MetricDetailRoute() {
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => metricsApi(api), [api])
+  const toast = useAppToast()
+  const href = useRouterState({ select: (state) => state.location.href })
+  const metricId = metricIdFromHref(href)
+  const [dirty, setDirty] = useState(false)
+
+  const query = useQuery({
+    queryKey: ['metrics', 'detail', metricId],
+    queryFn: () => client.detail(metricId),
+  })
+
+  const sections = (row: MetricRow): DetailSection[] => [
+    { id: 'definition', title: 'Definition', body: <DefinitionSection row={row} /> },
+    {
+      id: 'approval',
+      title: 'Approval',
+      badges: row.approval ? <StateBadge state={row.approval.state} /> : undefined,
+      body:
+        row.approval && row.capabilities ? (
+          <ApprovalSection
+            client={client}
+            metric={{ id: row.id, label: metricTitle(row) }}
+            approval={row.approval}
+            capabilities={row.capabilities}
+            onDirtyChange={setDirty}
+            toast={toast}
+          />
+        ) : null,
+    },
+  ]
+
+  return (
+    <DetailPage<MetricRow>
+      query={query}
+      header={(row) => ({
+        eyebrow: 'Metric',
+        title: metricTitle(row),
+        subtitle: row.id,
+        back: { href: METRICS_PATH, label: 'Metrics' },
+      })}
+      sections={sections}
+      loading={<StateView state="loading" message="Loading…" />}
+      failed={<StateView state="failed" message="Failed to load this metric." />}
+      notFound={
+        <StateView state="not_found" message="This metric does not exist or you cannot read it." />
+      }
+    >
+      <LeaveGuard dirty={dirty} />
+    </DetailPage>
+  )
+}

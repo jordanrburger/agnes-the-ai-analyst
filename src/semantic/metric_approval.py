@@ -12,6 +12,7 @@ from src.repositories import (
     metric_owners_repo,
     profile_repo,
     table_registry_repo,
+    users_repo,
 )
 from src.semantic.metric_compiler import CompileError, compile_metric_request
 from src.semantic.metric_contract import (
@@ -39,8 +40,15 @@ def _owner_view(owner: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"user_id": owner["owner_user_id"], "email": owner.get("owner_email")}
 
 
+def approver_emails(rows: list[dict[str, Any]]) -> dict[str, str | None]:
+    return users_repo().get_by_ids(sorted({row["approved_by"] for row in rows if row.get("approved_by")}))
+
+
 def evaluate_approval(
-    metric: dict[str, Any], active_rows: list[dict[str, Any]], owner: dict[str, Any] | None
+    metric: dict[str, Any],
+    active_rows: list[dict[str, Any]],
+    owner: dict[str, Any] | None,
+    emails: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     block: dict[str, Any] = {
         "state": STATE_NONE,
@@ -48,6 +56,7 @@ def evaluate_approval(
         "definition_hash": None,
         "owner": _owner_view(owner),
         "approved_by": None,
+        "approved_by_email": None,
         "approved_at": None,
         "admin_override": None,
         "max_age_s": None,
@@ -67,6 +76,7 @@ def evaluate_approval(
             "approval_id": chosen["id"],
             "definition_hash": chosen["definition_hash"],
             "approved_by": chosen["approved_by"],
+            "approved_by_email": (emails or {}).get(chosen["approved_by"]),
             "approved_at": _iso(chosen["approved_at"]),
             "admin_override": chosen["admin_override"],
             "max_age_s": chosen["max_age_s"],
@@ -82,7 +92,7 @@ def approval_block(metric: dict[str, Any]) -> dict[str, Any]:
         rows = metric_approvals_repo().list_active(metric["id"])
     except RequiresPostgresBackend:
         return {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
-    return evaluate_approval(metric, rows, owner)
+    return evaluate_approval(metric, rows, owner, approver_emails(rows))
 
 
 def metric_table(metric: dict[str, Any]) -> dict[str, Any] | None:
