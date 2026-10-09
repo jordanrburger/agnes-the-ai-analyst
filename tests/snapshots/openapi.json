@@ -2144,6 +2144,62 @@
         "title": "AgentPromptBindingsResponse",
         "type": "object"
       },
+      "AgentReachResponse": {
+        "properties": {
+          "acts_as_owner": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachActor"
+            },
+            "title": "Acts As Owner",
+            "type": "array"
+          },
+          "acts_as_owner_hidden": {
+            "default": 0,
+            "title": "Acts As Owner Hidden",
+            "type": "integer"
+          },
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "areas": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "AgentReachResponse",
+        "type": "object"
+      },
       "AgentRef": {
         "properties": {
           "deleted": {
@@ -37799,6 +37855,90 @@
           "vote"
         ],
         "title": "RateRequest",
+        "type": "object"
+      },
+      "ReachActor": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ReachActor",
+        "type": "object"
+      },
+      "ReachArea": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "hidden_count": {
+            "default": 0,
+            "title": "Hidden Count",
+            "type": "integer"
+          },
+          "hidden_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden Label"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ReachItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "open_ended": {
+            "title": "Open Ended",
+            "type": "boolean"
+          },
+          "unresolved": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unresolved"
+          }
+        },
+        "required": [
+          "area",
+          "open_ended"
+        ],
+        "title": "ReachArea",
+        "type": "object"
+      },
+      "ReachItem": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "title": "ReachItem",
         "type": "object"
       },
       "ReasonBody": {
@@ -122080,7 +122220,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentReachResponse"
+                }
               }
             },
             "description": "Successful Response"
