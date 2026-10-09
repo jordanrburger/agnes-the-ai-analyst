@@ -64,14 +64,22 @@ export function SharingDecisionPanel({
     state.error instanceof ApiError && (state.error.status === 403 || state.error.status === 404)
 
   const wanted = (event.group ?? '').toLowerCase()
-  const target = (targets.data ?? []).find((t) => t.name.toLowerCase() === wanted)
+  // Everyone is named "Everyone" in the notice but "Everyone (workspace)" in the
+  // groups API, and is keyed by the `everyone` sentinel in pending/shared lists
+  // but by the carrier group id in declines. Match all three explicitly.
+  const wantsEveryone = wanted === 'everyone'
+  const targetList = targets.data ?? []
+  const target = wantsEveryone
+    ? targetList.find((t) => t.is_everyone)
+    : targetList.find((t) => t.name.toLowerCase() === wanted)
+  const targetIds = wantsEveryone ? ['everyone', target?.id ?? ''] : [target?.id ?? '']
   const declines = state.data?.declined ?? []
   const decline =
-    declines.find((d) => d.group_id === target?.id) ??
-    (!target && declines.length === 1 ? declines[0] : undefined)
-  const groupId = target?.id ?? decline?.group_id ?? null
-  const pending = groupId !== null && (state.data?.pending_group_ids ?? []).includes(groupId)
-  const shared = groupId !== null && (state.data?.group_ids ?? []).includes(groupId)
+    declines.find((d) => targetIds.includes(d.group_id)) ??
+    ((!target || wantsEveryone) && declines.length === 1 ? declines[0] : undefined)
+  const matchIds = [...targetIds, decline?.group_id ?? ''].filter(Boolean)
+  const pending = matchIds.some((id) => (state.data?.pending_group_ids ?? []).includes(id))
+  const shared = matchIds.some((id) => (state.data?.group_ids ?? []).includes(id))
 
   const dismiss = useMutation({
     mutationFn: () => client.dismiss(agentId, decline?.group_id ?? ''),

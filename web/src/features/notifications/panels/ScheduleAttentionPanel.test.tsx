@@ -62,7 +62,7 @@ describe('ScheduleAttentionPanel', () => {
       screen.getByRole('heading', { name: 'Pipeline digest is asking you' }),
     ).toBeInTheDocument()
     expect(await screen.findByText('Which week should it cover?')).toBeInTheDocument()
-    const link = await screen.findByRole('link', { name: 'Open the run' })
+    const link = await screen.findByRole('link', { name: 'Open schedule' })
     expect(link).toHaveAttribute('href', '/agents/schedules#schedule-s1')
     await userEvent.click(link)
     expect(onOpenPage).toHaveBeenCalledWith(expect.anything(), '/agents/schedules#schedule-s1')
@@ -77,5 +77,25 @@ describe('ScheduleAttentionPanel', () => {
     mountPanel(ITEM, [])
     expect(await screen.findByText('This schedule doesn’t exist any more.')).toBeInTheDocument()
     expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('quotes the failure reason from the body when the run fetch fails', async () => {
+    stubApi({
+      'GET /api/v1/agent-schedules': () => json({ data: [ROW], runs_available: true }),
+      'GET /api/v1/agents/digest/runs/run1': () => json({ detail: 'nope' }, 500),
+    })
+    render(
+      <Providers>
+        <ScheduleAttentionPanel
+          api={currentApi()}
+          item={{ ...ITEM, body: 'Run failed: Connection timed out' }}
+          scheduleId="s1"
+          onOpenPage={vi.fn()}
+          onMarkRead={vi.fn()}
+        />
+      </Providers>,
+    )
+    expect(await screen.findByText('Connection timed out')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open schedule' })).toBeInTheDocument()
   })
 })

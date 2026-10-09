@@ -30,6 +30,13 @@ export function scheduleHeadline(title: string, body: string | null | undefined)
   return `${title} failed`
 }
 
+/** The reason after `Run failed:` in the body, or the whole body when it has no prefix. */
+function failureReason(body: string | null | undefined): string {
+  const text = (body ?? '').trim()
+  const match = /^Run failed:\s*(.*)$/is.exec(text)
+  return (match?.[1] ?? text).trim()
+}
+
 export function ScheduleAttentionPanel({
   api,
   item,
@@ -52,7 +59,8 @@ export function ScheduleAttentionPanel({
     enabled: !bodyQuote && Boolean(row?.agent_slug) && runId !== null,
     retry: false,
   })
-  const quote = bodyQuote || run.data?.error_message || run.data?.attention_reason || ''
+  const quote =
+    bodyQuote || run.data?.error_message || run.data?.attention_reason || failureReason(item.body)
   const gone = schedules.isSuccess && row === null
   return (
     <div className="tw:flex tw:flex-col tw:gap-4" style={WRAP_STYLE}>
@@ -86,7 +94,7 @@ export function ScheduleAttentionPanel({
             onOpenPage={onOpenPage}
             onMarkRead={onMarkRead}
           >
-            {runId ? 'Open the run' : 'Open the schedule'}
+            Open schedule
           </PageLink>
         </div>
       )}
