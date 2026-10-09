@@ -34,8 +34,8 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse, urlunparse
+from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import quote, quote_plus, urlparse, urlunparse
 
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
@@ -563,20 +563,8 @@ class TokenSet:
 
 
 async def _raise_as_error(
-    resp: httpx.Response, *, action: str, redact: Optional[str] = None
+    resp: httpx.Response, *, action: str, redact: Sequence[Optional[str]] = ()
 ) -> None:
-    """Turn a non-200 token response into an ``OAuthTokenError``.
-
-    ``redact`` is scrubbed from the message before it is raised. It matters
-    because this detail comes from the authorization server and ends up in
-    logs and in an admin-facing error: while the client secret only ever
-    travelled in the ``Authorization`` header, no response body could contain
-    it, but ``client_secret_post`` puts it in the POST body — and a server
-    that echoes the submitted parameters into its error page (or into
-    ``error_description``) would hand the secret straight back to us to log.
-    Scrubbed BEFORE the 500-character cut, so a truncation cannot leave half
-    of one behind.
-    """
     detail = ""
     try:
         body = resp.json()
@@ -588,8 +576,10 @@ async def _raise_as_error(
         pass
     if not detail:
         detail = resp.text
-    if redact:
-        detail = detail.replace(redact, "***")
+    for secret in redact:
+        if secret:
+            for form in {secret, quote(secret), quote(secret, safe=""), quote_plus(secret)}:
+                detail = detail.replace(form, "***")
     raise OAuthTokenError(f"{action} failed (HTTP {resp.status_code}): {detail[:500]}")
 
 
@@ -700,7 +690,16 @@ async def _post_token_request(
                 action,
             )
             continue
-        await _raise_as_error(resp, action=action, redact=client_secret)
+        await _raise_as_error(
+            resp,
+            action=action,
+            redact=(
+                client_secret,
+                data.get("code"),
+                data.get("code_verifier"),
+                data.get("refresh_token"),
+            ),
+        )
 
     assert resp is not None  # every loop path either breaks, continues or raises
     try:

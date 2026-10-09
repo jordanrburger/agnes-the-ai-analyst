@@ -1119,3 +1119,67 @@ def test_public_client_token_exchange_keeps_client_id_in_body():
     assert run(_impl()).access_token == "at3"
     assert "Authorization" not in seen[0].headers
     assert _form(seen[0])["client_id"] == "cid"
+
+
+def _echo_handler(request):
+    return httpx.Response(
+        400,
+        json={"error": "invalid_request", "error_description": request.content.decode()},
+    )
+
+
+def test_a_token_error_never_echoes_the_code_or_the_pkce_verifier():
+    async def _impl():
+        async with _client(_echo_handler) as client:
+            return await exchange_code_for_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                code="live-auth-code-123",
+                redirect_uri="https://agnes.example.com/cb",
+                code_verifier="live-pkce-verifier-456",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "live-auth-code-123" not in str(exc.value)
+    assert "live-pkce-verifier-456" not in str(exc.value)
+    assert "***" in str(exc.value)
+
+
+def test_a_refresh_error_never_echoes_the_refresh_token():
+    async def _impl():
+        async with _client(_echo_handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="live-refresh-token-789",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    assert "live-refresh-token-789" not in str(exc.value)
+    assert "***" in str(exc.value)
+
+
+def test_a_refresh_error_never_echoes_the_form_encoded_refresh_token():
+    async def _impl():
+        async with _client(_echo_handler) as client:
+            return await refresh_access_token(
+                token_endpoint="https://as.example.com/token",
+                client_id="cid",
+                client_secret=None,
+                refresh_token="live+refresh/token=",
+                client=client,
+            )
+
+    with pytest.raises(OAuthTokenError) as exc:
+        run(_impl())
+    message = str(exc.value)
+    assert "live+refresh/token=" not in message
+    assert "live%2Brefresh%2Ftoken%3D" not in message
+    assert "live%2Brefresh/token%3D" not in message
+    assert "***" in message
