@@ -103,3 +103,24 @@ def test_item_directories_stay_inside_the_run_directory(tmp_path: Path) -> None:
     assert directory.name == "_.._etc"
     with pytest.raises(ValueError, match="unusable"):
         _item_dir(settings, "b1", Item(dataset="longmemeval", item_id="..", sessions=(), questions=()))
+
+
+def test_only_rows_from_the_current_notebook_are_reported(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    item = Item(
+        dataset="locomo",
+        item_id="conv-x",
+        sessions=(),
+        questions=(Question("q1", "What did Ana adopt?", "a cat", "single-hop", "today"),),
+        owner="Ana",
+        partner="Ben",
+    )
+    notebook_dir = settings.run_dir / "b1" / "items" / "locomo" / "conv-x"
+    notebook_dir.mkdir(parents=True)
+    (notebook_dir / "notebook.json").write_text(json.dumps({"shadowed_notes": 0, "notebook_id": "current"}))
+    stale = _row("q1", "single-hop", False) | {"notebook_id": "older"}
+    fresh = _row("q2", "single-hop", True) | {"notebook_id": "current"}
+    _write(settings.run_dir / "b1" / "judged.jsonl", [stale, fresh])
+    headline = report.build(settings, [item], None)["arms"]["b1"]["locomo"]["headline"]
+    assert headline["n"] == 1
+    assert headline["j"] == 100.0

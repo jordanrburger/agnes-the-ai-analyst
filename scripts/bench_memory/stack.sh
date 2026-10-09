@@ -35,7 +35,7 @@ secrets() {
   [ -f "$STATE/kai_host_jwt.secret" ] || openssl rand -hex 32 > "$STATE/kai_host_jwt.secret"
   [ -f "$STATE/gateway.key" ] || echo "e2b_$(openssl rand -hex 20)" > "$STATE/gateway.key"
   [ -f "$STATE/apps_runner.token" ] || openssl rand -hex 24 > "$STATE/apps_runner.token"
-  [ -f "$STATE/pg.secret" ] || { openssl rand -hex 24 > "$STATE/pg.secret" && chmod 644 "$STATE/pg.secret"; }
+  [ -f "$STATE/pg.secret" ] || openssl rand -hex 24 > "$STATE/pg.secret"
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/config/instance.yaml"
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
   {

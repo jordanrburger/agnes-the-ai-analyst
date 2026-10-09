@@ -389,6 +389,7 @@ def judge(settings: Settings, arm: str) -> None:
         or row["question_id"] not in verdicts
         or verdicts[row["question_id"]]["j"]["label"] == "ERROR"
         or verdicts[row["question_id"]]["response"] != row["response"]
+        or verdicts[row["question_id"]].get("notebook_id") != row.get("notebook_id")
     ]
     extractor = _extractor(settings.judge_model)
 
