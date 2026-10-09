@@ -813,8 +813,11 @@ def test_a_refusal_audits_the_content_length(env):
     assert _audit_params(matches[-1])["content_length"] == 4
 
 
-def test_write_memory_for_the_organization_is_refused_and_audited(env):
+def test_write_memory_for_the_organization_is_refused_and_audited(env, monkeypatch):
+    import app.api.agent_memory as am
     from app.api.agent_memory import MemoryWriteRefused
+
+    monkeypatch.setattr(am, "organization_capture_available", lambda: False)
     from src.repositories import agent_memories_repo, audit_repo
 
     agent, session = _notebook()
@@ -843,7 +846,10 @@ def test_write_memory_treats_an_omitted_or_personal_scope_alike(env, scope):
     assert out["status"] == "pending"
 
 
-def test_the_rest_route_refuses_the_organization_scope(env):
+def test_the_rest_route_refuses_the_organization_scope(env, monkeypatch):
+    import app.api.agent_memory as am
+
+    monkeypatch.setattr(am, "organization_capture_available", lambda: False)
     r = env["client"].post(
         f"/api/v1/sessions/{env['propose_session']}/memories",
         json={"content": "x", "scope": "organization"},
@@ -851,6 +857,80 @@ def test_the_rest_route_refuses_the_organization_scope(env):
     )
     assert r.status_code == 501, r.text
     assert r.json()["detail"]["code"] == "organization_scope_unavailable"
+
+
+def _organization_agent():
+    return {"id": "a1", "owner_user_id": "u1", "memory_write_mode": "propose"}
+
+
+def test_the_rest_route_writes_an_unconfirmed_signal_for_the_organization(monkeypatch):
+    import app.api.agent_memory as am
+
+    captured = {}
+    queued = []
+
+    class Signals:
+        def count_direct_since(self, **kw):
+            return 0
+
+        def record_direct(self, **kw):
+            captured.update(kw)
+            return {"id": "msig_1", **kw}
+
+    monkeypatch.setattr(am, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(am, "memory_signals_repo", lambda: Signals())
+    monkeypatch.setattr(am, "enqueue_direct_improvement", lambda: queued.append(1) or True)
+    monkeypatch.setattr(am, "read_turn", lambda session_id: None)
+    monkeypatch.setattr(am, "_audit", lambda **kw: None)
+    out = am.write_memory(
+        user_id="u1",
+        agent=_organization_agent(),
+        session=None,
+        session_id="s1",
+        content="Our fiscal year starts in July.",
+        cfg=am.ChatConfig(),
+        scope="organization",
+    )
+    assert out["status"] == "queued_for_review" and out["id"] == "msig_1"
+    assert out["scope"] == "organization" and out["replaces"] is None
+    assert (captured["source"], captured["thread_id"], captured["user_id"]) == ("chat", "s1", "u1")
+    assert captured["confirmed_by_user"] is False and captured["origin"] == "explicit_capture"
+    assert captured["capture_id"]
+    assert queued == [1]
+
+
+def test_the_rest_route_rate_limits_organization_captures_per_user(monkeypatch):
+    import app.api.agent_memory as am
+
+    class Signals:
+        def count_direct_since(self, **kw):
+            return am.ChatConfig().agent_memory_writes_per_hour
+
+    monkeypatch.setattr(am, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(am, "memory_signals_repo", lambda: Signals())
+    monkeypatch.setattr(am, "_audit", lambda **kw: None)
+    with pytest.raises(am.MemoryWriteRefused) as exc:
+        am.write_memory(
+            user_id="u1",
+            agent=_organization_agent(),
+            session=None,
+            session_id="s1",
+            content="Our fiscal year starts in July.",
+            cfg=am.ChatConfig(),
+            scope="organization",
+        )
+    assert (exc.value.status_code, exc.value.code) == (429, "memory_rate_limited")
+
+
+def test_context_skill_advertises_the_organization_scope_only_while_capture_is_available(monkeypatch):
+    import app.chat.agent_profile as ap
+    import src.corporate_memory.explicit_capture as ec
+
+    row = {"id": "a1", "slug": "s", "name": "S", "memory_write_mode": "auto"}
+    monkeypatch.setattr(ec, "organization_capture_available", lambda: True)
+    assert '"scope": "organization"' in ap._context_skill(row)
+    monkeypatch.setattr(ec, "organization_capture_available", lambda: False)
+    assert '"scope": "organization"' not in ap._context_skill(row)
 
 
 def test_write_memory_flags_a_note_that_reads_as_an_order_to_the_assistant(env):
