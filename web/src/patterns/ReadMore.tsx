@@ -34,7 +34,11 @@ export function ReadMore({ lines = 4, children }: ReadMoreProps) {
         data-open={open ? 'true' : 'false'}
         data-clamped={clamped ? 'true' : 'false'}
         style={{ '--read-more-lines': lines } as CSSProperties}
-        onFocus={() => clamped && setOpen(true)}
+        onFocus={(event) => {
+          if (!clamped || !body.current) return
+          const target = event.target.getBoundingClientRect()
+          if (target.bottom > body.current.getBoundingClientRect().bottom) setOpen(true)
+        }}
       >
         {children}
       </div>
