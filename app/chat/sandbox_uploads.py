@@ -224,6 +224,16 @@ def within_budget(entries: list[UploadEntry], budget_bytes: int) -> tuple[list[U
     return fits, dropped
 
 
+def is_refused_ooxml(entry: UploadEntry) -> bool:
+    from src.ingest.convert import oversized_ooxml_reason
+
+    try:
+        return oversized_ooxml_reason(entry.path) is not None
+    except Exception:
+        logger.warning("sandbox_uploads: size guard failed for %s; treating it as allowed", entry.name, exc_info=True)
+        return False
+
+
 def selected_archive_uploads(
     uploads_dir: Path | None,
     *,
@@ -240,6 +250,14 @@ def selected_archive_uploads(
     ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
     entries = list_uploads(uploads_dir, visible_names=visible_names)
+    refused = [e for e in entries if is_refused_ooxml(e)]
+    if refused:
+        logger.warning(
+            "kai workspace: %d upload(s) refused by the Office size guard not shipped: %s",
+            len(refused),
+            ", ".join(e.name for e in refused),
+        )
+        entries = [e for e in entries if e not in refused]
     fits, dropped = within_budget(entries, budget_bytes)
     if dropped:
         logger.warning(
@@ -467,7 +485,10 @@ def pending_turn_uploads(
     fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
     fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
-    ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
+    small = [e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES]
+    refused = [e for e in small if is_refused_ooxml(e)]
+    too_big.extend(refused)
+    ship, _deferred = within_budget([e for e in small if e not in refused], budget_bytes)
     return ship, too_big
 
 
@@ -513,7 +534,7 @@ _EXTRACTION_WORKERS = 2
 _FINISHED_EXTRACTIONS_KEPT = 8
 
 _extraction_pool = ThreadPoolExecutor(max_workers=_EXTRACTION_WORKERS, thread_name_prefix="sidecar-extract")
-_extractions: OrderedDict[tuple[str, int, int], Future] = OrderedDict()
+_extractions: OrderedDict[tuple[str, int, int, int, int], Future] = OrderedDict()
 _extractions_lock = threading.Lock()
 
 
@@ -542,15 +563,18 @@ def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
-_extraction_capped: dict[tuple[str, int, int], bool] = {}
+_extraction_capped: dict[tuple[str, int, int, int, int], bool] = {}
 
 
-def _extraction_key(path: Path) -> tuple[str, int, int]:
+def _extraction_key(path: Path) -> tuple[str, int, int, int, int]:
+    from src.ingest.convert import ooxml_total_limit_mb
+
+    limits = (_child_memory_mb(), ooxml_total_limit_mb())
     try:
         stat = path.stat()
-        return (str(path), stat.st_size, stat.st_mtime_ns)
+        return (str(path), stat.st_size, stat.st_mtime_ns, *limits)
     except OSError:
-        return (str(path), 0, 0)
+        return (str(path), 0, 0, *limits)
 
 
 _CHILD_KILL_GRACE_S = 5
@@ -599,7 +623,7 @@ def _child_extract(path: str) -> bytes:
     return result.stdout
 
 
-def _extract_capped_text(path: str, key: tuple[str, int, int]) -> str:
+def _extract_capped_text(path: str, key: tuple[str, int, int, int, int]) -> str:
     data = _child_extract(path)
     _extraction_capped[key] = len(data) > MAX_TURN_UPLOAD_BYTES
     return data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore")

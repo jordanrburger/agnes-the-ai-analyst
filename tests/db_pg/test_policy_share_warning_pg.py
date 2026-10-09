@@ -35,15 +35,25 @@ def _package(slug: str, table_id: str) -> str:
     return package_id
 
 
-def _app(slug: str, package_ids: list[str], identity: str = "owner", shared_with: str | None = None) -> None:
+def _app(
+    slug: str,
+    package_ids: list[str],
+    identity: str = "owner",
+    shared_with: str | None = None,
+    repo_mode: str = "internal",
+    state: str | None = None,
+) -> str:
     from src.repositories import data_apps_repo
 
     _seed_user_once()
-    data_apps_repo().create(slug=slug, name=slug, owner_user_id="owner1")
+    app_id = data_apps_repo().create(slug=slug, name=slug, owner_user_id="owner1", repo_mode=repo_mode)
+    if state:
+        data_apps_repo().set_state(app_id, state)
     data_apps_repo().set_data_package_ids(slug, package_ids)
     data_apps_repo().set_data_identity(slug, identity)
     if shared_with:
         _share(slug, shared_with)
+    return app_id
 
 
 def _seed_user_once():
@@ -72,7 +82,7 @@ def test_owner_identity_shared_app_with_the_table_is_a_risk(env):
     pkg = _package("warn-pkg-a", table_id)
     _app("risky-app", [pkg], shared_with=gid)
 
-    assert _risks(table_id) == [{"slug": "risky-app", "group_ids": [gid], "package_ids": [pkg]}]
+    assert _risks(table_id) == [{"slug": "risky-app", "kind": "hosted", "group_ids": [gid], "package_ids": [pkg]}]
 
 
 def test_viewer_identity_unshared_and_unrelated_apps_are_not_risks(env):
@@ -92,6 +102,48 @@ def test_viewer_identity_unshared_and_unrelated_apps_are_not_risks(env):
     assert _risks(table_id) == []
 
 
+def test_a_linked_app_is_reported_as_linked_not_hosted(env):
+    _, _, table_id = env
+    gid = _group("g-linked")
+    pkg = _package("warn-pkg-l", table_id)
+    _app("linked-app", [pkg], shared_with=gid, repo_mode="linked")
+
+    assert _risks(table_id) == [{"slug": "linked-app", "kind": "linked", "group_ids": [gid], "package_ids": [pkg]}]
+
+
+def test_hidden_linked_apps_and_drafts_are_not_reported(env):
+    from src.repositories import data_apps_repo
+
+    _, _, table_id = env
+    gid = _group("g-hidden")
+    pkg = _package("warn-pkg-h", table_id)
+    _app("hidden-app", [pkg], shared_with=gid, repo_mode="linked", state="linked_hidden")
+    parent_id = _app("parent-app", [pkg])
+    draft_id = data_apps_repo().create_draft(
+        parent_app_id=parent_id, slug="parent-app-draft", branch="d1", owner_user_id="owner1"
+    )
+    data_apps_repo().set_data_package_ids("parent-app-draft", [pkg])
+    _share("parent-app-draft", gid)
+    assert draft_id
+
+    assert _risks(table_id) == []
+
+
+def test_put_with_a_linked_app_does_not_prescribe_switching_identity(env):
+    client, token, table_id = env
+    gid = _group("g-put-linked")
+    pkg = _package("warn-pkg-pl", table_id)
+    _app("put-linked", [pkg], shared_with=gid, repo_mode="linked")
+
+    r = _put(client, token, table_id, {"access_policy_sql": f"SELECT * FROM {table_id}", "access_policy_note": "rls"})
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [w["kind"] for w in body["data_app_share_warnings"]] == ["linked"]
+    assert "data_identity='viewer'" not in body["hint"]
+    assert "queries Agnes" in body["hint"]
+
+
 def test_put_setting_a_policy_warns_and_audits(env):
     client, token, table_id = env
     gid = _group("g-put")
@@ -106,7 +158,9 @@ def test_put_setting_a_policy_warns_and_audits(env):
     )
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["data_app_share_warnings"] == [{"slug": "put-app", "group_ids": [gid], "package_ids": [pkg]}]
+    assert body["data_app_share_warnings"] == [
+        {"slug": "put-app", "kind": "hosted", "group_ids": [gid], "package_ids": [pkg]}
+    ]
     assert "hint" in body
 
     from src.repositories import audit_repo
@@ -116,6 +170,7 @@ def test_put_setting_a_policy_warns_and_audits(env):
     params = rows[0]["params"]
     params = json.loads(params) if isinstance(params, str) else params
     assert params["table_id"] == table_id
+    assert params["kind"] == "hosted"
     assert params["package_ids"] == [pkg]
     assert params["group_ids"] == [gid]
 

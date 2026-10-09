@@ -1028,7 +1028,12 @@ def update_table(
         typer.echo(f"Updated {table_id}: {', '.join(updated)}")
         warnings = data.get("data_app_share_warnings") or []
         for warning in warnings:
-            typer.echo(f"Warning: data app {warning['slug']} is shared in owner identity", err=True)
+            if warning.get("kind") == "linked":
+                typer.echo(
+                    f"Warning: linked app {warning['slug']} is shared and declares an affected package", err=True
+                )
+            else:
+                typer.echo(f"Warning: data app {warning['slug']} is shared in owner identity", err=True)
         if warnings and data.get("hint"):
             typer.echo(data["hint"], err=True)
         if data.get("data_app_share_check") == "failed":

@@ -4116,15 +4116,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "any parser reads it. 0 disables the check."
             ),
         },
-        "ooxml_max_compression_ratio": {
-            "kind": "int",
-            "default": 200,
-            "hint": (
-                "Highest compression ratio allowed for a single part of 1 MiB or more inside an "
-                "Office package. A part that deflates further than this is a zip bomb, not a "
-                "document, and the package is refused. 0 disables the check."
-            ),
-        },
         "chat_extraction_memory_mb": {
             "kind": "int",
             "default": 4096,
@@ -12370,15 +12361,25 @@ def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[s
             user_id=user_id,
             action="data_app.broad_share_risk_on_policy",
             resource=f"data_app:{risk['slug']}",
-            params={"table_id": table_id, "package_ids": risk["package_ids"], "group_ids": risk["group_ids"]},
+            params={
+                "table_id": table_id,
+                "kind": risk["kind"],
+                "package_ids": risk["package_ids"],
+                "group_ids": risk["group_ids"],
+            },
         )
-    return {
-        "data_app_share_warnings": risks,
-        "hint": (
-            "These shared data apps run in owner data identity, so every viewer sees the owner's policy-filtered "
-            "rows; switch them to data_identity='viewer' or unshare them."
-        ),
-    }
+    hints = []
+    if any(risk["kind"] == "hosted" for risk in risks):
+        hints.append(
+            "The hosted data apps listed run in owner data identity, so every viewer sees the owner's "
+            "policy-filtered rows; switch them to data_identity='viewer' or unshare them."
+        )
+    if any(risk["kind"] == "linked" for risk in risks):
+        hints.append(
+            "The linked apps listed run outside Agnes: what each viewer sees depends on the identity the app "
+            "itself queries Agnes with, so check how it authenticates."
+        )
+    return {"data_app_share_warnings": risks, "hint": " ".join(hints)}
 
 
 class PolicyPreviewRequest(BaseModel):

@@ -786,7 +786,8 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         # already-visited real dirs (symlink cycle guard).
         at_top = root_path == sdir
         kept_dirs = []
-        for d in sorted(dirs):
+        in_outputs = root_path == sdir / _OUTPUTS_PREFIX.rstrip("/")
+        for d in [] if in_outputs else sorted(dirs):
             if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
                 continue
             try:
@@ -797,8 +798,6 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
                 continue
             seen_dirs.add(real)
             kept_dirs.append(d)
-        if root_path == sdir / _OUTPUTS_PREFIX.rstrip("/"):
-            kept_dirs = []
         dirs[:] = kept_dirs
 
         for fname in files:

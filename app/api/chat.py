@@ -2680,7 +2680,9 @@ def _files_by_turn(chat_id: str) -> dict[str, list[dict]]:
 
     by_turn: dict[str, list[dict]] = {}
     rows = _harvested_rows(chat_id)
-    newest_turn_by_name = {sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows}
+    newest_turn_by_name = {
+        sanitize_filename(str(row.get("filename") or "")): row.get("turn_id") for row in rows if row.get("turn_id")
+    }
     for row in rows:
         turn_id = row.get("turn_id")
         if not turn_id:

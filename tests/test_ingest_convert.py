@@ -1890,15 +1890,6 @@ def test_a_media_part_counts_against_the_total_uncompressed_limit(tmp_path, monk
         convert._refuse_oversized_ooxml(bomb, "pictures.docx", ".docx")
 
 
-def test_a_highly_compressed_part_is_refused_by_ratio(tmp_path, monkeypatch):
-    import src.ingest.convert as convert
-
-    _set_extraction_limits(monkeypatch, ooxml_max_compression_ratio=50)
-    bomb = _ooxml_with(tmp_path / "bomb.docx", {"word/document.xml": b"<w:t>a</w:t>" * 400_000})
-    with pytest.raises(ConversionError, match="compresses more than"):
-        convert._refuse_oversized_ooxml(bomb, "bomb.docx", ".docx")
-
-
 @pytest.mark.parametrize("value", [-1, -500, "lots"])
 def test_a_negative_or_non_numeric_ooxml_limit_means_the_default(monkeypatch, value):
     import src.ingest.convert as convert
@@ -1914,38 +1905,24 @@ def test_zero_still_disables_an_ooxml_limit(monkeypatch):
     assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 0
 
 
-def test_a_flat_colour_bitmap_in_a_docx_is_not_refused_by_ratio(tmp_path):
+def test_a_highly_repetitive_document_is_not_refused(tmp_path):
     import src.ingest.convert as convert
 
-    flat_bmp = b"BM" + b"\xff" * (4 * 1024 * 1024)
-    document = _ooxml_with(tmp_path / "flat.docx", {"word/media/image1.bmp": flat_bmp})
+    paragraphs = b"<w:p><w:r><w:t>Quarterly figures</w:t></w:r></w:p>" * 40_000
+    assert len(paragraphs) > 1_900_000
+    document = _ooxml_with(tmp_path / "repetitive.docx", {"word/document.xml": paragraphs})
     assert convert.oversized_ooxml_reason(document) is None
+    convert._refuse_oversized_ooxml(document, "repetitive.docx", ".docx")
 
 
-def test_a_flat_colour_bitmap_in_a_pptx_embedding_is_not_refused_by_ratio(tmp_path):
+def test_a_flat_colour_picture_is_not_refused(tmp_path):
     import src.ingest.convert as convert
 
     deck = _ooxml_with(tmp_path / "flat.pptx", {"ppt/embeddings/blank.tiff": b"\0" * (4 * 1024 * 1024)})
     assert convert.oversized_ooxml_reason(deck) is None
 
 
-def test_an_xml_part_with_a_huge_ratio_is_still_refused(tmp_path):
-    import src.ingest.convert as convert
-
-    bomb = _ooxml_with(tmp_path / "bomb.docx", {"word/document.xml": b"\0" * (4 * 1024 * 1024)})
-    assert "compresses more than" in (convert.oversized_ooxml_reason(bomb) or "")
-
-
-def test_the_ratio_rule_starts_at_exactly_one_mebibyte_for_an_xml_part(tmp_path):
-    import src.ingest.convert as convert
-
-    at_floor = _ooxml_with(tmp_path / "at.docx", {"word/document.xml": b"\0" * (1024 * 1024)})
-    below = _ooxml_with(tmp_path / "below.docx", {"word/document.xml": b"\0" * (1024 * 1024 - 1)})
-    assert "compresses more than" in (convert.oversized_ooxml_reason(at_floor) or "")
-    assert convert.oversized_ooxml_reason(below) is None
-
-
-def test_a_binary_part_still_counts_against_the_total_after_the_ratio_exemption(tmp_path, monkeypatch):
+def test_a_binary_part_counts_against_the_total(tmp_path, monkeypatch):
     import src.ingest.convert as convert
 
     _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=2)
