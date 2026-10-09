@@ -95,7 +95,7 @@ function McpSourcePage({ query, onSaveSecret, onSaveTools }: McpSourcePageProps)
   return (
     <DetailPage
       query={query}
-      header={(source) => ({ title: source.name, subtitle: source.url })}
+      header={(source) => ({ eyebrow: 'MCP source', title: source.name, subtitle: source.url })}
       sections={(source) => [
         {
           id: 'secret',

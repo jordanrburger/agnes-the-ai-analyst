@@ -12,9 +12,12 @@ export interface KindTileProps {
 
 const RADIUS = { 20: 6, 24: 7, 28: 8, 32: 9, 40: 10, 44: 11 } as const
 
+const TONE: Partial<Record<KindTileProps['kind'], string>> = { table: 'data' }
+
 /** A kind's glyph on its soft tint — the way a resource row announces what it is.
     Decorative: the row's own text carries the meaning. */
 export function KindTile({ kind, size = 32, children }: KindTileProps) {
+  const tone = TONE[kind] ?? kind
   const style: CSSProperties = {
     display: 'inline-grid',
     placeItems: 'center',
@@ -24,7 +27,7 @@ export function KindTile({ kind, size = 32, children }: KindTileProps) {
     borderRadius: RADIUS[size],
     ...(kind === 'group'
       ? { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' }
-      : { background: `var(--ds-kind-${kind}-soft)`, color: `var(--ds-kind-${kind})` }),
+      : { background: `var(--ds-kind-${tone}-soft)`, color: `var(--ds-kind-${tone})` }),
   }
   return (
     <span aria-hidden data-kind-tile={kind} style={style}>

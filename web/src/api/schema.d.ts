@@ -33088,6 +33088,15 @@ export interface components {
             columns: components["schemas"]["CatalogTableColumn"][];
             /** Description */
             description?: string | null;
+            /**
+             * Gotchas
+             * @default []
+             */
+            gotchas: components["schemas"]["TableGotcha"][];
+            /** Grain */
+            grain?: string | null;
+            /** History */
+            history?: string | null;
             /** Icon */
             icon?: string | null;
             /** Id */
@@ -33100,6 +33109,13 @@ export interface components {
             pairs_well_with: components["schemas"]["CatalogRelatedTable"][];
             /** Parent Packages */
             parent_packages: components["schemas"]["CatalogParentPackage"][];
+            /** Partition Col */
+            partition_col?: string | null;
+            /**
+             * Platforms
+             * @default []
+             */
+            platforms: string[];
             /**
              * Query Mode
              * @default local
@@ -35031,9 +35047,7 @@ export interface components {
              * Gotchas
              * @default []
              */
-            gotchas: {
-                [key: string]: unknown;
-            }[];
+            gotchas: components["schemas"]["TableGotcha"][];
             /** Grain */
             grain?: string | null;
             /** History */
@@ -35056,6 +35070,8 @@ export interface components {
              * @default local
              */
             query_mode: string;
+            /** Rows */
+            rows?: number | null;
             /**
              * Sample Questions
              * @default []
@@ -45273,6 +45289,16 @@ export interface components {
             sample_questions?: string[] | null;
             /** Things To Know */
             things_to_know?: string | null;
+        };
+        /** TableGotcha */
+        TableGotcha: {
+            /** Body */
+            body: string;
+            /**
+             * Key
+             * @default false
+             */
+            key: boolean;
         };
         /**
          * TablePolicyDiagnosis

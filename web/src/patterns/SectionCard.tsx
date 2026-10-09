@@ -10,6 +10,7 @@ export interface SectionCardProps {
   actions?: ReactNode
   tone?: 'danger'
   collapsible?: 'open' | 'closed'
+  divider?: boolean
   children: ReactNode
 }
 
@@ -21,6 +22,7 @@ export function SectionCard({
   actions,
   tone,
   collapsible,
+  divider = true,
   children,
 }: SectionCardProps) {
   const [open, setOpen] = useState(collapsible === 'open')
@@ -35,7 +37,7 @@ export function SectionCard({
     <Card.Title>{title}</Card.Title>
   )
   const header = (
-    <Card.Header divider>
+    <Card.Header divider={divider} className="pattern-section__header">
       <div className="pattern-section__heading">
         {badges ? (
           <div className="pattern-section__title-row">
@@ -56,7 +58,14 @@ export function SectionCard({
     </Card.Content>
   )
   return (
-    <Card bordered padding="none" id={id} className="pattern-section" data-tone={tone}>
+    <Card
+      bordered
+      padding="none"
+      id={id}
+      className="pattern-section"
+      data-tone={tone}
+      data-divider={divider ? undefined : 'false'}
+    >
       {collapsible ? (
         <Collapsible open={open} onOpenChange={setOpen} className="pattern-section__collapsible">
           {header}
