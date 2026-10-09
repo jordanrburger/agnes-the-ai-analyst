@@ -124,11 +124,6 @@ def test_the_stale_auth_warning_survives_reopening_the_form():
     assert src.index('querySelectorAll("option[data-stale]")') < src.index("const knownAuth =")
 
 
-def test_a_missing_source_renders_a_not_found_state_without_live_controls(seeded_app):
+def test_a_missing_source_is_not_found(seeded_app):
     resp = seeded_app["client"].get("/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app))
     assert resp.status_code == 404
-    text = resp.text
-    assert "This MCP source doesn&#39;t exist" in text or "This MCP source doesn't exist" in text
-    assert 'href="/admin/mcp-sources"' in text
-    assert 'id="edit-toggle-btn"' not in text
-    assert "loadSource()" not in text

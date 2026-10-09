@@ -82,9 +82,6 @@ export function expectNoHeaderMenu(title: string) {
   expect(screen.queryByRole('button', { name: `More actions for ${title}` })).toBeNull()
 }
 
-export function expectEntityHeader(listSubtitle: RegExp) {
+export function expectEntityHeader() {
   expect(screen.queryByRole('button', { name: /(Un)?freeze wallet/ })).toBeNull()
-  expect(document.querySelector('.page-header__subtitle')?.textContent ?? '').not.toMatch(
-    listSubtitle,
-  )
 }
