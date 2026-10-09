@@ -1761,9 +1761,9 @@
     var limited = (a.tools_limited || []).length;
     var hidden = a.tools_hidden_unavailable || 0;
     var parts = [];
-    if (n) parts.push(n === 1 ? '1 tool isn\'t available to you' : n + ' tools aren\'t available to you');
-    if (limited) parts.push(limited + (limited === 1 ? ' tool is' : ' tools are') + ' limited');
-    if (hidden) parts.push(hidden + ' more unavailable');
+    if (n) parts.push(n === 1 ? '1 tool isn\'t available to you' : esc(String(n)) + ' tools aren\'t available to you');
+    if (limited) parts.push(esc(String(limited)) + (limited === 1 ? ' tool is' : ' tools are') + ' limited');
+    if (hidden) parts.push(esc(String(hidden)) + ' more unavailable');
     if (!parts.length) return '';
     return '<div class="ag-card-warnrow"><span class="ag-warn-chip">' + parts.join('; ') + '</span></div>';
   }
