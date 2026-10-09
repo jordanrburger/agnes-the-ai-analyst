@@ -357,6 +357,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
+    "PUT /api/me/preferences/language": "user.language.update",
     "PUT /api/me/phone-pin": "phone.pin.set",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
@@ -436,7 +437,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/v1/agents/{agent_id}": "agent.delete",
     "POST /api/v1/agents/{agent_id}/memories": "agent.memory.create",
     "POST /api/notifications/read-all": "notification.read_all",
+    "POST /api/notifications/seen": "notification.seen",
     "POST /api/notifications/{notification_id}/read": "notification.read",
+    "POST /api/notifications/{notification_id}/unread": "notification.unread",
+    "DELETE /api/notifications/{notification_id}": "notification.delete",
+    "DELETE /api/notifications": "notification.delete_read",
     "DELETE /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.delete",
     "PATCH /api/v1/agents/{agent_id}/memories/{memory_id}": "agent.memory.dynamic",
     "POST /api/v1/agents": "agent.create",
@@ -804,6 +809,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/admin/share-requests/{request_id}": "share_request.decide",
     # -- app.api.sharing -------------------------------------------------------
     "PUT /api/sharing/{resource_type}/{resource_id}": "sharing.state_update",
+    "POST /api/sharing/{resource_type}/{resource_id}/declines/seen": "share_request.acknowledged",
     # -- app.api.slack ---------------------------------------------------------
     "POST /api/slack/bind": "slack.bind",
     "POST /api/slack/commands": "slack.command_received",
@@ -1334,6 +1340,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/wallet/allowances": "wallet.allowance.read",
     "GET /api/v1/wallet/mandates": "wallet.mandate.read",
     "GET /api/v1/wallet/status": "wallet.status.read",
+    "GET /api/v1/wallet/funding": "wallet.funding.read",
     "GET /api/v1/wallet/my/purchases": "wallet.history.read",
     "GET /api/v1/wallet/services": "wallet.discover.read",
     "GET /api/v1/wallet/overview": "wallet.overview.read",
@@ -1380,6 +1387,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-numbers": "phone.number.read",
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
+    "GET /api/me/preferences/language": "exempt:self",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -1476,6 +1484,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agents_admin --
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
     # The owner's (or an admin's governance) read of one agent's execution
@@ -1802,6 +1811,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     "GET /api/admin/agents": "admin.agents_browse",
+    "GET /api/admin/agents/{agent_id}/sharing-history": "admin.agents_browse",
+    "GET /api/admin/agents/{agent_id}/share-preview": "admin.agents_browse",
     "GET /api/admin/agents/{agent_id}/tools": "admin.agent_tools_inspect",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
@@ -1962,6 +1973,7 @@ READ_POSTURE: dict[str, str] = {
     # admin reach, so a real read action rather than the HTML-shell exemption.
     "GET /admin/agents": "admin.agents_browse",
     "GET /_legacy/admin/agents": "admin.agents_browse",
+    "GET /admin/agents/requests": "exempt:ui_support",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
@@ -2007,6 +2019,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
@@ -2113,6 +2126,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memory-mining": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
+    "GET /inbox": "exempt:ui_support",
     "GET /notifications": "exempt:ui_support",
     "GET /me/profile": "exempt:ui_support",
     "GET /me/stats": "exempt:ui_support",
@@ -2499,6 +2513,7 @@ JOB_POSTURE: dict[str, str] = {
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
     "corporate-memory": "job.run",
+    "corporate-memory-improve": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",
@@ -2643,6 +2658,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "wallet_access_overview": "wallet.access.finance.read",
     "wallet_paid_fetch": "wallet.purchase",
     "wallet_status": "wallet.status.read",
+    "wallet_funding": "wallet.funding.read",
     "wallet_my_purchases": "wallet.history.read",
     "wallet_discover": "wallet.discover.read",
     "wallet_catalog_status": "wallet.catalog.read",
@@ -2807,6 +2823,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "agent_attention": "exempt:self",
     "notifications_list": "exempt:self",
     "notification_mark_read": "notification.read",
+    "notification_mark_unread": "notification.unread",
     # The caller's own schedules across their own agents — a read of their
     # own stack, like the runs tools beside it.
     "agent_schedules": "exempt:self",

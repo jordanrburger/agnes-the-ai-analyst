@@ -111,6 +111,7 @@ __all__ = [
     "notifications_script_repo",
     "notifications_inbox_repo",
     "admin_queue_notification_state_repo",
+    "admin_queue_items_repo",
     # Telemetry
     "session_processor_state_repo",
     "observability_views_repo",
@@ -215,6 +216,7 @@ __all__ = [
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
     "chat_uploads_repo",
+    "chat_turns_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
@@ -291,6 +293,7 @@ __all__ = [
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "agent_voice_settings_repo",
+    "user_preferences_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
@@ -821,6 +824,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
+    "chat_turns": {
+        PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
+    },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
     # a separate, finer-grained table, not a second backend for it.
@@ -976,6 +982,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "admin_queue_notification_state": {
         PG: ("src.repositories.admin_queue_notification_state_pg", "AdminQueueNotificationStatePgRepository"),
     },
+    "admin_queue_items": {
+        PG: ("src.repositories.admin_queue_items_pg", "AdminQueueItemsPgRepository"),
+    },
     "design_systems": {
         PG: ("src.repositories.design_systems_pg", "DesignSystemsPgRepository"),
     },
@@ -1086,6 +1095,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "user_preferences": {
+        PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
     },
     "agent_voice_extensions": {
         PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
@@ -1603,6 +1615,10 @@ def chat_uploads_repo() -> Any:
     return _build("chat_uploads")
 
 
+def chat_turns_repo() -> Any:
+    return _build("chat_turns")
+
+
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; callers write
 # through src.memory_detection_logging.record_detection_run, which catches
@@ -1763,6 +1779,11 @@ def admin_queue_notification_state_repo() -> Any:
     return _build("admin_queue_notification_state")
 
 
+def admin_queue_items_repo() -> Any:
+    """Read-only view of the items waiting in each admin decision queue (PG-only)."""
+    return _build("admin_queue_items")
+
+
 def artifact_comments_repo() -> Any:
     """Artifact comment threads + replies (PG-only)."""
     return _build("artifact_comments")
@@ -1904,6 +1925,10 @@ def user_phone_numbers_repo() -> Any:
 
 def agent_voice_settings_repo() -> Any:
     return _build("agent_voice_settings")
+
+
+def user_preferences_repo() -> Any:
+    return _build("user_preferences")
 
 
 def agent_voice_extensions_repo() -> Any:

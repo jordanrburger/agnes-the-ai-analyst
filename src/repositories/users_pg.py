@@ -39,18 +39,18 @@ class UsersPgRepository:
         return {r[0]: r[1] for r in rows}
 
     def get_info_by_ids(self, user_ids: List[str]) -> Dict[str, Dict[str, Any]]:
-        """Bulk map ``user_id → {'email', 'name'}`` for the given ids (PG sibling
+        """Bulk map ``user_id → {'email', 'name', 'active'}`` for the given ids (PG sibling
         of the DuckDB ``get_info_by_ids``). Missing rows are absent; empty input
         → ``{}``. Wider sibling of ``get_by_ids`` (id → email only)."""
         ids = list(user_ids)
         if not ids:
             return {}
-        stmt = sa.text("SELECT id, email, name FROM users WHERE id IN :ids").bindparams(
+        stmt = sa.text("SELECT id, email, name, active FROM users WHERE id IN :ids").bindparams(
             sa.bindparam("ids", expanding=True)
         )
         with self._engine.connect() as conn:
             rows = conn.execute(stmt, {"ids": ids}).all()
-        return {r[0]: {"email": r[1], "name": r[2]} for r in rows}
+        return {r[0]: {"email": r[1], "name": r[2], "active": r[3] is not False} for r in rows}
 
     def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -349,6 +349,32 @@ class UsersPgRepository:
             row = conn.execute(
                 sa.text("SELECT id FROM users WHERE lower(email) = lower(:email) AND reset_token = :cid"),
                 {"email": email, "cid": consume_id},
+            ).fetchone()
+        return row[0] if row else None
+
+    def consume_setup_token(
+        self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
+    ) -> str | None:
+        name_clause = ", name = :name" if name else ""
+        params = {
+            "ph": password_hash,
+            "now": datetime.now(timezone.utc),
+            "email": email,
+            "token": token,
+            "cutoff": cutoff,
+        }
+        if name:
+            params["name"] = name
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE users SET password_hash = :ph, setup_token = NULL, setup_token_created = NULL, "
+                    f"must_change_password = FALSE, updated_at = :now{name_clause} "
+                    "WHERE lower(email) = lower(:email) AND setup_token = :token "
+                    "AND setup_token_created IS NOT NULL AND setup_token_created >= :cutoff "
+                    "AND active = TRUE RETURNING id"
+                ),
+                params,
             ).fetchone()
         return row[0] if row else None
 

@@ -77,6 +77,7 @@ export const OVERVIEW_V2 = {
     halted_reason: null,
     checked_through: AS_OF,
     failure: null,
+    failure_detail: null,
     failed_at: null,
   },
   settled_today_usd: '1.25',
@@ -116,6 +117,7 @@ export const OVERVIEW_HALTED = {
     halted_reason: 'rpc_mismatch',
     checked_through: '2026-10-04T08:59:00Z',
     failure: null,
+    failure_detail: null,
     failed_at: null,
   },
   action_items: [
@@ -214,6 +216,7 @@ export const PURCHASE = {
   reserved_at: '2026-10-02T10:00:00Z',
   resolved_at: '2026-10-02T10:00:05Z',
   funding_user: ADA,
+  spent_by: ADA,
   agent: RESEARCH_AGENT,
   mandate_id: 'm1',
   merchant: { id: 'mer1', origin: 'https://api.example.com', display_name: 'Example API' },
@@ -359,6 +362,7 @@ export const MANDATE = {
   revoked_at: null,
   revoke_reason: null,
   session_id: null,
+  spenders: [],
   authorization_ceiling_seconds: 900,
   authorization_ceiling_error: null,
 } satisfies S['FinanceMandateView']
@@ -466,6 +470,7 @@ export const RECONCILIATION = {
     halted_reason: null,
     checked_through: AS_OF,
     scan_failure: null,
+    scan_failure_detail: null,
     scan_failed_at: null,
   },
 } satisfies S['WalletReconciliation']

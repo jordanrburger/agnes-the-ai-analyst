@@ -1,6 +1,6 @@
 """The Add picker explains what a group already reaches through Everyone.
 
-`/admin/access` → open a group → "+ Add to this group" lists everything the
+`/admin/access` → open a group → "+ Grant access" lists everything the
 group does not have yet. "Has" counted a grant inherited from Everyone the
 same as one written against the group, so a candidate reached that way was
 simply not offered — and a search for it answered "Nothing left matches".

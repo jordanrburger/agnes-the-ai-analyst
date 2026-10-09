@@ -728,6 +728,7 @@ from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
+from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_source_connections import router as source_connections_admin_router
@@ -1696,6 +1697,13 @@ async def lifespan(app):
             ensure_memory_curator_agent_profile()
         except Exception as e:
             logger.warning("Could not seed memory-curator agent profile: %s", e)
+
+        try:
+            from app.services.memory_improvement_profile import ensure_memory_improvement_agent_profile
+
+            ensure_memory_improvement_agent_profile()
+        except Exception as e:
+            logger.warning("Could not seed memory-improvement agent profile: %s", e)
 
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
@@ -3432,6 +3440,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
+    app.include_router(me_preferences_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3730,6 +3739,13 @@ def create_app() -> FastAPI:
         "/marketplace/cowork/",
         "/admin/chat/",
     )
+    _PAGES_UNDER_API_PREFIXES = frozenset({"/cli/auth/start"})
+
+    def _is_api_path(request) -> bool:
+        path = request.url.path
+        if request.method == "GET" and path in _PAGES_UNDER_API_PREFIXES:
+            return False
+        return path.startswith(_API_PATH_PREFIXES)
 
     # Reader-facing copy for every status the error page can render, keyed by
     # code: (headline, explanation, tone).
@@ -3815,7 +3831,7 @@ def create_app() -> FastAPI:
         substring check below covers that case.
         Devin ANALYSIS_0003 on PR #136 review.
         """
-        if request.url.path.startswith(_API_PATH_PREFIXES):
+        if _is_api_path(request):
             return False
         accept = request.headers.get("accept", "")
         return "text/html" in accept
@@ -4031,6 +4047,24 @@ def create_app() -> FastAPI:
             headers={"Retry-After": "5"},
         )
 
+    from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing
+
+    @app.exception_handler(ChatTurnQuiescing)
+    async def _chat_turn_quiescing_handler(request, exc: ChatTurnQuiescing):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "the interrupted answer is still being finished", "error": "chat_turn_quiescing"},
+            headers={"Retry-After": "3"},
+        )
+
+    @app.exception_handler(ChatOwnedElsewhere)
+    async def _chat_owned_elsewhere_handler(request, exc: ChatOwnedElsewhere):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "another server is running this conversation", "error": "chat_owned_elsewhere"},
+            headers={"Retry-After": "5"},
+        )
+
     from app.chat.agent_job_turns import JobSessionBusy, TakeoverDeferred
 
     @app.exception_handler(JobSessionBusy)
@@ -4140,7 +4174,7 @@ def create_app() -> FastAPI:
           and non-HTML clients → JSON ``{"detail": "..."}`` per the existing
           contract.
         """
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES) or (
+        path_is_api = _is_api_path(request) or (
             request.url.path == "/admin/chat" and _asks_for_json(request)
         )
 
@@ -4205,7 +4239,7 @@ def create_app() -> FastAPI:
 
         logger.exception("Unhandled exception on %s %s", request.method, redact_secret_path(request.url.path))
 
-        path_is_api = request.url.path.startswith(_API_PATH_PREFIXES)
+        path_is_api = _is_api_path(request)
         debug_on = _os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
         tb_str = _tb.format_exc() if debug_on else None
 

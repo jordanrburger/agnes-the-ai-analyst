@@ -55,8 +55,9 @@ When the call ends, choose **Open transcript** there to go straight to it.
 
 Your admin may set up one switchboard number that reaches every agent taking
 calls. Every such agent has a four-digit **agent extension** that never
-changes. Dial the switchboard, wait until the line is answered, and type the
-extension on the keypad. If you type nothing, you are asked for the code once;
+changes. Dial the switchboard; as soon as the line is answered it asks for the
+code, and you can type the extension on the keypad right away, even while the
+request is still being spoken. If you type nothing, you are asked once more;
 if you still type nothing, the call ends.
 
 A code that does not lead to an agent you may call is answered "not found",
@@ -98,7 +99,8 @@ it too, so only do this on a phone that is yours alone.
 2. Enter your number in international format, starting with `+` and the
    country code, and choose **Verify by call**.
 3. {{ brand }} calls that number and, after a short pause, reads a six-digit
-   code slowly in English, digit by digit, three times. Type the code into
+   code slowly in your preferred language (English if you have not chosen
+   one), digit by digit, three times. Type the code into
    **Verification code** and choose **Confirm** within 10 minutes.
 
 A few rules keep this safe:
@@ -109,6 +111,19 @@ A few rules keep this safe:
   you are told so.
 - **Remove** next to a number stops calls from it reaching agents as you at
   once.
+
+## Choosing your language
+
+On the [Profile](/me/profile) page, the **Language** setting in the
+**Phone numbers** section sets the language you want to hear: **Czech**, **English**, or **Not set**.
+It is used for the verification call and for calls with agents.
+
+In a call with an agent, the language is chosen in this order:
+
+1. The language the agent's owner set for the agent, if it is not automatic.
+2. Your preferred language.
+3. Your browser's language for a browser call, or Czech for a call from a
+   `+420` number. Otherwise English.
 
 ## After the call
 

@@ -47,6 +47,7 @@ class Wallet(Base):
     scan_cursor_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scan_failure: Mapped[str | None] = mapped_column(String, nullable=True)
     scan_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_failure_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = _ts()
 
@@ -113,6 +114,24 @@ class SpendingMandate(Base):
         ),
         Index("ix_spending_mandates_agent", "agent_id", "status"),
         Index("ix_spending_mandates_funder", "funding_user_id", "status"),
+    )
+
+
+class SpendingMandateSpender(Base):
+    __tablename__ = "spending_mandate_spenders"
+
+    mandate_id: Mapped[str] = mapped_column(String, primary_key=True)
+    principal_type: Mapped[str] = mapped_column(String, primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String, primary_key=True)
+    added_by: Mapped[str] = mapped_column(String, nullable=False)
+    added_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["mandate_id"], ["spending_mandates.id"], name="fk_mandate_spenders_mandate", ondelete="CASCADE"
+        ),
+        CheckConstraint("principal_type IN ('user', 'group')", name="ck_mandate_spenders_type"),
+        Index("ix_mandate_spenders_principal", "principal_type", "principal_id"),
     )
 
 

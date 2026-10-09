@@ -169,7 +169,10 @@
      otherwise: the failures are the engine's and read the same either way.
      `extra` is the rest of a structured refusal, when there is one — the
      concurrency cap's `open`/`cap` counts. */
-  function errorCopy(raw, kind, noun, extra) {
+  function errorCopy(raw, kind, noun, extra, readOnly) {
+    /* A reader who does not own the thing being previewed has no work to be
+       reassured about: the "saved" sentences are only true for an author. */
+    var kept = readOnly ? '' : ' Your work is saved either way.';
     var who = noun || 'The preview';
     var again = who === 'The preview' ? 'the preview' : 'it';
     var msg = String(raw == null ? '' : raw).trim();
@@ -190,7 +193,7 @@
     }
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
       return who + ' needs a chat engine, and none is configured on this instance — ' +
-        'an admin sets one up. Your work is saved either way.';
+        'an admin sets one up.' + kept;
     }
     // Chat switched off, or not granted to this person's groups. The server
     // answers `chat_disabled` with an operator-facing hint naming a config key
@@ -199,12 +202,11 @@
     // the top of the page (see its `page_notice` pair); this keeps the two
     // saying it the same way, since Preview is the action a draft card offers.
     if (/chat_disabled/i.test(k)) {
-      return 'Web chat is switched off on this instance, so nothing can answer here yet — ' +
-        'an admin turns it on. Your work is saved either way.';
+      return 'Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on.' + kept;
     }
     if (/chat_access_denied/i.test(both)) {
       return 'Web chat is granted per group and none of yours has it, so the preview ' +
-        'cannot run. Ask an admin to add you to a group that has chat. Your work is saved.';
+        'cannot run. Ask an admin to add you to a group that has chat.' + (readOnly ? '' : ' Your work is saved.');
     }
     /* Its `hint` names the user by email and is written for a log
        (app/api/chat.py), so it is never what the reader sees. The counts are
@@ -320,6 +322,9 @@
     /* The one writer of `phase`, always followed by a repaint. */
     function setPhase(p) { state.phase = p; onUpdate(); }
     var label = opts.label || 'preview';
+    /* `readOnly` (bool or fn): the reader is not the author, so error copy
+       must not promise their work is saved. */
+    function isReadOnly() { return typeof opts.readOnly === 'function' ? !!opts.readOnly() : !!opts.readOnly; }
     /* `sessionKey`, when given, decides on its own when a session is
        reusable — instead of the slug + extras key below. The builder
        conversation sends its whole unsaved draft as a session extra, and a
@@ -519,7 +524,7 @@
                      translation as an engine error: its `hint` can be a log
                      line — the concurrency cap's names the user by email. */
                   var e = new Error(d.kind
-                    ? errorCopy(d.hint, d.kind, opts.noun, d)
+                    ? errorCopy(d.hint, d.kind, opts.noun, d, isReadOnly())
                     : (d.hint || (r.status === 403 || r.status === 401
                       ? 'Chat is not enabled on your account — an admin grants it to your group.'
                       : 'Could not start a preview session (HTTP ' + r.status + ').')));
@@ -662,7 +667,7 @@
                 // for whoever has devtools open, and the pane no longer needs
                 // them to.
                 console.error(label + ': preview engine error', frame);
-                state.err = errorCopy(frame.message, frame.kind, opts.noun, frame);
+                state.err = errorCopy(frame.message, frame.kind, opts.noun, frame, isReadOnly());
                 state.errKind = String(frame.kind || '');
                 /* The gate's word that the sender's DAILY limit is spent. The
                    page's Boundaries readout is a page-load snapshot, so it
@@ -700,7 +705,7 @@
                 var keep = msgless && state.err &&
                   (explained || (/^sender_limit/i.test(reason) && PRE_PERSIST_KINDS.test(String(state.errKind || ''))));
                 if (!keep) {
-                  state.err = errorCopy(frame.message, reason, opts.noun, frame);
+                  state.err = errorCopy(frame.message, reason, opts.noun, frame, isReadOnly());
                   state.errKind = reason;
                 }
                 state.stream = ''; state.phase = null;

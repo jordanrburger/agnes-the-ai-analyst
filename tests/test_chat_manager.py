@@ -5358,6 +5358,107 @@ def test_shutdown_leaves_an_already_paused_session_alone(tmp_path):
     asyncio.run(_run())
 
 
+def test_shutdown_pause_releases_the_routing_lease(tmp_path):
+    from app.chat import routing
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        assert routing.owner_of(s.id) == routing.this_gateway_id()
+
+        await mgr.shutdown()
+
+        assert mgr._live[s.id].state == SessionState.PAUSED
+        assert routing.owner_of(s.id) is None
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
+def test_shutdown_releases_the_lease_of_an_already_paused_session(tmp_path):
+    from app.chat import routing
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        await mgr._pause_live(mgr._live[s.id])
+        assert routing.owner_of(s.id) == routing.this_gateway_id()
+
+        await mgr.shutdown()
+
+        assert routing.owner_of(s.id) is None
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
+def test_shutdown_leaves_a_lease_another_gateway_took_over(tmp_path):
+    from app.chat import routing
+
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        routing.release_session(s.id, routing.this_gateway_id())
+        assert routing.claim_session(s.id, "gw-other", ttl_s=60)
+
+        await mgr.shutdown()
+
+        assert routing.owner_of(s.id) == "gw-other"
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
+def test_shutdown_pause_waits_for_the_session_lock(tmp_path):
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=999)
+        monkeypatch_workdir(mgr)
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        lock = mgr._get_session_lock(s.id)
+        await lock.acquire()
+
+        drain = asyncio.create_task(mgr.shutdown())
+        await asyncio.sleep(0.05)
+        assert not mgr._provider.paused
+        assert mgr._live[s.id].state == SessionState.ACTIVE
+
+        lock.release()
+        await drain
+
+        assert mgr._provider.paused
+        assert mgr._repo.get_session(s.id).sandbox_paused_at is not None
+
+        attach_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await attach_task
+
+    asyncio.run(_run())
+
+
 def test_shutdown_stops_the_inbound_consumer(tmp_path):
     """`inbound_task` is deliberately not part of `live.tasks` — it outlives a
     pause so a paused session still wakes for a cross-gateway message, and it

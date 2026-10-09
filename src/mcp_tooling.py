@@ -902,6 +902,7 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 # Shared by both MCP surfaces (HTTP foundation + CLI stdio) so a tool cannot be
 # titled two different ways depending on how you connected.
 TITLE_OVERRIDES: dict[str, str] = {
+    "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",
     "remember": "Add A Note To Remember",
@@ -922,6 +923,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_overview": "List Purchased Access And Its Usage",
     "wallet_paid_fetch": "Buy With Company Wallet",
     "wallet_status": "Check My Spending Budget",
+    "wallet_funding": "Check Whose Budget Pays For My Runs",
     "wallet_my_purchases": "List What I Have Bought",
     "wallet_discover": "Search Paid Services (x402 Catalog)",
     "wallet_catalog_status": "Check The x402 Catalog Freshness",

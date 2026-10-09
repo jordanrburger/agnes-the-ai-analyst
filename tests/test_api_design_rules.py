@@ -229,6 +229,7 @@ def test_no_new_verbs_in_path(spec):
 
 _DELETE_200_WITH_BODY_ALLOWLIST = frozenset(
     {
+        "/api/notifications",
         # Symmetric with the linking POST at the same path: both return the
         # model's current `package_ids` so the CLI/UI can redraw without a
         # follow-up GET. response_model=SemanticModelPackageIds.
@@ -324,9 +325,6 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # existing account, not a resource create; GET on the same path
         # renders the change-password page/form.
         "/auth/password/change",
-        # CLI browser-loopback auth — POST confirms authorization and 303-
-        # redirects the freshly-minted exchange code to the CLI's localhost
-        # loopback. Not a JSON resource create; conventional auth-flow shape.
         "/cli/auth/start",
         # Register/update upsert — saves config, not a pure create
         "/api/admin/initial-workspace",

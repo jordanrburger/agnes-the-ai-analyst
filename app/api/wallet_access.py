@@ -85,6 +85,7 @@ def _quote(quote: PurchaseQuote) -> PurchaseQuoteView:
         network=quote.network,
         asset=quote.asset,
         resource=quote.resource,
+        funding=quote.funding,
     )
 
 

@@ -20,7 +20,6 @@ import type { AllowEntry } from './lib/allowlist'
 
 const manifest = loadManifest()
 const allowlist = loadAllowlist()
-/** Routes already flipped to React. Empty until the first `spa: true` lands in web/spa-routes.json. */
 const spaRoutes = loadSpaRoutes().filter((r) => r.spa)
 const spaPaths = new Set(spaRoutes.map((r) => r.path))
 const legacyPairs = spaRoutes.filter((r) => r.legacy)
@@ -121,7 +120,7 @@ test.describe('a11y: WCAG 2.1 AA per page', () => {
 test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
   test.skip(
     legacyPairs.length === 0,
-    'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
+    'no spa:true route in web/pages yet — nothing has been flipped to React',
   )
   for (const route of legacyPairs) {
     const entry = manifest.pages.find((p) => p.path === route.path)
@@ -131,7 +130,7 @@ test.describe('a11y: legacy (React page against its Jinja mirror)', () => {
       test.skip(RECORD, 'recording writes the per-page baseline; the twin comparison has none')
       expect(
         entry,
-        `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
+        `${route.path} is spa:true but has no gate record in web/pages — run scripts/list_web_routes.py --write`,
       ).toBeDefined()
       test.skip(Boolean(entry!.skip), entry!.skip)
 

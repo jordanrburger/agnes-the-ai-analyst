@@ -1,0 +1,21 @@
+{
+  "path": "/catalog/t/{table_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "sheet": true,
+    "title": "Table",
+    "chrome": "app",
+    "admin": false,
+    "entity": "table",
+    "detail_back": "data_package"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "table"
+  }
+}

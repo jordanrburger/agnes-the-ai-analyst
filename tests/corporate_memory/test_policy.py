@@ -41,3 +41,15 @@ def test_anything_short_of_every_condition_waits_for_a_person(overrides):
 @pytest.mark.parametrize("config", [None, {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}])
 def test_review_policy_or_no_configuration_never_applies(config):
     assert policy_decision(_proposal(), config) == "review"
+
+
+@pytest.mark.parametrize("hint", ["team", "engagement", "personal"])
+def test_a_lesson_scoped_below_the_organisation_always_waits_for_a_person(hint):
+    proposal = _proposal(payload={"domain_ids": ["md_finance"], "conflict_item_ids": [], "audience_hint": hint})
+    assert policy_decision(proposal, AUTO) == "review"
+
+
+@pytest.mark.parametrize("hint", ["org-wide", None])
+def test_an_org_wide_or_absent_hint_does_not_block_auto(hint):
+    proposal = _proposal(payload={"domain_ids": ["md_finance"], "conflict_item_ids": [], "audience_hint": hint})
+    assert policy_decision(proposal, AUTO) == "auto"
