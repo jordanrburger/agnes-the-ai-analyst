@@ -6234,6 +6234,47 @@ def test_close_ignores_a_ref_that_names_no_engine_chat(monkeypatch, sandbox_id):
     asyncio.run(_run())
 
 
+def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    real_budget = sandbox_uploads.turn_upload_budget
+    seen_texts: list[str] = []
+
+    def _spy(text: str) -> int:
+        seen_texts.append(text)
+        return real_budget(text)
+
+    monkeypatch.setattr(sandbox_uploads, "turn_upload_budget", _spy)
+    seed = "transcript " * 50
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory([]),
+            transport=engine,
+            history_seed=lambda chat_id: seed,
+        )
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        (uploads / "file.txt").write_bytes(b"x" * 100)
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+    asyncio.run(_run())
+    (seen,) = seen_texts
+    assert seen == f"{seed}\n\nhi", (
+        "the attachment budget must be computed from the history-seeded message, not the raw one, "
+        "or a long transcript plus an attachment can serialize past the engine's request limit"
+    )
+
+
 def test_a_history_seed_rides_turns_until_it_runs_out():
     async def _run():
         engine = FakeEngine()
