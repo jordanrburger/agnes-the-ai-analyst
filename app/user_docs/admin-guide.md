@@ -230,6 +230,12 @@ available to the API as `POST /api/admin/metrics/import` with
   offered with no arguments. The schema must be a JSON object whose
   `properties` describe each argument and whose `required` lists only names
   from `properties`; argument names may not start with `__`.
+  To change a registered tool without registering it again,
+  `agnes admin mcp tool update <tool_id>` takes `--mutating` or
+  `--no-mutating`, `--description` or `--description-file`, and
+  `--input-schema`; only the fields you pass change, so the tool's grants and
+  its stored schema stay as they are. The change is audited with the names of
+  the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 

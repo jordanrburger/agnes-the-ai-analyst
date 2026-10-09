@@ -1241,6 +1241,66 @@ def tool_register(
     typer.echo(f"Registered tool: {exposed_name} (tool_id={tid}, mode={mode})")
 
 
+@tool_app.command("update")
+def tool_update(
+    tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
+    mutating: bool | None = typer.Option(
+        None,
+        "--mutating/--no-mutating",
+        help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
+    ),
+    description: str | None = typer.Option(
+        None,
+        "--description",
+        help="Replace the tool description",
+    ),
+    description_file: Path | None = typer.Option(
+        None,
+        "--description-file",
+        help="Replace the tool description with the contents of a file",
+    ),
+    input_schema: str | None = typer.Option(
+        None,
+        "--input-schema",
+        help="Replace the tool's JSON Schema for its arguments, as a JSON object or @path to a JSON file",
+    ),
+):
+    """Change fields of a registered tool without re-registering it.
+
+    Only the fields you pass are sent; grants, the stored input schema and
+    every other field stay as they are. Maps to ``PUT /api/admin/mcp-tools/{tool_id}``.
+    """
+    if description is not None and description_file is not None:
+        typer.echo("--description and --description-file are mutually exclusive", err=True)
+        raise typer.Exit(2)
+    payload: dict = {}
+    if mutating is not None:
+        payload["mutating"] = mutating
+    if description is not None:
+        payload["description"] = description
+    if description_file is not None:
+        try:
+            payload["description"] = description_file.expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            typer.echo(f"--description-file: cannot read {str(description_file)!r}: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    if input_schema is not None:
+        payload["input_schema"] = _parse_input_schema(input_schema)
+    if not payload:
+        typer.echo(
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --description, "
+            "--description-file or --input-schema",
+            err=True,
+        )
+        raise typer.Exit(2)
+    from urllib.parse import quote
+
+    resp = api_put(f"/api/admin/mcp-tools/{quote(tool_id, safe='.')}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Updated tool {tool_id}: {', '.join(sorted(payload))}")
+
+
 @tool_app.command("delete")
 def tool_delete(
     tool_id: str = typer.Argument(..., help="Full tool_id (e.g. 'src_abc.accounts')"),
