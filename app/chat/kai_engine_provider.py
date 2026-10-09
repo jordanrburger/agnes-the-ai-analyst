@@ -70,10 +70,8 @@ when this provider is configured. A pre-existing ``chat_<hex>`` session
 attached under this provider gets a DEAD handle that answers every message
 with a clear error frame instead of an opaque engine 400 or a bare WS drop.
 
-Lifecycle mapping: the handle holds no remote resource, so ``pause`` is a
-plain teardown (the engine parks its own sandbox and keeps the transcript in
-its own Postgres), ``resume`` builds a fresh handle for the same chat id, and
-``keepalive``/``destroy`` are no-ops. A handle only resolves ``wait()``
+Lifecycle mapping: the handle holds no remote resource, ``resume`` builds a
+fresh handle for the same chat id, and ``keepalive`` is a no-op. A handle only resolves ``wait()``
 non-zero when its internal loop dies unexpectedly — the manager's
 crash-respawn then rebuilds it, and conversation continuity comes from the
 engine's own store rather than a restore-context upload (``stage_file`` is
@@ -128,6 +126,7 @@ from app.chat import runner, sandbox_uploads
 # three providers' handle streams behave identically for host-side readers.
 from app.chat.provider import _coerce_to_bytes, _StreamReaderAdapter
 from app.chat.tool_approvals import KAI_HOST_MCP_SERVER
+from app.chat.types import Surface
 from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, user_uploads_dir
 from src.agent_runs import COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED
 
@@ -168,6 +167,12 @@ _CONFLICT_STATUS = 409
 _RATE_LIMITED_STATUS = 429
 _RATE_LIMIT_REFUSAL = "rate_limit"
 _RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_FINISH_REASON_TO_STOP_REASON = {
+    "stop": "end_turn",
+    "length": "max_tokens",
+    "content-filter": "refusal",
+    "tool-calls": "tool_use",
+}
 _RETRY_SECONDS_IN_TEXT = re.compile(r"(\d{1,4})(?:\s*-\s*(\d{1,4}))?\s*seconds?", re.IGNORECASE)
 _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
@@ -225,6 +230,7 @@ def _rate_limited_message(retry_after: int | None) -> str:
 #: MCP connects it blocks on) — but bounded, because a pre-warm is speculative
 #: work nobody is waiting on and must never hold a task open indefinitely.
 _PREPARE_TIMEOUT_SECONDS = 90.0
+_CLOSE_TIMEOUT_SECONDS = 30.0
 
 #: The one tool whose approval request is not an approval request at all.
 #:
@@ -419,8 +425,40 @@ class _TurnState:
         #: does not degrade into a silently empty answer (the same reason
         #: the CLI's SSE consumer keeps a drop counter).
         self.dropped_events = 0
+        self.turn_id: str | None = None
+        self.finish_observed = False
+        self.finish_reason: str | None = None
+        self.step_finish_reason: str | None = None
+        self.failed = False
+        self.local_cause: str | None = None
+        self.compactions = 0
+        self.compaction_open = False
         self.engine_ended = False
         self.paused_for_spend = False
+
+    def note_cause(self, cause: str) -> None:
+        if self.local_cause is None:
+            self.local_cause = cause
+
+    def end_facts(self, *, stop_requested: bool) -> dict:
+        reason = self.finish_reason or self.step_finish_reason
+        failed = self.failed or reason == "error"
+        stop_reason = None
+        if isinstance(reason, str) and reason != "error":
+            stop_reason = _FINISH_REASON_TO_STOP_REASON.get(reason, "other")
+        cause = self.local_cause or ("turn_spend_fuse" if self.paused_for_spend else None)
+        cause = cause or ("cancel_requested" if stop_requested else None)
+        terminal_observed = self.finish_observed and stop_reason is not None and not failed
+        return {
+            "local_cause": cause,
+            "terminal_observed": terminal_observed,
+            "stop_reason": stop_reason,
+            "is_error": True if failed else None,
+            "context_exhausted": False,
+            "result_attributed": True,
+            "background_tasks_pending": None,
+            "compactions_complete": (terminal_observed or self.paused_for_spend) and not self.compaction_open,
+        }
 
     def text(self) -> str:
         # Blank line between parts — the same block join the runner applies
@@ -605,6 +643,11 @@ class KaiEngineHandle:
             logger.debug("kai engine handle: client close failed", exc_info=True)
 
     # --- auth --------------------------------------------------------------
+
+    def live_bearer(self) -> str | None:
+        if self._token is None or self._token_expires_at - int(time.time()) < _TOKEN_REFRESH_MARGIN_SECONDS:
+            return None
+        return self._token
 
     async def _bearer(self) -> str:
         """The session JWT, re-minted when its remaining life gets short OR
@@ -894,6 +937,8 @@ class KaiEngineHandle:
             # suppress — and leaving the flag up would swallow a genuine
             # engine error for the rest of a turn that is still running.
             self._stop_requested = False
+        if stopped:
+            state.note_cause("human_input_timeout")
         if self._turn_state is not state:
             # The SAME race as the check above, on the OTHER side of the
             # await: `_stop_within_budget` posts to the engine and waits, and
@@ -1409,10 +1454,14 @@ class KaiEngineHandle:
                     ]
                 if plan.failed:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
+                if plan.unreadable:
+                    notes.append(sandbox_uploads.unreadable_note([e.name for e in plan.unreadable]))
+                if plan.deferred:
+                    notes.append(sandbox_uploads.deferred_note([e.name for e in plan.deferred]))
                 if notes:
                     text = "\n\n".join([text, *notes])
                 capped_sources = [s.source for s in plan.sidecars if s.capped]
-                reported_undeliverable = [*plan.failed, *capped_sources]
+                reported_undeliverable = [*plan.failed, *plan.unreadable, *capped_sources]
                 merged_progress = dict(sidecar_progress)
                 for name, update in plan.progress_updates.items():
                     if update is None:
@@ -1440,6 +1489,7 @@ class KaiEngineHandle:
         user already saw would otherwise vanish from history.
         """
         state = _TurnState()
+        state.turn_id = self._running_turn_id
         self._turn_state = state
         self._last_turn_sidecar_progress = {}
         try:
@@ -1550,7 +1600,7 @@ class KaiEngineHandle:
                         if not isinstance(event, dict):
                             return
                         if event.get("type") == "error":
-                            await self._emit_engine_error(str(event.get("errorText", "") or "engine error"))
+                            await self._emit_engine_error(state, str(event.get("errorText", "") or "engine error"))
                         else:
                             self._translate(state, event)
 
@@ -1580,13 +1630,14 @@ class KaiEngineHandle:
             self._emit_turn_failure(
                 state,
                 f"no engine activity for {int(_SSE_READ_TIMEOUT_SECONDS)}s; giving up on the turn",
+                cause="turn_crashed",
             )
             return
         # a failed turn ends, the handle survives
         except Exception as exc:
             logger.exception("kai engine turn failed for %s", self._chat_id)
             await self._stop_within_budget("failed-turn")
-            self._emit_turn_failure(state, f"engine turn failed: {exc}")
+            self._emit_turn_failure(state, f"engine turn failed: {exc}", cause="turn_crashed")
             return
         self._finish_turn(state, completion=COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED)
 
@@ -1620,8 +1671,14 @@ class KaiEngineHandle:
         *,
         kind: str = "engine_error",
         retry_after_seconds: int | None = None,
+        cause: str | None = None,
         completion: str = COMPLETION_UNVERIFIED,
     ) -> None:
+        state.failed = True
+        if kind == _RUN_BUDGET_REFUSAL:
+            state.note_cause("run_budget_exhausted")
+        elif cause:
+            state.note_cause(cause)
         frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
         self.stdout.feed_frame({key: value for key, value in frame.items() if value is not None})
         self._finish_turn(state, completion=completion)
@@ -1651,12 +1708,14 @@ class KaiEngineHandle:
         else:
             self._emit_turn_failure(state, self._engine_error_message(resp), completion=COMPLETION_NOT_SUBMITTED)
 
-    async def _emit_engine_error(self, text: str) -> None:
+    async def _emit_engine_error(self, state: _TurnState, text: str) -> None:
         if self._stop_requested:
             return
         from app.api.broker_agent_policy import consume_run_budget_refusal
 
+        state.failed = True
         if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
+            state.note_cause("run_budget_exhausted")
             self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
         else:
             self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
@@ -1742,6 +1801,18 @@ class KaiEngineHandle:
             self.stdout.feed_frame(
                 {"type": "error", "kind": TURN_PAUSED_KIND, "message": TURN_PAUSED_MESSAGE, "resumable": True}
             )
+        if state.turn_id:
+            self.stdout.feed_frame(
+                {
+                    "type": "run_end",
+                    "engine": "kai-agent",
+                    "turn_id": state.turn_id,
+                    "seq": 1,
+                    "final": True,
+                    "compactions": state.compactions,
+                    "facts": state.end_facts(stop_requested=self._stop_requested),
+                }
+            )
         self.stdout.feed_frame({"type": "done", "completion": completion})
         if not state.paused_for_spend and self._should_continue_sidecar_delivery():
             self.stdout.feed_frame({"type": "continue_attachment_delivery", "text": _CONTINUE_DELIVERY_TEXT})
@@ -1765,15 +1836,26 @@ class KaiEngineHandle:
 
     def _translate(self, state: _TurnState, event: dict) -> None:
         etype = str(event.get("type", ""))
-        if etype == "finish":
+        if etype == "finish-step":
+            reason = event.get("finishReason")
+            if isinstance(reason, str) and reason:
+                state.step_finish_reason = reason
+        elif etype == "finish":
             state.engine_ended = True
-        if etype == "start":
+            state.finish_observed = True
+            reason = event.get("finishReason")
+            if isinstance(reason, str) and reason:
+                state.finish_reason = reason
+        elif etype == "start":
             self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
         elif etype == "text-delta":
             delta = str(event.get("delta", ""))
             if delta.strip() == _COMPACTION_STARTED:
+                state.compactions += 1
+                state.compaction_open = True
                 self.stdout.feed_frame({"type": "activity", "kind": "compacting"})
             elif delta.strip() == _COMPACTION_FINISHED:
+                state.compaction_open = False
                 self.stdout.feed_frame({"type": "activity", "kind": "thinking"})
             elif delta:
                 state.parts.setdefault(str(event.get("id", "")), []).append(delta)
@@ -1974,6 +2056,7 @@ class KaiEngineProvider:
     #: minted here; per-turn egress tickets are the engine's to mint and
     #: expire.
     provides_own_credentials = True
+    sandbox_outlives_handle = True
 
     def __init__(
         self,
@@ -2003,6 +2086,7 @@ class KaiEngineProvider:
         #: a conversation someone keeps clicking into. Reusing the token makes
         #: a pre-warm cost one row per chat per 11-and-a-bit hours instead.
         self._prepare_tokens: dict[str, tuple[str, int]] = {}
+        self._closing: dict[str, asyncio.Future[None]] = {}
 
     def _handle(self, *, chat_id: str, user_email: str, env: dict, uploads_dir: Path | None = None) -> KaiEngineHandle:
         try:
@@ -2104,6 +2188,7 @@ class KaiEngineProvider:
         # ``sandbox_profile`` claim on its session JWT
         # (``app.api.kai.mint_engine_session_token``), not from the spawn.
         del sandbox_template
+        await self._after_pending_close(env.get("AGNES_SESSION_ID", ""))
         return self._handle(
             chat_id=env.get("AGNES_SESSION_ID", ""),
             user_email=env.get("AGNES_USER_EMAIL", ""),
@@ -2211,15 +2296,17 @@ class KaiEngineProvider:
         return True
 
     async def pause(self, handle: KaiEngineHandle) -> None:
-        # Nothing to snapshot: the transcript lives in the engine's own store
-        # and its sandbox lifecycle is its own. Tear the handle down; resume
-        # rebuilds one for the same chat id.
         await handle.kill(grace_sec=0.0)
+        try:
+            await self._close_unattended_sandbox(handle.sandbox_id, token=handle.live_bearer())
+        except Exception:
+            logger.warning("kai engine close on pause failed for %s", handle.sandbox_id, exc_info=True)
 
     async def resume(self, *, sandbox_id: str, runner_pid: int, env: dict) -> KaiEngineHandle:
         if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
             raise RuntimeError(f"not a kai-engine sandbox ref: {sandbox_id!r}")
         chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
+        await self._after_pending_close(chat_id)
         # The manager passes the owner in env (the Protocol puts env on
         # resume for exactly this); the repo lookup is the fallback for a
         # caller that passes none — via the factory, so it follows whichever
@@ -2244,9 +2331,52 @@ class KaiEngineProvider:
         return None
 
     async def destroy(self, *, sandbox_id: str) -> None:
-        # No provider-side resource outlives a handle; the engine reaps its
-        # own sandboxes.
-        return None
+        await self._close_unattended_sandbox(sandbox_id)
+
+    async def _after_pending_close(self, chat_id: str) -> None:
+        pending = self._closing.get(chat_id)
+        if pending is not None:
+            await asyncio.wait([pending])
+
+    async def _close_unattended_sandbox(self, sandbox_id: str, *, token: str | None = None) -> None:
+        if not sandbox_id.startswith(_SANDBOX_ID_PREFIX):
+            return
+        chat_id = sandbox_id[len(_SANDBOX_ID_PREFIX) :]
+        try:
+            uuid.UUID(chat_id)
+        except ValueError:
+            return
+        close = asyncio.ensure_future(self._close_if_api_session(chat_id, token))
+        self._closing[chat_id] = close
+        try:
+            await close
+        finally:
+            if self._closing.get(chat_id) is close:
+                del self._closing[chat_id]
+
+    async def _close_if_api_session(self, chat_id: str, token: str | None) -> None:
+        try:
+            from src.repositories import chat_session_repo
+
+            session = await asyncio.to_thread(chat_session_repo().get_session, chat_id)
+        except Exception as exc:
+            raise RuntimeError(f"kai engine close: could not look up session {chat_id}") from exc
+        if session is None or session.surface != Surface.API:
+            return
+        try:
+            bearer = token or await self._prepare_bearer(chat_id, session.user_email)
+            async with httpx.AsyncClient(
+                transport=self._transport,
+                timeout=httpx.Timeout(_CLOSE_TIMEOUT_SECONDS, connect=_CONNECT_TIMEOUT_SECONDS),
+            ) as client:
+                resp = await client.delete(
+                    f"{self._base_url.rstrip('/')}/api/chat/{chat_id}/sandbox",
+                    headers={"Authorization": f"Bearer {bearer}"},
+                )
+        except Exception as exc:
+            raise RuntimeError(f"kai engine close: request failed for {chat_id}") from exc
+        if resp.status_code not in (204, 404):
+            raise RuntimeError(f"kai engine close for {chat_id} refused: HTTP {resp.status_code}")
 
     verifies_termination = False
 

@@ -395,6 +395,9 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
         typer.echo(f"chain balance: ${chain['balance_usd']} (observed {chain['observed_at']})")
     else:
         typer.echo(f"chain balance: {_known(None, chain['error'])}")
+    check = body.get("balance_check")
+    if check is not None:
+        typer.echo(f"balance check: {_balance_check_text(check)}")
     typer.echo(
         f"reconciliation: {_reconciliation_text(recon['status'], recon['checked_at'], recon['cursor_block'], recon['halted_reason'])}"
         + _scan_progress_text(recon.get("checked_through"), recon.get("failure"), recon.get("failed_at"))
@@ -413,6 +416,14 @@ def overview(as_json: bool = typer.Option(False, "--json", help="Machine-readabl
     )
     _echo_items("recent activity", body["activity_items"], body["activity_truncated"], "agnes admin wallet notices")
     _source()
+
+
+def _balance_check_text(check: dict) -> str:
+    if check["status"] == "shortfall":
+        return f"SHORTFALL ${check['shortfall_usd']} below the amount Agnes can account for (block {check['block']})"
+    if check["status"] == "unknown":
+        return f"unknown ({check['unknown_reason']})"
+    return f"ok (block {check['block']})"
 
 
 def _echo_items(heading: str, items: list[dict], truncated: bool, more_command: str) -> None:
@@ -852,7 +863,10 @@ def merchants(as_json: bool = typer.Option(False, "--json", help="Machine-readab
 def notices(
     kind: str | None = typer.Option(None, "--kind", help="Only this notice kind, e.g. wallet.low_balance"),
     status: str | None = typer.Option(
-        None, "--status", click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]), help="Only this status"
+        None,
+        "--status",
+        click_type=click.Choice(["open", "acknowledged", "resolved", "unresolved"]),
+        help="Only this status",
     ),
     limit: int = typer.Option(50, "--limit", min=1, max=500, help="Maximum notices"),
     before: str | None = typer.Option(None, "--before", help="Only notices created before this timestamp"),
@@ -1240,8 +1254,9 @@ def _view_lines(view: dict) -> list[str]:
     balance = f"${view['balance_usd']}" if view.get("balance_status") == "ok" else "unknown"
     lines = [
         (
-            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  funding_user={view['funding_user_id']}"
-            f"  agent={view['buying_agent_id']}  expires={view.get('expires_at') or '-'}  balance={balance}"
+            f"{view['access_id']}  {view['status']:<19}  {view['adapter']}  payer={view['funding_user_id']}"
+            f"  manager={view['manager_user_id']}  agent={view['buying_agent_id']}"
+            f"  expires={view.get('expires_at') or '-'}  balance={balance}"
         )
     ]
     sharing = view.get("sharing") or {}

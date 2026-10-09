@@ -457,6 +457,8 @@ full reference.
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
 | Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
+| Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
+| Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
 users teach or correct, where the written-down description of the data is
@@ -495,6 +497,7 @@ restart; a running call keeps the settings it started with.
 | Minutes per agent per month / per person per day | `voice.agent_monthly_minutes`, `voice.user_daily_minutes` | `600`, `60` | `voice_config()` |
 | Voice an agent speaks with unless its owner picks one | `voice.default_voice` | `Kore` | `voice_config()` |
 | Number Phone Enrolment calls come from (E.164, a number on the Twilio account) | `voice.enrolment_from_number` | empty (enrolment answers `503 voice_enrolment_not_configured`) | `voice_config()` |
+| Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
 | Seconds a stopping process lets running calls finish | `voice.drain_timeout_s` | `120` | `voice_config()` |
 
@@ -526,6 +529,28 @@ work and phone calls and Phone Enrolment do not.
    agent.
 4. For Phone Enrolment, set `voice.enrolment_from_number` to a number on the
    same account (it may be one of the agents' numbers).
+
+**The switchboard.** One number can reach every agent: the caller dials it and
+types the agent's four-digit Agent Extension, which every agent gets the first
+time calls are turned on for it and keeps for good.
+
+1. Buy one more voice-capable number in the same Twilio account.
+2. In its voice configuration set *A call comes in* to the **same** webhook as
+   an agent's number, `<public-url>/api/voice/twilio/incoming` (`POST`), and
+   the status callback to `<public-url>/api/voice/twilio/status` (`POST`).
+   Agnes tells the switchboard apart from an agent's number by the number
+   dialled; the Gather callbacks (`/api/voice/twilio/extension`,
+   `/api/voice/twilio/pin`) are set by Agnes in its TwiML and need no console
+   setting.
+3. Set `voice.switchboard_number` to that number in E.164 form in
+   `/admin/server-config`. Agent owners then see the extension, the dial
+   string `<switchboard>,,<extension>` and an *Add to contacts* card in the
+   agent's **Voice calls** settings.
+
+Wrong codes are limited to three per call, ten per calling number per hour
+and 200 per instance per hour. An agent's owner can also require the caller's
+personal Phone PIN, which each person sets on their profile page; see
+`app/user_docs/voice-calls.md`.
 
 `<public-url>` must be exactly the origin Agnes believes is its own:
 `AGNES_BASE_URL`, then `SERVER_URL` (see

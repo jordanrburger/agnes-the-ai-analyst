@@ -242,6 +242,7 @@ def _strip_title(raw: str) -> Optional[str]:
 # message often starts with — stripped from the fallback title's source line.
 # Digits are deliberately NOT in the class: "2024 revenue by region" must keep
 # its year.
+_ATTACHMENT_LINE = re.compile(r"^\s*\[Attached (?:image|file): uploads/[^\]\n]+\]\s*$")
 _LEADING_MARKUP = re.compile(r"^[\s#>*\-•`]+")
 # Bold and code markers anywhere in the line ("**Draft** the section").
 # Single "*" and underscores stay: ``count(*)`` and ``orders_2024`` are
@@ -277,6 +278,8 @@ def fallback_title(user_message: str) -> Optional[str]:
         return None
     line = ""
     for raw_line in user_message.splitlines():
+        if _ATTACHMENT_LINE.match(raw_line):
+            continue
         candidate = _INLINE_MARKUP.sub("", _LEADING_MARKUP.sub("", raw_line)).strip()
         if candidate:
             line = candidate

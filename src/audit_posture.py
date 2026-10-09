@@ -357,6 +357,8 @@ POSTURE: dict[str, str] = {
     "POST /api/me/phone-numbers/{challenge_id}/verify": "phone.enrolment.verify",
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
+    "PUT /api/me/phone-pin": "phone.pin.set",
+    "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
     "DELETE /api/admin/source-connections/{connection_id}": "source_connection.delete",
     "DELETE /api/admin/source-connections/{connection_id}/chat-tools": "source_connection.chat_tools_disable",
@@ -391,12 +393,14 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
+    "POST /api/v1/sessions/{session_id}/files/link": "agent.session_file_link",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
     "POST /api/v1/agent-runs/attention/acknowledge": "agent_run.acknowledge_bulk",
     "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs": "agent_schedule.run_now",
     "POST /api/v1/agents/{slug}/runs/{run_id}/outcome": "agent.run_outcome.record",
+    "POST /api/v1/agent-runs/{run_id}/cancel": "agent_run.cancel",
     # -- app.api.agent_schedules -----------------------------------------------
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.delete",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}": "agent_schedules.update",
@@ -445,6 +449,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{slug}/voice/ticket": "voice.call.ticket",
     "POST /api/voice/twilio/incoming": "voice.twilio.incoming",
     "POST /api/voice/twilio/status": "voice.twilio.status",
+    "POST /api/voice/twilio/extension": "voice.twilio.extension",
+    "POST /api/voice/twilio/pin": "voice.twilio.pin",
     "PUT /api/v1/agents/{agent_id}/tool-approvals": "agent.tool_approvals.update",
     "PUT /api/v1/agents/{agent_id}/execution-profile": "agent.execution_profile.update",
     # -- app.api.agent_credentials ---------------------------------------------
@@ -666,6 +672,7 @@ POSTURE: dict[str, str] = {
     # -- app.api.memory --------------------------------------------------------
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
+    "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory": "corporate_memory.create",
     "POST /api/memory/admin/approve": "corporate_memory.dynamic",
     "POST /api/memory/admin/batch": "corporate_memory.dynamic",
@@ -687,6 +694,7 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/admin/revoke": "corporate_memory.dynamic",
     "POST /api/memory/items/{item_id}/mark-mandatory": "memory_item.set_required",
     "POST /api/memory/items/{item_id}/mark-unmandatory": "memory_item.set_required",
+    "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "POST /api/memory/{item_id}/dismiss": "corporate_memory.dismiss",
     "POST /api/memory/{item_id}/personal": "corporate_memory.toggle_personal",
     "POST /api/memory/{item_id}/vote": "corporate_memory.vote",
@@ -1068,6 +1076,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
     "POST /api/admin/observability/otlp-test": "observability.otlp_test",
+    "PUT /api/admin/kai/e2b-key": "kai.e2b_key.set",
+    "DELETE /api/admin/kai/e2b-key": "kai.e2b_key.clear",
+    "PUT /api/admin/kai/e2b-domain": "instance_config.update",
 }
 
 
@@ -1367,6 +1378,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/support-secrets": "support.secret.read",
     "GET /api/admin/voice-secrets": "voice.secret.read",
     "GET /api/me/phone-numbers": "phone.number.read",
+    "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
@@ -1423,6 +1435,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
+    "GET /api/v1/agents/{slug}/tools": "exempt:self",
     # Not noise like the admin worker-queue read below: a completed read
     # here hands back `result` -- the agent's actual answer, the owner's own
     # content, not an ops status blip -- so it is a real, cataloged read
@@ -1444,6 +1457,9 @@ READ_POSTURE: dict[str, str] = {
     # {job_id}` above.
     "GET /api/v1/jobs/{job_id}/files": "exempt:self",
     "GET /api/v1/jobs/{job_id}/files/download": "agent.job_file_download",
+    "GET /api/v1/sessions/{session_id}/files": "exempt:self",
+    "GET /api/v1/sessions/{session_id}/files/download": "agent.session_file_download",
+    "GET /api/v1/files/shared/{token}": "agent.session_file_shared_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_triggers --
@@ -1524,6 +1540,7 @@ READ_POSTURE: dict[str, str] = {
     # messages/files reads right below, so it carries the same exemption.
     "GET /api/chat/sessions/{chat_id}/cost": "exempt:self",
     "GET /api/chat/sessions/{chat_id}/messages": "exempt:self",
+    "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.
     "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
@@ -1752,6 +1769,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/tree": "exempt:ui_support",
     "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
     "GET /api/memory/signals": "memory.signals_browse",
+    "GET /api/memory/proposals": "memory.proposals_browse",
+    "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
+    "GET /api/memory/items": "memory.items_browse",
+    "GET /api/memory/items/{item_id}": "memory.items_browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
@@ -1781,6 +1802,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     "GET /api/admin/agents": "admin.agents_browse",
+    "GET /api/admin/agents/{agent_id}/tools": "admin.agent_tools_inspect",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
@@ -1823,6 +1845,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/search": "exempt:ui_support",
     "GET /api/semantic-models/{slug}.yaml": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/objects/{object_id:path}": "exempt:ui_support",
+    "GET /api/semantic-models/{slug}/overview": "exempt:ui_support",
     # -- app.api.settings --
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
@@ -2274,6 +2297,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
+    "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
     "GET /{full_path:path}": "exempt:ui_support",
@@ -2299,10 +2323,12 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/source-credentials/callback",
         "GET /api/admin/activity",
+        "GET /api/admin/agents/{agent_id}/tools",
         "GET /api/admin/activity/health",
         "GET /api/admin/activity/sync",
         "GET /api/admin/adoption/kpis",
         "GET /api/admin/adoption/users/{user_id}/kpis",
+        "GET /api/admin/kai/e2b-key",
         "GET /api/admin/reports/marketplace-digest",
         "GET /api/admin/sessions/{username}/{session_file}/download",
         "GET /api/admin/sessions/{username}/{session_file}/transcript",
@@ -2761,7 +2787,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # download`, which writes the same cataloged action itself.
     "agent_job_files": "exempt:self",
     "agent_job_file_download": "agent.job_file_download",
+    "agent_session_files": "exempt:self",
+    "agent_session_file_download": "agent.session_file_download",
     "agent_usage": "exempt:self",
+    "agent_tools": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the
     # app.api.agent_runtime block in READ_POSTURE above). There is
@@ -2774,6 +2803,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # Thin HTTP self-call onto POST /api/v1/agents/{slug}/runs/{run_id}/outcome,
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
+    "agent_run_cancel": "agent_run.cancel",
     "agent_attention": "exempt:self",
     "notifications_list": "exempt:self",
     "notification_mark_read": "notification.read",

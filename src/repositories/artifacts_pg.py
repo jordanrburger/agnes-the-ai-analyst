@@ -21,7 +21,6 @@ public for exactly that reason.
 from __future__ import annotations
 
 import json
-import secrets
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -31,6 +30,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src.artifacts import ids
 from src.artifacts.grants import GrantDiff
 from src.artifacts.ids import prefixed
 from src.artifacts.links import SNIPPET_START, SNIPPET_STOP
@@ -330,7 +330,7 @@ class ArtifactsPgRepository:
         not the other: the id is the stable handle every internal reference
         uses, the share id is the part of the public URL a rotation burns.
         """
-        pub_id = artifact_id or secrets.token_urlsafe(18)
+        pub_id = artifact_id or ids.new_id()
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
@@ -1018,7 +1018,7 @@ class ArtifactsPgRepository:
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
-        share_id = secrets.token_urlsafe(18)
+        share_id = ids.new_id()
         with self._engine.begin() as conn:
             # The generation moves in the SAME statement: rotation exists to
             # cut off everyone holding the old URL, and a data token minted

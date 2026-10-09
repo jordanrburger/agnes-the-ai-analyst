@@ -540,6 +540,8 @@ auth:
 
 # corporate_memory_v2:
 #   enabled: false
+#   approval_policy: review      # review | auto
+#   min_distinct_users: 2        # under auto only, 1-50
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
@@ -2753,6 +2755,8 @@ studio:
 # agents:
 #   inbound_triggers:
 #     enabled: false
+#   agent_run_cancel_lock_timeout_ms: 5000
+#   agent_run_cancel_teardown_deadline_seconds: 20
 
 # ---------------------------------------------------------------------------
 # Agents pay x402 services from one company wallet within a Spending Mandate a
@@ -2808,5 +2812,6 @@ studio:
 #   user_daily_minutes: 60
 #   default_voice: Kore
 #   enrolment_from_number: ""
+#   switchboard_number: ""
 #   connect_timeout_s: 5
 #   drain_timeout_s: 120

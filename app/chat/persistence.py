@@ -1348,6 +1348,11 @@ class ChatRepository:
             )
         return None
 
+    def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_delegated_children(parent_id, user_email, limit=limit)
+        return []
+
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
         """Co-sessions where this email is an active participant."""
         if self._participants_pg is not None:

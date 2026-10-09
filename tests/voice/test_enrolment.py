@@ -31,6 +31,11 @@ def engine(pg_engine, monkeypatch):  # noqa: F811
     migrate_to_head(cfg)
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
     monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
+    from src.repositories import users_repo
+
+    for user_id in ("u1", "u2"):
+        if users_repo().get_by_id(user_id) is None:
+            users_repo().create(id=user_id, email=f"{user_id}@example.com", name=user_id)
     return pg_engine
 
 
@@ -104,8 +109,36 @@ def other_client(engine):
     return _client_for({"id": "u2", "email": "u2@example.com"})
 
 
+def _spoken(twiml: str) -> str:
+    return " ".join(re.sub(r"<[^>]*>", " ", twiml).split())
+
+
 def digits_from(twiml: str) -> str:
-    return "".join(re.findall(r"\d", re.search(r"<Say[^>]*>(.*?)</Say>", twiml).group(1)))[:6]
+    return re.sub(r"\D", "", re.search(r"page:((?:\s*\d){6})", _spoken(twiml)).group(1))
+
+
+def test_enrolment_twiml_reads_code_slowly_three_times_in_english(monkeypatch):
+    from src.voice.enrolment import _enrolment_twiml
+
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Example & Co")
+    twiml = _enrolment_twiml("482917")
+    assert twiml.startswith('<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say ')
+    assert 'language="en-US"' in twiml and '<prosody rate="70%">' in twiml and twiml.endswith("<Hangup/></Response>")
+    assert "the Example &amp; Co AI system" in twiml and "Agnes" not in twiml
+    assert twiml.count('4<break time="600ms"/>8<break time="600ms"/>2<break time="600ms"/>9') == 3
+    assert twiml.count('<break time="1500ms"/>') == 3
+    spoken = _spoken(twiml)
+    assert spoken.count("4 8 2 9 1 7") == 3 and spoken.endswith("Goodbye.")
+    assert digits_from(twiml) == "482917"
+
+
+def test_enrolment_twiml_defaults_to_agnes_brand_and_english_for_any_country(monkeypatch, twilio_capture, client):
+    monkeypatch.delenv("AGNES_INSTANCE_BRAND_SHORT", raising=False)
+    monkeypatch.delenv("AGNES_INSTANCE_BRAND", raising=False)
+    monkeypatch.setattr("app.instance_config.get_value", lambda *a, default=None, **k: default)
+    assert client.post("/api/me/phone-numbers", json={"number": "+420600000005"}).status_code == 202
+    assert "Hello, this is the Agnes AI system." in twilio_capture.twiml
+    assert 'language="en-US"' in twilio_capture.twiml and "cs-CZ" not in twilio_capture.twiml
 
 
 def test_enrolment_calls_number_and_verifies(client, twilio_capture):

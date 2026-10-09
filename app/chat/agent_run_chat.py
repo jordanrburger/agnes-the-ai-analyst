@@ -347,3 +347,37 @@ def close_chat_run(
         return
     except Exception:
         logger.warning("chat run: could not close agent_runs row %s (non-fatal)", run.run_id, exc_info=True)
+
+
+def record_turn_end_frame(session_id: str, run_id: str | None, frame: dict[str, Any]) -> str | None:
+    from src.agent_runs import coerce_end_detail
+    from src.repositories import RequiresPostgresBackend, agent_runs_repo, use_pg
+
+    turn_id = frame.get("turn_id")
+    seq = frame.get("seq")
+    if not isinstance(turn_id, str) or not turn_id or isinstance(seq, bool) or not isinstance(seq, int) or seq < 1:
+        return None
+    if not use_pg():
+        return None
+    final = frame.get("type") == "run_end"
+    raw_facts = frame.get("facts")
+    facts: dict[str, Any] = raw_facts if final and isinstance(raw_facts, dict) else {}
+    detail = coerce_end_detail({**facts, "engine": frame.get("engine"), "turn_id": turn_id, "seq": seq, "final": final})
+    count = frame.get("compactions")
+    compactions = max(0, min(100_000, count)) if isinstance(count, int) and not isinstance(count, bool) else None
+    try:
+        outcome = agent_runs_repo().record_end_facts(
+            session_id=session_id,
+            turn_id=turn_id,
+            run_id=run_id,
+            compactions=compactions,
+            end_detail=detail or {},
+        )
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.warning("chat run: could not record end facts for session %s (non-fatal)", session_id, exc_info=True)
+        return None
+    if outcome in ("ambiguous", "mismatch"):
+        logger.warning("chat run: end facts for session %s turn %s refused: %s", session_id, turn_id, outcome)
+    return outcome

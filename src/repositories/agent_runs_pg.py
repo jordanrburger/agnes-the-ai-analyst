@@ -48,7 +48,7 @@ _COLS = (
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms, turn_id, dispatched_at, "
     "cancel_requested_at, cancel_requested_by, cancel_signalled_at, cancel_signal_attempts, cancel_confirmed_at, "
-    "completion_verified_at"
+    "completion_verified_at, compactions, end_detail"
 )
 
 SESSION_PURGE_CANCELLER = "system:session_purge"
@@ -84,6 +84,7 @@ LEGACY_AGENT_JOB_KIND = "agent_response"
 CHAT_TRIGGER_KIND = "chat"
 
 CANCEL_RETRY_BASE_S = 30
+DEFAULT_CANCEL_LOCK_TIMEOUT_MS = 5000
 CANCEL_RETRY_MAX_S = 600
 _CANCEL_LOCK_ATTEMPTS = 3
 _CANCELLED_RUN_FIELDS = (
@@ -119,8 +120,17 @@ class RunDispatchRefused(RuntimeError):
 _ATTENTION_STATUSES_SQL = ", ".join(f"'{s}'" for s in sorted(ATTENTION_STATUSES))
 
 _SCRUBBED_CONTENT_SQL = (
-    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL"
+    "prompt = '', summary = NULL, outcome_json = NULL, attention_reason = NULL, error_message = NULL, "
+    "end_detail = NULL, scrubbed_at = COALESCE(scrubbed_at, :now)"
 )
+
+END_WRITTEN = "written"
+END_UNBOUND = "unbound"
+END_AMBIGUOUS = "ambiguous"
+END_MISMATCH = "mismatch"
+END_STALE = "stale"
+END_ALREADY_FINAL = "already_final"
+END_PURGED = "purged"
 
 #: Bound on one PAGE of runs a caller may ask for.
 MAX_LIMIT = 200
@@ -617,6 +627,35 @@ def _close_reaped_run(
     row["run_status"] = closed.status if closed is not None else None
 
 
+def cancel_lock_timeout_ms() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("agents", "agent_run_cancel_lock_timeout_ms", default=DEFAULT_CANCEL_LOCK_TIMEOUT_MS)
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+    return value if value > 0 else DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+
+
+def set_cancel_lock_timeout(conn: Any) -> None:
+    conn.execute(sa.text(f"SET LOCAL lock_timeout = {cancel_lock_timeout_ms()}"))
+
+
+class CancelClaim:
+    def __init__(self, conn: Any, trans: Any) -> None:
+        self._conn = conn
+        self._trans = trans
+
+    def release(self) -> None:
+        try:
+            self._trans.rollback()
+        finally:
+            self._conn.close()
+
+
 def bind_dispatch_on(conn: Any, run_id: str, session_id: str, turn_id: str, *, job_id: str | None = None) -> str:
     row = conn.execute(
         sa.text("SELECT status, session_id, turn_id, cancel_requested_at FROM agent_runs WHERE id = :id FOR UPDATE"),
@@ -951,6 +990,61 @@ class AgentRunsPgRepository:
             )
         return int(deleted.rowcount or 0) + int(scrubbed.rowcount or 0)
 
+    def record_end_facts(
+        self,
+        *,
+        session_id: str,
+        turn_id: str,
+        run_id: str | None,
+        compactions: int | None,
+        end_detail: dict[str, Any],
+    ) -> str:
+        with self._engine.begin() as conn:
+            if run_id is not None:
+                rows = conn.execute(
+                    sa.text(
+                        "SELECT id, end_detail, scrubbed_at FROM agent_runs "
+                        "WHERE id = :rid AND session_id = :sid AND (turn_id IS NULL OR turn_id = :tid) "
+                        "FOR UPDATE"
+                    ),
+                    {"rid": run_id, "sid": session_id, "tid": turn_id},
+                ).all()
+            else:
+                rows = conn.execute(
+                    sa.text(
+                        "SELECT id, end_detail, scrubbed_at FROM agent_runs "
+                        "WHERE session_id = :sid AND turn_id = :tid FOR UPDATE"
+                    ),
+                    {"sid": session_id, "tid": turn_id},
+                ).all()
+            if not rows:
+                return END_UNBOUND
+            if len(rows) > 1:
+                return END_AMBIGUOUS
+            row = rows[0]
+            if row.scrubbed_at is not None:
+                return END_PURGED
+            stored = row.end_detail if isinstance(row.end_detail, dict) else {}
+            stored_turn = stored.get("turn_id")
+            if stored_turn and stored_turn != turn_id:
+                return END_MISMATCH
+            if stored.get("final") is True:
+                return END_ALREADY_FINAL
+            incoming_seq = end_detail.get("seq")
+            stored_seq = stored.get("seq")
+            if isinstance(incoming_seq, int) and isinstance(stored_seq, int) and incoming_seq <= stored_seq:
+                return END_STALE
+            conn.execute(
+                sa.text(
+                    "UPDATE agent_runs SET "
+                    "compactions = CASE WHEN CAST(:c AS INTEGER) IS NULL THEN compactions "
+                    "ELSE GREATEST(COALESCE(compactions, 0), CAST(:c AS INTEGER)) END, "
+                    "end_detail = CAST(:d AS JSON) WHERE id = :id"
+                ),
+                {"c": compactions, "d": json.dumps(end_detail), "id": row.id},
+            )
+        return END_WRITTEN
+
     def request_cancel(
         self,
         run_id: str,
@@ -1122,12 +1216,14 @@ class AgentRunsPgRepository:
 
     def confirm_cancel(self, run_id: str) -> bool:
         with self._engine.begin() as conn:
+            set_cancel_lock_timeout(conn)
             return confirm_cancel_on(conn, run_id, datetime.now(UTC))
 
     def confirm_cancels_for_session(self, session_id: str) -> int:
         if not session_id:
             return 0
         with self._engine.begin() as conn:
+            set_cancel_lock_timeout(conn)
             res = conn.execute(
                 sa.text(
                     "UPDATE agent_runs SET cancel_confirmed_at = :now WHERE session_id = :s "
@@ -1136,6 +1232,27 @@ class AgentRunsPgRepository:
                 {"now": datetime.now(UTC), "s": session_id, "chat": CHAT_TRIGGER_KIND},
             )
         return int(res.rowcount or 0)
+
+    def hold_unresolved_cancel(self, run_id: str, session_id: str, turn_id: str) -> "CancelClaim | None":
+        conn = self._engine.connect()
+        try:
+            trans = conn.begin()
+            set_cancel_lock_timeout(conn)
+            found = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM agent_runs WHERE id = :id AND session_id = :s AND turn_id = :t "
+                    "AND cancel_requested_at IS NOT NULL AND cancel_confirmed_at IS NULL FOR UPDATE"
+                ),
+                {"id": run_id, "s": session_id, "t": turn_id},
+            ).scalar()
+        except Exception:
+            conn.close()
+            raise
+        if found is None:
+            trans.rollback()
+            conn.close()
+            return None
+        return CancelClaim(conn, trans)
 
     def cancel_requested(self, run_id: str) -> bool:
         with self._engine.connect() as conn:

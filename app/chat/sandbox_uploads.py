@@ -535,6 +535,7 @@ class SidecarPlan:
     sidecars: list[TextSidecar]
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
+    unreadable: list[UploadEntry]
     progress_updates: dict[str, dict | None]
 
 
@@ -645,6 +646,7 @@ def text_sidecars(
     sidecars: list[TextSidecar] = []
     deferred: list[UploadEntry] = []
     failed: list[UploadEntry] = []
+    unreadable: list[UploadEntry] = []
     progress_updates: dict[str, dict | None] = {}
     progress = progress or {}
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
@@ -665,7 +667,7 @@ def text_sidecars(
             deferred.append(entry)
             continue
         if not text:
-            failed.append(entry)
+            unreadable.append(entry)
             continue
         encoded = text.encode("utf-8")
         total_bytes = len(encoded)
@@ -699,7 +701,9 @@ def text_sidecars(
         progress_updates[entry.name] = (
             {"stamp": list(entry.stamp), "offset": new_offset, "part": part} if has_more else None
         )
-    return SidecarPlan(sidecars=sidecars, deferred=deferred, failed=failed, progress_updates=progress_updates)
+    return SidecarPlan(
+        sidecars=sidecars, deferred=deferred, failed=failed, unreadable=unreadable, progress_updates=progress_updates
+    )
 
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
@@ -737,6 +741,31 @@ def sidecar_note(sidecars: list[TextSidecar]) -> str:
             )
         lines.append(line)
     return "[Agnes: " + " ".join(lines) + "]"
+
+
+def _listed_names(names: list[str]) -> str:
+    shown = names[:_MAX_NAMES_IN_NOTE]
+    listed = ", ".join(shown)
+    if len(names) > len(shown):
+        listed += f" and {len(names) - len(shown)} more"
+    return listed
+
+
+def unreadable_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
+        "too large to send mid-conversation, and its text could not be read (no text layer, "
+        "password-protected, damaged, or too slow to extract). Do not claim to have read it. "
+        "Tell the user the document may be a scan, that a text-based copy would work here, and "
+        "that a new conversation loads the original file into the workspace.]"
+    )
+
+
+def deferred_note(names: list[str]) -> str:
+    return (
+        f"[Agnes: {_listed_names(names)} will be delivered with a later message in this "
+        "conversation. Do not claim to have read it yet.]"
+    )
 
 
 def undeliverable_note(names: list[str]) -> str:

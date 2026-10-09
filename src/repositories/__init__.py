@@ -218,6 +218,8 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "memory_items_repo",
+    "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
@@ -289,6 +291,9 @@ __all__ = [
     "voice_calls_repo",
     "user_phone_numbers_repo",
     "agent_voice_settings_repo",
+    "agent_voice_extensions_repo",
+    "user_phone_pins_repo",
+    "voice_dtmf_failures_repo",
 ]
 
 
@@ -862,6 +867,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
     },
+    "memory_items": {
+        PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
+    },
+    "improvement_proposals": {
+        PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
+    },
     # SharePoint crawl/facts per-connection state (horizontal-scale
     # extraction workers) — POSTGRES-ONLY, A3 ratchet: no DuckDB backend.
     # Never resolved directly on a DuckDB-backed instance — the caller
@@ -1075,6 +1086,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "agent_voice_extensions": {
+        PG: ("src.repositories.agent_voice_extensions_pg", "AgentVoiceExtensionsPgRepository"),
+    },
+    "user_phone_pins": {
+        PG: ("src.repositories.user_phone_pins_pg", "UserPhonePinsPgRepository"),
+    },
+    "voice_dtmf_failures": {
+        PG: ("src.repositories.voice_dtmf_failures_pg", "VoiceDtmfFailuresPgRepository"),
     },
 }
 
@@ -1596,6 +1616,14 @@ def memory_signals_repo() -> Any:
     return _build("memory_signals")
 
 
+def memory_items_repo() -> Any:
+    return _build("memory_items")
+
+
+def improvement_proposals_repo() -> Any:
+    return _build("improvement_proposals")
+
+
 # SharePoint crawl/facts per-connection state — POSTGRES-ONLY. Callers go
 # through connectors.sharepoint.state_store, which checks use_pg() itself
 # before ever calling this factory, so RequiresPostgresBackend never reaches
@@ -1876,3 +1904,15 @@ def user_phone_numbers_repo() -> Any:
 
 def agent_voice_settings_repo() -> Any:
     return _build("agent_voice_settings")
+
+
+def agent_voice_extensions_repo() -> Any:
+    return _build("agent_voice_extensions")
+
+
+def user_phone_pins_repo() -> Any:
+    return _build("user_phone_pins")
+
+
+def voice_dtmf_failures_repo() -> Any:
+    return _build("voice_dtmf_failures")

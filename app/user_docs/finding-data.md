@@ -90,7 +90,7 @@ A collection fed by SharePoint is kept in sync in the background. When you have 
 1. Open the collection in the [Library](/library).
 2. Show only the folder: type the folder's path into the collection's search box, for example `Projects/Aurora`, and search.
 3. Next to the **Reindex folder** button you see **Files up to date as of** a date and time. Everything that was in that SharePoint folder at that moment is in {{ brand }}. Something added later may be missing.
-4. Click **Reindex folder**. The status shows **Queued**, then **Indexing…**. A small folder takes seconds. When it finishes, the page reloads with the new files and a new **Files up to date as of** time.
+4. Click **Reindex folder**. The status shows **Queued**, then **Indexing…**. A small folder takes seconds. When it finishes, the page reloads with the new files and a new **Files up to date as of** time. You also get a notice in [Notifications](/notifications) saying how many files were indexed or removed, or why the reindex failed, so you can leave the page while a big folder runs. If someone else already started a reindex of the same folder, your click joins it: the page follows it, and the notice goes to the person who started it.
 
 What to know:
 
@@ -100,12 +100,13 @@ What to know:
 - Files deleted from the folder in SharePoint disappear from the collection with the reindex.
 - A file moved to another folder of the same collection keeps its old place until the next sync, or a reindex of the folder it moved to. A file moved out of everything the collection is fed from disappears.
 - Reindex after your upload has finished. A file that is still uploading when the reindex starts may be left for the next sync.
-- The button appears only for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, reindex the folder above it.
+- The button appears for a folder the collection already shows. For a brand-new folder with nothing in {{ brand }} yet, paste a link to it instead: in SharePoint, copy the folder's address from the browser or use **Copy link**, paste it into the collection's search box and search. The page shows that folder with the **Reindex folder** button. A link to a folder outside this collection, or to a file, is refused.
 - A big folder takes longer. Above about 5,000 files the page asks you to confirm when you click **Reindex folder**, saying it may take several minutes, and above about 50,000 that it may take hours; reindexing a subfolder is faster.
 - New files are searchable as soon as the reindex finishes. Facts in the knowledge graph and changes to who may see a file follow with the regular background processing.
 - Collections whose file paths are hidden (anonymised sources) do not offer this button.
+- A folder that the collection gets only through a whole SharePoint site, rather than through a library or a folder chosen by the admin, does not offer this button yet.
 
-From a terminal, `agnes collections reindex-folder <collection> <folder> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too, and asks you first when the folder is that big.
+From a terminal, `agnes collections reindex-folder <collection> <folder or link> --wait` does the same and prints how many files were indexed, unchanged or removed; for a folder of more than about 5,000 files it stops and tells you how many there are, and `--yes` starts it anyway. The chat agent can start it for you too: paste the folder's SharePoint link into the chat and ask it to bring the folder up to date. It asks you first when the folder is that big.
 
 ## Files and the knowledge graph
 

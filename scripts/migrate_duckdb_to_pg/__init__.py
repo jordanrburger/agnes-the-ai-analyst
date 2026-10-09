@@ -81,6 +81,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "wallet_notice_settings": ["user_id"],
     "voice_call_transcript_chunks": ["call_id", "seq"],
     "agent_voice_settings": ["agent_id"],
+    "agent_voice_extensions": ["extension"],
+    "user_phone_pins": ["user_id"],
+    "voice_dtmf_failures": ["call_sid", "kind", "seq"],
     "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
@@ -220,6 +223,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
+    "memory_item_domains": ["item_id", "domain_id"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
 }

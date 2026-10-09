@@ -111,6 +111,11 @@ class EngineFilesUnavailable(Exception):
     from "the engine answered and has no files channel" (listing 404)."""
 
 
+SEMANTIC_TOPLEVEL = "semantic"
+
+_SYNTHESIZED_TOPLEVEL = frozenset({SEMANTIC_TOPLEVEL})
+
+
 def _template_entries_for() -> frozenset[str]:
     """Top-level names to drop from an engine listing.
 
@@ -146,10 +151,10 @@ def _template_entries_for() -> frozenset[str]:
         from app.api import kai as _kai
 
         derived = template_workspace_entries(_kai._workspace_template_root()) - _kai._WORKSPACE_EXCLUDED_TOPLEVEL
-        return derived | frozenset(WORKSPACE_LINK_ENTRIES)
+        return derived | frozenset(WORKSPACE_LINK_ENTRIES) | _SYNTHESIZED_TOPLEVEL
     except Exception:
         logger.warning("engine files: template root unreadable, skipping the shipped set only", exc_info=True)
-        return frozenset(WORKSPACE_LINK_ENTRIES)
+        return frozenset(WORKSPACE_LINK_ENTRIES) | _SYNTHESIZED_TOPLEVEL
 
 
 def _timeout() -> httpx.Timeout:
