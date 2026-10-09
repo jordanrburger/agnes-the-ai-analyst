@@ -338,6 +338,8 @@ class TestEgressPatternWarnings:
             "*.10-0-0-1.sslip.io",
             "https://github.com",
             "github.com:443",
+            "localhost",
+            "example.com.",
         ],
     )
     def test_a_suspicious_operator_entry_is_warned_about(self, pattern):

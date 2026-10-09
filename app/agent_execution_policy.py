@@ -175,6 +175,11 @@ def _egress_pattern_warning(pattern: str) -> str | None:
             f"allowed_egress_hosts entry {pattern!r} spells an IP address inside a DNS name; "
             "agents can never request such a host, so it never matches"
         )
+    if not _GLOB_CHARS & set(pattern) and (pattern.endswith(".") or "." not in pattern):
+        return (
+            f"allowed_egress_hosts entry {pattern!r} is a single label or ends with a dot; "
+            "agents can only request DNS names of at least two labels, so it never matches"
+        )
     return None
 
 
