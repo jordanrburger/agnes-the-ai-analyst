@@ -1,8 +1,8 @@
 import { Button, Sheet } from '@keboola/design'
 import { X } from '@keboola/design/icons'
-import { useRef, type ReactNode } from 'react'
+import { useContext, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { usePaneHost } from './PaneHost'
+import { InlineSidePanelContext, usePaneHost } from './PaneHost'
 import { spaPortalContainer } from './spaPortalContainer'
 import { useElementWidth } from './useElementWidth'
 
@@ -59,6 +59,7 @@ export function SidePanel({
   lockEscape = false,
 }: SidePanelProps) {
   const host = usePaneHost()
+  const inline = useContext(InlineSidePanelContext)
   const contained = host !== null
   const paneWidth = useElementWidth(host?.element ?? null)
   const narrowPane = contained && paneWidth > 0 && paneWidth < PANE_NARROW
@@ -69,6 +70,29 @@ export function SidePanel({
       document.activeElement instanceof HTMLElement ? document.activeElement : null
   }
   wasOpenRef.current = open
+
+  if (inline) {
+    if (!open) return null
+    return (
+      <div data-inline-side-panel>
+        {subtitle && <div className="tw:px-6 tw:pt-4 tw:text-sm">{subtitle}</div>}
+        <div>{children}</div>
+        {footer && (
+          <div
+            style={{
+              position: 'sticky',
+              bottom: 0,
+              background: 'var(--ds-surface)',
+              borderTop: '1px solid var(--ds-border)',
+              padding: '12px 24px',
+            }}
+          >
+            {footer}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} modal={!contained}>

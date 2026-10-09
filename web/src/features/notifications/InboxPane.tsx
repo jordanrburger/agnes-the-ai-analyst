@@ -14,7 +14,7 @@ import { PaneSkeleton } from './skeletons'
 import { PageLink } from './PageLink'
 import { KindPanel } from './panels/KindPanel'
 import { KindSummary } from './panels/KindSummary'
-import { detailsHref, detailsSrc } from './panels/panelFor'
+import { detailsHref, detailsSrc, requestsHref } from './panels/panelFor'
 
 export interface InboxPaneProps {
   api: ApiClient
@@ -155,6 +155,17 @@ export function InboxPane({
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+          {item && content.kind === 'panel' && content.panel.name === 'share_request' && (
+            <PageLink
+              item={item}
+              href={requestsHref(content.panel.requestId)}
+              primary={false}
+              onOpenPage={onOpenPage}
+              onMarkRead={onMarkRead}
+            >
+              Open in Requests ↗
+            </PageLink>
+          )}
           {item && fullHref && hasFullPage && !frameFailed && !denied && (
             <PageLink
               item={item}
@@ -235,6 +246,8 @@ export function InboxPane({
               now={now}
               onMarkRead={onMarkRead}
               onViewDetails={setDetailsId}
+              onOpenPage={onOpenPage}
+              onLeave={onLeave}
             />
           ) : (
             <KindSummary item={item} now={now} onOpenPage={onOpenPage} onMarkRead={onMarkRead} />

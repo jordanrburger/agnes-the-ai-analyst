@@ -3,8 +3,18 @@ import type { NotificationItem } from '../api'
 export type PanelSpec =
   | { name: 'mention'; artifactId: string; threadId: string; openUrl: string | null }
   | { name: 'share'; artifactId: string; openUrl: string | null }
+  | { name: 'share_request'; requestId: string }
+  | { name: 'schedule'; scheduleId: string }
+  | { name: 'sharing'; agentId: string; kind: 'agent_share_decision' | 'agent_share_changed' }
 
-type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'>
+type PanelItem = Pick<NotificationItem, 'kind' | 'url' | 'target_id'> &
+  Partial<Pick<NotificationItem, 'target_type'>>
+
+export const SHARE_REQUEST_QUEUE = 'agent_share_requests'
+
+export function requestsHref(requestId: string): string {
+  return `/admin/agents/requests#request-${encodeURIComponent(requestId)}`
+}
 
 const THREAD_HASH = /^#rv-thread-([A-Za-z0-9_-]+)$/
 
@@ -21,6 +31,13 @@ export function threadIdFromUrl(url: string | null | undefined): string | null {
 export function panelFor(item: PanelItem): PanelSpec | null {
   const artifactId = item.target_id
   if (!artifactId) return null
+  if (item.kind === 'admin_queue' && item.target_type === SHARE_REQUEST_QUEUE) {
+    return { name: 'share_request', requestId: artifactId }
+  }
+  if (item.kind === 'agent_schedule_attention') return { name: 'schedule', scheduleId: artifactId }
+  if (item.kind === 'agent_share_decision' || item.kind === 'agent_share_changed') {
+    return { name: 'sharing', agentId: artifactId, kind: item.kind }
+  }
   if (item.kind === 'artifact_mention') {
     const threadId = threadIdFromUrl(item.url)
     return threadId ? { name: 'mention', artifactId, threadId, openUrl: item.url ?? null } : null
