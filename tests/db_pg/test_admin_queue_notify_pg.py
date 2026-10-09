@@ -771,3 +771,53 @@ def test_the_backlog_row_has_no_body_and_names_the_queue(env):
     assert row["title"] == "2 issue reports from before the Inbox"
     assert row["body"] is None
     assert row["target_type"] == "admin_queue"
+
+
+def test_pre_rollout_share_requests_each_get_their_own_row_and_no_backlog_row(env):
+    _unrolled(env)
+    old = [env.share(old=True) for _ in range(3)]
+    env.run()
+    admin = env.admins[0]
+    assert env.backlog_row(admin, "agent_share_requests") is None
+    for rid in old:
+        assert env.item_row(admin, "agent_share_requests", rid)["resolved_at"] is None
+    assert env.inbox.counts(admin, ["admin_queue"])["needs_you"] == 3
+
+
+def test_an_existing_share_backlog_row_is_replaced_by_one_row_per_request(env):
+    _unrolled(env)
+    old = [env.share(old=True) for _ in range(2)]
+    env.run()
+    env.sql("INSERT INTO admin_queue_backlog (queue_key, item_id) SELECT 'agent_share_requests', unnest(CAST(:ids AS text[]))", ids=old)
+    env.inbox.upsert_rolling(
+        user_id=env.admins[0],
+        rearm=False,
+        **__import__("app.notifications", fromlist=["x"]).inbox_envelope(
+            {
+                "kind": "admin_queue",
+                "title": aqn.backlog_title("agent_share_requests", 2),
+                "url": "/admin/agents/requests",
+                "event_key": aqn.queue_event_key("agent_share_requests"),
+                "target_type": "admin_queue",
+                "target_id": "agent_share_requests",
+            }
+        ),
+    )
+    env.run()
+    admin = env.admins[0]
+    assert env.backlog_row(admin, "agent_share_requests")["resolved_at"] is not None
+    assert len(env.unresolved_admin_queue_rows(admin)) >= 2
+    assert env.inbox.counts(admin, ["admin_queue"])["needs_you"] == 2
+
+
+def test_a_backlog_row_counts_as_its_items_in_the_needs_you_count(env):
+    _unrolled(env)
+    for _ in range(3):
+        env.memory(old=True)
+    env.share()
+    env.run()
+    admin = env.admins[0]
+    assert env.backlog_row(admin, "memory_items") is not None
+    counts = env.inbox.counts(admin, ["admin_queue"])
+    assert counts["needs_you"] == 4
+    assert counts["needs_you_new"] == 4

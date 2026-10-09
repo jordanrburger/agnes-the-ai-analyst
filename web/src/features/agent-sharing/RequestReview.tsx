@@ -12,7 +12,7 @@ import type {
   SharePreviewItem,
 } from '../admin-agents/types'
 import { formatDay } from '../admin-agents/format'
-import { ApprovalLines } from './ApprovalLines'
+import { ApprovalLines, ApprovalScope } from './ApprovalLines'
 import { STALE_CLASS } from './RequestList'
 import { ItemRow } from './ReviewItems'
 import { SeverityPill } from './SeverityPill'
@@ -23,6 +23,7 @@ import {
   alreadyTheirs,
   composition,
   groupItems,
+  lowHeadline,
   lowSentence,
   memoryAreas,
   plural,
@@ -54,6 +55,8 @@ export interface RequestReviewProps {
   onSwitch: (item: ShareRequest) => void
   onClose: () => void
   dialogs: ReactNode
+  /** What the last decision did, shown as a strip at the top while the review moves on. */
+  notice?: string | null
 }
 
 function Fold({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -200,6 +203,7 @@ export function RequestReview({
   onSwitch,
   onClose,
   dialogs,
+  notice,
 }: RequestReviewProps) {
   const now = Date.now()
   const target = item ? audienceName(item.request) : ''
@@ -225,8 +229,8 @@ export function RequestReview({
         <div className="rd-ok" data-testid="review-ok">
           <Check aria-hidden />
           <div>
-            <b>Nothing changes for {target}</b>
-            <small>{lowSentence(data.summary)}</small>
+            <b>{lowHeadline(data.summary, target)}</b>
+            <small>{lowSentence(data.summary, owner)}</small>
           </div>
         </div>
       ) : null
@@ -250,6 +254,7 @@ export function RequestReview({
     body = (
       <>
         {blockBox ?? lowBox ?? <ApprovalLines lines={summaryLines(item, data)} people={item} />}
+        {!gone && <ApprovalScope owner={owner} />}
         {preview.isPending && !lowBox && !gone && (
           <div className="rd-wait">
             <StateView state="loading" message="Loading what it can use…" />
@@ -325,7 +330,7 @@ export function RequestReview({
                         onClick={() => onSwitch(o)}
                       >
                         <span className="rv-wait__who">
-                          {[audienceName(o.request), peopleCount(o.request)]
+                          {[audienceName(o.request), peopleCount(o.request, o.row.owner_name)]
                             .filter(Boolean)
                             .join(' · ')}
                         </span>
@@ -408,6 +413,11 @@ export function RequestReview({
       {item && (
         <TooltipProvider>
           <div className="rd" data-sev={severity ?? undefined}>
+            {notice && (
+              <p className="rd-notice" role="status" data-testid="review-notice">
+                <Check aria-hidden /> <span>{notice}</span>
+              </p>
+            )}
             {body}
           </div>
         </TooltipProvider>

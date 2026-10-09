@@ -27167,6 +27167,24 @@
         "title": "LocalMdRequest",
         "type": "object"
       },
+      "LockedGroupOut": {
+        "properties": {
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name"
+        ],
+        "title": "LockedGroupOut",
+        "type": "object"
+      },
       "MCPCatalogEntryResponse": {
         "description": "One catalog entry (``src/mcp_catalog_data.json``) merged with live\nconnection state \u2014 the shape ``GET /mcp-catalog`` returns per entry.",
         "properties": {
@@ -42504,6 +42522,20 @@
               }
             ],
             "title": "Levels"
+          },
+          "locked_groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LockedGroupOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Groups"
           },
           "pending_group_ids": {
             "items": {

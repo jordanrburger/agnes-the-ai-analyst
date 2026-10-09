@@ -107,12 +107,12 @@ class TestEveryCardOpensTheBuilder:
         """The route the card click used to be. Not gated on `surfaces.web` —
         see the comment on `alt` in agentCard for why that field is descriptive
         rather than enforced."""
-        assert '<a class="ag-chat" href="/chat?agent=' in agent_card
+        assert '<a class="cc-btn ag-chat" href="/chat?agent=' in agent_card
         # The READY branch offers Chat and nothing else — the card itself is
         # its edit route. (A draft's branch offers Edit; see the next test.)
         ready_branch = agent_card.split("} else if (a.slug) {", 1)[1].split("}", 1)[0]
-        assert ">Chat<" in ready_branch
-        assert ">Edit<" not in ready_branch, "a ready card's card IS its edit route"
+        assert "Chat</a>" in ready_branch
+        assert "Continue" not in ready_branch, "a ready card's card IS its edit route"
 
     def test_a_draft_card_offers_edit_instead_of_chat(self, agent_card):
         """`status` IS enforced, unlike `surfaces.web`: the composer's agent
@@ -122,7 +122,7 @@ class TestEveryCardOpensTheBuilder:
         builder, where the unfinished work is; Preview is a tab inside it, not
         the door."""
         assert "a.status === 'draft'" in agent_card
-        assert "data-ag-open=\"' + esc(a.id) + '\">Edit<" in agent_card
+        assert "data-ag-open=\"' + esc(a.id) + '\">Continue</button>" in agent_card
         assert "data-ag-preview=" not in agent_card, "Preview is a door named after the least likely next step"
 
     def test_someone_elses_draft_offers_neither(self, agent_card):

@@ -1,4 +1,4 @@
-import { ownerLabel } from '../admin-agents/PendingBlock'
+import { firstName, ownerLabel } from '../admin-agents/PendingBlock'
 import type { AdminAgentPendingShare, AdminAgentRow } from '../admin-agents/types'
 
 /** One waiting share request, with the agent it is about. */
@@ -43,11 +43,16 @@ export function audienceName(request: Pick<AdminAgentPendingShare, 'group' | 'is
   return request.is_everyone ? 'Everyone' : request.group
 }
 
-/** “12 people” (empty when it could not be counted). */
-export function peopleCount(request: AdminAgentPendingShare): string {
+/** “12 people besides Dana” (“No one besides Dana”): a group's count leaves the owner out,
+    and says so. Everyone counts the whole instance. Empty when it could not be counted. */
+export function peopleCount(request: AdminAgentPendingShare, ownerName?: string | null): string {
   const n = request.member_count
   if (n === null || n === undefined) return ''
-  return `${n} ${n === 1 ? 'person' : 'people'}`
+  if (request.is_everyone) return `${n} ${n === 1 ? 'person' : 'people'}`
+  const owner = firstName(ownerName)
+  return n === 0
+    ? `No one besides ${owner}`
+    : `${n} ${n === 1 ? 'person' : 'people'} besides ${owner}`
 }
 
 /** Who asked, by name where we have one. */
