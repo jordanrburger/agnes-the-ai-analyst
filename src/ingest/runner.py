@@ -142,14 +142,6 @@ def _superseded_status(cf_repo, started_row: dict) -> str | None:
     return None
 
 
-def _set_failure_status(cf_repo, started_row: dict, *, status: str, detail: dict) -> str:
-    superseded = _superseded_status(cf_repo, started_row)
-    if superseded is not None:
-        return superseded
-    cf_repo.set_status(started_row["id"], status=status, detail=detail)
-    return status
-
-
 def _set_unsearchable_status(cf_repo, started_row: dict, *, status: str, detail: dict) -> str:
     file_id = started_row["id"]
     superseded = _superseded_status(cf_repo, started_row)
@@ -332,19 +324,20 @@ def ingest_file(file_id: str, *, preloaded_text: str | None = None, image_count:
             detail={"tier": 1, "kind": "tabular", "reason": str(exc)},
         )
     except CollectionIngestBusy as exc:
-        return _set_failure_status(
-            cf_repo,
-            row,
+        cf_repo.set_status(
+            file_id,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": f"collection_ingest_busy: {exc}; reingest the file"},
         )
+        return "needs_review"
     except CollectionLockLost as exc:
-        return _set_failure_status(
-            cf_repo,
-            row,
+        cf_repo.set_status(
+            file_id,
             status="needs_review",
             detail={"tier": 1, "kind": "tabular", "reason": f"collection_lock_lost: {exc}; reingest the file"},
         )
+        return "needs_review"
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception("ingest_file failed file_id=%s", file_id)
-        return _set_failure_status(cf_repo, row, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        cf_repo.set_status(file_id, status="rejected", detail={"reason": f"ingest_error: {exc}"})
+        return "rejected"
