@@ -58,6 +58,34 @@ def _names_in(node: ast.AST) -> set[str]:
     return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
 
 
+def _local_values(node: ast.AST) -> dict[str, ast.expr]:
+    values: dict[str, ast.expr] = {}
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Assign):
+            for target in sub.targets:
+                if isinstance(target, ast.Name):
+                    values[target.id] = sub.value
+        elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and isinstance(sub.target, ast.Name) and sub.value:
+            values[sub.target.id] = sub.value
+    return values
+
+
+def _own_nodes(fn: ast.AST) -> tuple[list[ast.AST], dict[str, FunctionNode]]:
+    nodes: list[ast.AST] = []
+    nested: dict[str, FunctionNode] = {}
+    stack = list(ast.iter_child_nodes(fn))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            nested[node.name] = node
+            continue
+        if isinstance(node, (ast.ClassDef, ast.Lambda)):
+            continue
+        nodes.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return nodes, nested
+
+
 class _Module:
     def __init__(self, path: Path, text: str, tree: ast.Module):
         self.rel = path.relative_to(REPO_ROOT).as_posix()
@@ -89,21 +117,30 @@ class _Module:
     def nodeid(self, cls: ast.ClassDef | None, fn: FunctionNode) -> str:
         return f"{self.rel}::{cls.name}::{fn.name}" if cls else f"{self.rel}::{fn.name}"
 
-    def _strings(self, expr: ast.AST, depth: int = 0) -> list[str]:
+    def _strings(self, expr: ast.AST, local: dict[str, ast.expr], depth: int = 0) -> list[str]:
         found: list[str] = []
         for sub in ast.walk(expr):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 found.append(sub.value)
-            elif isinstance(sub, ast.Name) and depth < 3 and sub.id in self.constants:
-                found.extend(self._strings(self.constants[sub.id], depth + 1))
+            elif isinstance(sub, ast.Name) and depth < 3:
+                value = local.get(sub.id, self.constants.get(sub.id))
+                if value is not None:
+                    found.extend(self._strings(value, local, depth + 1))
         return found
 
-    def _names_product_file(self, expr: ast.AST) -> bool:
-        strings = self._strings(expr)
+    def _names_product_file(self, expr: ast.AST, local: dict[str, ast.expr]) -> bool:
+        strings = self._strings(expr, local)
         joined = "/".join(part.strip("/") for part in strings)
         return bool(PRODUCT_PATH.search(joined)) and any(part.endswith(SOURCE_SUFFIXES) for part in strings)
 
-    def _reads_source(self, node: ast.AST) -> bool:
+    def _scans_source(self, call: ast.Call, local: dict[str, ast.expr]) -> bool:
+        strings = [part.strip("/") for part in self._strings(call, local)]
+        return any(part.endswith(SOURCE_SUFFIXES) or part in PRODUCT_ROOTS for part in strings) or bool(
+            PRODUCT_PATH.search("/".join(strings))
+        )
+
+    def _reads_source(self, node: ast.AST, local: dict[str, ast.expr] | None = None) -> bool:
+        local = _local_values(node) if local is None else local
         for sub in ast.walk(node):
             if not isinstance(sub, ast.Call):
                 continue
@@ -113,7 +150,7 @@ class _Module:
             if (
                 name in TEXT_READERS
                 and isinstance(sub.func, ast.Attribute)
-                and self._names_product_file(sub.func.value)
+                and self._names_product_file(sub.func.value, local)
             ):
                 return True
         return False
@@ -139,7 +176,14 @@ class _Module:
             if cls
             else {}
         )
-        for sub in ast.walk(fn):
+        nodes, nested = _own_nodes(fn)
+        used = {node.id for node in nodes if isinstance(node, ast.Name)}
+        for inner_name, inner in nested.items():
+            if inner_name in used and inner_name not in seen:
+                seen.add(inner_name)
+                if self.asserts(cls, inner, seen):
+                    return True
+        for sub in nodes:
             if isinstance(sub, ast.Assert) and not _is_tautology(sub.test):
                 return True
             if isinstance(sub, ast.Raise) and sub.exc is not None and "AssertionError" in ast.unparse(sub.exc):
@@ -170,34 +214,36 @@ class _Module:
         if not self.reads_text:
             return False
         names = {arg.arg for arg in fn.args.args}
+        local = _local_values(fn)
         reads = False
-        assigns: list[ast.Assign | ast.AnnAssign | ast.NamedExpr] = []
+        assigns: list[tuple[list[ast.expr], ast.expr]] = []
         asserts: list[ast.Assert] = []
         for sub in ast.walk(fn):
             if isinstance(sub, ast.Name):
                 names.add(sub.id)
             elif isinstance(sub, ast.Call):
                 name = _call_name(sub.func)
-                if name in SCANNERS:
+                if name in SCANNERS and self._scans_source(sub, local):
                     return False
                 reads = reads or name in TEXT_READERS or name == "getsource"
-            elif isinstance(sub, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and sub.value is not None:
-                assigns.append(sub)
+            elif isinstance(sub, ast.Assign):
+                assigns.append((sub.targets, sub.value))
+            elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and sub.value is not None:
+                assigns.append(([sub.target], sub.value))
             elif isinstance(sub, ast.Assert):
                 asserts.append(sub)
         tainted = names & self.source_names
         if not asserts or not (reads or tainted):
             return False
-        sources = [(node, _names_in(node.value), self._reads_source(node.value)) for node in assigns]
+        sources = [(targets, _names_in(value), self._reads_source(value, local)) for targets, value in assigns]
         for _ in range(2):
-            for node, used, reads_source in sources:
+            for targets, used, reads_source in sources:
                 if reads_source or used & tainted:
-                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                     for target in targets:
                         tainted.update(_names_in(target))
-        for node in asserts:
-            has_literal = any(isinstance(c, ast.Constant) and isinstance(c.value, str) for c in ast.walk(node.test))
-            if has_literal and (_names_in(node.test) & tainted or self._reads_source(node.test)):
+        for check in asserts:
+            has_literal = any(isinstance(c, ast.Constant) and isinstance(c.value, str) for c in ast.walk(check.test))
+            if has_literal and (_names_in(check.test) & tainted or self._reads_source(check.test, local)):
                 return True
         return False
 
@@ -222,7 +268,7 @@ class _Module:
             if not (isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test"))
         ]
         return "\n".join(
-            [ast.unparse(cls.bases) if cls.bases else "", *map(ast.unparse, cls.decorator_list), *context, text]
+            [", ".join(map(ast.unparse, cls.bases)), *map(ast.unparse, cls.decorator_list), *context, text]
         )
 
 
