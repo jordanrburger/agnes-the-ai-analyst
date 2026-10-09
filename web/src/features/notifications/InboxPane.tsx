@@ -184,9 +184,16 @@ export function InboxPane({
   const framedSrc = content.kind === 'framed' ? content.src : null
   const [current, setCurrent] = useState(nativeHref)
   useEffect(() => setCurrent(nativeHref), [nativeHref, item?.id])
-  const [unavailable, setUnavailable] = useState<string | null>(null)
-  const frameFailed = framedSrc !== null && unavailable === framedSrc
-  const markUnavailable = useCallback(() => setUnavailable(framedSrc), [framedSrc])
+  const frameKey = framedSrc !== null && itemId ? `${itemId}|${framedSrc}` : null
+  const [unavailable, setUnavailable] = useState<{ key: string; confirmed: boolean } | null>(null)
+  const frameFailed = frameKey !== null && unavailable?.key === frameKey
+  const frameDenied = frameFailed && unavailable.confirmed
+  const markUnavailable = useCallback(
+    (confirmed: boolean) => {
+      if (frameKey) setUnavailable({ key: frameKey, confirmed })
+    },
+    [frameKey],
+  )
   const [loadedFrame, setLoadedFrame] = useState<string | null>(null)
   const markLoaded = useCallback(() => setLoadedFrame(framedSrc), [framedSrc])
   const fullHref = current ?? item?.url ?? null
@@ -251,7 +258,7 @@ export function InboxPane({
           </span>
         )}
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
-          {item && fullHref && content.kind !== 'summary' && !frameFailed && !denied && (
+          {item && fullHref && content.kind !== 'summary' && !frameDenied && !denied && (
             <PageLink
               item={item}
               href={fullHref}
