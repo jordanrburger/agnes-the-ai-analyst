@@ -1901,6 +1901,15 @@ def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
             support[key] = pinned
 
 
+def _apply_artifacts_env_overrides(sections: dict[str, Any]) -> None:
+    from app.instance_config import artifacts_external_access_pin
+
+    artifacts = sections.get("artifacts")
+    pinned = artifacts_external_access_pin()
+    if isinstance(artifacts, dict) and pinned is not None:
+        artifacts["external_access"] = pinned
+
+
 def _apply_artifacts_env_locks(fields: dict[str, Any]) -> None:
     from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
 
@@ -6831,6 +6840,7 @@ async def get_server_config(
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
     _apply_support_env_overrides(sections)
+    _apply_artifacts_env_overrides(sections)
     _apply_jira_in_force(sections)
     log_safe(
         user_id=user.get("id"),

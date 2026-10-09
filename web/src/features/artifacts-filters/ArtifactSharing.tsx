@@ -709,7 +709,7 @@ export function ArtifactSharing({
         {(reach === 'public' || row.has_password) && (
           <PasswordControl
             row={row}
-            active={reach === 'public' && publicOn}
+            active={reach === 'public'}
             busy={busy}
             onSet={(password) => link.mutate({ artifactId: row.id, action: { password } })}
             onClear={() => link.mutate({ artifactId: row.id, action: { password: null } })}

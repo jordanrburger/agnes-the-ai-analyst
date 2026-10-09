@@ -164,10 +164,11 @@ def test_external_access_deny_ignores_the_instance_audience_of_a_stored_public_a
     assert not s["who"]["text"].startswith("Everyone signed in")
 
 
-def test_external_access_deny_does_not_call_a_password_required():
+def test_external_access_deny_keeps_the_password_messages_the_gate_still_enforces():
     s = _summary("public", "none", external_denied=True, has_password=True)
-    assert "password required" not in s["who"]["text"]
-    assert s["password_badge"] is None
+    assert s["who"]["text"].endswith("(public links are turned off on this instance) — password required")
+    assert s["password_badge"] is not None
+    assert s["password_inert_note"] is None
 
 
 def test_public_snapshot_softens_the_anonymous_warning():

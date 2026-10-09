@@ -111,7 +111,7 @@ def compose_reach_summary(
         who = "Only you" if viewer_is_owner else f"Only {owner_label}"
     if is_public and external_denied:
         who += " (public links are turned off on this instance)"
-    if anonymous_possible and has_password:
+    if is_public and has_password:
         who += " — password required"
     managers = [str(g["name"]) for g in shared_with if g.get("level") == "manage"]
     managing_people = [str(p["name"]) for p in people if p.get("level") == "manage"]
@@ -223,9 +223,9 @@ def compose_reach_summary(
     # -- password --------------------------------------------------------------
     password_badge = None
     password_inert_note = None
-    if has_password and anonymous_possible and can_manage:
+    if has_password and is_public and can_manage:
         password_badge = "Password-protected — you skip it as owner/manager; others must enter it."
-    if has_password and not anonymous_possible and can_manage:
+    if has_password and not is_public and can_manage:
         password_inert_note = (
             "A password is stored but has no effect while only signed-in people can open this artifact. "
             "It applies again if you switch back to a public link."

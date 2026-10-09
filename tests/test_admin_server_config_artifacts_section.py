@@ -440,6 +440,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "external_access": "allow",
         "object_store": {"region": "auto"},
     }
 
@@ -473,6 +474,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "external_access": "allow",
         "object_store": {"region": "auto"},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
@@ -633,3 +635,22 @@ def test_an_invalid_env_value_does_not_pin_the_field(seeded_app, monkeypatch):
 def test_a_save_without_external_access_is_not_refused_while_it_is_pinned(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
     assert _post(seeded_app, {"status_bars": {"draft": "full"}}).status_code == 200
+
+
+def test_a_pinned_external_access_is_shown_as_the_section_value(seeded_app, monkeypatch):
+    _seed_overlay(seeded_app, {"external_access": "allow"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    body = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"])).json()
+    assert body["sections"]["artifacts"]["external_access"] == "deny"
+    assert body["known_fields"]["artifacts"]["external_access"]["env_locked"] is True
+
+
+def test_a_pinned_value_is_not_written_into_the_exported_overlay(seeded_app, monkeypatch):
+    _seed_overlay(seeded_app, {"external_access": "allow"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    exported = (
+        seeded_app["client"]
+        .get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
+        .json()["sections"]
+    )
+    assert exported["artifacts"]["external_access"] == "allow"
