@@ -3149,8 +3149,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _chat_config_default("sidecar_max_parts"),
             "hint": (
                 "Chunked delivery of an oversized document's extracted text to a "
-                "running kai-agent sandbox (TEAG-280): parts per document before "
-                "the remainder is reported undeliverable. Trades completeness "
+                "running kai-agent sandbox: parts per document before the "
+                "remainder is reported undeliverable. Trades completeness "
                 "against the LLM-billed turns a pathological upload can drive."
             ),
         },
