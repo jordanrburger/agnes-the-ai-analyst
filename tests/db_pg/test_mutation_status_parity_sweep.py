@@ -211,6 +211,9 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/v1/wallet/resume-scan": (
         "wallet_repo() is PG-only (0185_agent_wallet, A3 ratchet); see src/repositories/wallet_pg.py"
     ),
+    "PUT /api/me/preferences/language": (
+        "resolves user_preferences_repo(), PG-only (0240_user_preferences, A3 ratchet), before reading the body"
+    ),
     "DELETE /api/me/phone-pin": (
         "resolves user_phone_pins_repo(), PG-only (0238_agent_switchboard, A3 ratchet), before the session check"
     ),
