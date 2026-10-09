@@ -257,6 +257,12 @@ describe('lowSentence', () => {
     )
   })
 
+  it('says "No one besides <owner>" when nobody else is in the group', () => {
+    const s = summary({ who: { people: 0, group_name: 'Deal Desk', is_everyone: false } })
+    expect(lowSentence(s, 'Dana')).toMatch(/^No one besides Dana\./)
+    expect(lowSentence(s, 'Dana')).not.toContain('0 people')
+  })
+
   it('does not claim own logins when a shared login is involved, nor read-only when it writes', () => {
     const s = summary({
       whose_login: {
