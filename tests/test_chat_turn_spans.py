@@ -490,7 +490,7 @@ def test_a_killed_turn_still_closes_its_span(manager: ChatManager, otel_exporter
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_live(manager, s.id, "u@x", FakeWS())
         await manager._deliver_local_user_message(live, "hello")
-        manager._partial_save(live, reason="killed")
+        await manager._partial_save(live, reason="killed")
         assert live.turn_in_flight is False
         assert [sp.name for sp in otel_exporter.get_finished_spans()] == ["agnes.chat.turn"]
 

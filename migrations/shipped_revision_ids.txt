@@ -311,3 +311,4 @@
 0247_notification_inbox_seen
 0248_rewrite_inbox_row_wording
 0249_resolve_stuck_requests
+0250_chat_durable_turns

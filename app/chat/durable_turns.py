@@ -1,0 +1,758 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import TYPE_CHECKING, Any
+
+import sqlalchemy as sa
+
+from app.chat import routing
+from app.chat.types import SessionState
+from src.agent_runs import COMPLETION_UNVERIFIED, completion_verified
+from src.repositories import RequiresPostgresBackend, chat_turns_repo, use_pg
+from src.repositories.chat_turns_pg import (
+    EVIDENCE_UNVERIFIED,
+    EVIDENCE_VERIFIED,
+    EXEC_AMBIGUOUS,
+    EXEC_DELIVERED,
+    FINALIZE_APPLIED,
+    FINALIZE_FAILED,
+    RESERVATION_FENCED,
+    RESERVATION_OK,
+    RESERVATION_OPEN_TURN,
+    RESERVATION_QUIESCING,
+    RESERVATION_UNTRACKED,
+    Finalized,
+)
+
+if TYPE_CHECKING:
+    from app.chat.manager import ChatManager, LiveSession
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_OWNER_LEASE_SECONDS = 120.0
+DEFAULT_RETENTION_DAYS = 30
+PURGE_INTERVAL_SECONDS = 3600.0
+RELEASE_TIMEOUT_SECONDS = 5.0
+OPERATION_TIMEOUT_SECONDS = 10.0
+PREPARED_TTL_SECONDS = 30.0
+MAX_TRACKED_IDS = 20
+
+TEARDOWN_VERIFIED = "verified"
+TEARDOWN_NOT_VERIFIED = "not_verified"
+TEARDOWN_REFUSED = "refused"
+
+REASON_OWNER_LOST = "owner_lost"
+REASON_SERVER_RESTART = "server_restart"
+REASON_DELIVERY_UNCERTAIN = "delivery_uncertain"
+REASON_RUNNER_LOST = "runner_lost"
+
+STATE_QUEUED = "queued"
+STATE_RUNNING = "running"
+STATE_STALE = "stale"
+STATE_QUIESCING = "quiescing"
+
+
+class ChatTurnQuiescing(Exception):
+    pass
+
+
+class ChatOwnedElsewhere(Exception):
+    pass
+
+
+class TurnAlreadySettled(Exception):
+    pass
+
+
+def enabled() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("chat_durable_turns")) and bool(use_pg())
+    except Exception:
+        logger.warning("chat_durable_turns could not be resolved; treating it as off", exc_info=True)
+        return False
+
+
+def _positive_number(section: str, key: str, default: float) -> float:
+    from app.instance_config import get_value
+
+    raw = get_value(section, key, default=default)
+    if raw is None or isinstance(raw, bool):
+        return float(default)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return float(default)
+    return value if value > 0 else float(default)
+
+
+def owner_lease_seconds() -> float:
+    return _positive_number("chat", "durable_turn_lease_seconds", DEFAULT_OWNER_LEASE_SECONDS)
+
+
+def retention_days() -> float:
+    return _positive_number("chat", "durable_turn_retention_days", DEFAULT_RETENTION_DAYS)
+
+
+def _gateway() -> str:
+    return routing.this_gateway_id()
+
+
+def derive_turn_states(rows: list[dict[str, Any]], owner: dict[str, Any] | None) -> list[dict[str, Any]]:
+    executing_seq = min(
+        (int(r["seq"]) for r in rows if r["exec_state"] in (EXEC_DELIVERED, EXEC_AMBIGUOUS)),
+        default=None,
+    )
+    quiescing = owner is not None and owner.get("quiesce_generation") is not None
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        if row["outcome"]:
+            state = row["outcome"]
+        elif quiescing:
+            state = STATE_QUIESCING
+        elif owner is None or not owner.get("lease_live") or int(owner["generation"]) != int(row["generation"]):
+            state = STATE_STALE
+        elif executing_seq is not None and int(row["seq"]) == executing_seq:
+            state = STATE_RUNNING
+        else:
+            state = STATE_QUEUED
+        records.append(
+            {
+                "turn_id": row["turn_id"],
+                "seq": int(row["seq"]),
+                "state": state,
+                "exec_state": row["exec_state"],
+                "evidence": row["evidence"],
+            }
+        )
+    return records
+
+
+def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | None:
+    if not enabled():
+        return None
+    try:
+        repo = chat_turns_repo()
+        rows = repo.list_turns(chat_id, turn_ids[:MAX_TRACKED_IDS])
+        owner = repo.get_owner(chat_id)
+    except RequiresPostgresBackend:
+        return None
+    return derive_turn_states(rows, owner)
+
+
+class DurableTurns:
+    def __init__(self, manager: ChatManager) -> None:
+        self._m = manager
+        self._prepared: dict[str, tuple[int, float]] = {}
+        self._owned: dict[str, int] = {}
+        self._recovering: set[str] = set()
+        self._tasks: set[asyncio.Task] = set()
+        self._last_purge = float("-inf")
+        self._finalizing: dict[tuple[str, str], asyncio.Future] = {}
+
+    @staticmethod
+    def _repo() -> Any:
+        return chat_turns_repo()
+
+    @staticmethod
+    def active(live: LiveSession) -> bool:
+        return live.owner_generation is not None and enabled()
+
+    async def prepare(self, chat_id: str) -> int | None:
+        if not enabled():
+            return None
+        cached = self._prepared.get(chat_id)
+        if cached is not None and time.monotonic() - cached[1] < PREPARED_TTL_SECONDS:
+            return cached[0]
+        repo = self._repo()
+        gateway = _gateway()
+        try:
+            generation = await asyncio.to_thread(repo.acquire_owner, chat_id, gateway, owner_lease_seconds())
+        except sa.exc.IntegrityError as exc:
+            from app.chat.manager import SessionNotFound
+
+            raise SessionNotFound(chat_id) from exc
+        if generation is None:
+            raise ChatOwnedElsewhere(chat_id)
+        self._owned[chat_id] = generation
+        try:
+            await self._recover_abandoned(chat_id, generation)
+        except BaseException:
+            self._owned.pop(chat_id, None)
+            await self._release_quietly(chat_id, generation)
+            raise
+        self._prepared[chat_id] = (generation, time.monotonic())
+        return generation
+
+    async def adopt(self, live: LiveSession) -> None:
+        if not enabled():
+            return
+        cached = self._prepared.pop(live.chat_id, None)
+        if cached is not None and time.monotonic() - cached[1] < PREPARED_TTL_SECONDS:
+            live.owner_generation = cached[0]
+            live.owner_renewed_at = time.monotonic()
+            return
+        live.owner_generation = await self.prepare(live.chat_id)
+        live.owner_renewed_at = time.monotonic()
+        self._prepared.pop(live.chat_id, None)
+
+    def forget(self, chat_id: str) -> None:
+        for key in [k for k in self._finalizing if k[0] == chat_id]:
+            self._finalizing.pop(key).cancel()
+
+    async def release_chat(self, chat_id: str) -> None:
+        self.forget(chat_id)
+        self._prepared.pop(chat_id, None)
+        generation = self._owned.pop(chat_id, None)
+        if generation is not None:
+            await self._release_quietly(chat_id, generation)
+
+    async def clear_refs(self, live: LiveSession) -> bool:
+        if live.fenced:
+            return False
+        try:
+            return bool(
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._repo().clear_session_refs, live.chat_id, _gateway(), live.owner_generation
+                    ),
+                    timeout=OPERATION_TIMEOUT_SECONDS,
+                )
+            )
+        except Exception:
+            logger.warning("clearing the sandbox reference of %s failed; it stays", live.chat_id, exc_info=True)
+            return False
+
+    async def purge_if_due(self) -> int:
+        now = time.monotonic()
+        if not enabled() or now - self._last_purge < PURGE_INTERVAL_SECONDS:
+            return 0
+        self._last_purge = now
+        try:
+            return int(await asyncio.to_thread(self._repo().purge_ended, retention_days()))
+        except Exception:
+            logger.warning("purging old chat turns failed", exc_info=True)
+            return 0
+
+    async def release_all(self, timeout: float = RELEASE_TIMEOUT_SECONDS) -> None:
+        owned = list(self._owned.items())
+        self._owned.clear()
+        for chat_id, _ in owned:
+            self.forget(chat_id)
+        if not owned:
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*(self._release_quietly(chat_id, generation) for chat_id, generation in owned)),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            logger.warning("releasing %d chat ownership claim(s) timed out; they lapse on their own", len(owned))
+
+    async def _release_quietly(self, chat_id: str, generation: int) -> None:
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(self._repo().release_owner, chat_id, _gateway(), generation),
+                timeout=RELEASE_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("releasing chat ownership of %s failed", chat_id, exc_info=True)
+
+    async def renew(self, chat_id: str, live: LiveSession) -> None:
+        if not self.active(live) or live.fenced:
+            return
+        if live.state == SessionState.PAUSED and not live.turns_undone:
+            return
+        repo = self._repo()
+        gateway = _gateway()
+        generation = live.owner_generation
+        try:
+            renewed = await asyncio.wait_for(
+                asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds()),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
+            if renewed:
+                live.owner_renewed_at = time.monotonic()
+                return
+            owner = await asyncio.wait_for(
+                asyncio.to_thread(repo.get_owner, chat_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
+        except Exception:
+            lapsed = time.monotonic() - live.owner_renewed_at >= owner_lease_seconds()
+            logger.warning("renewing chat ownership of %s failed (lapsed=%s)", chat_id, lapsed, exc_info=True)
+            if not lapsed:
+                return
+            live.fenced = True
+            await self._m._fence_lost_ownership(chat_id, live)
+            return
+        if owner is not None and owner["owner_gateway"] == gateway and int(owner["generation"]) == generation:
+            live.owner_renewed_at = time.monotonic()
+            return
+        logger.warning("chat ownership of %s was taken by another gateway; fencing the local session", chat_id)
+        live.fenced = True
+        await self._m._fence_lost_ownership(chat_id, live)
+
+    @contextlib.asynccontextmanager
+    async def _heartbeat(self, chat_id: str, generation: int) -> AsyncIterator[None]:
+        async def beat() -> None:
+            while True:
+                await asyncio.sleep(owner_lease_seconds() / 3)
+                try:
+                    await asyncio.to_thread(
+                        self._repo().renew_owner, chat_id, _gateway(), generation, owner_lease_seconds()
+                    )
+                except Exception:
+                    logger.warning("ownership heartbeat for %s failed", chat_id, exc_info=True)
+
+        task = asyncio.create_task(beat())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    async def still_owner(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return True
+        try:
+            owner = await asyncio.wait_for(
+                asyncio.to_thread(self._repo().get_owner, live.chat_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
+        except Exception:
+            logger.warning("reading the owner of %s failed; assuming it is still ours", live.chat_id, exc_info=True)
+            return True
+        return bool(
+            owner is not None
+            and owner["owner_gateway"] == _gateway()
+            and int(owner["generation"]) == live.owner_generation
+        )
+
+    async def verify_dispatchable(self, live: LiveSession) -> None:
+        if not self.active(live):
+            return
+        if live.quiescing:
+            self._schedule_recovery(live, REASON_DELIVERY_UNCERTAIN)
+            raise ChatTurnQuiescing(live.chat_id)
+        if live.fenced or not await self.still_owner(live):
+            if not live.fenced:
+                live.fenced = True
+                await self._m._fence_lost_ownership(live.chat_id, live)
+            raise ChatOwnedElsewhere(live.chat_id)
+
+    def tracks(self, live: LiveSession, turn_id: str | None) -> bool:
+        return bool(turn_id) and turn_id in live.durable_turns and self.active(live)
+
+    async def reserve(self, live: LiveSession, turn_id: str, sender_email: str | None) -> bool:
+        if not self.active(live):
+            return False
+        if live.quiescing:
+            self._schedule_recovery(live, REASON_DELIVERY_UNCERTAIN)
+            raise ChatTurnQuiescing(live.chat_id)
+        if live.fenced:
+            raise ChatOwnedElsewhere(live.chat_id)
+        if self._m._agent_job_turns.get(live.chat_id, turn_id) is not None:
+            return False
+        reservation = await asyncio.to_thread(
+            self._repo().reserve_turn,
+            live.chat_id,
+            turn_id,
+            _gateway(),
+            live.owner_generation,
+            getattr(live.handle, "sandbox_id", None) or None,
+            sender_email or live.user_email,
+            owner_lease_seconds(),
+        )
+        if reservation.status == RESERVATION_OK:
+            live.durable_turns.add(turn_id)
+            live.owner_renewed_at = time.monotonic()
+            return True
+        if reservation.status in (RESERVATION_QUIESCING, RESERVATION_OPEN_TURN):
+            raise ChatTurnQuiescing(live.chat_id)
+        if reservation.status == RESERVATION_UNTRACKED:
+            raise TurnAlreadySettled(turn_id)
+        if reservation.status == RESERVATION_FENCED:
+            live.fenced = True
+            raise ChatOwnedElsewhere(live.chat_id)
+        return False
+
+    async def mark_delivered(self, live: LiveSession, turn_id: str) -> None:
+        if not self.tracks(live, turn_id):
+            return
+        try:
+            await asyncio.to_thread(
+                self._repo().mark_delivered, live.chat_id, turn_id, _gateway(), live.owner_generation
+            )
+        except Exception:
+            logger.warning("recording delivery of turn %s in %s failed", turn_id, live.chat_id, exc_info=True)
+
+    async def settle_failed_delivery(self, live: LiveSession, turn_id: str, write_started: bool) -> None:
+        if not self.tracks(live, turn_id):
+            return
+        repo = self._repo()
+        write = repo.mark_ambiguous if write_started else repo.settle_not_submitted
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(write, live.chat_id, turn_id, _gateway(), live.owner_generation),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("settling failed delivery of %s in %s failed", turn_id, live.chat_id, exc_info=True)
+            if write_started:
+                live.quiescing = True
+                self._schedule_recovery(live, REASON_DELIVERY_UNCERTAIN)
+            return
+        if not write_started:
+            live.durable_turns.discard(turn_id)
+            self._announce_turn(live, turn_id, outcome="not_answered")
+            return
+        live.quiescing = True
+        self._schedule_recovery(live, REASON_DELIVERY_UNCERTAIN)
+
+    async def on_done(self, live: LiveSession, turn_id: str | None, completion: str) -> None:
+        if not self.tracks(live, turn_id):
+            return
+        verified = completion_verified(completion)
+        failure = live.turn_error_kind or live.last_turn_outcome or "no_answer"
+        pending = self._finalizing.get((live.chat_id, turn_id))
+        deferred = False
+        if pending is not None and not pending.done():
+            await asyncio.wait({pending}, timeout=OPERATION_TIMEOUT_SECONDS)
+            deferred = not pending.done()
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._repo().record_done,
+                    live.chat_id,
+                    turn_id,
+                    _gateway(),
+                    live.owner_generation,
+                    evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
+                    evidence_source=completion if verified else "done_unverified",
+                    failure_reason=None if deferred else failure,
+                ),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("recording the end of turn %s in %s failed", turn_id, live.chat_id, exc_info=True)
+            return
+        if deferred and pending is not None:
+            pending.add_done_callback(lambda _f: self._schedule_fail_unanswered(live, turn_id, failure))
+        live.durable_turns.discard(turn_id)
+        self._announce_turn(live, turn_id, exec_state="ended", evidence="verified" if verified else "unverified")
+
+    async def finalize(
+        self,
+        live: LiveSession,
+        turn_id: str,
+        outcome: str,
+        reason: str | None,
+        message: dict[str, Any] | None,
+    ) -> Finalized:
+        key = (live.chat_id, turn_id)
+        future = asyncio.ensure_future(
+            asyncio.to_thread(
+                self._repo().finalize_outcome,
+                live.chat_id,
+                turn_id,
+                _gateway(),
+                live.owner_generation,
+                outcome=outcome,
+                reason=reason,
+                message=message,
+            )
+        )
+        self._finalizing[key] = future
+
+        def settled(done: asyncio.Future) -> None:
+            if self._finalizing.get(key) is done:
+                del self._finalizing[key]
+            if not done.cancelled():
+                done.exception()
+
+        timed_out = False
+
+        def announce_late(done: asyncio.Future) -> None:
+            if not timed_out or done.cancelled() or done.exception() is not None:
+                return
+            late = done.result()
+            if late.status == FINALIZE_APPLIED:
+                self._announce_turn(live, turn_id, outcome=outcome, late=True)
+
+        future.add_done_callback(settled)
+        future.add_done_callback(announce_late)
+        try:
+            result = await asyncio.wait_for(asyncio.shield(future), timeout=OPERATION_TIMEOUT_SECONDS)
+        except Exception:
+            timed_out = True
+            logger.exception("recording the outcome of turn %s in %s failed", turn_id, live.chat_id)
+            return Finalized(FINALIZE_FAILED)
+        if result.status == FINALIZE_APPLIED:
+            self._announce_turn(live, turn_id, outcome=outcome)
+        return result
+
+    def _schedule_fail_unanswered(self, live: LiveSession, turn_id: str, reason: str) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._fail_unanswered(live, turn_id, reason))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _fail_unanswered(self, live: LiveSession, turn_id: str, reason: str) -> None:
+        try:
+            await asyncio.wait_for(
+                asyncio.to_thread(
+                    self._repo().fail_unanswered, live.chat_id, turn_id, _gateway(), live.owner_generation, reason
+                ),
+                timeout=OPERATION_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.warning("failing the unanswered turn %s of %s failed", turn_id, live.chat_id, exc_info=True)
+
+    def _announce_turn(self, live: LiveSession, turn_id: str, **fields: Any) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        frame = {"type": "turn_state", "turn_id": turn_id, **fields}
+        task = loop.create_task(self._broadcast_quietly(live, frame))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _broadcast_quietly(self, live: LiveSession, frame: dict[str, Any]) -> None:
+        try:
+            await self._m._broadcast(live, frame)
+        except Exception:
+            logger.warning("broadcasting %s for %s failed", frame.get("type"), live.chat_id, exc_info=True)
+
+    async def teardown_matching(self, sandbox_id: str | None) -> str:
+        if not isinstance(sandbox_id, str) or not sandbox_id:
+            return TEARDOWN_REFUSED
+        verified = await self._m._terminate_within_deadline(sandbox_id)
+        return TEARDOWN_VERIFIED if verified is True else TEARDOWN_NOT_VERIFIED
+
+    def _holds_handle_bound_to(self, sandbox_id: str, disposed: LiveSession | None) -> bool:
+        for live in self._m._live.values():
+            if live is disposed:
+                continue
+            if live.handle is not None and getattr(live.handle, "sandbox_id", None) == sandbox_id:
+                return True
+        return False
+
+    def _isolated_on_new_handle(self, sandbox_id: str, disposed: LiveSession | None) -> bool:
+        if getattr(self._m._provider, "isolates_turns_on_new_handle", False) is not True:
+            return False
+        return not self._holds_handle_bound_to(sandbox_id, disposed)
+
+    async def quiesce_and_recover(
+        self,
+        chat_id: str,
+        generation: int,
+        sandbox_id: str | None,
+        max_turn_generation: int,
+        reason: str,
+        *,
+        stop_runner: Callable[[], Awaitable[LiveSession | None]] | None = None,
+        partials: dict[str, dict[str, Any]] | None = None,
+        clear_flag: bool = True,
+    ) -> bool:
+        repo = self._repo()
+        gateway = _gateway()
+        if not await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds()):
+            return False
+        if not await asyncio.to_thread(repo.begin_quiesce, chat_id, gateway, generation, sandbox_id):
+            return False
+        disposed = await stop_runner() if stop_runner is not None else None
+        verified = False
+        allowed = sandbox_id is None
+        if sandbox_id is not None:
+            async with self._heartbeat(chat_id, generation):
+                teardown = await self.teardown_matching(sandbox_id)
+            if teardown == TEARDOWN_VERIFIED:
+                allowed = verified = True
+            elif teardown == TEARDOWN_NOT_VERIFIED and self._isolated_on_new_handle(sandbox_id, disposed):
+                allowed = True
+        if not allowed:
+            logger.warning("chat %s: sandbox %s is not verified stopped; input stays refused", chat_id, sandbox_id)
+            return False
+        recovered = await asyncio.to_thread(
+            repo.recover,
+            chat_id,
+            gateway,
+            generation,
+            sandbox_id,
+            max_turn_generation,
+            verified=verified,
+            reason=reason,
+            partials=partials,
+            clear_flag=clear_flag,
+        )
+        if recovered is not None:
+            self._announce_recovered(chat_id, recovered)
+        return recovered is not None
+
+    def _announce_recovered(self, chat_id: str, recovered: list[Any]) -> None:
+        live = self._m._live.get(chat_id)
+        if live is None:
+            return
+        for turn in recovered:
+            fields: dict[str, Any] = {"exec_state": "quiesced"}
+            if turn.outcome:
+                fields["outcome"] = turn.outcome
+            self._announce_turn(live, turn.turn_id, **fields)
+
+    async def _recover_abandoned(self, chat_id: str, generation: int) -> None:
+        repo = self._repo()
+        abandoned = await asyncio.to_thread(repo.find_abandoned, chat_id, generation)
+        owner = await asyncio.to_thread(repo.get_owner, chat_id)
+        pending: list[tuple[str | None, int]] = [(row["sandbox_id"], int(row["max_generation"])) for row in abandoned]
+        flagged = owner.get("quiesce_sandbox_id") if owner and owner.get("quiesce_generation") is not None else None
+        if flagged is not None and all(sandbox != flagged for sandbox, _ in pending):
+            pending.append((flagged, generation - 1))
+        for index, (sandbox_id, max_generation) in enumerate(pending):
+            last = index == len(pending) - 1
+            if not await self.quiesce_and_recover(
+                chat_id, generation, sandbox_id, max_generation, REASON_OWNER_LOST, clear_flag=last
+            ):
+                raise ChatTurnQuiescing(chat_id)
+
+    def _schedule_recovery(self, live: LiveSession, reason: str) -> None:
+        if live.chat_id in self._recovering:
+            return
+        self._recovering.add(live.chat_id)
+        task = asyncio.create_task(self._recover_live(live, reason))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _recover_live(self, live: LiveSession, reason: str) -> None:
+        chat_id = live.chat_id
+        try:
+            recovered = False
+            async with self._m._get_session_lock(chat_id):
+                if self._m._live.get(chat_id) is not live or not self.active(live):
+                    return
+                recovered = await self._stop_and_recover(live, reason)
+            if recovered:
+                await self._m.kill(chat_id, reason="delivery_uncertain")
+        except Exception:
+            logger.exception("recovering the quiesced session %s failed", chat_id)
+        finally:
+            self._recovering.discard(chat_id)
+
+    async def _dispose_handle(self, live: LiveSession) -> LiveSession | None:
+        if live.handle is None:
+            return live
+        try:
+            await asyncio.wait_for(live.handle.kill(), timeout=OPERATION_TIMEOUT_SECONDS)
+        except Exception:
+            logger.warning("stopping the runner of %s failed", live.chat_id, exc_info=True)
+            return None
+        return live
+
+    async def _stop_local_runner(self, live: LiveSession) -> LiveSession | None:
+        live.state = SessionState.DEAD
+        current = asyncio.current_task()
+        for task in list(live.tasks):
+            if task is not current and not task.done():
+                task.cancel()
+        return await self._dispose_handle(live)
+
+    async def _stop_and_recover(
+        self, live: LiveSession, reason: str, partials: dict[str, dict[str, Any]] | None = None
+    ) -> bool:
+        chat_id = live.chat_id
+        generation = live.owner_generation
+        async with live._stdin_lock:
+            groups = await asyncio.to_thread(self._repo().open_turn_sandboxes, chat_id, generation)
+            for index, group in enumerate(groups):
+                ok = await self.quiesce_and_recover(
+                    chat_id,
+                    generation,
+                    group["sandbox_id"],
+                    int(group["max_generation"]),
+                    reason,
+                    stop_runner=lambda: self._stop_local_runner(live),
+                    partials=partials,
+                    clear_flag=index == len(groups) - 1,
+                )
+                if not ok:
+                    await self._release_quietly(chat_id, generation)
+                    return False
+        return True
+
+    async def recover_before_respawn(self, live: LiveSession) -> None:
+        if not self.active(live):
+            return
+        chat_id = live.chat_id
+        generation = live.owner_generation
+        groups = await asyncio.to_thread(self._repo().open_turn_sandboxes, chat_id, generation)
+        for index, group in enumerate(groups):
+            ok = await self.quiesce_and_recover(
+                chat_id,
+                generation,
+                group["sandbox_id"],
+                int(group["max_generation"]),
+                REASON_RUNNER_LOST,
+                stop_runner=lambda: self._dispose_handle(live),
+                clear_flag=index == len(groups) - 1,
+            )
+            if not ok:
+                raise ChatTurnQuiescing(chat_id)
+        live.durable_turns.clear()
+
+    async def has_open_turns(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return False
+        groups = await asyncio.to_thread(self._repo().open_turn_sandboxes, live.chat_id, live.owner_generation)
+        return bool(groups)
+
+    async def _announce_restart(self, live: LiveSession) -> None:
+        try:
+            await self._m._broadcast(
+                live,
+                {
+                    "type": "error",
+                    "kind": "server_restarting",
+                    "message": "The chat server is restarting — please resend your last message.",
+                },
+            )
+            await self._m._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
+        except Exception:
+            logger.exception("shutdown drain notice failed for %s", live.chat_id)
+
+    async def shutdown_recover(self, live: LiveSession) -> bool:
+        chat_id = live.chat_id
+        try:
+            if not await self.has_open_turns(live):
+                return False
+        except Exception:
+            logger.warning(
+                "shutdown: reading the open turns of %s failed; using the default pause", chat_id, exc_info=True
+            )
+            return False
+        try:
+            was_in_flight = live.turn_in_flight
+            partials = self._m._partial_snapshot(live, REASON_SERVER_RESTART)
+            await self._m._partial_save(live, reason=REASON_SERVER_RESTART, persist=False)
+            if was_in_flight:
+                await self._announce_restart(live)
+            async with self._m._get_session_lock(chat_id):
+                recovered = await self._stop_and_recover(live, REASON_SERVER_RESTART, partials)
+            if recovered:
+                await self._m.kill(chat_id, reason="server_shutdown")
+            else:
+                await self._m._release_routing_lease(chat_id)
+        except asyncio.CancelledError:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self._release_quietly(chat_id, live.owner_generation))
+            raise
+        except Exception:
+            logger.exception("shutdown: recovering the open turns of %s failed; refs kept for the successor", chat_id)
+        return True

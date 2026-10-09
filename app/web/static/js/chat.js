@@ -10,7 +10,16 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
-import { TURN_COPY, assistantIdFromFingerprint, createTurnStatusWatcher } from "./chat_turn_status.js";
+import {
+  QUIESCE_COPY,
+  TURN_COPY,
+  TURN_OUTCOME_COPY,
+  assistantIdFromFingerprint,
+  createTurnStatusWatcher,
+  quiesceRetryDelay,
+  reconcileStillValid,
+  turnStateReconcileAction,
+} from "./chat_turn_status.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -1145,7 +1154,7 @@ function _scheduleWsReconnect(chatId) {
       // when THEY asked to open the conversation, not for a recovery they
       // never saw start. A server coming back up usually refuses the first
       // ticket and serves the second.
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
       // The watermark is dropped by `openSession` itself now, for every caller
@@ -6869,6 +6878,7 @@ function _fnv1a(str) {
  *  good transcript had just been fetched (review on this change). */
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
+  const mark = _submitCounter;
   let history;
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
@@ -6884,6 +6894,20 @@ async function reconcileHistory(chatId) {
     _renderedHistory.fingerprint === _historyFingerprint(history)
   ) {
     return { ok: true, error: null, count: history.length, unchanged: true };
+  }
+  if (
+    !reconcileStillValid({
+      genAtStart: gen,
+      genNow: _openGeneration,
+      markAtStart: mark,
+      markNow: _submitCounter,
+      turnInFlight: _turnInFlight,
+      submitPending: _localSubmitPending,
+    })
+  ) {
+    return gen === _openGeneration
+      ? { ok: false, error: "a turn started while the history was loading", count: 0, unchanged: true }
+      : { ok: true, error: null, count: 0, superseded: true };
   }
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
@@ -7265,7 +7289,10 @@ function _applyWatchedTurnState(state, chatId) {
 }
 
 const _turnWatcher = createTurnStatusWatcher({
-  fetchStatus: (chatId) => api(`/api/chat/sessions/${chatId}/status`),
+  fetchStatus: (chatId, tracked = []) => {
+    const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
+    return api(`/api/chat/sessions/${chatId}/status${query}`);
+  },
   now: () => Date.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id),
@@ -7277,8 +7304,94 @@ const _turnWatcher = createTurnStatusWatcher({
   renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? assistantIdFromFingerprint(_renderedHistory.fingerprint) : undefined),
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
+  onTurnOutcome: (turn, chatId) => {
+    const copy = TURN_OUTCOME_COPY[turn.state];
+    if (copy && chatId === currentChatId) setStatus(copy, "info");
+  },
   onRefused: (err) => { handleExpiredSession(err); },
 });
+
+let _quiesceChatId = null;
+let _quiesceStartedAt = 0;
+let _quiesceAttempt = 0;
+let _quiesceLastAt = 0;
+const QUIESCE_IDLE_RESET_MS = 30000;
+
+function _resetQuiesceRetry() {
+  _quiesceChatId = null;
+  _quiesceStartedAt = 0;
+  _quiesceAttempt = 0;
+}
+
+function _giveUpOnQuiesce(chatId) {
+  _resetQuiesceRetry();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  onboardingNoteTurnEnded();
+  _restoreUndeliveredSubmits(chatId);
+  setStatus(WS_RECONNECT_FAILED_COPY, "error");
+}
+
+function _scheduleQuiesceRetry(chatId, reason) {
+  const now = Date.now();
+  if (_quiesceChatId !== chatId || now - _quiesceLastAt > QUIESCE_IDLE_RESET_MS) {
+    _quiesceChatId = chatId;
+    _quiesceStartedAt = now;
+    _quiesceAttempt = 0;
+  }
+  const delay = quiesceRetryDelay(_quiesceStartedAt, now, _quiesceAttempt);
+  if (delay === null) {
+    _giveUpOnQuiesce(chatId);
+    return;
+  }
+  _quiesceAttempt++;
+  _quiesceLastAt = now;
+  setStatus(QUIESCE_COPY[reason], "info");
+  const gen = _wsReconnectGen;
+  if (_wsReconnectTimer !== null) clearTimeout(_wsReconnectTimer);
+  _wsReconnectTimer = setTimeout(async () => {
+    _wsReconnectTimer = null;
+    if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+    if (ws && ws.readyState === 1) return;
+    try {
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
+      if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+      await openSession(chatId, t.ws_url, {
+        reconnecting: true,
+        turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
+      });
+    } catch (err) {
+      if (gen !== _wsReconnectGen) return;
+      if (err && WS_MINT_FATAL_STATUS.has(err.status)) {
+        _giveUpOnQuiesce(chatId);
+        return;
+      }
+      _scheduleQuiesceRetry(chatId, reason);
+    }
+  }, delay);
+}
+
+let _submitCounter = 0;
+
+function applyTurnStateFrame(frame, attempt = 0) {
+  const copy = TURN_OUTCOME_COPY[frame.outcome];
+  if (copy && currentChatId) setStatus(copy, "info");
+  if (!currentChatId) return;
+  const action = turnStateReconcileAction({
+    outcome: frame.outcome,
+    late: frame.late === true,
+    turnInFlight: _turnInFlight,
+    submitPending: _localSubmitPending,
+  });
+  if (action === "defer") {
+    const chatId = currentChatId;
+    setTimeout(() => {
+      if (chatId === currentChatId) applyTurnStateFrame(frame, attempt + 1);
+    }, 2000);
+  }
+  if (action === "now") Promise.resolve(reconcileHistory(currentChatId)).catch(() => {});
+}
 
 function _stopTurnWatcher() {
   _turnWatcher.stop();
@@ -7522,7 +7635,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   let turnStatus = turnStatusHint || (turnInFlightHint === true ? { state: "running" } : null);
   if (!wsUrl) {
     try {
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
       // #1973: the server knows whether an answer is being written right now.
@@ -7631,6 +7744,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
+    if (ev.code === 1013 && QUIESCE_COPY[ev.reason]) {
+      _scheduleQuiesceRetry(chatId, ev.reason);
+      return;
+    }
     // Everything below is connection state, which the reader is not asked to
     // care about: clear the line rather than leave stale text behind.
     setStatus("");
@@ -7682,6 +7799,7 @@ function handleFrame(frame) {
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
+      if (typeof _resetQuiesceRetry === "function") _resetQuiesceRetry();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure
@@ -7850,6 +7968,9 @@ function handleFrame(frame) {
       break;
     case "session_renamed":
       applySessionRename(frame);
+      break;
+    case "turn_state":
+      applyTurnStateFrame(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);
@@ -13279,6 +13400,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
+  _submitCounter++;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
