@@ -87,6 +87,13 @@ HOLDS: dict[str, tuple[str, str]] = {
     ),
 }
 
+HOLD_EVENTS: dict[str, str] = {
+    "pending": "Security check running",
+    "flagged": "Live data held, security check flagged it",
+    "needs_admin": "Live data held, needs admin approval",
+    "error": "Live data held, security check failed",
+}
+
 #: The second gate next to the review: the version's publisher must be an
 #: approved live-data author (``src/artifacts/viewer_authors.py``).
 AUTHOR_HOLD: tuple[str, str] = (
@@ -1094,7 +1101,6 @@ def _announce_hold(artifact: dict, number: int, state: str) -> None:
         return
     try:
         from app.notifications import publish_notification
-
         from src.notification_wording import row_body, thing_name
 
         name = thing_name(artifact.get("title"), "Untitled")
@@ -1107,7 +1113,7 @@ def _announce_hold(artifact: dict, number: int, state: str) -> None:
                 "version": number,
                 "state": state,
                 "summary": HOLDS[state][1],
-                "body": row_body("Live data on hold", "security check", f"Version {number}"),
+                "body": row_body(HOLD_EVENTS[state], f"Version {number}"),
                 "url": f"/artifacts/{artifact.get('id')}#pd-data",
                 "event_key": f"code_review:{artifact.get('id')}:{number}:{state}",
                 "target_type": "artifact",
