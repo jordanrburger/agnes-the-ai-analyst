@@ -672,7 +672,7 @@ def test_download_artifact_streams_bytes(env, monkeypatch):
     assert r.headers["x-content-type-options"] == "nosniff"
 
 
-def test_download_artifact_html_gets_nosniff(env, monkeypatch):
+def test_download_artifact_gets_the_full_shared_header_set(env, monkeypatch):
     from app.api import agent_sessions
 
     session_id = _create_session(env, monkeypatch)
@@ -691,6 +691,7 @@ def test_download_artifact_html_gets_nosniff(env, monkeypatch):
     )
     assert r.status_code == 200
     assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "private, no-store"
     assert 'attachment; filename="page.html"' in r.headers["content-disposition"]
 
 
