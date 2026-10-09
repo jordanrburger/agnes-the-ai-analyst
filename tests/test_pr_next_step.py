@@ -577,3 +577,17 @@ def test_the_hook_is_wired_into_claude_code_and_codex():
     assert any('scripts/dev/pr_next_step.py" --hook' in c for c in commands)
     codex = json.loads((REPO_ROOT / ".codex" / "hooks.json").read_text())["hooks"]["PostToolUse"]
     assert "Bash" in codex[0]["matcher"].split("|")
+
+
+def test_after_a_push_the_hook_waits_until_github_shows_the_pushed_head(monkeypatch):
+    heads = iter(["a" * 40, "a" * 40, "b" * 40])
+    monkeypatch.setattr("scripts.dev.pr_next_step._repo", lambda cwd=None: "o/r")
+    monkeypatch.setattr("scripts.dev.pr_next_step._local_head", lambda cwd: "b" * 40)
+    monkeypatch.setattr("scripts.dev.pr_next_step.unpushed_commits", lambda ref, sha: 0)
+    monkeypatch.setattr("scripts.dev.pr_next_step.collect", lambda repo, n: _ready(head_sha=next(heads)))
+    slept: list[float] = []
+    context = hook_context(
+        {"tool_input": {"command": "git push --force-with-lease"}}, branch_pr=lambda cwd: 1, sleep=slept.append
+    )
+    assert context is not None and f"at {'b' * 9}" in context
+    assert len(slept) == 2

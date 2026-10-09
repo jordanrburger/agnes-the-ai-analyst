@@ -28,8 +28,9 @@ DONE_OUTCOMES = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 WATCH_INTERVAL = timedelta(seconds=60)
 WATCH_LIMIT = timedelta(minutes=60)
 WATCH_FAILURES = 3
-HOOK_ATTEMPTS = 4
-HOOK_RETRY_SECONDS = 3.0
+HOOK_ATTEMPTS = 8
+HOOK_RETRY_SECONDS = 5.0
+PUSH_RE = re.compile(r"\bgit\s+push\b")
 PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
 PR_NUMBER_RE = re.compile(r"\bgh\s+pr\s+(?:ready|merge)\s+#?(\d+)\b")
 
@@ -868,7 +869,8 @@ def hook_context(
     number = int(named.group(1)) if named else branch_pr(cwd)
     if number is None:
         return None
-    run = decide or (lambda n: _decide_text(n, cwd))
+    expected_head = _local_head(cwd) if PUSH_RE.search(command) else None
+    run = decide or (lambda n: _decide_text(n, cwd, expected_head))
     for attempt in range(HOOK_ATTEMPTS):
         try:
             return "pr_next_step after `" + command.strip()[:120] + "`:\n" + run(number)
@@ -881,9 +883,19 @@ def hook_context(
     )
 
 
-def _decide_text(number: int, cwd: str | None) -> str:
+def _local_head(cwd: str | None) -> str | None:
+    try:
+        proc = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False, cwd=cwd)
+    except OSError:
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _decide_text(number: int, cwd: str | None, expected_head: str | None = None) -> str:
     repo = _repo(cwd)
     signals = collect(repo, number)
+    if expected_head and signals.state == "OPEN" and signals.head_sha != expected_head:
+        raise SignalsUnavailable(f"GitHub still shows {signals.head_sha[:9]} as the head, not {expected_head[:9]}")
     decision = classify(signals, now=datetime.now(UTC))
     text = render(decision, as_json=False, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
     return text + _watch_hint(decision)
