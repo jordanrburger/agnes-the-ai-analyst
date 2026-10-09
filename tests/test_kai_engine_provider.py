@@ -6237,15 +6237,10 @@ def test_close_ignores_a_ref_that_names_no_engine_chat(monkeypatch, sandbox_id):
 def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
-    real_budget = sandbox_uploads.turn_upload_budget
-    seen_texts: list[str] = []
-
-    def _spy(text: str) -> int:
-        seen_texts.append(text)
-        return real_budget(text)
-
-    monkeypatch.setattr(sandbox_uploads, "turn_upload_budget", _spy)
-    seed = "transcript " * 50
+    monkeypatch.setattr(sandbox_uploads, "_ENGINE_REQUEST_LIMIT_BYTES", 2000)
+    monkeypatch.setattr(sandbox_uploads, "_ENGINE_REQUEST_RESERVE_BYTES", 100)
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 100_000)
+    seed = "transcript " * 150
 
     async def _run():
         engine = FakeEngine()
@@ -6256,7 +6251,7 @@ def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tm
             history_seed=lambda chat_id: seed,
         )
         session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
-        (uploads / "file.txt").write_bytes(b"x" * 100)
+        (uploads / "file.txt").write_bytes(b"x" * 1000)
 
         handle = await provider.spawn(
             workdir=session_dir,
@@ -6266,12 +6261,13 @@ def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tm
         await _send(handle, {"type": "user_msg", "text": "hi"})
         await _drain_until_done(handle)
         await handle.kill()
+        return engine.chat_requests[0]["body"]
 
-    asyncio.run(_run())
-    (seen,) = seen_texts
-    assert seen == f"{seed}\n\nhi", (
-        "the attachment budget must be computed from the history-seeded message, not the raw one, "
-        "or a long transcript plus an attachment can serialize past the engine's request limit"
+    body = asyncio.run(_run())
+    serialized = json.dumps(body).encode("utf-8")
+    assert len(serialized) <= sandbox_uploads._ENGINE_REQUEST_LIMIT_BYTES, (
+        "a long history-seed transcript plus an attachment serialized past the engine's request limit — "
+        "the attachment budget must be computed from the full seeded message, not the raw one"
     )
 
 
