@@ -13,8 +13,10 @@ from app.instance_config import get_value
 from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.ingest.convert import (
+    EXTERNAL_REFERENCE_SCANNED_SUFFIXES,
     ConversionError,
     ExternalReferenceRefused,
+    network_isolation_available,
     refuse_external_references,
     refuse_oversized_office_markup,
 )
@@ -136,6 +138,8 @@ def check_source(path: Path, filename: str, cfg: PdfConversionSettings) -> tuple
         return STATUS_REFUSED, "external_references"
     except ConversionError:
         return STATUS_REFUSED, "invalid_archive"
+    if Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES and not network_isolation_available():
+        return STATUS_REFUSED, "network_isolation_unavailable"
     return None
 
 

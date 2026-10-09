@@ -119,6 +119,11 @@ def _docx(directory: Path, name: str = "report.docx", markup: bytes = b"<w:docum
     return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
 
 
+@pytest.fixture(autouse=True)
+def _network_isolation_present(monkeypatch):
+    monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: True)
+
+
 class _Conversions:
     def __init__(self, outcome: ConversionOutcome):
         self.outcome = outcome
@@ -883,12 +888,50 @@ class TestNetworkIsolation:
         monkeypatch.setattr(convert.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
         monkeypatch.setattr(convert.subprocess, "run", _run)
 
-        assert convert._network_isolation_available() is True
-        assert convert._network_isolation_available() is True
+        assert convert.network_isolation_available() is True
+        assert convert.network_isolation_available() is True
         assert calls == [["unshare", "-rn", "--", "true"]]
 
     def test_a_host_without_unshare_reports_isolation_unavailable(self, monkeypatch):
         monkeypatch.setattr(convert, "_network_isolation_probe", [])
         monkeypatch.setattr(convert.shutil, "which", lambda cmd: None)
 
-        assert convert._network_isolation_available() is False
+        assert convert.network_isolation_available() is False
+
+
+class TestWithoutNetworkIsolation:
+    @pytest.fixture(autouse=True)
+    def _no_isolation(self, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: False)
+
+    @pytest.mark.parametrize(
+        ("name", "payload"),
+        [
+            ("old.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 64),
+            ("old.ppt", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 64),
+            ("old.rtf", b"{\\rtf1\\ansi hello}"),
+            ("old.odt", b"PK\x03\x04" + b"x" * 64),
+            ("old.odp", b"PK\x03\x04" + b"x" * 64),
+        ],
+    )
+    def test_formats_that_are_not_scanned_for_links_are_refused(self, objects_dir, name, payload):
+        entry = _entry(objects_dir, name, payload)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
+            "refused",
+            "network_isolation_unavailable",
+        )
+
+    @pytest.mark.parametrize("name", ["report.docx", "deck.pptx", "template.potx"])
+    def test_scanned_formats_still_convert(self, objects_dir, name):
+        entry = _docx(objects_dir, name=name)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+
+    def test_a_scanned_format_with_an_external_link_is_still_refused_for_the_link(self, objects_dir):
+        entry = _docx_with_relationship(objects_dir, "linked.docx", "image", "External")
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
+            "refused",
+            "external_references",
+        )

@@ -1555,6 +1555,14 @@ Things the managed path provides that you now own:
   `503 voice_not_configured`, never a 500. The speech model and the telephone
   carrier are third-party services (Appendix A); no self-hosted alternative
   ships. Postgres app-state only.
+- **Converting Office files to PDF in chat.** The converter runs LibreOffice
+  without network access, using `unshare -rn` inside the container. Where the
+  container may not create a network namespace (the default Docker seccomp
+  profile blocks it), `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` uploads are
+  refused with the reason `network_isolation_unavailable`, because they cannot be
+  checked for links to outside resources; `.docx`, `.pptx` and `.potx` still
+  convert after that check. Allow the namespace for the app container to
+  convert the other formats.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry

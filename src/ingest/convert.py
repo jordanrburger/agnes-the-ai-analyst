@@ -1175,7 +1175,7 @@ _NETWORK_ISOLATION_PREFIX = ("unshare", "-rn", "--")
 _network_isolation_probe: list[bool] = []
 
 
-def _network_isolation_available() -> bool:
+def network_isolation_available() -> bool:
     if not _network_isolation_probe:
         available = False
         if shutil.which("unshare") is not None:
@@ -1275,7 +1275,7 @@ def _run_libreoffice_convert(
             with _LIBREOFFICE_LOCK:
                 completed = subprocess.run(
                     [
-                        *(_NETWORK_ISOLATION_PREFIX if isolate_network and _network_isolation_available() else ()),
+                        *(_NETWORK_ISOLATION_PREFIX if isolate_network and network_isolation_available() else ()),
                         "soffice",
                         f"-env:UserInstallation=file://{_libreoffice_profile_dir()}",
                         "--headless",
@@ -1688,8 +1688,11 @@ _RELATIONSHIPS_MEMBER_MAX_BYTES = 1024 * 1024
 _NON_FETCHED_RELATIONSHIP_TYPES = ("/hyperlink",)
 
 
+EXTERNAL_REFERENCE_SCANNED_SUFFIXES = frozenset({".docx", ".pptx", ".potx"})
+
+
 def refuse_external_references(path: Path, filename: str) -> None:
-    if Path(filename).suffix.lower() not in {".docx", ".pptx", ".potx"}:
+    if Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES:
         return
     try:
         with zipfile.ZipFile(path) as archive:
