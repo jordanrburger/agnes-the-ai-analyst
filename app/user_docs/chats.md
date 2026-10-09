@@ -272,8 +272,8 @@ Good to know:
   to an unusually large size, or that links to pictures or files stored
   elsewhere, is refused, and Excel files are not converted. On a server
   that cannot run the conversion without network access, `.doc`, `.ppt`,
-  `.odt`, `.odp` and `.rtf` files are refused as well; ask your
-  administrator.
+  `.odt`, `.odp` and `.rtf` files show as unavailable and are tried again
+  later; ask your administrator.
   When conversion does not happen, the assistant is told the file could not
   be read. An administrator can turn the conversion off or change its limits
   in server configuration.

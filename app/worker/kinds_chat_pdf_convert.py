@@ -100,6 +100,15 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         return _finish(repo, owner_email, upload_id, filename, *refusal)
     if not pdf_conversion.soffice_available():
         return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_UNAVAILABLE, "soffice_missing")
+    if pdf_conversion.isolation_blocks(filename):
+        return _finish(
+            repo,
+            owner_email,
+            upload_id,
+            filename,
+            pdf_conversion.STATUS_UNAVAILABLE,
+            pdf_conversion.ERROR_ISOLATION_UNAVAILABLE,
+        )
     converted: Path | None = None
     try:
         converted = convert_office_to_pdf(source, filename, timeout=cfg.timeout_s, isolate_network=True)

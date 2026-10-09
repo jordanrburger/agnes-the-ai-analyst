@@ -740,6 +740,32 @@ class TestJobHandler:
 
         assert job.module.run_chat_upload_pdf_convert(self._payload())["status"] == "unavailable"
 
+    def test_the_worker_marks_a_blocked_format_unavailable_and_converts_nothing(self, job, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: False)
+        monkeypatch.setattr(pdf_conversion, "EXTERNAL_REFERENCE_SCANNED_SUFFIXES", frozenset())
+        converted = []
+        monkeypatch.setattr(
+            job.module, "convert_office_to_pdf", lambda *args, **kwargs: converted.append(args) or job.outdir
+        )
+
+        result = job.module.run_chat_upload_pdf_convert(
+            {"upload_id": UPLOAD_ID, "owner_email": OWNER, "chat_id": "chat-1"}
+        )
+
+        assert result["status"] == "unavailable"
+        row = job.repos.conversions.rows[UPLOAD_ID]
+        assert row["status"] == "unavailable"
+        assert row["error_class"] == "network_isolation_unavailable"
+        assert converted == []
+
+    def test_the_worker_still_converts_a_scanned_format(self, job, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: False)
+        result = job.module.run_chat_upload_pdf_convert(
+            {"upload_id": UPLOAD_ID, "owner_email": OWNER, "chat_id": "chat-1"}
+        )
+
+        assert result["status"] == "ready"
+
     def test_a_row_that_is_not_pending_is_skipped(self, job):
         job.repos.conversions.finish(UPLOAD_ID, "failed", error_class="timeout")
 
@@ -914,19 +940,23 @@ class TestWithoutNetworkIsolation:
             ("old.odp", b"PK\x03\x04" + b"x" * 64),
         ],
     )
-    def test_formats_that_are_not_scanned_for_links_are_refused(self, objects_dir, name, payload):
+    def test_admission_does_not_decide_about_isolation(self, objects_dir, name, payload):
         entry = _entry(objects_dir, name, payload)
 
-        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
-            "refused",
-            "network_isolation_unavailable",
-        )
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+        assert pdf_conversion.isolation_blocks(name) is True
 
     @pytest.mark.parametrize("name", ["report.docx", "deck.pptx", "template.potx"])
-    def test_scanned_formats_still_convert(self, objects_dir, name):
-        entry = _docx(objects_dir, name=name)
+    def test_scanned_formats_are_never_blocked_by_isolation(self, name):
+        assert pdf_conversion.isolation_blocks(name) is False
 
-        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+    def test_a_legacy_upload_is_enqueued_so_a_capable_worker_can_take_it(self, objects_dir, repos):
+        entry = _entry(objects_dir, "old.rtf", b"{\\rtf1\\ansi hello}")
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "pending"
+        assert len(repos.jobs.enqueued) == 1
 
     def test_a_scanned_format_with_an_external_link_is_still_refused_for_the_link(self, objects_dir):
         entry = _docx_with_relationship(objects_dir, "linked.docx", "image", "External")
@@ -935,3 +965,38 @@ class TestWithoutNetworkIsolation:
             "refused",
             "external_references",
         )
+
+    def _unavailable_row(self, repos, entry, minutes_ago):
+        repos.conversions.rows[UPLOAD_ID] = {
+            "upload_id": UPLOAD_ID,
+            "owner_email": OWNER,
+            "chat_id": "chat-1",
+            "status": "unavailable",
+            "error_class": "network_isolation_unavailable",
+            "derived_name": None,
+            "updated_at": datetime.now(UTC) - timedelta(minutes=minutes_ago),
+        }
+
+    def test_a_recent_isolation_outcome_is_not_retried_yet(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        self._unavailable_row(repos, entry, minutes_ago=1)
+
+        assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "blocked"
+        assert repos.jobs.enqueued == []
+
+    def test_an_old_isolation_outcome_is_retried_so_a_changed_host_takes_effect(self, objects_dir, repos):
+        entry = _docx(objects_dir)
+        self._unavailable_row(repos, entry, minutes_ago=11)
+
+        assert UploadConversions(OWNER, "chat-1").resolve(entry).kind == "pending"
+        assert len(repos.jobs.enqueued) == 1
+
+    def test_a_missing_soffice_is_reported_as_unavailable_before_anything_else(self, objects_dir, repos, monkeypatch):
+        monkeypatch.setattr(pdf_conversion, "soffice_available", lambda: False)
+        entry = _entry(objects_dir, "old.rtf", b"{\\rtf1\\ansi hello}")
+
+        outcome = UploadConversions(OWNER, "chat-1").resolve(entry)
+
+        assert outcome.kind == "blocked"
+        assert repos.conversions.rows[UPLOAD_ID]["status"] == "unavailable"
+        assert repos.conversions.rows[UPLOAD_ID]["error_class"] == "soffice_missing"

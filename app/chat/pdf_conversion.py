@@ -32,6 +32,8 @@ DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 DEFAULT_MAX_PENDING_PER_USER = 3
 
 RECONCILE_GRACE = timedelta(minutes=2)
+ISOLATION_RETRY_AFTER = timedelta(minutes=10)
+ERROR_ISOLATION_UNAVAILABLE = "network_isolation_unavailable"
 
 STATUS_PENDING = "pending"
 STATUS_READY = "ready"
@@ -138,9 +140,13 @@ def check_source(path: Path, filename: str, cfg: PdfConversionSettings) -> tuple
         return STATUS_REFUSED, "external_references"
     except ConversionError:
         return STATUS_REFUSED, "invalid_archive"
-    if Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES and not network_isolation_available():
-        return STATUS_REFUSED, "network_isolation_unavailable"
     return None
+
+
+def isolation_blocks(filename: str) -> bool:
+    return (
+        Path(filename).suffix.lower() not in EXTERNAL_REFERENCE_SCANNED_SUFFIXES and not network_isolation_available()
+    )
 
 
 def record_outcome(
@@ -234,6 +240,17 @@ def reconcile_pending(repo, owner_email: str) -> None:
         reconcile_row(repo, owner_email, row)
 
 
+def _unavailable_is_retryable(row: dict) -> bool:
+    if row.get("error_class") != ERROR_ISOLATION_UNAVAILABLE:
+        return soffice_available()
+    updated_at = row.get("updated_at")
+    if updated_at is None:
+        return True
+    if updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=UTC)
+    return datetime.now(UTC) - updated_at >= ISOLATION_RETRY_AFTER
+
+
 class UploadConversions:
     def __init__(self, owner_email: str, chat_id: str) -> None:
         self._owner_email = owner_email
@@ -269,7 +286,7 @@ class UploadConversions:
                 repo.reset(upload_id)
                 row = repo.get(upload_id)
                 status = STATUS_PENDING
-            elif status == STATUS_UNAVAILABLE and soffice_available():
+            elif status == STATUS_UNAVAILABLE and _unavailable_is_retryable(row):
                 repo.reset(upload_id)
                 row = repo.get(upload_id)
                 status = STATUS_PENDING
