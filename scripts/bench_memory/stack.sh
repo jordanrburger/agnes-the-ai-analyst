@@ -28,13 +28,14 @@ wait_http() {
 
 secrets() {
   mkdir -p "$STATE/data/state" "$STATE/config"
+  chmod 700 "$STATE"
   umask 077
   [ -f "$STATE/jwt.secret" ] || openssl rand -hex 32 > "$STATE/jwt.secret"
   [ -f "$STATE/session.secret" ] || openssl rand -hex 32 > "$STATE/session.secret"
   [ -f "$STATE/kai_host_jwt.secret" ] || openssl rand -hex 32 > "$STATE/kai_host_jwt.secret"
   [ -f "$STATE/gateway.key" ] || echo "e2b_$(openssl rand -hex 20)" > "$STATE/gateway.key"
   [ -f "$STATE/apps_runner.token" ] || openssl rand -hex 24 > "$STATE/apps_runner.token"
-  [ -f "$STATE/pg.secret" ] || openssl rand -hex 24 > "$STATE/pg.secret"
+  [ -f "$STATE/pg.secret" ] || { openssl rand -hex 24 > "$STATE/pg.secret" && chmod 644 "$STATE/pg.secret"; }
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/config/instance.yaml"
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
   {
@@ -53,7 +54,8 @@ secrets() {
 
 postgres() {
   if ! docker ps -a --format '{{.Names}}' | grep -qx agnes-bench-pg; then
-    docker run -d --name agnes-bench-pg -e POSTGRES_USER=bench -e POSTGRES_PASSWORD="$(cat "$STATE/pg.secret")" \
+    docker run -d --name agnes-bench-pg -e POSTGRES_USER=bench -e POSTGRES_PASSWORD_FILE=/run/bench/pg.secret \
+      -v "$STATE/pg.secret":/run/bench/pg.secret:ro \
       -p "127.0.0.1:$PG_PORT:5432" postgres:16 >/dev/null
   fi
   docker start agnes-bench-pg >/dev/null
@@ -76,16 +78,21 @@ sandbox_image() {
 gateway() {
   docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
   docker rm -f agnes-bench-gateway >/dev/null 2>&1 || true
+  umask 077
+  {
+    echo "APPS_RUNNER_TOKEN=$(cat "$STATE/apps_runner.token")"
+    echo "KAI_SANDBOX_GATEWAY_KEY=$(cat "$STATE/gateway.key")"
+  } > "$STATE/gateway.env"
   docker run -d --name agnes-bench-gateway --network "$NET" -p 127.0.0.1:8600:8600 \
     -v /var/run/docker.sock:/var/run/docker.sock -v "$REPO":/src:ro -v agnes-bench-kaisbx-state:/data -w /src \
-    -e PYTHONPATH=/src -e APPS_RUNNER_TOKEN="$(cat "$STATE/apps_runner.token")" \
-    -e KAI_SANDBOX_GATEWAY_KEY="$(cat "$STATE/gateway.key")" -e KAI_SANDBOX_IMAGE=kai-sandbox:bench \
+    -e PYTHONPATH=/src --env-file "$STATE/gateway.env" -e KAI_SANDBOX_IMAGE=kai-sandbox:bench \
     -e KAI_SANDBOX_NETWORK="$NET" -e CHAT_SANDBOX_IMAGE_PREFIX=agnes-chat-sandbox -e KAI_SANDBOX_PAUSED_MAX_AGE_S=60 \
     python:3.12-slim sh -c "pip install -q --root-user-action=ignore fastapi==0.136.3 uvicorn==0.54.0 \
       httpx==0.28.1 docker==7.2.0 cryptography==50.0.2 starlette==1.7.0 pydantic==2.13.5 PyYAML==6.0.3 \
       && exec python -m services.apps_runner" >/dev/null
   for _ in $(seq 1 40); do
-    curl -s http://127.0.0.1:8600/e2b/readyz -H "X-API-KEY: $(cat "$STATE/gateway.key")" | grep -q '"ready":true' && return 0
+    curl -s http://127.0.0.1:8600/e2b/readyz -H @<(printf 'X-API-KEY: %s\n' "$(cat "$STATE/gateway.key")") \
+      | grep -q '"ready":true' && return 0
     sleep 3
   done
   echo "sandbox gateway did not become ready; see: docker logs agnes-bench-gateway" >&2
@@ -156,10 +163,10 @@ agnes() {
 api() {
   local method="$1" path="$2" token="$3" body="${4:-}"
   if [ -n "$body" ]; then
-    curl -s -X "$method" "http://127.0.0.1:$AGNES_PORT$path" -H "Authorization: Bearer $token" \
+    curl -s -X "$method" "http://127.0.0.1:$AGNES_PORT$path" -H @<(printf 'Authorization: Bearer %s\n' "$token") \
       -H 'Content-Type: application/json' -d "$body"
   else
-    curl -s -X "$method" "http://127.0.0.1:$AGNES_PORT$path" -H "Authorization: Bearer $token"
+    curl -s -X "$method" "http://127.0.0.1:$AGNES_PORT$path" -H @<(printf 'Authorization: Bearer %s\n' "$token")
   fi
 }
 

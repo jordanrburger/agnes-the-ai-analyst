@@ -35,5 +35,6 @@ smoke:
     variant: oracle
     per_type: 1
     seed: 42
+    abstentions: false
   e2e_questions_per_item:
     longmemeval: 1

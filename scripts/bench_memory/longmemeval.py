@@ -68,7 +68,7 @@ def load(path: Path) -> list[Item]:
     return [_item(raw) for raw in json.loads(path.read_text())]
 
 
-def stratified(items: list[Item], *, per_type: int, seed: int) -> list[Item]:
+def stratified(items: list[Item], *, per_type: int, seed: int, abstentions: bool = True) -> list[Item]:
     by_type: dict[str, list[Item]] = defaultdict(list)
     for item in sorted(items, key=lambda i: i.item_id):
         by_type[item.questions[0].kind].append(item)
@@ -76,9 +76,9 @@ def stratified(items: list[Item], *, per_type: int, seed: int) -> list[Item]:
     chosen: list[Item] = []
     for kind in QUESTION_TYPES:
         pool = by_type.get(kind, [])
-        abstentions = [i for i in pool if i.questions[0].abstention]
+        abstained = [i for i in pool if i.questions[0].abstention]
         answerable = [i for i in pool if not i.questions[0].abstention]
-        picked = rng.sample(abstentions, min(1, len(abstentions)))
+        picked = rng.sample(abstained, min(1, len(abstained))) if abstentions else []
         picked += rng.sample(answerable, min(per_type - len(picked), len(answerable)))
         chosen.extend(sorted(picked, key=lambda i: i.item_id))
     return chosen

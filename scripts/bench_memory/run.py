@@ -5,6 +5,7 @@ import queue
 import re
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +66,10 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def verdict_key(row: dict[str, Any]) -> str:
+    return f"{row['j']['label']}|{row.get('notebook_id') or ''}|{row['response']}"
+
+
 def latest(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list({row["question_id"]: row for row in rows}.values())
 
@@ -88,7 +93,12 @@ def load_items(settings: Settings) -> list[Item]:
         if spec["per_type"] == "all":
             items += all_lme
         else:
-            items += longmemeval.stratified(all_lme, per_type=int(spec["per_type"]), seed=int(spec["seed"]))
+            items += longmemeval.stratified(
+                all_lme,
+                per_type=int(spec["per_type"]),
+                seed=int(spec["seed"]),
+                abstentions=bool(spec.get("abstentions", True)),
+            )
     return items
 
 
@@ -124,8 +134,11 @@ def _e2e_questions(settings: Settings, item: Item) -> list[Question]:
 def _e2e_missing(settings: Settings, arm: str, item: Item) -> bool:
     if arm != "b1" or E2E_ARM not in settings.arms:
         return False
+    current = _notebook_id(settings, "b1", item)
     answered = {
-        r["question_id"] for r in read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl") if not r.get("error")
+        r["question_id"]
+        for r in read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl")
+        if not r.get("error") and r.get("notebook_id") == current
     }
     return any(q.question_id not in answered for q in _e2e_questions(settings, item))
 
@@ -148,6 +161,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "ingest.jsonl").unlink(missing_ok=True)
     (directory / "failed.json").unlink(missing_ok=True)
+    ingest_id = uuid.uuid4().hex
     agnes.reset_notebook(user.agent_id)
     for session in item.sessions:
         before_costs = admin.user_costs()
@@ -172,23 +186,22 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
             return
-    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item):
+    if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, item, ingest_id):
         (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
         return
     notebook = agnes.read_notebook(user.agent_id)
     (directory / "notebook.md").write_text(notebook.text)
     (directory / "notebook_all.md").write_text(notebook.all_notes_text)
-    (directory / "notebook.json").write_text(
-        json.dumps({k: v for k, v in notebook.__dict__.items() if not k.endswith("text")})
-    )
+    meta = {k: v for k, v in notebook.__dict__.items() if not k.endswith("text")}
+    (directory / "notebook.json").write_text(json.dumps(meta | {"notebook_id": ingest_id}))
     print(
         f"{arm} {item.dataset}/{item.item_id}: {len(item.sessions)} sessions, {notebook.active_notes} notes", flush=True
     )
 
 
-def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item) -> bool:
+def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, item: Item, ingest_id: str) -> bool:
     path = settings.run_dir / E2E_ARM / "answers.jsonl"
-    done = {r["question_id"] for r in read_jsonl(path) if not r.get("error")}
+    done = {r["question_id"] for r in read_jsonl(path) if not r.get("error") and r.get("notebook_id") == ingest_id}
     ok = True
     for question in _e2e_questions(settings, item):
         if question.question_id in done:
@@ -203,7 +216,10 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
         append_jsonl(
             path,
             _answer_row(item, question, response, error, 0)
-            | {"cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)},
+            | {
+                "cost": agnes.cost_delta(before_costs, admin.user_costs(), user.user_id),
+                "notebook_id": ingest_id,
+            },
         )
     return ok
 
@@ -282,14 +298,36 @@ def _context(settings: Settings, arm: str, item: Item, question: Question) -> tu
     directory = _item_dir(settings, arm, item)
     if not (directory / "notebook.json").exists():
         return None
-    return (directory / "notebook.md").read_text(), {}
+    return (directory / "notebook.md").read_text(), {"notebook_id": _notebook_id(settings, arm, item)}
+
+
+def _notebook_id(settings: Settings, arm: str, item: Item) -> str | None:
+    meta = _item_dir(settings, arm, item) / "notebook.json"
+    return json.loads(meta.read_text()).get("notebook_id") if meta.exists() else None
+
+
+def current_for(settings: Settings, arm: str, item: Item, row: dict) -> bool:
+    if arm in NOTEBOOK_ARMS:
+        return row.get("notebook_id") == _notebook_id(settings, arm, item)
+    if arm == E2E_ARM:
+        return row.get("notebook_id") == _notebook_id(settings, "b1", item)
+    return True
+
+
+def _still_valid(settings: Settings, arm: str, item: Item, row: dict) -> bool:
+    return not row.get("error") and current_for(settings, arm, item, row)
 
 
 def answer(settings: Settings, items: list[Item], arm: str) -> None:
     from src.observability.llm_context import llm_context
 
     path = settings.run_dir / arm / "answers.jsonl"
-    done = {row["question_id"] for row in latest(read_jsonl(path)) if not row.get("error")}
+    by_id = {item.item_id: item for item in items}
+    done = {
+        row["question_id"]
+        for row in latest(read_jsonl(path))
+        if row["item_id"] in by_id and _still_valid(settings, arm, by_id[row["item_id"]], row)
+    }
     extractor = _extractor(settings.answerer_model)
     pending = [(item, q) for item in items for q in item.questions if q.question_id not in done]
 
@@ -386,23 +424,28 @@ def diagnose(settings: Settings, items: list[Item], arm: str) -> None:
     by_id = {item.item_id: item for item in items}
     judged = latest(read_jsonl(settings.run_dir / arm / "judged.jsonl"))
     path = settings.run_dir / arm / "diagnosis.jsonl"
-    done = {row["question_id"] for row in read_jsonl(path) if not row["outcome"].startswith("diagnosis error")}
+    done = {
+        row["question_id"]: row.get("verdict_key")
+        for row in latest(read_jsonl(path))
+        if not row["outcome"].startswith("diagnosis error")
+    }
     extractor = _extractor(settings.judge_model)
 
     def one(row: dict) -> dict:
+        key = verdict_key(row)
         if row["j"]["correct"]:
-            return {"question_id": row["question_id"], "outcome": "correct"}
+            return {"question_id": row["question_id"], "outcome": "correct", "verdict_key": key}
         if row["abstention"]:
-            return {"question_id": row["question_id"], "outcome": "abstention missed"}
+            return {"question_id": row["question_id"], "outcome": "abstention missed", "verdict_key": key}
         directory = _item_dir(settings, arm, by_id[row["item_id"]])
         with llm_context(workload="memory_benchmark", purpose=f"diagnose:{arm}"):
             try:
                 outcome = _classify(extractor, row, directory)
             except Exception as exc:  # noqa: BLE001
                 outcome = f"diagnosis error: {str(exc)[:120]}"
-        return {"question_id": row["question_id"], "outcome": outcome}
+        return {"question_id": row["question_id"], "outcome": outcome, "verdict_key": key}
 
-    pending = [row for row in judged if row["question_id"] not in done and row["item_id"] in by_id]
+    pending = [row for row in judged if row["item_id"] in by_id and done.get(row["question_id"]) != verdict_key(row)]
     with ThreadPoolExecutor(max_workers=settings.workers) as executor:
         for result in executor.map(one, pending):
             append_jsonl(path, result)
