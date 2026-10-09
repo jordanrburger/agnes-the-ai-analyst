@@ -59,7 +59,7 @@ a Markdown block inside another archetype (a README in a `DetailPage`
 section body, for instance) goes through `ProseBlock`, never a second
 `Markdown` call or a sanitiser of its own. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
 areas. `SettingsOverview` is the front page: what needs attention, setup progress,
-one card per area with its health in plain words, recent changes, and search
+recent changes, and search
 across every area that can answer a question with a link to the right setting
 (`mode="history"` renders the full change history). `SettingsArea` is one area:
 its few essential settings on top as plain controls (choice cards, chips,
@@ -77,7 +77,13 @@ plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
 fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
-first and these only when the settings outgrow it. The other
+first and these only when the settings outgrow it. Both sit in `SideNavPage`
+(`patterns/SideNavPage`), the layout for any page with a secondary sidebar: a
+`SideNav` column of sections that is part of the app chrome (full height, flush
+with the main menu, never scrolling with the content, a dropdown on phones), with
+the site footer moved into the content column while the page is shown. Use it for
+a surface of a handful of sections people move between; not for one long page
+or two or three views of one thing (`SectionTabs`). Its story explains the rules. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`

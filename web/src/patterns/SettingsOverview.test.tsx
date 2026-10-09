@@ -167,6 +167,21 @@ describe('SettingsOverview', () => {
     expect(screen.queryByLabelText('Search settings')).toBeNull()
   })
 
+  it('opens the history already filtered to one area', async () => {
+    renderOverview(
+      props({
+        mode: 'history',
+        initialArea: 'look',
+        history: () => [
+          { ...WORKSPACE_HISTORY[0]!, areas: ['look'] },
+          { ...WORKSPACE_HISTORY[1]!, areas: ['access'] },
+        ],
+      }),
+    )
+    expect(await screen.findByText('Instance name: Acme → Acme Analytics')).toBeInTheDocument()
+    expect(screen.queryByText('Storage API key: updated')).toBeNull()
+  })
+
   it('shows a restart banner and the operator hint when it cannot restart itself', async () => {
     renderOverview(
       props({

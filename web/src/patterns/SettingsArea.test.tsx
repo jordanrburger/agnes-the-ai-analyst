@@ -95,6 +95,13 @@ describe('SettingsArea', () => {
     )
   })
 
+  it('links its change history to the history page, filtered to this area', async () => {
+    renderArea(props('look', { historyHref: '/settings/history?area=look' }))
+    await screen.findByText('Look & feel', { selector: 'h1' })
+    const link = document.querySelector('a[href="/settings/history?area=look"]')
+    expect(link).toHaveTextContent('Change history')
+  })
+
   it('reviews and saves only this area', async () => {
     const onSave = vi.fn().mockResolvedValue('Saved 1 change.')
     renderArea(props('look', { onSave }))

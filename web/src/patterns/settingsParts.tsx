@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Checkbox,
   ChipEditor,
@@ -14,14 +13,7 @@ import {
   ToggleGroup,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import {
-  useEffect,
-  useId,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from 'react'
+import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { DialogShell } from './DialogShell'
 import { SectionCard } from './SectionCard'
@@ -1065,42 +1057,9 @@ export function RestartBanner({ state }: { state: RestartState }) {
   )
 }
 
-/** A plain link that moves inside the app (so unsaved-change guards still run) and
-    falls back to a normal page load for new-tab clicks. */
-export function AppLink({
-  href,
-  className,
-  children,
-  ...rest
-}: {
-  href: string
-  className?: string
-  children: ReactNode
-  'aria-current'?: 'page' | undefined
-  'aria-label'?: string
-}) {
-  const router = useRouter()
-  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
-      return
-    e.preventDefault()
-    router.history.push(href)
-  }
-  return (
-    <a href={href} className={className} onClick={onClick} {...rest}>
-      {children}
-    </a>
-  )
-}
-
-function IssueCount({ n }: { n: number }) {
-  return (
-    <Badge variant="pill" color="amber-inverse" title={`${plural(n, 'thing')} to look at`}>
-      {n}
-      <span className="tw:sr-only"> {n === 1 ? 'thing needs' : 'things need'} attention</span>
-    </Badge>
-  )
-}
+export { AppLink } from './AppLink'
+import { AppLink } from './AppLink'
+import { SideNav, SideNavPage, type SideNavItem } from './SideNavPage'
 
 export interface AreaNavItem {
   id: string
@@ -1126,63 +1085,29 @@ export function AreaNav({
   areas,
   current,
 }: AreaNavProps) {
-  const link = (href: string, here: boolean, children: ReactNode) => (
-    <AppLink className="settings__nav-item" href={href} aria-current={here ? 'page' : undefined}>
-      {children}
-    </AppLink>
-  )
-  const router = useRouter()
-  const all = [
-    { id: 'overview', name: 'Overview', href: overviewHref },
-    ...areas,
-    ...(historyHref ? [{ id: 'history', name: 'Change history', href: historyHref }] : []),
+  const needs = (n?: number) => (n === 1 ? 'thing needs attention' : 'things need attention')
+  const items: SideNavItem[] = [
+    {
+      id: 'overview',
+      label: 'Overview',
+      href: overviewHref,
+      count: attentionCount,
+      countLabel: needs(attentionCount),
+    },
+    ...areas.map((a, i) => ({
+      id: a.id,
+      label: a.name,
+      href: a.href,
+      count: a.issues,
+      countLabel: needs(a.issues),
+      separated: i === 0 || !!a.operator,
+    })),
+    ...(historyHref
+      ? [{ id: 'history', label: 'Change history', href: historyHref, separated: true }]
+      : []),
   ]
   return (
-    <nav className="settings__nav" aria-label="Server config areas">
-      <div className="settings__nav-select">
-        <Select
-          aria-label="Go to a server config area"
-          items={all.map((a) => ({
-            value: a.id,
-            label: 'issues' in a && a.issues ? `${a.name} (${a.issues} to look at)` : a.name,
-          }))}
-          value={current}
-          onValueChange={(id: string) => {
-            const target = all.find((a) => a.id === id)
-            if (target) router.history.push(target.href)
-          }}
-        />
-      </div>
-      <p className="settings__eyebrow">Server config</p>
-      {link(
-        overviewHref,
-        current === 'overview',
-        <>
-          <span>Overview</span>
-          {!!attentionCount && <IssueCount n={attentionCount} />}
-        </>,
-      )}
-      <hr className="settings__nav-sep" />
-      {areas.map((a, i) => (
-        <div key={a.id}>
-          {a.operator && i > 0 && <hr className="settings__nav-sep" />}
-          {link(
-            a.href,
-            current === a.id,
-            <>
-              <span>{a.name}</span>
-              {!!a.issues && <IssueCount n={a.issues} />}
-            </>,
-          )}
-        </div>
-      ))}
-      {historyHref && (
-        <>
-          <hr className="settings__nav-sep" />
-          {link(historyHref, current === 'history', <span>Change history</span>)}
-        </>
-      )}
-    </nav>
+    <SideNav title="Server config" label="Server config areas" items={items} current={current} />
   )
 }
 
@@ -1377,10 +1302,9 @@ export function HistoryList({ entries }: { entries: HistoryEntry[] }) {
 export function SettingsFrame({ children }: { children: ReactNode }) {
   return (
     <div className="settings">
-      <div className="settings__layout">
-        <div className="settings__nav" aria-hidden="true" />
+      <SideNavPage nav={null}>
         <div className="settings__main">{children}</div>
-      </div>
+      </SideNavPage>
     </div>
   )
 }

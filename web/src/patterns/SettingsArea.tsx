@@ -3,9 +3,9 @@ import { useBlocker, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { openConnectionEvent } from './ConnectionCard'
-import { DialogShell } from './DialogShell'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { SideNavPage } from './SideNavPage'
 import { SectionCard } from './SectionCard'
 import {
   currentValue,
@@ -17,8 +17,8 @@ import {
   type DraftEntry,
 } from './settings'
 import {
+  AppLink,
   AreaNav,
-  HistoryList,
   plural,
   RestartBanner,
   Review,
@@ -31,7 +31,6 @@ import {
   SettingsConfirmationRequired,
   slug,
   type AreaNavProps,
-  type HistoryEntry,
   type RestartState,
   type SettingItem,
   type SettingsChange,
@@ -53,8 +52,8 @@ export interface SettingsAreaProps<T> {
   /** Cards for services this area connects to, shown between essentials and advanced. */
   connections?: (data: T) => ReactNode
   restart?: (data: T) => RestartState
-  /** Loads this area's change history on demand. */
-  history?: () => Promise<HistoryEntry[]>
+  /** The change history, filtered to this area. */
+  historyHref?: string
   search?: SettingsSearch<T>
   /** What an empty value means in practice, e.g. "falls back to the instance name". */
   inUse?: (item: SettingItem, view: SettingsView) => string | undefined
@@ -107,7 +106,7 @@ function SettingsAreaBody<T>({
   notices,
   connections,
   restart,
-  history,
+  historyHref,
   search,
   inUse,
   consequence,
@@ -134,9 +133,6 @@ function SettingsAreaBody<T>({
   const [confirmations, setConfirmations] = useState<string[]>([])
   const [asked, setAsked] = useState<SettingsConfirmationRequired | null>(null)
   const [saved, setSaved] = useState<string | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[] | null>(null)
-  const [historyError, setHistoryError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const main = useRef<HTMLDivElement | null>(null)
 
@@ -155,7 +151,6 @@ function SettingsAreaBody<T>({
     setOpen({})
     setUnfolded({})
     setSaved(null)
-    setHistoryEntries(null)
   }, [navKey])
   useEffect(() => {
     const anchor = hash.replace(/^#/, '')
@@ -266,15 +261,6 @@ function SettingsAreaBody<T>({
     )
   }
 
-  const loadHistory = () => {
-    setHistoryOpen(true)
-    if (!history || historyEntries) return
-    setHistoryError(null)
-    history().then(setHistoryEntries, (err: unknown) =>
-      setHistoryError(err instanceof Error ? err.message : 'Could not load the history.'),
-    )
-  }
-
   const folded = (i: SettingItem) => {
     if (!i.onlyWhen) return false
     const ruling = view(i.onlyWhen.key) ?? byKey.get(i.onlyWhen.key)?.defaultValue ?? null
@@ -287,17 +273,16 @@ function SettingsAreaBody<T>({
 
   return (
     <div className="settings">
-      <div className="settings__layout">
-        <AreaNav {...nav(data)} />
+      <SideNavPage nav={<AreaNav {...nav(data)} />}>
         <div className="settings__main" ref={main}>
           <PageHeader
             {...h}
             actions={
               <>
                 {actions?.(data)}
-                {history && (
-                  <Button variant="outline" size="small" onClick={loadHistory}>
-                    Change history
+                {historyHref && (
+                  <Button variant="outline" size="small" asChild>
+                    <AppLink href={historyHref}>Change history</AppLink>
                   </Button>
                 )}
               </>
@@ -424,7 +409,7 @@ function SettingsAreaBody<T>({
             </div>
           )}
         </div>
-      </div>
+      </SideNavPage>
       <Review
         open={reviewing && dirty && asked === null}
         changes={changes}
@@ -464,26 +449,6 @@ function SettingsAreaBody<T>({
         onCancel={() => blocker.reset?.()}
         onConfirm={() => blocker.proceed?.()}
       />
-      <DialogShell
-        open={historyOpen}
-        title={`Change history · ${h.title}`}
-        onDismiss={() => setHistoryOpen(false)}
-        actions={
-          <Button variant="outline" onClick={() => setHistoryOpen(false)}>
-            Close
-          </Button>
-        }
-      >
-        {historyError ? (
-          <p className="settings__error" role="alert">
-            {historyError}
-          </p>
-        ) : historyEntries ? (
-          <HistoryList entries={historyEntries} />
-        ) : (
-          <p className="settings__hint">Loading…</p>
-        )}
-      </DialogShell>
     </div>
   )
 }

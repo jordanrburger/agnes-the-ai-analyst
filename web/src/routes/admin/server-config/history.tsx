@@ -7,11 +7,14 @@ import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
 
 export const Route = createFileRoute('/admin/server-config/history')({
+  validateSearch: (search: Record<string, unknown>): { area?: string } =>
+    typeof search.area === 'string' ? { area: search.area } : {},
   component: ServerConfigHistoryRoute,
 })
 
 function ServerConfigHistoryRoute() {
   const { api } = Route.useRouteContext()
+  const { area } = Route.useSearch()
   const { client, settings, overview, restart } = useServerConfig(api)
   const history = useQuery({
     queryKey: HISTORY_QUERY_KEY,
@@ -32,6 +35,7 @@ function ServerConfigHistoryRoute() {
       attention={() => []}
       restart={restart}
       history={(data) => historyEntries(data, history.data)}
+      initialArea={area}
       loadState={{
         checks: overview.isPending ? 'loading' : overview.isError ? 'failed' : 'ready',
         history: history.isPending ? 'loading' : history.isError ? 'failed' : 'ready',

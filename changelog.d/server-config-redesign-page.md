@@ -11,7 +11,7 @@
   changes that wait for a restart show in a banner, with a restart button where
   the server can restart itself and a message for the operator where it can't.
   Search covers every area and answers questions such as "who can sign in".
-  A change history lists who changed what. Settings can be exported to a file
+  A change history lists who changed what; each area's Change history button opens it filtered to that area. Settings can be exported to a file
   and imported, with every imported value shown, and risky ones acknowledged,
   before saving. Every connection is set up on the page itself: the AI key,
   chat key, Keboola and BigQuery, Slack, Jira, the support mirror, company
@@ -38,6 +38,12 @@
 - `GET /admin/chat/readiness`, `POST /admin/chat/secrets`,
   `POST /admin/chat/secrets/test` and `POST /api/admin/keboola/test-connection`
   now declare typed responses; what they return is unchanged.
+
+- New `SideNavPage` pattern (with `SideNav`) in `web/src/patterns/` for pages
+  with a secondary sidebar: a full-height column of sections that stays put while
+  the content scrolls, with the site footer moved into the content column; its
+  Storybook story explains when and how to use it. `AppLink` moved to its own
+  module.
 
 - New `SettingsOverview` and `SettingsArea` archetypes in `web/src/patterns/`
   (shared parts in `settingsParts.tsx`) for large settings surfaces split into

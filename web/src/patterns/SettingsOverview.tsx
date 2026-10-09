@@ -2,6 +2,7 @@ import { Button, Select } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { SideNavPage } from './SideNavPage'
 import { SectionCard } from './SectionCard'
 import {
   AppLink,
@@ -48,6 +49,8 @@ export interface SettingsOverviewProps<T> {
   /** The latest few changes (overview) or all of them (history). */
   history?: (data: T) => HistoryEntry[] | undefined
   historyHref?: string
+  /** The area the history filter starts on, e.g. from `?area=chat`. */
+  initialArea?: string
   /** Whether the health checks and history have loaded; never shows an all-clear before they have. */
   loadState?: { checks: LoadState; history?: LoadState }
   search?: SettingsSearch<T>
@@ -68,13 +71,14 @@ function OverviewBody<T>({
   restart,
   history,
   historyHref,
+  initialArea,
   loadState = { checks: 'ready', history: 'ready' },
   search,
   actions,
 }: BodyProps<T>) {
   const [query, setQuery] = useState('')
   const openTop = useOpenTopResult(data, query, search)
-  const [area, setArea] = useState('all')
+  const [area, setArea] = useState(initialArea ?? 'all')
   const [person, setPerson] = useState('all')
   const [period, setPeriod] = useState('all')
   const restartState = restart?.(data)
@@ -250,8 +254,7 @@ function OverviewBody<T>({
   const h = header(data)
   return (
     <div className="settings">
-      <div className="settings__layout">
-        <AreaNav {...nav(data)} />
+      <SideNavPage nav={<AreaNav {...nav(data)} />}>
         <div className="settings__main">
           <PageHeader {...h} actions={actions?.(data)} />
           {restartState && <RestartBanner state={restartState} />}
@@ -262,7 +265,7 @@ function OverviewBody<T>({
           )}
           {content}
         </div>
-      </div>
+      </SideNavPage>
     </div>
   )
 }

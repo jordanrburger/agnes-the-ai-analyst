@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { StateView } from '.'
 import {
-  WORKSPACE_HISTORY,
   WORKSPACE_ITEMS,
   workspaceIndex,
   workspaceNav,
@@ -25,7 +24,7 @@ function Page(props: Partial<SettingsAreaProps<WorkspaceSettings>> & { area?: st
       nav={() => workspaceNav(area)}
       settings={(d) => d.items.filter((i) => i.area === area)}
       search={{ index: workspaceIndex }}
-      history={fn(async () => WORKSPACE_HISTORY)}
+      historyHref={`/settings/history?area=${area}`}
       consequence={(c) =>
         c.item.key === 'access.domains'
           ? 'People whose email domain is not listed can no longer sign in.'

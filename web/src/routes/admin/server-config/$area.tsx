@@ -15,7 +15,7 @@ import {
   areaNotices,
   CARD_SETTINGS,
   warningFor,
-  historyEntries,
+  HISTORY_HREF,
   navFor,
   searchIndex,
   toItems,
@@ -86,7 +86,7 @@ function ServerConfigAreaRoute() {
       notices={() => areaNotices(overview.data, area)}
       connections={(data) => <AreaConnections data={data} area={area} client={client} api={api} />}
       restart={restart}
-      history={async () => historyEntries(settings.data!, await client.history(area)) ?? []}
+      historyHref={`${HISTORY_HREF}?area=${area}`}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
       inUse={(item, view) => inUse(item.key, view)}
       consequence={consequence}

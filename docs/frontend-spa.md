@@ -93,9 +93,12 @@ PR rather than letting it land ungated.
    `/admin/datasource-credentials` is the reference consumer.
    `SettingsOverview` and `SettingsArea` (each from its own file) compose a
    large settings surface split into areas instead: an overview with
-   attention items, setup progress and area cards, and one page per area with
-   essentials on top, advanced settings by group and a per-area draft reviewed
-   before saving; `/admin/server-config` is their reference consumer.
+   attention items, setup progress and recent changes, and one page per area
+   with essentials on top, advanced settings by group and a per-area draft
+   reviewed before saving; `/admin/server-config` is their reference consumer.
+   Both use `SideNavPage` (`patterns/SideNavPage`), the layout for a page with a
+   secondary sidebar: a full-height `SideNav` column that stays put while the
+   content scrolls, with the site footer in the content column.
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
