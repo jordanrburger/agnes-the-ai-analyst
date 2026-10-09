@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+REASONS = (
+    "verified",
+    "no_checks",
+    "incomplete",
+    "error",
+    "regression",
+    "no_lift",
+    "budget_exhausted",
+    "decided",
+    "stale",
+    "audience_not_checkable",
+)
+
+ROLE_PROPOSAL = "proposal"
+ROLE_REGRESSION = "regression"
+ARM_BASELINE = "baseline"
+ARM_CANDIDATE = "candidate"
+STATUS_VERIFIED = "verified"
+STATUS_UNVERIFIED = "unverified"
+_TOLERANCE = 1e-9
+
+
+@dataclass(frozen=True)
+class ArmResult:
+    check_id: str
+    role: str
+    arm: str
+    passes: int
+    attempts: int
+    errors: int
+    expected: int
+
+
+@dataclass(frozen=True)
+class Verdict:
+    status: str
+    reason: str
+    baseline_rate: float | None
+    candidate_rate: float | None
+
+
+def run_verdict(passes: int, attempts: int, errors: int) -> str:
+    if errors:
+        return "error"
+    if attempts and passes == attempts:
+        return "pass"
+    if passes == 0:
+        return "fail"
+    return "flaky"
+
+
+def _unverified(reason: str, baseline: float | None = None, candidate: float | None = None) -> Verdict:
+    return Verdict(STATUS_UNVERIFIED, reason, baseline, candidate)
+
+
+def _rate(result: ArmResult) -> float:
+    return result.passes / result.attempts if result.attempts else 0.0
+
+
+def _pairs(results: Sequence[ArmResult]) -> dict[str, dict[str, ArmResult]]:
+    pairs: dict[str, dict[str, ArmResult]] = {}
+    for result in results:
+        pairs.setdefault(result.check_id, {})[result.arm] = result
+    return pairs
+
+
+def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
+    proposal_ids = {r.check_id for r in results if r.role == ROLE_PROPOSAL}
+    if not proposal_ids:
+        return _unverified("no_checks")
+    if any(r.errors > 0 for r in results):
+        return _unverified("error")
+    pairs = _pairs(results)
+    for arms in pairs.values():
+        if ARM_BASELINE not in arms or ARM_CANDIDATE not in arms:
+            return _unverified("incomplete")
+        if any(r.attempts < r.expected for r in arms.values()):
+            return _unverified("incomplete")
+    proposal_pairs = [pairs[check_id] for check_id in sorted(proposal_ids)]
+    baseline_rate = sum(_rate(p[ARM_BASELINE]) for p in proposal_pairs) / len(proposal_pairs)
+    candidate_rate = sum(_rate(p[ARM_CANDIDATE]) for p in proposal_pairs) / len(proposal_pairs)
+    for arms in proposal_pairs:
+        if _rate(arms[ARM_CANDIDATE]) < _rate(arms[ARM_BASELINE]) - _TOLERANCE:
+            return _unverified("regression", baseline_rate, candidate_rate)
+    for check_id, arms in pairs.items():
+        if check_id in proposal_ids:
+            continue
+        if arms[ARM_CANDIDATE].passes < arms[ARM_BASELINE].passes:
+            return _unverified("regression", baseline_rate, candidate_rate)
+    if candidate_rate - baseline_rate < margin - _TOLERANCE:
+        return _unverified("no_lift", baseline_rate, candidate_rate)
+    return Verdict(STATUS_VERIFIED, "verified", baseline_rate, candidate_rate)
