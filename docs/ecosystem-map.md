@@ -172,6 +172,77 @@ What this means for work in *this* repo:
 See also [`planning/configuration-surface-map.md`](planning/configuration-surface-map.md)
 §9 for where fleet configuration enters an instance.
 
+### Keboola's own instances (`keboola/agnes-infra-keboola`)
+
+Keboola's internal dev and production instances are **not** in
+`keboola/agnes-fleet`. An agent that looks for them under the fleet's
+`instances/` finds nothing. They are defined in the private repository
+`keboola/agnes-infra-keboola`, a Pattern A repository: `terraform/main.tf`
+calls this repo's `infra/modules/customer-instance` pinned to an `infra-v*`
+tag, and `terraform/variables.tf` holds the values.
+
+| Instance | Where it is defined | VM |
+|---|---|---|
+| `agnes.keboola.dev` (dev) | `terraform/variables.tf` → `dev_instances`, the entry `name = "agnes-dev"` | `agnes-dev` |
+| `agnes.keboola.systems` (production) | `terraform/variables.tf` → `prod_instance` | named in that block |
+
+Both run in the GCP project `kids-ai-data-analysis`, region `europe-west1`,
+zone `europe-west1-b` — the defaults of the variables at the top of the same
+file, which win over this page if they differ. The same repository
+also holds the initial workspace template, the curated marketplace and the data
+packages for these instances (see its `README.md`).
+
+How a change reaches the VM:
+
+- A pull request runs `terraform plan`; a merge to `main` applies dev, then
+  production (`.github/workflows/apply.yml`).
+- Everything the startup script renders — worker lanes, sidecars, the `.env`
+  lines — lands only when the VM is recreated: run `apply.yml` by hand with
+  `recreate_targets` set to the VM's `-replace=` address. A recreate restarts
+  the instance; the data disk and the static IP survive.
+- An attribute set on a `dev_instances` entry reaches the module only if the
+  `dev_instances` object type in the same file declares it. Terraform drops
+  undeclared attributes silently, so the module gets its default. When a flag
+  in the entry seems to have no effect, check the type first.
+
+#### Worker lanes: the `extraction` worker is opt-in per instance
+
+Background jobs run on worker lanes. The `extraction` lane runs the
+`corpus-extraction` and `sharepoint-facts-extraction` job kinds (SharePoint
+crawl → fact graph), and a worker serving `extraction` also serves the
+`interactive` lane (`_IMPLICIT_LANES` in `app/worker/runtime.py`), which runs
+Folder Reindex. Without that worker, these jobs stay `queued` forever.
+
+The switch is the module's `extraction_worker_enabled`. When it is `true`, the
+startup script starts Redis as the coordination backend and the
+`extraction-worker` container with `AGNES_WORKER_LANES=extraction`
+(`docker-compose.yml`). Where it is set:
+
+- **`agnes.keboola.dev`:** `extraction_worker_enabled` on the `agnes-dev`
+  entry of `dev_instances`. The `dev_instances` type must declare it too (see
+  above), and it takes effect on the next recreate of `agnes-dev`.
+- **Production in `agnes-infra-keboola`:** off.
+- **Fleet instances:** no instance field exists. The fleet calls the module
+  the same way for every instance and does not enable the extraction worker
+  (the fleet's `docs/architecture.md`), so no fleet instance runs these lanes.
+
+How to check whether an instance serves the lane:
+
+- From outside, as an admin: `GET /api/admin/sharepoint/extraction/runs`
+  returns `jobs` as `{kind: {queued, running}}`. A `corpus-extraction` job that
+  stays queued for more than a few minutes while `running` is `0` means no
+  worker serves the lane.
+- On the VM: `docker ps` lists an `extraction-worker` container and Redis, and
+  `docker inspect <container> --format '{{.Config.Env}}'` shows
+  `AGNES_WORKER_LANES=extraction`.
+- In GCP: the VM's `startup-script` metadata has an extraction section only
+  when the flag reached the module.
+
+**Access.** The repository, the GCP project and SSH to the VM are
+restricted. An agent without access asks the instance's operator (Keboola SRE)
+for the answer it needs. It does not stop to ask where the configuration is:
+it is in the files named above.
+
 ## Tier 3 — Curated marketplace repo(s)
 
 **Optional.** Without one, analysts see only the bundled Agnes skills/agents.

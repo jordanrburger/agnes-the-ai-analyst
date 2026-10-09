@@ -98,8 +98,13 @@ runtime settings an admin changes in `/admin/server-config` stay on the
 instance. A change here to `infra/modules/customer-instance/`, the VM startup
 script or the release channels reaches every fleet instance once the fleet
 adopts the release or infra tag carrying it. See
-[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
-fleet repository: stop and ask, do not guess how an instance is deployed.
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. Not every
+Keboola-operated instance is in the fleet: Keboola's own internal dev and
+production instances live in a separate private infra repository, described in
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Keboola's own instances*,
+together with how an instance's worker lanes are switched on and how to check
+them. No access to the repository that defines an instance: ask its operator,
+do not guess how the instance is deployed.
 
 ## Architecture: extract.duckdb Contract
 
