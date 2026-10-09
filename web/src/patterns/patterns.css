@@ -3121,3 +3121,67 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   width: 45%;
   height: 45%;
 }
+
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.choice-list__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--ds-radius-btn);
+  background: transparent;
+  color: var(--ds-text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+
+.choice-list__item:hover {
+  background: var(--ds-surface-sunken);
+}
+
+.choice-list__item.is-chosen {
+  background: var(--ds-primary-light);
+}
+
+.choice-list__item:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.choice-list__leading {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.choice-list__text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 5px;
+}
+
+.choice-list__title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.choice-list__description {
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.choice-list__detail {
+  margin: 4px 0 8px;
+}

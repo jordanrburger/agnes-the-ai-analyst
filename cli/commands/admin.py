@@ -1026,6 +1026,18 @@ def update_table(
         data = resp.json()
         updated = data.get("updated") or sorted(payload.keys())
         typer.echo(f"Updated {table_id}: {', '.join(updated)}")
+        warnings = data.get("data_app_share_warnings") or []
+        for warning in warnings:
+            if warning.get("kind") == "linked":
+                typer.echo(
+                    f"Warning: linked app {warning['slug']} is shared and declares an affected package", err=True
+                )
+            else:
+                typer.echo(f"Warning: data app {warning['slug']} is shared in owner identity", err=True)
+        if warnings and data.get("hint"):
+            typer.echo(data["hint"], err=True)
+        if data.get("data_app_share_check") == "failed":
+            typer.echo("Warning: could not check which shared data apps this policy affects", err=True)
         return
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)
