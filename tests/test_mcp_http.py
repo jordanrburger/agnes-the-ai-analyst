@@ -649,11 +649,14 @@ class TestToolRegistration:
             # files(/download).
             "agent_job_files",
             "agent_job_file_download",
+            "agent_session_files",
+            "agent_session_file_download",
             "agent_builder_propose",
             # Agent-as-API monthly usage (agent-api V1b, Task 8). Triple-
             # surface with GET /api/v1/agents/{slug}/usage +
             # `agnes agent usage`.
             "agent_usage",
+            "agent_tools",
             # Agent run history (agent-operations-surface design, wave 1).
             # Triple-surface with GET /api/v1/agents/{slug}/runs and
             # `agnes agent runs`/`agent run`. The acknowledge write has no

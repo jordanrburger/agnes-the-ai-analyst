@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -406,7 +406,9 @@ def test_open_in_full_chat_trusts_the_published_session_status_over_the_local_ma
     monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
     for state in ("running", "awaiting_approval", "awaiting_answer"):
         monkeypatch.setattr(
-            chat_mod, "read_session_status", lambda chat_id, _s=state: {"chat_id": chat_id, "state": _s}
+            chat_mod,
+            "read_session_status",
+            lambda chat_id, _s=state: {"chat_id": chat_id, "state": _s, "at": datetime.now(UTC).isoformat()},
         )
         resp = _open_full(api, companion_id)
         assert resp.status_code == 409, (state, resp.text)
