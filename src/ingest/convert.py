@@ -1685,7 +1685,6 @@ class ExternalReferenceRefused(ConversionError):
 
 
 _RELATIONSHIPS_MEMBER_MAX_BYTES = 1024 * 1024
-_RELATIONSHIPS_NAMESPACE = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _NON_FETCHED_RELATIONSHIP_TYPES = ("/hyperlink",)
 
 
@@ -1700,7 +1699,9 @@ def refuse_external_references(path: Path, filename: str) -> None:
                 if member.file_size > _RELATIONSHIPS_MEMBER_MAX_BYTES:
                     raise ExternalReferenceRefused(filename, "document relationships are unusually large")
                 root = ElementTree.fromstring(archive.read(member))
-                for relationship in root.iter(f"{_RELATIONSHIPS_NAMESPACE}Relationship"):
+                for relationship in root.iter():
+                    if relationship.tag.rpartition("}")[2] != "Relationship":
+                        continue
                     if relationship.get("TargetMode", "").lower() != "external":
                         continue
                     if relationship.get("Type", "").endswith(_NON_FETCHED_RELATIONSHIP_TYPES):
