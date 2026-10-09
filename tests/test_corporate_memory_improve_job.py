@@ -145,3 +145,18 @@ def test_enqueue_direct_improvement_never_raises(monkeypatch):
 
     monkeypatch.setattr(mod, "jobs_repo", boom)
     assert mod.enqueue_direct_improvement() is False
+
+
+def test_a_failing_check_request_never_fails_the_improve_job(monkeypatch):
+    import app.worker.kinds_corporate_memory as mod
+
+    seen = {}
+    _ready(monkeypatch, mod, seen)
+
+    def boom(proposal_ids):
+        raise RuntimeError("checks unavailable")
+
+    monkeypatch.setattr(mod, "request_memory_checks", boom)
+    out = mod.run_corporate_memory_improve({"only": "direct"})
+    assert out["status"] == "ok"
+    assert out["checks"] == {"status": "error", "reason": "internal_error"}

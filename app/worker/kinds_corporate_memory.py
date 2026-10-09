@@ -74,4 +74,9 @@ def run_corporate_memory_improve(payload: dict) -> dict:
         embed=default_embedder(),
         direct_only=direct_only,
     )
-    return {"status": "ok", **stats, "checks": request_memory_checks(stats.get("proposal_ids") or [])}
+    try:
+        checks = request_memory_checks(stats.get("proposal_ids") or [])
+    except Exception:
+        logger.exception("memory-improvement: requesting checks for the new proposals failed")
+        checks = {"status": "error", "reason": "internal_error"}
+    return {"status": "ok", **stats, "checks": checks}
