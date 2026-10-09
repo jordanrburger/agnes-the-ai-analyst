@@ -866,6 +866,19 @@ from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, i
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
 
+def _embedded_view(request: Any) -> dict[str, Any] | None:
+    from app.middleware.frame_embedding import embedded_page, pane_patterns
+
+    scope = getattr(request, "scope", None)
+    page = embedded_page(scope) if isinstance(scope, dict) else None
+    if page is None:
+        return None
+    return {"section": page.section, "pane": pane_patterns(page)}
+
+
+templates.env.globals["embedded_view"] = _embedded_view
+
+
 # The ONE default behind `library.show_unverified_trust`, read off the registry
 # rather than restated at each read site. Three callsites resolve this flag (the
 # Jinja global below plus /library and the store-item detail route), and each
@@ -2025,6 +2038,13 @@ async def me_activity_page(
 async def me_stats_redirect(request: Request):
     """Legacy redirect — ``/me/stats`` → ``/me/activity``."""
     return RedirectResponse(url="/me/activity", status_code=301)
+
+
+@router.get("/notifications", response_class=HTMLResponse)
+async def notifications_redirect(request: Request, user: dict = Depends(get_current_user)):
+    """Redirect the Notifications page's old address to the Inbox, keeping its query."""
+    query = request.url.query
+    return RedirectResponse(url="/inbox?" + query if query else "/inbox", status_code=308)
 
 
 @router.get("/activity", response_class=HTMLResponse)

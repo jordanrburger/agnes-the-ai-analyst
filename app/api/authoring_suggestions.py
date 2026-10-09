@@ -36,6 +36,7 @@ from pydantic import BaseModel
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_studio_enabled
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.web.studio import STUDIO_DOMAINS, get_domain
 
 
@@ -372,6 +373,7 @@ async def list_suggestions(
 
 
 @admin_router.post("/authoring-suggestions/{sid}/approve", response_model=ResolveResult)
+@refreshes_admin_queue
 async def approve_suggestion(
     sid: str,
     body: ResolveBody,
@@ -411,6 +413,7 @@ async def approve_suggestion(
 
 
 @admin_router.post("/authoring-suggestions/{sid}/reject", response_model=ResolveResult)
+@refreshes_admin_queue
 async def reject_suggestion(
     sid: str,
     body: ResolveBody,

@@ -1,6 +1,10 @@
 import { Button, Sheet } from '@keboola/design'
 import { X } from '@keboola/design/icons'
-import { useRef, type ReactNode } from 'react'
+import { useContext, useRef, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { InlineSidePanelContext, usePaneHost } from './PaneHost'
+import { spaPortalContainer } from './spaPortalContainer'
+import { useElementWidth } from './useElementWidth'
 
 export interface SidePanelProps {
   open: boolean
@@ -26,10 +30,21 @@ const PANEL_STYLE = {
   wide: { width: 'min(46rem, 100vw)' },
 } as const
 
-function spaPortalContainer(): HTMLElement | undefined {
-  if (typeof document === 'undefined') return undefined
-  return document.querySelector<HTMLElement>('[data-agnes-spa-portal]') ?? undefined
-}
+const CONTAINED_WIDTH = {
+  default: 'min(37.5rem, 100%)',
+  wide: 'min(46rem, 100%)',
+} as const
+
+const PANE_NARROW = 720
+
+const SCRIM_STYLE = {
+  position: 'absolute',
+  inset: 0,
+  zIndex: 0,
+  pointerEvents: 'auto',
+  background: 'color-mix(in srgb, var(--ds-text-primary) 28%, transparent)',
+} as const
+
 export function SidePanel({
   open,
   onOpenChange,
@@ -43,6 +58,11 @@ export function SidePanel({
   size = 'default',
   lockEscape = false,
 }: SidePanelProps) {
+  const host = usePaneHost()
+  const inline = useContext(InlineSidePanelContext)
+  const contained = host !== null
+  const paneWidth = useElementWidth(host?.element ?? null)
+  const narrowPane = contained && paneWidth > 0 && paneWidth < PANE_NARROW
   const openerRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(open)
   if (open && !wasOpenRef.current) {
@@ -51,12 +71,65 @@ export function SidePanel({
   }
   wasOpenRef.current = open
 
+  if (inline) {
+    if (!open) return null
+    return (
+      <div data-inline-side-panel>
+        {subtitle && <div className="tw:px-6 tw:pt-4 tw:text-sm">{subtitle}</div>}
+        <div style={{ padding: '0 18px' }}>{children}</div>
+        {footer && (
+          <div
+            style={{
+              position: 'sticky',
+              bottom: 0,
+              background: 'var(--ds-surface)',
+              borderTop: '1px solid var(--ds-border)',
+              padding: '12px 24px',
+            }}
+          >
+            {footer}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={onOpenChange} modal={!contained}>
+      {contained && open && host.element && !narrowPane
+        ? createPortal(
+            <div
+              data-pane-scrim
+              aria-hidden
+              style={SCRIM_STYLE}
+              onClick={() => onOpenChange(false)}
+            />,
+            host.element,
+          )
+        : null}
       <Sheet.Content
         side="right"
-        container={spaPortalContainer()}
-        style={PANEL_STYLE[size]}
+        container={contained ? (host.element ?? undefined) : spaPortalContainer()}
+        hideOverlay={contained}
+        style={
+          contained
+            ? {
+                position: 'absolute',
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 'auto',
+                zIndex: 1,
+                width: narrowPane ? '100%' : CONTAINED_WIDTH[size],
+                maxWidth: 'none',
+                height: '100%',
+                pointerEvents: 'auto',
+              }
+            : PANEL_STYLE[size]
+        }
+        onInteractOutside={(event) => {
+          if (contained) event.preventDefault()
+        }}
         onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

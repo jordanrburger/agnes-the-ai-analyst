@@ -1036,6 +1036,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_attention",
     "notifications_list",
     "notification_mark_read",
+    "notification_mark_unread",
     # Owner-wide schedule listing — triple-surface with
     # GET /api/v1/agent-schedules + `agnes agent schedule list`.
     "agent_schedules",
@@ -7889,6 +7890,25 @@ def register_foundation_tools(
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}{path}", params={"section": section} if section else None, headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True, title="Update Notification As Unread")
+    async def notification_mark_unread(notification_id: str) -> dict:
+        """Mark one of your notifications as unread again.
+
+        Args:
+            notification_id: The item's ``id`` from ``notifications_list``.
+
+        Returns ``{"id", "read": false}``. Mirrors
+        ``POST /api/notifications/{id}/unread`` and ``agnes notifications unread``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/notifications/{_path_segment(notification_id)}/unread",
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()

@@ -7075,8 +7075,11 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 - /api/notifications
 - /api/notifications/unread-count
+- /api/notifications/{notification_id}
 - /api/notifications/{notification_id}/read
+- /api/notifications/{notification_id}/unread
 - /api/notifications/read-all
+- /api/notifications/seen
 
   The caller's own notification inbox: what happened, why they got it, and
   where to act. Only the caller's rows; no admin view of anyone else's inbox.
@@ -7088,12 +7091,14 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
   `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
   — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at, resolved_at, resolution, needs_you}], next_cursor}`,
+  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you}], next_cursor}`,
   most recent activity first (`coalesce(resolved_at, created_at) desc, id
   desc`, so a handled item sorts by when it was handled). `needs_you` is
   true while the item asks the caller to do something not done yet;
   `section=needs_you` lists only those, `section=updates` everything else.
-  `resolved_at`/`resolution` say when and how the work was handled. `limit` is 1-200; pass the previous page's `next_cursor` as
+  `resolved_at`/`resolution` say when and how the work was handled; when the
+  caller handled it, `resolved_by_you` is true and a resolution naming the
+  actor reads "... by you" instead of the caller's own name. `limit` is 1-200; pass the previous page's `next_cursor` as
   `before` (null on the last page; a malformed cursor is `400
   invalid_cursor`). `reason` is derived from `kind` ("You own this
   artifact", "You were mentioned", …). `url` is an in-app path or an
@@ -7105,8 +7110,15 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
   needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
-  open to-dos, `needs_you_new` the unread ones among them, `updates_unread`
-  unread updates; `count` is every unread, unhandled item.
+  open to-dos, `needs_you_new` the open to-dos that arrived or came back
+  after the caller last called `POST /api/notifications/seen` (every one
+  until the first call), whether read or not, `updates_unread` unread
+  updates; `count` is every unread, unhandled item.
+
+  `POST /api/notifications/seen` — `204` with no body: records that the
+  caller has just looked at the Inbox. Only `needs_you_new` moves; no item
+  becomes read. Idempotent, caller-scoped, no request body. Audited as
+  `notification.seen`. UI-only: no CLI command and no MCP tool.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the
@@ -7117,11 +7129,30 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
   request, only in `section` when given; items arriving meanwhile stay
   unread. Audited as `notification.read_all`.
 
+  `POST /api/notifications/{notification_id}/unread` — `200 {id, read:
+  false}`; idempotent; `404 notification_not_found` for an id that is not the
+  caller's. Audited as `notification.unread`.
+
+  `DELETE /api/notifications/{notification_id}` — `204` with no body;
+  `404 notification_not_found` for an id that is not the caller's; `409` with
+  a plain sentence when the item still waits on the caller (work that needs
+  them cannot be deleted until it is handled). Audited as
+  `notification.delete`.
+
+  `DELETE /api/notifications?section=updates&read=true` — `200 {deleted}`:
+  deletes every update the caller has already read; unread updates and work
+  that still needs them are kept. `section` must be `updates` and `read`
+  must be `true` (`422` / `400` otherwise). Audited as
+  `notification.delete_read`.
+
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
   [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
-  `agnes notifications read <id>|--all [--needs-you|--updates]`. MCP:
+  `agnes notifications read <id>|--all [--needs-you|--updates]`,
+  `agnes notifications unread <id>`,
+  `agnes notifications delete <id>|--read --updates`. MCP:
   `notifications_list` (with `before` and `section`), `notification_mark_read`
-  (with `section` alongside `all`).
+  (with `section` alongside `all`), `notification_mark_unread`. Deleting has
+  no MCP tool.
 
 ### `/api/query` — Data queries
 

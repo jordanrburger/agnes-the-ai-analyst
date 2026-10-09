@@ -5,6 +5,8 @@ import logging
 import re
 from datetime import UTC, datetime
 
+from src.notification_wording import person_name, row_body
+
 logger = logging.getLogger(__name__)
 
 OWNER_DAILY_NOTIFY_CAP = 20
@@ -122,7 +124,8 @@ def _notify_owner(request_id: str) -> None:
             "artifact_id": artifact["id"],
             "request_id": request["id"],
             "url": f"/artifacts/{artifact['id']}#access-requests",
-            "title": f"{name} requests access to “{title}”",
+            "title": title,
+            "body": row_body("Wants access", person_name(requester)),
             "event_key": f"access_request:{request['id']}:created",
             "target_type": "artifact_access_request",
             "target_id": request["id"],
@@ -169,7 +172,8 @@ def _notify_declined(request: dict) -> None:
             str(requester["id"]),
             {
                 "kind": "artifact_access_request_declined",
-                "title": DECLINED_SENTENCE.rstrip("."),
+                "title": "Access request",
+                "body": "Declined",
                 "event_key": f"access_request:{request['id']}:declined",
                 "target_type": "artifact_access_request",
                 "target_id": request["id"],

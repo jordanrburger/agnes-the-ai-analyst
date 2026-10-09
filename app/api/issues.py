@@ -47,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import get_current_user
 from app.file_response import DisconnectAwareFileResponse
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.issue_file_links import LINK_PATH_PREFIX, links_available, size_in_mb
 from app.utils import get_data_dir
 from src import url_safety
@@ -1571,6 +1572,7 @@ async def list_issue_queue(
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")
+@refreshes_admin_queue
 async def resolve_issue(
     issue_id: str,
     body: IssueResolve,

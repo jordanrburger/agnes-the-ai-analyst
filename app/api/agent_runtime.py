@@ -83,6 +83,7 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
+from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
@@ -90,10 +91,9 @@ from app.auth.dependencies import (
     require_human_credential,
     require_session_token,
 )
-from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
-from app.auth.session_binding import request_chat_session_id
 from app.auth.public_url import shareable_origin
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -121,8 +121,8 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
-    end_reason,
     completion_verified,
+    end_reason,
     failure_attention_reason,
     fix_for,
     needs_attention,
@@ -131,8 +131,9 @@ from src.agent_runs import (
     unattended_denial_outcome,
     unattended_denied_tool,
 )
-from src.audit_helpers import log_safe
 from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
+from src.audit_helpers import log_safe
+from src.notification_wording import person_name
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -2038,7 +2039,12 @@ async def acknowledge_agent_run(
     repo = agent_runs_repo()
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
-        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
+        resolve_if_settled(
+            row.get("trigger_ref"),
+            principal.user["id"],
+            f"Dismissed by {person_name(principal.user)}",
+            by_user_id=str(principal.user["id"]),
+        )
     acknowledged = _load_own_run(principal.agent, run_id)
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
@@ -2402,7 +2408,9 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
-    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
+    resolve_schedule_attention(
+        schedule_id, f"Dismissed by {person_name(user)}", owner_id=user["id"], by_user_id=str(user["id"])
+    )
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
