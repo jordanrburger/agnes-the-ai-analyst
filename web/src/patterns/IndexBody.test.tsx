@@ -13,6 +13,19 @@ const rows: Row[] = [
 ]
 
 describe('IndexBody selected row', () => {
+  it('explains an empty search result when the page names no message', () => {
+    render(
+      <IndexBody<Row>
+        columns={[{ id: 'name', header: 'Name', cell: (row: Row) => row.name }]}
+        rows={[]}
+        rowKey={(row: Row) => row.id}
+        state="nothing_found"
+        messages={{ loading: 'Loading', empty: 'Empty' }}
+      />,
+    )
+    expect(screen.getByText('Nothing matches this search.')).toBeInTheDocument()
+  })
+
   it('marks the selected row in the table and in cards', () => {
     const props = {
       columns: [{ id: 'name', header: 'Name', cell: (row: Row) => row.name }],

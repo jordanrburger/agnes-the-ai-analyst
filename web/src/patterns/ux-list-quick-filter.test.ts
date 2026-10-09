@@ -113,6 +113,11 @@ function exemptions(): Record<string, Exemption> {
 describe('list-quick-filter: detector', () => {
   const imports = "import { IndexPage, IndexSection } from '../../patterns'\n"
 
+  it('does not accept a spread as search: search is passed explicitly', () => {
+    const source = `${imports}const A = (p: P) => <IndexPage {...p} header={h} query={q} body={b} />`
+    expect(listsWithoutSearch(source)).toEqual([{ tag: 'IndexPage', line: 2 }])
+  })
+
   it('flags an IndexPage with a query and no search', () => {
     const source = `${imports}const A = () => <IndexPage header={h} query={q} body={b} />`
     expect(listsWithoutSearch(source)).toEqual([{ tag: 'IndexPage', line: 2 }])

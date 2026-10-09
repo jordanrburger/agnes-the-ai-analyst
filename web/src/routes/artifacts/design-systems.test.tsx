@@ -110,6 +110,13 @@ function mount({
 }
 
 describe('DesignSystemsRoute', () => {
+  it('filters design systems and explains a miss', async () => {
+    mount()
+    await screen.findByText('Acme brand')
+    await userEvent.type(screen.getByLabelText('Filter design systems'), 'zzz-no-such-system')
+    expect(await screen.findByText('No design system matches this filter.')).toBeInTheDocument()
+  })
+
   it('renders one card per design system with its badges and owner', async () => {
     mount()
     await screen.findByText('Acme brand')

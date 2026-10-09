@@ -178,6 +178,8 @@ function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
   }
 }
 
+const NOTHING_FOUND = 'Nothing matches this search.'
+
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
   loading: 'loading',
   empty: 'empty',
@@ -220,7 +222,9 @@ export function IndexBody<T>({
   }, [view])
   const colSpan = columns.length + (rowActions ? 1 : 0)
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
-  const message = messageKey ? messages[messageKey] : undefined
+  const message = messageKey
+    ? (messages[messageKey] ?? (messageKey === 'nothingFound' ? NOTHING_FOUND : undefined))
+    : undefined
   const renderCard = (row: T, keyPrefix = '') => (
     <article
       className={[

@@ -151,6 +151,7 @@ function SemanticSourcesRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading semantic sources…',
+          nothingFound: 'No semantic source matches this filter.',
           empty: (
             <>
               <div>

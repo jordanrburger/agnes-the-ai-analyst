@@ -136,6 +136,7 @@ function DesignSystemsRoute() {
         rowKey: (row) => row.id,
         messages: {
           loading: 'Loading design systems…',
+          nothingFound: 'No design system matches this filter.',
           empty: (
             <>
               <div className="big">No design systems yet.</div>

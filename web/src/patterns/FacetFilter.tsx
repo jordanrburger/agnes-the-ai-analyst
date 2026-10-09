@@ -164,10 +164,6 @@ interface CatOptionsProps {
   onFilter: () => void
 }
 
-/** One category's options — with `setupCatSearch`'s field when there are
-    more than six. The field narrows the OPTIONS, never the rows; a miss is
-    `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
-    clears it rather than closing the menu. */
 function CatOptions({
   label,
   match,
