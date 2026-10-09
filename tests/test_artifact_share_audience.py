@@ -176,5 +176,27 @@ def test_authenticated_http_share_state_serializes_audience(seeded_app, monkeypa
     assert resp.json()["audience"] == audience
 
 
+def test_http_put_share_state_reports_the_same_audience_as_get(seeded_app, monkeypatch):
+    _install(monkeypatch, {"visibility": "instance", "instance_audience": "everyone"})
+    _stub_share_state_helpers(monkeypatch)
+    written = {
+        "visibility": "workspace",
+        "group_ids": ["g1"],
+        "pending_group_ids": [],
+        "queued_group_ids": [],
+        "added": [],
+        "removed": [],
+    }
+    monkeypatch.setattr(sharing, "_locked_validate_and_write_shares", lambda *a, **k: (written, None))
+    monkeypatch.setattr(sharing, "_after_share_commit", lambda *a, **k: None)
+    monkeypatch.setattr(sharing, "_emit_share_telemetry", lambda *a, **k: None)
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    client = seeded_app["client"]
+    put = client.put("/api/sharing/artifact/A1", json={"group_ids": ["g1"]}, headers=headers)
+    assert put.status_code == 200, put.text
+    got = client.get("/api/sharing/artifact/A1", headers=headers)
+    assert put.json()["audience"] == got.json()["audience"] == "everyone"
+
+
 def test_unauthenticated_http_share_state_is_refused(seeded_app):
     assert seeded_app["client"].get("/api/sharing/artifact/A1").status_code in (401, 403)

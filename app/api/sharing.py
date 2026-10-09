@@ -1235,6 +1235,7 @@ async def put_share_state(
         "resource_id": resource_id,
         "visibility": result["visibility"],
         "group_ids": result["group_ids"],
+        "audience": artifact_audience(resource_id) if resource_type == "artifact" else None,
         "pending_group_ids": result["pending_group_ids"],
         "levels": levels,
         "users": users,
