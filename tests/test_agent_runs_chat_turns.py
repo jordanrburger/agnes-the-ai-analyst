@@ -677,11 +677,6 @@ class TestATurnThatEndsBadlyStillEndsItsRun:
         assert closed["status"] == "failed" and closed["error_code"] == "no_answer"
 
     def test_the_next_turn_opens_once_the_one_it_queued_behind_closes(self, manager, runs_repo):
-        """A co-driver's message landing mid-turn queues behind the one
-        executing instead of stealing its run (finding 9): the first run
-        stays open until its OWN `done` arrives, and only then does the
-        queued turn's run open."""
-
         async def _run():
             session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")
             live = _attach_live(manager, session.id, "u@x")
@@ -960,11 +955,6 @@ class TestEveryRespawnFailureEndsTheRunToo:
 
 
 class TestTwoParticipantsSendingAtOnce:
-    """`LiveSession` holds exactly ONE EXECUTING turn at a time. Whichever
-    delivery reaches the stdin lock first opens its own run immediately;
-    the other queues behind it (finding 9) rather than stealing it, and
-    opens its own run only once the first one's `done` arrives."""
-
     def test_the_second_arrivals_run_opens_once_the_first_ones_closes(self, manager, runs_repo):
         async def _run():
             session = await manager.create_session(user_email="u@x", surface=Surface.WEB, agent_id="ag_1")

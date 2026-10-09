@@ -280,11 +280,6 @@ def test_close_turn_republishes_with_ended_at_set_and_keeps_ids(manager: ChatMan
 
 
 def test_a_second_message_mid_turn_is_queued_behind_the_open_span(manager: ChatManager, otel_exporter):  # noqa: F811
-    """A co-driver's message landing before the answer queues behind the
-    executing turn instead of stealing its span (finding 9) — the executing
-    turn's span stays open, unstolen, until its own `done` arrives, at which
-    point it closes and the queued turn's own span opens."""
-
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_live(manager, s.id, "u@x", FakeWS())

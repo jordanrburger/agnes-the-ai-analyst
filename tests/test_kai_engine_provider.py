@@ -4759,11 +4759,6 @@ def test_a_stop_drops_a_continuation_already_queued_behind_it():
 
 
 def test_a_dropped_continuation_does_not_misattribute_a_later_real_turns_done():
-    """Dropping a queued continuation must not silently vanish from the
-    queue: the manager's ``turns_undone`` still expects a ``done`` for its
-    turn_id, so a later real turn queued behind it (not itself cancelled)
-    must still get its own, un-shifted ``done`` once its turn comes."""
-
     async def _run():
         from app.chat import kai_engine_provider as kep
 
@@ -4811,13 +4806,6 @@ def test_a_dropped_continuation_does_not_misattribute_a_later_real_turns_done():
 
 
 def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_earlier(tmp_path, monkeypatch):
-    """A continuation can be requested (and round-tripped by the manager)
-    well before an interrupt lands on some OTHER, independently queued turn
-    that started after it. By the time that happens the continuation's own
-    ``user_msg`` was never buffered into ``_pending_msgs`` for the
-    interrupt's list-filter to catch (TLA+ ``ChatTurn.tla``'s
-    ``NoContinuationRightAfterStop``) -- ``_start_turn``'s epoch check must
-    refuse it anyway."""
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
@@ -4994,7 +4982,7 @@ def test_a_persistent_coordination_outage_still_completes_delivery(tmp_path, mon
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
-    monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id: {})
+    monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id, **kwargs: {})
     monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress, **kwargs: None)
     full_text = "x" * 5000
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
@@ -5142,7 +5130,7 @@ def test_an_expired_in_memory_cursor_is_not_reused_past_its_ttl(tmp_path, monkey
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     full_text = "x" * 5000
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
-    monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id: {})
+    monkeypatch.setattr(sandbox_uploads, "load_sidecar_progress", lambda chat_id, **kwargs: {})
     monkeypatch.setattr(sandbox_uploads, "save_sidecar_progress", lambda chat_id, progress, **kwargs: None)
 
     async def _run():
@@ -5175,6 +5163,65 @@ def test_an_expired_in_memory_cursor_is_not_reused_past_its_ttl(tmp_path, monkey
 
         names = [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])]
         assert names == ["cim.pdf.part1.txt"], "an abandoned in-memory cursor must not resume mid-document"
+
+    asyncio.run(_run())
+
+
+def test_a_stored_cursor_outside_a_lowered_live_ttl_is_not_resumed(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    full_text = "x" * 5000
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: full_text)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory([]),
+            transport=engine,
+            chat_config=ChatConfig(sidecar_progress_ttl_hours=24),
+        )
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+
+        handle = await provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        trailing = await _read_trailing(handle)
+        (continuation,) = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+        await handle.kill()
+
+        real_time = time.time
+        monkeypatch.setattr(sandbox_uploads.time, "time", lambda: real_time() + 2 * 3600)
+
+        second_provider = KaiEngineProvider(
+            base_url="http://engine:3000",
+            mint=_mint_factory([]),
+            transport=engine,
+            chat_config=ChatConfig(sidecar_progress_ttl_hours=1),
+        )
+        second_handle = await second_provider.spawn(
+            workdir=session_dir,
+            env={"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"},
+            argv=[],
+        )
+        await _send(second_handle, {"type": "user_msg", "text": continuation["text"]})
+        await _drain_until_done(second_handle)
+        await second_handle.kill()
+
+        names = [p["filename"] for p in _file_parts(engine.chat_requests[1]["body"])]
+        assert names == ["cim.pdf.part1.txt"], (
+            "a durably-stored cursor must not survive a live TTL reduction, even while the backend's own key is"
+            " still unexpired"
+        )
 
     asyncio.run(_run())
 

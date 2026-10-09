@@ -441,6 +441,23 @@ def test_a_document_too_large_even_in_parts_is_capped_not_endless(uploads, monke
     assert "was not sent" in sidecar_note([sidecar])
 
 
+def test_a_lowered_part_cap_refuses_a_resumed_document_instead_of_sending_one_more_chunk(
+    uploads, monkeypatch, fresh_extractions
+):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "x" * 10_000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+    progress = {entry.name: {"stamp": list(entry.stamp), "offset": 4096, "part": 2}}
+
+    plan = text_sidecars([entry], _room(2048), progress=progress, max_parts=2)
+
+    assert plan.sidecars == []
+    assert plan.failed == [entry]
+    assert plan.progress_updates[entry.name] is None
+
+
 def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars

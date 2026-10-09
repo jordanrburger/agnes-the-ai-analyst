@@ -1485,7 +1485,7 @@ class KaiEngineHandle:
                     else {}
                 )
                 sidecar_progress = _reconcile_sidecar_progress(
-                    sandbox_uploads.load_sidecar_progress(self._chat_id), live_memory
+                    sandbox_uploads.load_sidecar_progress(self._chat_id, max_age_s=memory_ttl_s), live_memory
                 )
                 plan = sandbox_uploads.text_sidecars(
                     unreported,

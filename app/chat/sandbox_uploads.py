@@ -61,6 +61,7 @@ import json
 import logging
 import re
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -558,7 +559,7 @@ def _sidecar_progress_key(chat_id: str) -> str:
     return f"kai:sidecar-progress:{chat_id}"
 
 
-def load_sidecar_progress(chat_id: str) -> dict[str, dict]:
+def load_sidecar_progress(chat_id: str, *, max_age_s: float | None = None) -> dict[str, dict]:
     if not chat_id:
         return {}
     try:
@@ -572,9 +573,24 @@ def load_sidecar_progress(chat_id: str) -> dict[str, dict]:
         return {}
     try:
         loaded = json.loads(raw)
-        return loaded if isinstance(loaded, dict) else {}
+        if not isinstance(loaded, dict):
+            return {}
     except (ValueError, TypeError):
         return {}
+    if max_age_s is None:
+        return loaded
+    now = time.time()
+    fresh: dict[str, dict] = {}
+    for name, entry in loaded.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            saved_at = float(entry["saved_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if now - saved_at <= max_age_s:
+            fresh[name] = entry
+    return fresh
 
 
 def save_sidecar_progress(
@@ -586,7 +602,8 @@ def save_sidecar_progress(
         from app.coordination.factory import coordination
 
         if progress:
-            coordination().kv_set(_sidecar_progress_key(chat_id), json.dumps(progress), ttl_s=ttl_s)
+            stamped = {name: {**entry, "saved_at": time.time()} for name, entry in progress.items()}
+            coordination().kv_set(_sidecar_progress_key(chat_id), json.dumps(stamped), ttl_s=ttl_s)
         else:
             coordination().kv_delete(_sidecar_progress_key(chat_id))
     except Exception:
@@ -666,6 +683,10 @@ def text_sidecars(
                 resuming = True
             except (KeyError, TypeError, ValueError):
                 pass
+        if resuming and part >= max_parts:
+            failed.append(entry)
+            progress_updates[entry.name] = None
+            continue
         if not channel_has_room or not has_text_sidecar_extension(entry.name):
             failed.append(entry)
             continue
