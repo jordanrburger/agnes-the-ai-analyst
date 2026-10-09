@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import { StateView } from '.'
 import {
-  WORKSPACE_AREAS,
   WORKSPACE_ATTENTION,
   WORKSPACE_HISTORY,
   WORKSPACE_ITEMS,
@@ -27,7 +26,6 @@ function Page(props: Partial<SettingsOverviewProps<WorkspaceSettings>>) {
       nav={() => workspaceNav('overview')}
       attention={() => WORKSPACE_ATTENTION}
       setup={() => WORKSPACE_SETUP}
-      areas={() => WORKSPACE_AREAS}
       history={() => WORKSPACE_HISTORY}
       historyHref="/settings/history"
       search={{

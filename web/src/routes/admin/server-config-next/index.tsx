@@ -3,7 +3,6 @@ import { createFileRoute } from '@tanstack/react-router'
 import { HISTORY_QUERY_KEY } from '../../../features/admin-server-config/api'
 import { answers, SYNONYMS } from '../../../features/admin-server-config/copy'
 import {
-  areaCards,
   attentionItems,
   HISTORY_HREF,
   historyEntries,
@@ -36,7 +35,6 @@ function ServerConfigOverviewRoute() {
       nav={(data) => navFor(data, overview.data, 'overview')}
       attention={() => attentionItems(overview.data)}
       setup={() => setupSteps(overview.data)}
-      areas={(data) => areaCards(data, overview.data)}
       restart={restart}
       history={(data) => historyEntries(data, history.data)}
       loadState={{

@@ -1,4 +1,4 @@
-import type { AreaCard, AttentionItem, SetupStep } from '../SettingsOverview'
+import type { AttentionItem, SetupStep } from '../SettingsOverview'
 import type { AreaNavProps, HistoryEntry, SearchEntry, SettingItem } from '../settingsParts'
 
 export interface WorkspaceSettings {
@@ -142,7 +142,18 @@ export const WORKSPACE_ITEMS: SettingItem[] = [
   },
 ]
 
-export const WORKSPACE_AREAS: AreaCard[] = [
+export const WORKSPACE_AREAS: {
+  id: string
+  name: string
+  about: string
+  tone: 'ok' | 'warn' | 'bad' | 'off'
+  summary: string
+  href: string
+  essentials: number
+  more: number
+  connections?: number
+  operator?: boolean
+}[] = [
   {
     id: 'access',
     name: 'Sign-in & access',

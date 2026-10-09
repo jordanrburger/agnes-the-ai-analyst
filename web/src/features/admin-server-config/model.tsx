@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import type { AreaCard, AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
+import type { AttentionItem, SetupStep } from '../../patterns/SettingsOverview'
 import {
   settingAnchor,
   shownValue,
@@ -204,29 +204,6 @@ export function navFor(
       operator: a.operator,
     })),
   }
-}
-
-export function areaCards(
-  data: SettingsResponse,
-  overview: OverviewResponse | undefined,
-): AreaCard[] {
-  return data.areas.map((a) => {
-    const rows = data.settings.filter((s) => s.area === a.id)
-    const essentials = rows.filter((s) => s.essential !== null && s.essential !== undefined).length
-    const cards = data.cards.filter((c) => c.area === a.id && c.group !== 'Not active').length
-    return {
-      id: a.id,
-      name: a.name,
-      about: a.about,
-      tone: overview?.areas[a.id]?.status ?? 'off',
-      summary: overview?.areas[a.id]?.summary ?? '',
-      href: areaHref(a.id),
-      essentials,
-      more: rows.length - essentials,
-      connections: cards,
-      operator: a.operator,
-    }
-  })
 }
 
 export function attentionItems(overview: OverviewResponse | undefined): AttentionItem[] {

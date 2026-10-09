@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { HISTORY_QUERY_KEY } from '../../../features/admin-server-config/api'
-import { areaCards, historyEntries, navFor } from '../../../features/admin-server-config/model'
+import { historyEntries, navFor } from '../../../features/admin-server-config/model'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
@@ -30,7 +30,6 @@ function ServerConfigHistoryRoute() {
       })}
       nav={(data) => navFor(data, overview.data, 'history')}
       attention={() => []}
-      areas={(data) => areaCards(data, overview.data)}
       restart={restart}
       history={(data) => historyEntries(data, history.data)}
       loadState={{

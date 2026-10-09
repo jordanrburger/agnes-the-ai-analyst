@@ -1,4 +1,4 @@
-import { Button, Card, Select } from '@keboola/design'
+import { Button, Select } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -13,7 +13,6 @@ import {
   SearchResults,
   SettingsFrame,
   useOpenTopResult,
-  Tag,
   type AreaNavProps,
   type HistoryEntry,
   type RestartState,
@@ -36,20 +35,6 @@ export interface SetupStep {
   href: string
 }
 
-export interface AreaCard {
-  id: string
-  name: string
-  about: string
-  tone: 'ok' | 'warn' | 'bad' | 'off'
-  summary: string
-  href: string
-  essentials: number
-  /** Settings under Advanced; matches the area page's count. */
-  more: number
-  connections?: number
-  operator?: boolean
-}
-
 export type LoadState = 'ready' | 'loading' | 'failed'
 
 export interface SettingsOverviewProps<T> {
@@ -59,7 +44,6 @@ export interface SettingsOverviewProps<T> {
   nav: (data: T) => AreaNavProps
   attention: (data: T) => AttentionItem[]
   setup?: (data: T) => SetupStep[]
-  areas: (data: T) => AreaCard[]
   restart?: (data: T) => RestartState
   /** The latest few changes (overview) or all of them (history). */
   history?: (data: T) => HistoryEntry[] | undefined
@@ -81,7 +65,6 @@ function OverviewBody<T>({
   nav,
   attention,
   setup,
-  areas,
   restart,
   history,
   historyHref,
@@ -113,7 +96,6 @@ function OverviewBody<T>({
       })),
   ]
   const entries = history?.(data)
-  const cards = areas(data)
   const searching = !!search && query.trim() !== ''
 
   let content: ReactNode
@@ -246,33 +228,6 @@ function OverviewBody<T>({
             </p>
           )}
         </SectionCard>
-        <section className="settings__areas" aria-label="Areas">
-          {cards.map((a) => (
-            <Card
-              key={a.id}
-              bordered
-              padding="none"
-              className="settings__area-card"
-              data-operator={a.operator || undefined}
-            >
-              <AppLink href={a.href} className="settings__area-link">
-                <span className="settings__area-head">
-                  <strong>{a.name}</strong>
-                  {(a.tone === 'bad' || a.tone === 'warn') && (
-                    <Tag tone={a.tone === 'bad' ? 'danger' : 'warn'}>Needs attention</Tag>
-                  )}
-                  {a.operator && (
-                    <span className="settings__tag" data-tone="muted">
-                      For operators
-                    </span>
-                  )}
-                </span>
-                <span className="settings__area-summary">{a.summary}</span>
-                <span className="settings__hint">{a.about}</span>
-              </AppLink>
-            </Card>
-          ))}
-        </section>
         {entries && entries.length > 0 && (
           <SectionCard
             id="recent"

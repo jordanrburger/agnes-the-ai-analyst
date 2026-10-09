@@ -9,7 +9,6 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  WORKSPACE_AREAS,
   WORKSPACE_ATTENTION,
   WORKSPACE_HISTORY,
   WORKSPACE_ITEMS,
@@ -29,7 +28,6 @@ function props(overrides: Partial<SettingsOverviewProps<WorkspaceSettings>> = {}
     nav: () => workspaceNav('overview'),
     attention: () => WORKSPACE_ATTENTION,
     setup: () => WORKSPACE_SETUP,
-    areas: () => WORKSPACE_AREAS,
     history: () => WORKSPACE_HISTORY,
     historyHref: '/settings/history',
     search: {
@@ -138,11 +136,11 @@ describe('SettingsOverview', () => {
     expect(screen.queryByRole('heading', { name: 'Finish setting up' })).toBeNull()
   })
 
-  it('has one card per area that opens the area inside the app', async () => {
+  it('leaves areas to the sidebar, which opens them inside the app', async () => {
     const router = renderOverview(props())
-    const areas = await screen.findByRole('region', { name: 'Areas' })
-    const link = within(areas).getByRole('link', { name: /Look & feel/ })
-    expect(link).toHaveTextContent('Acme Analytics')
+    await screen.findByRole('heading', { name: 'Needs attention' })
+    expect(screen.queryByRole('region', { name: 'Areas' })).toBeNull()
+    const link = screen.getAllByRole('link', { name: /Look & feel/ })[0] as HTMLElement
     await userEvent.click(link)
     await waitFor(() => expect(router.state.location.pathname).toBe('/settings/look'))
     expect(await screen.findByText('Area page')).toBeInTheDocument()
