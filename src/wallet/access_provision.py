@@ -198,9 +198,9 @@ def sync_projection(access_id: str) -> None:
             enabled=enabled,
         )
         repo.set_projection_enabled(access_id, enabled, conn=conn)
-    mcp_source_health.record_creator(
-        access["mcp_source_id"], "agent", access.get("buying_agent_id"), funded_by=access.get("manager_user_id")
-    )
+    current = repo.active_credential(access_id)
+    payer = current["payer_user_id"] if current else access.get("manager_user_id")
+    mcp_source_health.record_creator(access["mcp_source_id"], "agent", access.get("buying_agent_id"), funded_by=payer)
     mcp_source_health.reset_for(access["mcp_source_id"])
     if active is None or active["projection_done"]:
         return
