@@ -62,3 +62,96 @@ only adds a round trip.
 **Why:** Flips touch the shared route registry; one batch is one conflict
 instead of one per page.
 **Source:** `docs/superpowers/specs/2026-10-09-spa-rewrite-acceleration-design.md`
+
+### D6: Which pages stay Jinja for good?
+
+**Answer:** None. Every page is ported, including `/login*`, `/auth/logout`,
+`/privacy`, `/slack/bind` and `/_debug/error-surfaces`. A page with an open
+blocker (sign-in, logout) is resolved first and ported last.
+**Why:** The migration ends with no Jinja page left, not with a list of
+exceptions.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q1)
+
+### D7: Can an SPA route be public (signed out)?
+
+**Answer:** Yes. A route record may carry `public: true`; the shell then
+serves the page without a session and the page renders its signed-out variant.
+**Why:** `/setup`, `/auth/password/setup` and `/auth/password/reset` are
+reached before sign-in.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q2)
+
+### D8: Can an SPA route refuse personal access tokens?
+
+**Answer:** Yes. A route record may carry `session_only: true`, next to
+`public`; a request authenticated by a token is refused.
+**Why:** `/auth/password/change` must only be reachable from a browser
+session.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q3)
+
+### D9: Is news stored as HTML or Markdown?
+
+**Answer:** HTML, as today. It is sanitized once on save by
+`src/sanitize_news.py`, and the React page renders the stored, sanitized HTML.
+No migration to Markdown.
+**Why:** The allowlist was built so news can embed video (YouTube, Vimeo,
+Loom) and richer layout than Markdown gives.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q4), `src/sanitize_news.py`
+
+### D10: Does a migration drop a control the Jinja page has?
+
+**Answer:** No. Everything the Jinja page shows is ported (on `/me/profile`:
+the table-policy readout and the browser notification toggle). When an
+archetype such as `DetailPage` cannot hold a section, the page gets a
+page-specific section or the archetype grows.
+**Why:** Dropping a user-visible control is a product change, not a migration.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q5)
+
+### D11: Do LLM builders share one pattern?
+
+**Answer:** Yes. One `BuilderShell` pattern (conversation pane + live
+configuration) for every builder, its look taken from Evgeniia's latest
+agent builder redesign (agent sharing #3477, approval cards #3933).
+**Why:** Eight builders diverge visually unless they share one host.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q6)
+
+### D12: Wizards and steppers: new pattern or grow an existing one?
+
+**Answer:** Grow `PanelSteps` into a stepper with per-step validation, built
+by composing design-system components (`Stepper` from `@keboola/design`) and
+configured per page. No second step pattern.
+**Why:** One step pattern, assembled from the design system, keeps wizards
+alike.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q7)
+
+### D13: Which chart library does a page use?
+
+**Answer:** It depends on who draws the chart. A static chart in a page uses
+the design system's charts (Recharts, from `@keboola/design`). A chart an
+agent generates uses the renderer chat already ships (Flint / Vega-Lite).
+TanStack charts may be tried in a spike, not adopted page by page.
+**Why:** Pages stay on the design system; agent output stays on the chat
+renderer that already understands it.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q8)
+
+### D14: Which code editor do prompt and ontology pages use?
+
+**Answer:** The design system's `CodeEditor` (and `MergeEditor` for diffs).
+A new editor dependency only if those cannot do the job.
+**Why:** The design system already ships the editors.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q9)
+
+### D15: How is `/how-it-works` migrated?
+
+**Answer:** As a bespoke page with the same look it has today, no pattern
+(listed in `web/src/patterns/bespoke.json`), and among the last pages, since it
+may be folded into the documentation pages instead.
+**Why:** Building a pattern for a page that may disappear is wasted work.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q10), keboola/agnes-the-ai-analyst#3853
+
+### D16: What happens to a Jinja PR in flight when its page is migrated?
+
+**Answer:** The page is migrated anyway, and the in-flight PR is asked (a
+comment on it) to move its template edits to the React head. `/apps` and
+`/apps/detail/{slug}` flip now; draft #3463 follows.
+**Why:** A long-lived draft cannot hold a page's migration hostage.
+**Source:** keboola/agnes-the-ai-analyst#3132 (Q11), keboola/agnes-the-ai-analyst#3463
