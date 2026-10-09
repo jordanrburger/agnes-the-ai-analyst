@@ -25520,6 +25520,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wallet/funding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Wallet Funding
+         * @description Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
+         *     agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
+         *     mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
+         *     unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only.
+         */
+        get: operations["wallet_funding_api_v1_wallet_funding_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/wallet/mandates": {
         parameters: {
             query?: never;
@@ -25580,6 +25603,13 @@ export interface paths {
          *     your allowance like creation does. A purchase authorized before the edit is refused with
          *     `mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current
          *     mandate as `detail.mandate`.
+         *
+         *     `spenders` replaces the whole list of people and groups allowed to spend from the agent owner's standing
+         *     mandate (`422 spenders_owner_only` for anyone else, `422 too_many_spenders` above 50,
+         *     `422 spender_cannot_run_agent`, `422 spender_not_found`, `422 spender_group_not_found`). It is applied in
+         *     the same transaction, revision and audit record as any term change. Removing spenders alone is allowed
+         *     while a purchase is being reserved; the reserved purchase is then refused before it is signed. Adding a
+         *     spender, or changing terms together with spenders, is refused during a reservation.
          */
         patch: operations["update_mandate_api_v1_wallet_mandates__mandate_id__patch"];
         trace?: never;
@@ -29509,6 +29539,8 @@ export interface components {
             buying_agent_id: string;
             /** Expires At */
             expires_at: string | null;
+            /** @description Whose budget paid this purchase; set on the purchase response only. */
+            funding?: components["schemas"]["FundingView"] | null;
             /**
              * Funding User Id
              * @description Payer of the access's current generation.
@@ -36012,6 +36044,8 @@ export interface components {
             created_at: string;
             /** Expires At */
             expires_at: string | null;
+            /** @description Whose budget paid this purchase; set on the purchase response only. */
+            funding?: components["schemas"]["FundingView"] | null;
             /** Funding User Email */
             funding_user_email: string | null;
             /**
@@ -36132,6 +36166,8 @@ export interface components {
             session_id: string | null;
             /** Settled Usd */
             settled_usd: string;
+            /** Spenders */
+            spenders: components["schemas"]["SpenderView"][];
             /**
              * Status
              * @enum {string}
@@ -36189,6 +36225,7 @@ export interface components {
             /** Response Size */
             response_size: number | null;
             settlement: components["schemas"]["SettlementView"] | null;
+            spent_by: components["schemas"]["PersonRef"];
             technical: components["schemas"]["PurchaseTechnicalView"];
             /** Timeline */
             timeline: components["schemas"]["TimelineEvent"][];
@@ -36272,6 +36309,7 @@ export interface components {
             response_sha256: string | null;
             /** Response Size */
             response_size: number | null;
+            spent_by: components["schemas"]["PersonRef"];
             /** Tx Hash */
             tx_hash: string | null;
             /** Url */
@@ -36384,6 +36422,37 @@ export interface components {
             until?: string | null;
             /** Until Epoch */
             until_epoch?: number | null;
+        };
+        /** FundingSwitched */
+        FundingSwitched: {
+            /** Mandate Id */
+            mandate_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "expired" | "revoked";
+        };
+        /** FundingView */
+        FundingView: {
+            /**
+             * Notice
+             * @description Plain-language note for the caller when funding switched.
+             */
+            notice?: string | null;
+            /**
+             * Payer Name
+             * @description The agent owner paying, only for `shared`.
+             */
+            payer_name?: string | null;
+            /**
+             * Source
+             * @description Whose Spending Mandate pays: your own, the agent owner's shared one, or none.
+             * @enum {string}
+             */
+            source: "own" | "shared" | "none";
+            /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
+            switched_from?: components["schemas"]["FundingSwitched"] | null;
         };
         /** GrantResponse */
         GrantResponse: {
@@ -36757,6 +36826,7 @@ export interface components {
             /** Mandate Id */
             mandate_id: string;
             merchant: components["schemas"]["HistoryMerchant"] | null;
+            payer: components["schemas"]["PersonRef"];
             /**
              * Payment State
              * @enum {string}
@@ -36777,6 +36847,7 @@ export interface components {
             resolved_at: string | null;
             /** Resource Url */
             resource_url: string;
+            spent_by: components["schemas"]["PersonRef"];
         };
         /** HistoryScopeView */
         HistoryScopeView: {
@@ -38434,6 +38505,11 @@ export interface components {
             period: "none" | "monthly";
             /** Session Id */
             session_id?: string | null;
+            /**
+             * Spenders
+             * @description People and groups allowed to spend from this standing mandate; agent owner only.
+             */
+            spenders?: components["schemas"]["SpenderRef"][];
             /** Task */
             task: string;
         };
@@ -38470,6 +38546,11 @@ export interface components {
             expires_in_days?: number | null;
             /** Per Purchase Cap Usd */
             per_purchase_cap_usd?: string | null;
+            /**
+             * Spenders
+             * @description The full list of allowed spenders; omitted keeps it, an empty list removes everyone.
+             */
+            spenders?: components["schemas"]["SpenderRef"][] | null;
             /** Task */
             task?: string | null;
         };
@@ -38513,6 +38594,11 @@ export interface components {
             revoked_by: string | null;
             /** Session Id */
             session_id: string | null;
+            /**
+             * Spenders
+             * @description Allowed spenders; present only for the funding person and the Agent Wallet manager.
+             */
+            spenders?: components["schemas"]["SpenderView"][] | null;
             /** Status */
             status: string;
             /** Task */
@@ -41237,6 +41323,7 @@ export interface components {
             body_base64: string | null;
             /** Delivered */
             delivered: boolean;
+            funding?: components["schemas"]["FundingView"] | null;
             /** Headers */
             headers: {
                 [key: string]: string;
@@ -41266,6 +41353,7 @@ export interface components {
             amount_usd: string;
             /** Asset */
             asset: string;
+            funding?: components["schemas"]["FundingView"] | null;
             /** Merchant */
             merchant: {
                 [key: string]: unknown;
@@ -43496,6 +43584,38 @@ export interface components {
              * Format: date
              */
             until: string;
+        };
+        /** SpenderRef */
+        SpenderRef: {
+            /**
+             * Id
+             * @description A group id, or a user id or email.
+             */
+            id: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
+        };
+        /** SpenderView */
+        SpenderView: {
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+            /** Added By */
+            added_by: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "user" | "group";
         };
         /**
          * SplitApplyBody
@@ -45781,6 +45901,32 @@ export interface components {
             /** Error */
             error: string;
         };
+        /** WalletFundingView */
+        WalletFundingView: {
+            /**
+             * Mandate Id
+             * @description Your own mandate's id; `null` for shared or none.
+             */
+            mandate_id?: string | null;
+            /**
+             * Notice
+             * @description Plain-language note for the caller when funding switched.
+             */
+            notice?: string | null;
+            /**
+             * Payer Name
+             * @description The agent owner paying, only for `shared`.
+             */
+            payer_name?: string | null;
+            /**
+             * Source
+             * @description Whose Spending Mandate pays: your own, the agent owner's shared one, or none.
+             * @enum {string}
+             */
+            source: "own" | "shared" | "none";
+            /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
+            switched_from?: components["schemas"]["FundingSwitched"] | null;
+        };
         /** WalletKeyBody */
         WalletKeyBody: {
             /** Private Key */
@@ -46031,6 +46177,8 @@ export interface components {
              * @description Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.
              */
             authorization_ceiling_seconds?: number | null;
+            /** @description Whose budget pays the calling agent's purchases. */
+            funding: components["schemas"]["FundingView"];
             /**
              * Funds
              * @description `real` when purchases spend real USDC (mainnet), `test` on a testnet.
@@ -46053,12 +46201,18 @@ export interface components {
              * @description Human-readable network, e.g. `Base mainnet`.
              */
             network_label?: string | null;
-            /** Outstanding Usd */
-            outstanding_usd: string;
+            /**
+             * Outstanding Usd
+             * @description `null` when the budget is shared with you by the agent owner.
+             */
+            outstanding_usd?: string | null;
             /** Recent */
             recent: components["schemas"]["WalletPurchaseSummary"][];
-            /** Remaining Usd */
-            remaining_usd: string;
+            /**
+             * Remaining Usd
+             * @description `null` when the budget is shared with you by the agent owner.
+             */
+            remaining_usd?: string | null;
             /** Task */
             task: string | null;
         };
@@ -96637,6 +96791,63 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    wallet_funding_api_v1_wallet_funding_get: {
+        parameters: {
+            query: {
+                /** @description The agent's id */
+                agent_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletFundingView"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `agent_not_found`: no agent you can run has this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -845,6 +845,17 @@
             ],
             "title": "Expires At"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose budget paid this purchase; set on the purchase response only."
+          },
           "funding_user_id": {
             "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
@@ -21099,6 +21110,17 @@
             ],
             "title": "Expires At"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whose budget paid this purchase; set on the purchase response only."
+          },
           "funding_user_email": {
             "anyOf": [
               {
@@ -21508,6 +21530,13 @@
             "title": "Settled Usd",
             "type": "string"
           },
+          "spenders": {
+            "items": {
+              "$ref": "#/components/schemas/SpenderView"
+            },
+            "title": "Spenders",
+            "type": "array"
+          },
           "status": {
             "enum": [
               "active",
@@ -21544,7 +21573,8 @@
           "revoked_by",
           "revoked_at",
           "revoke_reason",
-          "created_at"
+          "created_at",
+          "spenders"
         ],
         "title": "FinanceMandateView",
         "type": "object"
@@ -21707,6 +21737,9 @@
               }
             ]
           },
+          "spent_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
           "technical": {
             "$ref": "#/components/schemas/PurchaseTechnicalView"
           },
@@ -21738,6 +21771,7 @@
           "reserved_at",
           "resolved_at",
           "funding_user",
+          "spent_by",
           "agent",
           "mandate_id",
           "merchant",
@@ -21958,6 +21992,9 @@
             ],
             "title": "Response Size"
           },
+          "spent_by": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
           "tx_hash": {
             "anyOf": [
               {
@@ -21979,6 +22016,7 @@
           "reserved_at",
           "resolved_at",
           "funding_user",
+          "spent_by",
           "agent",
           "mandate_id",
           "merchant",
@@ -22355,6 +22393,82 @@
           "active"
         ],
         "title": "FreezeStatus",
+        "type": "object"
+      },
+      "FundingSwitched": {
+        "properties": {
+          "mandate_id": {
+            "title": "Mandate Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "expired",
+              "revoked"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mandate_id",
+          "status"
+        ],
+        "title": "FundingSwitched",
+        "type": "object"
+      },
+      "FundingView": {
+        "properties": {
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-language note for the caller when funding switched.",
+            "title": "Notice"
+          },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent owner paying, only for `shared`.",
+            "title": "Payer Name"
+          },
+          "source": {
+            "description": "Whose Spending Mandate pays: your own, the agent owner's shared one, or none.",
+            "enum": [
+              "own",
+              "shared",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "switched_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingSwitched"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own mandate that lapsed, when this purchase moved to the shared budget."
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "FundingView",
         "type": "object"
       },
       "GrantResponse": {
@@ -23227,6 +23341,9 @@
               }
             ]
           },
+          "payer": {
+            "$ref": "#/components/schemas/PersonRef"
+          },
           "payment_state": {
             "enum": [
               "reserved",
@@ -23284,6 +23401,9 @@
           "resource_url": {
             "title": "Resource Url",
             "type": "string"
+          },
+          "spent_by": {
+            "$ref": "#/components/schemas/PersonRef"
           }
         },
         "required": [
@@ -23292,6 +23412,8 @@
           "resolved_at",
           "agent",
           "mandate_id",
+          "payer",
+          "spent_by",
           "merchant",
           "resource_url",
           "purpose",
@@ -27699,6 +27821,15 @@
             ],
             "title": "Session Id"
           },
+          "spenders": {
+            "description": "People and groups allowed to spend from this standing mandate; agent owner only.",
+            "items": {
+              "$ref": "#/components/schemas/SpenderRef"
+            },
+            "maxItems": 50,
+            "title": "Spenders",
+            "type": "array"
+          },
           "task": {
             "maxLength": 2000,
             "title": "Task",
@@ -27852,6 +27983,22 @@
             ],
             "title": "Per Purchase Cap Usd"
           },
+          "spenders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpenderRef"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The full list of allowed spenders; omitted keeps it, an empty list removes everyone.",
+            "title": "Spenders"
+          },
           "task": {
             "anyOf": [
               {
@@ -27963,6 +28110,21 @@
               }
             ],
             "title": "Session Id"
+          },
+          "spenders": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpenderView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Allowed spenders; present only for the funding person and the Agent Wallet manager.",
+            "title": "Spenders"
           },
           "status": {
             "title": "Status",
@@ -35627,6 +35789,16 @@
             "title": "Delivered",
             "type": "boolean"
           },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "headers": {
             "additionalProperties": {
               "type": "string"
@@ -35728,6 +35900,16 @@
           "asset": {
             "title": "Asset",
             "type": "string"
+          },
+          "funding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "merchant": {
             "additionalProperties": true,
@@ -42051,6 +42233,76 @@
           "scan_checked_at"
         ],
         "title": "SpendTrend",
+        "type": "object"
+      },
+      "SpenderRef": {
+        "properties": {
+          "id": {
+            "description": "A group id, or a user id or email.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ],
+        "title": "SpenderRef",
+        "type": "object"
+      },
+      "SpenderView": {
+        "properties": {
+          "added_at": {
+            "format": "date-time",
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "title": "Added By",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "enum": [
+              "user",
+              "group"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "id",
+          "name",
+          "added_by",
+          "added_at"
+        ],
+        "title": "SpenderView",
         "type": "object"
       },
       "SplitApplyBody": {
@@ -49280,6 +49532,72 @@
         "title": "WalletError",
         "type": "object"
       },
+      "WalletFundingView": {
+        "properties": {
+          "mandate_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own mandate's id; `null` for shared or none.",
+            "title": "Mandate Id"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-language note for the caller when funding switched.",
+            "title": "Notice"
+          },
+          "payer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent owner paying, only for `shared`.",
+            "title": "Payer Name"
+          },
+          "source": {
+            "description": "Whose Spending Mandate pays: your own, the agent owner's shared one, or none.",
+            "enum": [
+              "own",
+              "shared",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "switched_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FundingSwitched"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own mandate that lapsed, when this purchase moved to the shared budget."
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "WalletFundingView",
+        "type": "object"
+      },
       "WalletKeyBody": {
         "properties": {
           "private_key": {
@@ -50091,6 +50409,10 @@
             "description": "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid.",
             "title": "Authorization Ceiling Seconds"
           },
+          "funding": {
+            "$ref": "#/components/schemas/FundingView",
+            "description": "Whose budget pays the calling agent's purchases."
+          },
           "funds": {
             "anyOf": [
               {
@@ -50151,8 +50473,16 @@
             "title": "Network Label"
           },
           "outstanding_usd": {
-            "title": "Outstanding Usd",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` when the budget is shared with you by the agent owner.",
+            "title": "Outstanding Usd"
           },
           "recent": {
             "items": {
@@ -50162,8 +50492,16 @@
             "type": "array"
           },
           "remaining_usd": {
-            "title": "Remaining Usd",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` when the budget is shared with you by the agent owner.",
+            "title": "Remaining Usd"
           },
           "task": {
             "anyOf": [
@@ -50178,10 +50516,9 @@
           }
         },
         "required": [
+          "funding",
           "mandate_id",
           "task",
-          "remaining_usd",
-          "outstanding_usd",
           "recent"
         ],
         "title": "WalletStatusView",
@@ -125541,6 +125878,85 @@
         ]
       }
     },
+    "/api/v1/wallet/funding": {
+      "get": {
+        "description": "Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the\nagent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no\nmandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An\nunknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only.",
+        "operationId": "wallet_funding_api_v1_wallet_funding_get",
+        "parameters": [
+          {
+            "description": "The agent's id",
+            "in": "query",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "The agent's id",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletFundingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletError"
+                }
+              }
+            },
+            "description": "`agent_not_found`: no agent you can run has this id."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Wallet Funding",
+        "tags": [
+          "wallet-purchases"
+        ]
+      }
+    },
     "/api/v1/wallet/mandates": {
       "get": {
         "description": "The caller's Spending Mandates, newest first. `mandate_id` narrows to one mandate.",
@@ -125816,7 +126232,7 @@
         ]
       },
       "patch": {
-        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current\nmandate as `detail.mandate`.",
+        "description": "Edit your own active Spending Mandate: its task, amount, per-purchase cap or expiry.\n\n`expected_revision` is the `revision` you read; a mandate changed since answers `409\nmandate_revision_conflict`. Send only the fields to change: `per_purchase_cap_usd: null` removes the\ncap, an omitted field is kept, `expires_in_days` is an alternative to `expires_at`. The funding\nperson, agent, session and period never change. Refused while a purchase on the mandate is being\nreserved (`409 purchase_in_flight`), when the mandate is not active (`409 mandate_not_active`), when\n`amount_usd` is below what the mandate already used or has outstanding (`409 amount_below_usage`),\nfor a task that is interface text (`422 task_is_placeholder`) and for a request that changes nothing\n(`422 no_changes`). A task change, cap removal or increase, amount increase or later expiry re-checks\nyour allowance like creation does. A purchase authorized before the edit is refused with\n`mandate_changed` and the agent retries it. A `409 mandate_revision_conflict` carries the current\nmandate as `detail.mandate`.\n\n`spenders` replaces the whole list of people and groups allowed to spend from the agent owner's standing\nmandate (`422 spenders_owner_only` for anyone else, `422 too_many_spenders` above 50,\n`422 spender_cannot_run_agent`, `422 spender_not_found`, `422 spender_group_not_found`). It is applied in\nthe same transaction, revision and audit record as any term change. Removing spenders alone is allowed\nwhile a purchase is being reserved; the reserved purchase is then refused before it is signed. Adding a\nspender, or changing terms together with spenders, is refused during a reservation.",
         "operationId": "update_mandate_api_v1_wallet_mandates__mandate_id__patch",
         "parameters": [
           {

@@ -380,11 +380,15 @@ The amount, task, expiry and optional per-purchase cap a user gives an agent or 
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:
-The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. Today that is the person whose session the purchase runs in. On a Purchased Access the API reports the Funding User of its current generation.
+The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. It is the person whose session the purchase runs in, or the agent owner when the person runs the agent as an Allowed Spender. On a Purchased Access the API reports the Funding User of its current generation.
 _Avoid_: Payer (that is the wallet address on chain)
 
+**Allowed Spender**:
+A person, or a group of people, the agent owner lets spend from the owner's standing Spending Mandate for that agent. The Allowed Spender's own Spending Mandate is used first; the owner's applies only when they have no active one. The Wallet Purchase and any Purchased Access it buys belong to the spender, the Funding User stays the owner, and the spender sees their own purchases and no balance.
+_Avoid_: Delegate, sub-user, beneficiary
+
 **Access Manager**:
-The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User.
+The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User, and when the access was bought as an Allowed Spender it is the spender.
 _Avoid_: Owner (alone)
 
 **Wallet Purchase**:

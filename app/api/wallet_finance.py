@@ -105,6 +105,9 @@ _CSV_COLUMNS = (
     "response_sha256",
     "export_filters",
     "export_as_of",
+    "spent_by_user_id",
+    "spent_by_email",
+    "spent_by_name",
 )
 _EXPLORERS = {"base": "https://basescan.org", "base-sepolia": "https://sepolia.basescan.org"}
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -216,6 +219,7 @@ class FinancePurchaseView(BaseModel):
     reserved_at: datetime
     resolved_at: datetime | None
     funding_user: PersonRef
+    spent_by: PersonRef
     agent: AgentRef
     mandate_id: str
     merchant: MerchantRef | None
@@ -396,6 +400,12 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
             name=row["funding_user_name"],
             email=row["funding_user_email"],
             exists=row["funding_user_exists"],
+        ),
+        "spent_by": person_ref(
+            row["spent_by_user_id"],
+            name=row["spent_by_name"],
+            email=row["spent_by_email"],
+            exists=row["spent_by_exists"],
         ),
         "agent": agent_ref(row["agent_id"], name=row["agent_name"], exists=row["agent_exists"]),
         "mandate_id": row["mandate_id"],
@@ -639,6 +649,9 @@ def _csv_record(row: dict[str, Any], export_filters: str, as_of: str) -> list[An
         view["response_sha256"],
         export_filters,
         as_of,
+        row["spent_by_user_id"],
+        row["spent_by_email"],
+        row["spent_by_name"],
     ]
 
 

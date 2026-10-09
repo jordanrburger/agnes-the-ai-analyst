@@ -1521,7 +1521,7 @@ def test_teammate_without_a_mandate_is_refused_with_the_generic_detail(repo, wor
         asyncio.run(service.purchase(_teammate_spender(), _request()))
 
     assert exc.value.code == Refusal.no_active_mandate
-    assert exc.value.detail == "No budget for your runs. Create your own in Spending."
+    assert exc.value.detail == "No budget for your runs. Create your own in Spending or ask the agent owner to share."
     assert _count(repo, "wallet_purchases") == 0
 
 

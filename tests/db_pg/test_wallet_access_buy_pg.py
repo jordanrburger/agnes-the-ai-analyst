@@ -560,3 +560,41 @@ def test_renewal_with_sharing_refused(repo, access_repo, world, account):
     assert _counts(repo) == before
     renewed, created = _buy(service, _request(renew=first.access_id, sharing=["self"]))
     assert created and renewed.status == "active"
+
+
+def test_access_bought_from_a_shared_budget_belongs_to_the_spender_and_records_the_payer(
+    repo, access_repo, account, world, monkeypatch
+):
+    with repo._engine.begin() as conn:
+        for uid in ("u1", "u2"):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name, active) VALUES (:i, :e, :n, TRUE)"),
+                {"i": uid, "e": f"{uid}@example.com", "n": f"Name {uid}"},
+            )
+        conn.execute(
+            sa.text("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('a1', 'u1', 'Agent', 'agent')")
+        )
+    standing = _mandate(repo, world["wallet"], None)
+    repo.update_mandate(
+        standing["id"],
+        funding_user_id="u1",
+        expected_revision=1,
+        values={},
+        now=datetime.now(UTC),
+        widening=False,
+        spenders=[("user", "u2")],
+    )
+    monkeypatch.setattr("src.wallet.runnable.can_run_agent", lambda user_id, agent_id: True)
+    caller = _caller(user_id="u2", funding="u2", session_id="s9")
+
+    view, created = _buy(_service(repo, account), caller=caller)
+
+    assert created is True
+    assert (view.manager_user_id, view.funding_user_id) == ("u2", "u1")
+    assert view.funding is not None and view.funding.source == "shared"
+    credential = access_repo.credentials(view.access_id)[-1]
+    assert (credential["payer_user_id"], credential["spent_by_user_id"], credential["mandate_id"]) == (
+        "u1",
+        "u2",
+        standing["id"],
+    )

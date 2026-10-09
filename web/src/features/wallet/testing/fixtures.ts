@@ -214,6 +214,7 @@ export const PURCHASE = {
   reserved_at: '2026-10-02T10:00:00Z',
   resolved_at: '2026-10-02T10:00:05Z',
   funding_user: ADA,
+  spent_by: ADA,
   agent: RESEARCH_AGENT,
   mandate_id: 'm1',
   merchant: { id: 'mer1', origin: 'https://api.example.com', display_name: 'Example API' },
@@ -359,6 +360,7 @@ export const MANDATE = {
   revoked_at: null,
   revoke_reason: null,
   session_id: null,
+  spenders: [],
   authorization_ceiling_seconds: 900,
   authorization_ceiling_error: null,
 } satisfies S['FinanceMandateView']

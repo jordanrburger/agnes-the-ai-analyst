@@ -12,13 +12,15 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.api.wallet_caller import CallerNotResolved, resolve
-from app.auth.dependencies import get_current_user
+from app.api.wallet_refs import FundingView
+from app.auth.dependencies import get_current_user, require_human_credential
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_repo
 from src.wallet.catalog import catalog_freshness
 from src.wallet.chain import ChainUnavailable
 from src.wallet.discovery import MAX_QUERY_WORDS, catalog_status, discover
+from src.wallet.funding import resolve_funding
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import (
@@ -29,8 +31,10 @@ from src.wallet.service import (
     PurchaseRequest,
     Spender,
     WalletService,
+    funding_view,
     validate_purchase_request,
 )
+from src.wallet.runnable import agent_runnable
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import usd_to_atomic
 
@@ -62,6 +66,7 @@ class PurchaseQuoteView(BaseModel):
     network: str
     asset: str
     resource: str
+    funding: FundingView | None = None
 
 
 class PurchaseOutcomeView(BaseModel):
@@ -77,6 +82,7 @@ class PurchaseOutcomeView(BaseModel):
     response_available: bool
     delivered: bool
     refusal: str | None = None
+    funding: FundingView | None = None
 
 
 class WalletPurchaseSummary(BaseModel):
@@ -94,10 +100,11 @@ class WalletStatusView(BaseModel):
     network_caip2: str | None = Field(None, description="The same network as a CAIP-2 id, e.g. `eip155:8453`.")
     network_label: str | None = Field(None, description="Human-readable network, e.g. `Base mainnet`.")
     funds: str | None = Field(None, description="`real` when purchases spend real USDC (mainnet), `test` on a testnet.")
+    funding: FundingView = Field(description="Whose budget pays the calling agent's purchases.")
     mandate_id: str | None
     task: str | None
-    remaining_usd: str
-    outstanding_usd: str
+    remaining_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
+    outstanding_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
     recent: list[WalletPurchaseSummary]
     authorization_ceiling_seconds: int | None = Field(
         None,
@@ -111,6 +118,10 @@ class WalletStatusView(BaseModel):
         None,
         description="Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
     )
+
+
+class WalletFundingView(FundingView):
+    mandate_id: str | None = Field(None, description="Your own mandate's id; `null` for shared or none.")
 
 
 class DiscoveredService(BaseModel):
@@ -194,6 +205,7 @@ def _view(outcome: PurchaseOutcome) -> dict[str, Any]:
         "response_available": outcome.response_available,
         "delivered": outcome.status is not None and 200 <= outcome.status < 300,
         "refusal": outcome.refusal.value if outcome.refusal is not None else None,
+        "funding": outcome.funding,
     }
 
 
@@ -206,6 +218,7 @@ def _quote_view(quote: PurchaseQuote) -> dict[str, Any]:
         "network": quote.network,
         "asset": quote.asset,
         "resource": quote.resource,
+        "funding": quote.funding,
     }
 
 
@@ -319,6 +332,27 @@ async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_s
     Purchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`)."""
     spender, _caller = resolved
     return await wallet_service().status(spender)
+
+
+@router.get(
+    "/funding",
+    response_model=WalletFundingView,
+    responses={404: {"model": WalletError, "description": "`agent_not_found`: no agent you can run has this id."}},
+)
+def wallet_funding(
+    agent_id: str = Query(..., min_length=1, max_length=200, description="The agent's id"),
+    user: dict = Depends(require_human_credential),
+):
+    """Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
+    agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
+    mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
+    unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only."""
+    if not agent_runnable(user["id"], agent_id):
+        return _error(404, "agent_not_found")
+    decision = resolve_funding(wallet_repo(), agent_id, None, user["id"], datetime.now(UTC))
+    view = funding_view(decision, wallet_repo())
+    view["mandate_id"] = decision.mandate["id"] if decision.source == "own" and decision.mandate else None
+    return view
 
 
 def _discovery_network() -> Network:

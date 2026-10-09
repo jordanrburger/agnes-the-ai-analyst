@@ -490,8 +490,90 @@ class AmountBelowUsage(Exception):
 _MANDATE_EDITABLE_FIELDS = frozenset({"task", "amount_atomic", "per_purchase_cap_atomic", "expires_at"})
 
 
-def _mandate_audit_state(row: dict[str, Any], task_changed: bool) -> dict[str, Any]:
-    return {**row, "task_length": len(row["task"]), "task_changed": task_changed}
+def _mandate_audit_state(
+    row: dict[str, Any], task_changed: bool, spenders: Sequence[tuple[str, str]] = ()
+) -> dict[str, Any]:
+    return {
+        **row,
+        "task_length": len(row["task"]),
+        "task_changed": task_changed,
+        "spenders": [f"{kind}:{ident}" for kind, ident in sorted(spenders)],
+    }
+
+
+class MandateNoChange(Exception):
+    pass
+
+
+def _spender_pairs(conn: Connection, mandate_id: str) -> list[tuple[str, str]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT principal_type, principal_id FROM spending_mandate_spenders WHERE mandate_id = :m"
+            " ORDER BY principal_type, principal_id"
+        ),
+        {"m": mandate_id},
+    ).all()
+    return [(r.principal_type, r.principal_id) for r in rows]
+
+
+def _spender_diff(
+    current: Sequence[tuple[str, str]], wanted: Sequence[tuple[str, str]]
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    return sorted(set(wanted) - set(current)), sorted(set(current) - set(wanted))
+
+
+def _apply_spender_diff(
+    conn: Connection,
+    mandate_id: str,
+    added: Sequence[tuple[str, str]],
+    removed: Sequence[tuple[str, str]],
+    added_by: str,
+) -> None:
+    for kind, ident in removed:
+        conn.execute(
+            sa.text(
+                "DELETE FROM spending_mandate_spenders"
+                " WHERE mandate_id = :m AND principal_type = :t AND principal_id = :i"
+            ),
+            {"m": mandate_id, "t": kind, "i": ident},
+        )
+    for kind, ident in added:
+        conn.execute(
+            sa.text(
+                "INSERT INTO spending_mandate_spenders (mandate_id, principal_type, principal_id, added_by)"
+                " VALUES (:m, :t, :i, :by)"
+            ),
+            {"m": mandate_id, "t": kind, "i": ident, "by": added_by},
+        )
+
+
+def _shared_spend_refusal(conn: Connection, mandate: dict[str, Any], spender_id: str, payer_id: str) -> Refusal | None:
+    if mandate["session_id"] is not None:
+        return Refusal.no_active_mandate
+    active = conn.execute(
+        sa.text("SELECT id FROM users WHERE id IN :ids AND active ORDER BY id FOR SHARE").bindparams(
+            sa.bindparam("ids", expanding=True)
+        ),
+        {"ids": [spender_id, payer_id]},
+    ).all()
+    if {row.id for row in active} != {spender_id, payer_id}:
+        return Refusal.no_active_mandate
+    agent = conn.execute(
+        sa.text("SELECT owner_user_id, deleted_at FROM agents WHERE id = :a FOR SHARE"), {"a": mandate["agent_id"]}
+    ).first()
+    if agent is None or agent.deleted_at is not None or agent.owner_user_id != payer_id:
+        return Refusal.no_active_mandate
+    listed = _spender_pairs(conn, mandate["id"])
+    if ("user", spender_id) in listed:
+        return None
+    groups = [ident for kind, ident in listed if kind == "group"]
+    if not groups:
+        return Refusal.no_active_mandate
+    member = conn.execute(
+        sa.text("SELECT 1 FROM user_group_members WHERE user_id = :u AND group_id = ANY(:groups) LIMIT 1 FOR SHARE"),
+        {"u": spender_id, "groups": groups},
+    ).first()
+    return None if member is not None else Refusal.no_active_mandate
 
 
 _OPEN_PURCHASES_SQL = (
@@ -737,7 +819,12 @@ class WalletPgRepository:
         return dict(row._mapping)
 
     def create_mandate_exclusive(
-        self, now: datetime, *, mandate_id: str | None = None, **fields: Any
+        self,
+        now: datetime,
+        *,
+        mandate_id: str | None = None,
+        spenders: Sequence[tuple[str, str]] = (),
+        **fields: Any,
     ) -> dict[str, Any]:
         unknown = set(fields) - _MANDATE_FIELDS
         if unknown:
@@ -787,6 +874,8 @@ class WalletPgRepository:
             row = conn.execute(
                 sa.text(f"INSERT INTO spending_mandates ({columns}) VALUES ({params}) RETURNING *"), values
             ).first()
+            if spenders:
+                _apply_spender_diff(conn, values["id"], sorted(set(spenders)), [], values["funding_user_id"])
         return dict(row._mapping)
 
     def list_allowances(self) -> list[dict[str, Any]]:
@@ -824,6 +913,72 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
+    def person_label(self, user_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT name, email FROM users WHERE id = :u"), {"u": user_id}).first()
+        return (row.name or row.email) if row is not None else None
+
+    def agent_owner_id(self, agent_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT owner_user_id FROM agents WHERE id = :a AND deleted_at IS NULL"), {"a": agent_id}
+            ).first()
+        return row.owner_user_id if row is not None else None
+
+    def owner_shared_mandate_for(
+        self, agent_id: str, owner_user_id: str, caller_user_id: str, now: datetime
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT m.* FROM spending_mandates m WHERE m.agent_id = :agent AND m.funding_user_id = :owner"
+                    " AND m.session_id IS NULL AND m.status = 'active' AND m.expires_at > :now"
+                    " AND m.wallet_id IN (SELECT id FROM wallets WHERE status IN ('active', 'frozen'))"
+                    " AND EXISTS (SELECT 1 FROM spending_mandate_spenders s WHERE s.mandate_id = m.id AND"
+                    " ((s.principal_type = 'user' AND s.principal_id = :caller) OR (s.principal_type = 'group'"
+                    " AND s.principal_id IN (SELECT group_id FROM user_group_members WHERE user_id = :caller))))"
+                    " ORDER BY m.created_at DESC LIMIT 1"
+                ),
+                {"agent": agent_id, "owner": owner_user_id, "caller": caller_user_id, "now": now},
+            ).first()
+        return _row(row)
+
+    def latest_lapsed_mandate(
+        self, agent_id: str, session_id: str | None, funding_user_id: str, now: datetime
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT * FROM spending_mandates WHERE agent_id = :agent AND funding_user_id = :user"
+                    " AND (session_id IS NULL OR session_id = :session)"
+                    " AND (status IN ('revoked', 'expired') OR (status = 'active' AND expires_at <= :now))"
+                    " ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"agent": agent_id, "user": funding_user_id, "now": now, "session": session_id},
+            ).first()
+        return _row(row)
+
+    def spenders_for(self, mandate_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = list(mandate_ids)
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT mandate_id, principal_type, principal_id, added_by, added_at"
+                    " FROM spending_mandate_spenders WHERE mandate_id IN :ids"
+                    " ORDER BY mandate_id, principal_type, principal_id"
+                ).bindparams(sa.bindparam("ids", expanding=True)),
+                {"ids": ids},
+            ).all()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            grouped.setdefault(r.mandate_id, []).append(dict(r._mapping))
+        return grouped
+
+    def spenders_of(self, mandate_id: str) -> list[dict[str, Any]]:
+        return self.spenders_for([mandate_id]).get(mandate_id, [])
+
     def list_mandates(self, **filters: Any) -> list[dict[str, Any]]:
         unknown = set(filters) - _MANDATE_FILTERS
         if unknown:
@@ -845,9 +1000,10 @@ class WalletPgRepository:
         now: datetime,
         widening: bool,
         audit: ControlAudit | None = None,
+        spenders: Sequence[tuple[str, str]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
         unknown = set(values) - _MANDATE_EDITABLE_FIELDS
-        if unknown or not values:
+        if unknown or (not values and spenders is None):
             raise ValueError(f"invalid mandate edit fields: {sorted(unknown)}")
         with self._engine.begin() as conn:
             head = conn.execute(
@@ -862,7 +1018,15 @@ class WalletPgRepository:
                 raise MandateRevisionConflict(before["revision"])
             if before["status"] != "active" or before["expires_at"] <= now:
                 raise MandateNotEditable("expired" if before["status"] == "active" else before["status"])
-            if widening:
+            spenders_before = _spender_pairs(conn, mandate_id)
+            added: list[tuple[str, str]] = []
+            removed: list[tuple[str, str]] = []
+            if spenders is not None:
+                added, removed = _spender_diff(spenders_before, spenders)
+            if not values and not added and not removed:
+                raise MandateNoChange()
+            pure_removal = not values and not added
+            if widening or added:
                 if wallet is None or wallet["status"] != "active":
                     raise WalletNotActive(head.wallet_id)
                 if allowance is None:
@@ -873,7 +1037,7 @@ class WalletPgRepository:
                 sa.text("SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND state = 'reserved' LIMIT 1"),
                 {"m": mandate_id},
             ).first()
-            if in_flight is not None:
+            if in_flight is not None and not pure_removal:
                 raise MandatePurchaseInFlight(mandate_id)
             if "amount_atomic" in values and values["amount_atomic"] != before["amount_atomic"]:
                 scope = {"mandate_id": mandate_id}
@@ -886,17 +1050,22 @@ class WalletPgRepository:
                 if values["amount_atomic"] < floor:
                     raise AmountBelowUsage(floor)
             sets = [f"{k} = :{k}" for k in values]
+            sets.append("revision = revision + 1")
+            sets.append("updated_at = CURRENT_TIMESTAMP")
             row = conn.execute(
-                sa.text(
-                    f"UPDATE spending_mandates SET {', '.join(sets)}, revision = revision + 1,"
-                    " updated_at = CURRENT_TIMESTAMP WHERE id = :id RETURNING *"
-                ),
+                sa.text(f"UPDATE spending_mandates SET {', '.join(sets)} WHERE id = :id RETURNING *"),
                 {**values, "id": mandate_id},
             ).one()
             after = dict(row._mapping)
+            _apply_spender_diff(conn, mandate_id, added, removed, funding_user_id)
             if audit is not None:
                 task_changed = after["task"] != before["task"]
-                audit.write(conn, _mandate_audit_state(before, False), _mandate_audit_state(after, task_changed))
+                spenders_after = _spender_pairs(conn, mandate_id)
+                audit.write(
+                    conn,
+                    _mandate_audit_state(before, False, spenders_before),
+                    _mandate_audit_state(after, task_changed, spenders_after),
+                )
         return before, after
 
     def revoke_mandate(
@@ -1261,6 +1430,9 @@ class WalletPgRepository:
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
+            if refusal is None and spender != funding_user_id:
+                assert mandate is not None
+                refusal = _shared_spend_refusal(conn, mandate, spender, funding_user_id)
             if refusal is None:
                 refusal = _run_fence(conn, fields.get("session_id"))
             if refusal is not None:
@@ -1355,14 +1527,17 @@ class WalletPgRepository:
         found = [_row(row) for row in rows]
         return {row["access_credential_id"]: row for row in found if row is not None}
 
-    def recent_purchases(self, mandate_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    def recent_purchases(
+        self, mandate_id: str, limit: int = 10, *, spent_by_user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM wallet_purchases WHERE mandate_id = :m ORDER BY reserved_at DESC, created_at DESC"
-                    " LIMIT :n"
+                    "SELECT * FROM wallet_purchases WHERE mandate_id = :m"
+                    " AND (CAST(:spender AS varchar) IS NULL OR spent_by_user_id = :spender)"
+                    " ORDER BY reserved_at DESC, created_at DESC LIMIT :n"
                 ),
-                {"m": mandate_id, "n": limit},
+                {"m": mandate_id, "n": limit, "spender": spent_by_user_id},
             ).all()
         return [dict(r._mapping) for r in rows]
 
@@ -1454,8 +1629,8 @@ class WalletPgRepository:
             return existing, False
         if values.get("access_credential_id") is not None:
             conn.execute(
-                sa.text("UPDATE access_credentials SET mandate_id = :m WHERE id = :c"),
-                {"m": values["mandate_id"], "c": values["access_credential_id"]},
+                sa.text("UPDATE access_credentials SET mandate_id = :m, payer_user_id = :p WHERE id = :c"),
+                {"m": values["mandate_id"], "p": values["funding_user_id"], "c": values["access_credential_id"]},
             )
         return dict(row._mapping), True
 
@@ -1494,6 +1669,11 @@ class WalletPgRepository:
                 purchase["funding_user_id"],
                 now,
             )
+            if refusal is None and purchase["spent_by_user_id"] != purchase["funding_user_id"]:
+                assert mandate is not None
+                refusal = _shared_spend_refusal(
+                    conn, mandate, purchase["spent_by_user_id"], purchase["funding_user_id"]
+                )
             if refusal is None and wallet is not None and wallet["address"].lower() != signer_address.lower():
                 refusal = Refusal.wallet_frozen
             if refusal is None and purchase["kind"] == "access":

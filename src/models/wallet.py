@@ -116,6 +116,24 @@ class SpendingMandate(Base):
     )
 
 
+class SpendingMandateSpender(Base):
+    __tablename__ = "spending_mandate_spenders"
+
+    mandate_id: Mapped[str] = mapped_column(String, primary_key=True)
+    principal_type: Mapped[str] = mapped_column(String, primary_key=True)
+    principal_id: Mapped[str] = mapped_column(String, primary_key=True)
+    added_by: Mapped[str] = mapped_column(String, nullable=False)
+    added_at: Mapped[datetime] = _ts()
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["mandate_id"], ["spending_mandates.id"], name="fk_mandate_spenders_mandate", ondelete="CASCADE"
+        ),
+        CheckConstraint("principal_type IN ('user', 'group')", name="ck_mandate_spenders_type"),
+        Index("ix_mandate_spenders_principal", "principal_type", "principal_id"),
+    )
+
+
 class Merchant(Base):
     __tablename__ = "merchants"
 

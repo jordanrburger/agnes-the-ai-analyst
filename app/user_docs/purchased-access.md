@@ -37,6 +37,13 @@ chooses the service, the amount, the purpose and who may use it. A quote
 {{ brand }} has not reviewed is refused: only reviewed services can be bought
 this way.
 
+When the agent owner has let you spend from their budget and you have none of
+your own, the purchase is paid from theirs. The access still belongs to you: you
+manage its sharing and renewal and get its expiry and low-balance notices, and
+the owner is recorded as the payer. A renewal is a new purchase decided afresh
+for you, so if the owner stops sharing, it is paid from your own budget or
+refused; the access you already have keeps working until it expires.
+
 ## Sharing
 
 The agent that bought the access, or the person who manages it, decides who

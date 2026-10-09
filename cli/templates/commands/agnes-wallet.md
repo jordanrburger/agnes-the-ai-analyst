@@ -18,6 +18,9 @@ Then check what is left on the mandate:
 agnes wallet status
 ```
 
+When the budget is the agent owner's shared one, `status` names whose budget pays
+and shows no balance; `agnes wallet funding --agent <agent-id>` says the same.
+
 If you do not know which service to buy from, search the x402 catalog for
 services the wallet can pay, cheapest first. A listing is not an
 endorsement:
