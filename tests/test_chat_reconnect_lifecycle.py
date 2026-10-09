@@ -84,10 +84,10 @@ def _node(script: str) -> dict:
         "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
-        "const _stopTurnWatcher = () => {};\n"
         # #2156: a spent budget also stops the turn reading as running, since
         # no frame — terminal or otherwise — can arrive on a socket we have
         # given up re-opening. Recorded so the guard below can assert it.
+        "const _stopTurnWatcher = () => {};\n"
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         # Round 13: the fatal exit ends the onboarding turn too.
@@ -217,7 +217,7 @@ def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
         }));
         """
     )
-    assert res["opened"] == [["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True}]]
+    assert res["opened"] == [["c1", "/ws?ticket=fresh", {"reconnecting": True, "turnInFlight": True, "turnStatus": None}]]
     assert res["statuses"] == [], "a recovery that worked says nothing"
     # The replay watermark is not checked here any more: `openSession` is
     # stubbed in this harness, and dropping the watermark is now its job rather
@@ -1497,6 +1497,7 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
         "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
+        "const _stopTurnWatcher = () => {};\n"
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         "const opened = [];\n"
@@ -1552,7 +1553,8 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const clearTimeout = (id) => { if (id) scheduled[id - 1].cleared = true; };\n"
             "const statuses = [];\n"
             "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
-            "const turnFlags = [];\n"
+            "const _stopTurnWatcher = () => {};\n"
+        "const turnFlags = [];\n"
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"
             "const onboardingNoteTurnEnded = () => { turnEnded += 1; };\n"
