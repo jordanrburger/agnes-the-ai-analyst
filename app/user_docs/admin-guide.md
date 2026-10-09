@@ -232,7 +232,7 @@ available to the API as `POST /api/admin/metrics/import` with
   from `properties`; argument names may not start with `__`.
   To change a registered tool without registering it again,
   `agnes admin mcp tool update <tool_id>` takes `--mutating` or
-  `--no-mutating`, `--description` or `--description-file`, and
+  `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
   `--input-schema`; only the fields you pass change, so the tool's grants and
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.

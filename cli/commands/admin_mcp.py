@@ -1249,6 +1249,11 @@ def tool_update(
         "--mutating/--no-mutating",
         help="Mark the tool as write/mutating, or clear the flag. Omit to leave it unchanged.",
     ),
+    enabled: bool | None = typer.Option(
+        None,
+        "--enabled/--disabled",
+        help="Enable or disable the tool. Omit to leave it unchanged.",
+    ),
     description: str | None = typer.Option(
         None,
         "--description",
@@ -1276,6 +1281,8 @@ def tool_update(
     payload: dict = {}
     if mutating is not None:
         payload["mutating"] = mutating
+    if enabled is not None:
+        payload["enabled"] = enabled
     if description is not None:
         payload["description"] = description
     if description_file is not None:
@@ -1288,8 +1295,8 @@ def tool_update(
         payload["input_schema"] = _parse_input_schema(input_schema)
     if not payload:
         typer.echo(
-            "Nothing to update: pass at least one of --mutating/--no-mutating, --description, "
-            "--description-file or --input-schema",
+            "Nothing to update: pass at least one of --mutating/--no-mutating, --enabled/--disabled, "
+            "--description, --description-file or --input-schema",
             err=True,
         )
         raise typer.Exit(2)

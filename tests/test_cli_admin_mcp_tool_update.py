@@ -92,3 +92,21 @@ def test_api_error_exits_nonzero():
     with patch("cli.commands.admin_mcp.api_put", return_value=_resp(404, {"detail": "mcp_tool_not_found"}, "nope")):
         result = runner.invoke(app, ["admin", "mcp", "tool", "update", "missing", "--no-mutating"])
     assert result.exit_code != 0
+
+
+def test_enabled_sends_true():
+    result, sent = _update(["--enabled"])
+    assert result.exit_code == 0, result.output
+    assert sent[0][1] == {"enabled": True}
+
+
+def test_disabled_sends_false():
+    result, sent = _update(["--disabled"])
+    assert result.exit_code == 0, result.output
+    assert sent[0][1] == {"enabled": False}
+
+
+def test_enabled_is_omitted_when_not_given():
+    result, sent = _update(["--no-mutating"])
+    assert result.exit_code == 0, result.output
+    assert "enabled" not in sent[0][1]
