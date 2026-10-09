@@ -460,6 +460,9 @@ jobs:
           export AGNES_TAG="${{ needs.build-and-push.outputs.image_tag }}"
           POSTGRES_PASSWORD="$(openssl rand -hex 16)"
           export POSTGRES_PASSWORD
+          JWT_SECRET_KEY="$(openssl rand -hex 32)"
+          SESSION_SECRET="$(openssl rand -hex 32)"
+          export JWT_SECRET_KEY SESSION_SECRET
           compose="docker compose -f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml"
           # Pull the app image with retries BEFORE `up` — a transient ghcr.io
           # pull timeout is an infra flake, not a broken :stable, and must not
@@ -561,6 +564,9 @@ jobs:
         run: |
           touch .env
           export AGNES_TAG="${{ needs.build-and-push.outputs.image_tag }}"
+          JWT_SECRET_KEY="$(openssl rand -hex 32)"
+          SESSION_SECRET="$(openssl rand -hex 32)"
+          export JWT_SECRET_KEY SESSION_SECRET
           # Override the `data` volume to bind-mount /tmp/agnes-data, mirroring
           # the production host-mount.yml overlay shape.
           cat > docker-compose.bind-test.yml <<'EOF'
