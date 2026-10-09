@@ -130,14 +130,6 @@
 .fbar-menu__search-input { width: 100%; box-sizing: border-box; height: 30px; padding: 0 9px; font: inherit; font-size: 12.5px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 7px; }
 .fbar-menu__search-input:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .fbar-menu__search-input::placeholder { color: var(--ds-text-muted); }
-/* A BINARY refinement worth seeing at rest ("In stack only") is a toolbar
-   BUTTON, not a menu row: its two states are complementary, so a category
-   popover offering both would only ever be a longer way to say the same thing —
-   and the condition is consequential enough that it should not need a click to
-   discover, nor a chip to report. Matches .fbar-filter__btn's metrics exactly
-   (38px, 9px radius, same border and type) so the bar keeps one control height,
-   and lights up in the primary colour when engaged — the same "on" vocabulary
-   .fbar-filter__btn.is-active and .fbar-view__btn.is-active already speak. */
 .fbar-toggle { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); cursor: pointer; white-space: nowrap; }
 .fbar-toggle:hover { border-color: var(--ds-text-muted); }
 .fbar-toggle svg { width: 15px; height: 15px; color: var(--ds-text-secondary); }
