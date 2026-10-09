@@ -133,3 +133,13 @@ def test_delivery_is_off_without_the_switch_or_on_duckdb(monkeypatch):
     assert delivery.delivery_enabled() is True
     monkeypatch.setattr(delivery, "use_pg", lambda: False)
     assert delivery.delivery_enabled() is False
+
+
+def test_every_item_costs_at_least_its_rendered_heading_and_identity():
+    empty = _item("mem_e", statement="")
+    empty["title"] = ""
+    assert token_estimate(empty) >= len("_Memory item mem_e, revision 1_") // 4
+    tiny = [dict(_item(f"mem_{n:04d}", statement="x"), title="") for n in range(1000)]
+    chosen = core_set(tiny, support={}, recent_use={}, budget_tokens=500)
+    assert 0 < len(chosen) < 1000
+    assert sum(token_estimate(i) for i in chosen) <= 500

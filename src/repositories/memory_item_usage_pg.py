@@ -61,7 +61,12 @@ class MemoryItemUsagePgRepository:
             return len(inserted.fetchall())
 
     def recent_use_counts(
-        self, item_ids: Sequence[str], *, since: datetime, kinds: Sequence[str] = (RETRIEVED,)
+        self,
+        item_ids: Sequence[str],
+        *,
+        since: datetime,
+        until: datetime | None = None,
+        kinds: Sequence[str] = (RETRIEVED,),
     ) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted or not kinds:
@@ -73,6 +78,8 @@ class MemoryItemUsagePgRepository:
             .where(usage.c.item_id.in_(wanted), usage.c.first_seen_at >= since, usage.c.kind.in_(list(kinds)))
             .group_by(usage.c.item_id)
         )
+        if until is not None:
+            stmt = stmt.where(usage.c.first_seen_at <= until)
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
 

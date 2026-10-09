@@ -82,3 +82,14 @@ def test_the_engine_tarball_records_delivery_and_a_refetch_adds_nothing(world):
     _memory_rule_members(_session("chat-5"), None, owner)
     _memory_rule_members(_session("chat-5"), None, owner)
     assert _rows("chat-5") == [("delivered", finance, 1)]
+
+
+def test_a_failed_engine_render_records_nothing(world, monkeypatch):
+    import app.chat.memory_rules as memory_rules
+    from app.api.kai import _memory_rule_members
+
+    world.approve("Payroll closes on day three.", domains=["md_finance"])
+    owner = world.add_user("both1")
+    monkeypatch.setattr(memory_rules, "render_memory_rule_files", lambda *a, **k: None)
+    assert _memory_rule_members(_session("chat-6"), None, owner) == {}
+    assert _rows("chat-6") == []

@@ -433,7 +433,7 @@ async def knowledge_search(
     memory_degraded = False
     if delivery_enabled():
         try:
-            memory_hits = search_items(audience_for(user), q, k=k)
+            memory_hits = await asyncio.to_thread(lambda: search_items(audience_for(user), q, k=k))
         except Exception:
             logger.exception("knowledge search: memory leg unavailable, degrading to empty")
             memory_hits = []
@@ -457,7 +457,7 @@ async def knowledge_search(
         from src.corporate_memory.usage import record_retrieved
 
         caller_id, _email = identity_for_audit(user)
-        record_retrieved(chat_session_id, results, user_id=caller_id)
+        await asyncio.to_thread(record_retrieved, chat_session_id, list(results), user_id=caller_id)
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is

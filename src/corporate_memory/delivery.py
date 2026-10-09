@@ -55,7 +55,8 @@ def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None =
 
 
 def token_estimate(item: Mapping) -> int:
-    return len(f"{item.get('title') or ''} {item.get('statement') or ''}") // CHARS_PER_TOKEN
+    block = f"---\n## {item.get('title') or ''}\n{item_identity(dict(item))}\n{item.get('statement') or ''}\n"
+    return -(-len(block) // CHARS_PER_TOKEN)
 
 
 def _freshness(item: Mapping) -> float:
@@ -179,7 +180,9 @@ def agent_bundle(subject: Any, *, budget_tokens: int, now: datetime | None = Non
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
     support = memory_items_repo().support_counts(ids)
-    recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS))
+    recent = memory_item_usage_repo().recent_use_counts(
+        ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock
+    )
     chosen = core_set(items, support=support, recent_use=recent, budget_tokens=budget_tokens)
     return {
         "mandatory": [],

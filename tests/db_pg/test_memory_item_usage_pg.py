@@ -87,3 +87,18 @@ def test_recent_use_counts_distinct_conversations_inside_the_window(repos):
     assert default == {"mem_a": 1}
     assert "mem_c" not in default
     assert usage.recent_use_counts([], since=datetime.now(UTC)) == {}
+
+
+def test_recent_use_counts_ignore_use_after_the_upper_bound(repos):
+    usage, engine = repos
+    usage.record(source="chat", thread_id="t1", kind="retrieved", refs=[("mem_a", 1)])
+    usage.record(source="chat", thread_id="t2", kind="retrieved", refs=[("mem_a", 1)])
+    started = datetime.now(UTC) - timedelta(days=1)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE memory_item_usage SET first_seen_at = :at WHERE thread_id = 't1'"),
+            {"at": started - timedelta(hours=1)},
+        )
+    since = started - timedelta(days=30)
+    assert usage.recent_use_counts(["mem_a"], since=since, until=started) == {"mem_a": 1}
+    assert usage.recent_use_counts(["mem_a"], since=since) == {"mem_a": 2}
