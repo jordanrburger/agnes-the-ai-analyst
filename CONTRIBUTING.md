@@ -18,7 +18,7 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    (including `changelog.d/` fragments) must not name a customer, project ID,
    internal hostname, service-account email, instance slug or secret. See
    `CLAUDE.md` → *Customer-specific content stays out of what ships*.
-4. Before pushing, run only what your diff touches: `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`, or the test files you changed by path. CI runs the impacted tests on the PR and the full suite in the merge queue; a broad local run stops before collection unless you pass `--broad-local` (see *Test lanes* below).
+4. Before pushing, run the smoke lane: `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q` (one to two minutes; `--lane impacted` or the test files you changed by path when you want more). CI runs the smoke set plus the impacted tests on the PR and the full suite in the merge queue; a broad local run stops before collection unless you pass `--broad-local` (see *Test lanes* below).
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
 ## Dependencies — `uv.lock` is what ships
@@ -156,7 +156,7 @@ fails until each passes:
 
 ```bash
 python3 scripts/verify_syncmap.py                                       # instant, no venv
-.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # seconds to ~2 min
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q   # one to two minutes
 /agnes-review                            # judgment only, once the above are green
 ```
 
@@ -174,11 +174,19 @@ how to treat WARN findings, when to add a new check) is
 land without a recorded duration. Running either before every push — then
 again after each review round — is where a two-line fix turns into a two-hour
 merge, and several sessions doing it at once on one laptop saturate it. It
-buys nothing CI is not about to compute: the impacted lane on the PR, the full
-suite there when the diff is too broad to target, and the full suite in the
-merge queue.
+buys nothing CI is not about to compute: the smoke set and the impacted tests
+on the PR, a stratified sample there when the diff is too broad to target, and
+the full suite in the merge queue.
 
-**The local gate is the impacted lane, and the root `conftest.py` enforces it.**
+**The local gate is the smoke lane, and the root `conftest.py` enforces it.**
+The smoke set is a curated list in `scripts/dev/impacted_tests.py`
+(`SMOKE_TESTS` plus the always-run guards and the repo-wide gates): the app
+boots and serves, every parameter-free GET and mutation route on both backends,
+the OpenAPI snapshot and the API design rules, the CLI help and CLI↔API parity,
+the audit, registry and switch guards, the changelog guard. It finishes in one to
+two minutes at `-n 4` (target: three minutes on a laptop), and
+`tests/test_test_lanes.py` caps its recorded runtime. `--lane impacted` stays
+available when you also want the tests your diff touches.
 Outside CI (no `CI=true` in the environment), a run that would be broad stops
 before collection with a pointer back here: the fast lane, the whole suite
 (`tests/`, `connectors/` or the repository root as an argument), and an
@@ -192,11 +200,12 @@ moved: CI is about to test that head anyway.
 
 | Lane | Command | What it is |
 |---|---|---|
+| `smoke` | `pytest tests/ connectors/ --lane smoke -n 4 -q` | The local gate: the smoke set above, about 700 tests. CI runs it on every PR too. |
 | `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. When the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime) it stops locally instead of running the fast lane; with `--broad-local` it falls back to `fast`. A diff no test file names runs the always-run doc guards and the repo-wide gates. Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
 | `fast` | `pytest tests/ connectors/ --lane fast --broad-local -n 4 -q` | Not a local gate. Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb`, **plus every test with no recorded duration in a file your branch changed**. A test with no recorded duration in a file you did not touch is judged by the recorded tests of its file (or, for a file with none, of its directory), and a file the lane would empty is never imported. |
-| full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that is too broad to target or carries the `full-ci` label. Locally only to reproduce a CI failure. |
+| full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that carries the `full-ci` label. Locally only to reproduce a CI failure. |
 
-Both lanes print which lane ran in the pytest header and a kept/deselected line
+Every lane prints which lane ran in the pytest header and a kept/deselected line
 in the summary, so a green run can never be mistaken for a full one. Machinery:
 the root `conftest.py` and `scripts/dev/impacted_tests.py`; ratchets in
 `tests/test_test_lanes.py`, including the stop on broad local runs and a check
@@ -204,17 +213,18 @@ that no agent instruction names the fast lane as a command without
 `--broad-local`.
 
 **A merge-magnet change** — `src/db.py`, the repository factory,
-`tests/conftest.py` or `app/main.py` — gets the full suite from CI on the PR
-without asking. Locally, run the tests that name what you changed and push.
+`tests/conftest.py` or `app/main.py` — gets a stratified sample of every area
+from CI on the PR without asking, and the full suite in the merge queue.
+Locally, run the smoke lane and the tests that name what you changed, and push.
 
 #### What CI runs, per event
 
-`ci.yml`'s `decide` job (`scripts/ci/ci_scope.py`) picks one of three scopes:
+`ci.yml`'s `decide` job (`scripts/ci/ci_scope.py`) picks one of four scopes:
 
 | Event | Scope |
 |---|---|
-| `pull_request` (draft or ready; `opened`, `synchronize`, `reopened`, `labeled`) | **impacted** — the test files `scripts/dev/impacted_tests.py` selects for the diff, plus the always-run doc guards and the repo-wide gates (OpenAPI snapshot, API design rules, untyped-route ratchet, the typed-core gate, the route parity sweeps). They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Falls back to full** when the selector refuses (a merge magnet or a selection over 25% of the recorded runtime; a diff no test file names runs only the doc guards and repo-wide gates), when a changed path is outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or when the PR carries the **`full-ci`** label — adding the label re-runs CI. A markdown-only diff takes the docs lane. |
-| `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane skipped still gates the merge. |
+| `pull_request` (draft or ready; `opened`, `synchronize`, `reopened`, `labeled`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. |
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
 
 The full scope is 12 `test-shard` and 22 `test-pg` jobs, both packed whole-file

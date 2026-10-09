@@ -11534,6 +11534,7 @@ async def chat_page(
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
     ctx["artifact_public_links"] = _artifact_public_links_enabled()
     ctx["voice_presence"] = _voice_enabled()
+    ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 

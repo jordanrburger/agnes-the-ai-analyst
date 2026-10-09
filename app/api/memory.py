@@ -2075,6 +2075,12 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
         params={"slug": slug},
     )
 
+    from src.corporate_memory.delivery import audience_for, delivery_enabled, domain_bundle
+
+    if delivery_enabled():
+        body, _items = domain_bundle(audience_for(user), dom)
+        return Response(content=body, media_type="text/markdown; charset=utf-8")
+
     # Pull items the same way the manifest md5 helper does — id order,
     # full payload (title/status/is_required pulled via the knowledge
     # repository for content), no token-budget truncation.
@@ -2152,6 +2158,11 @@ def build_agent_bundle(user, conn=None, *, now=None) -> dict:
     ``token_estimate``, ``token_budget``. Audit logging stays with the route —
     this function only reads.
     """
+    from src.corporate_memory.delivery import agent_bundle, delivery_enabled
+
+    if delivery_enabled():
+        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now)
+
     from datetime import datetime
 
     repo = knowledge_repo()
