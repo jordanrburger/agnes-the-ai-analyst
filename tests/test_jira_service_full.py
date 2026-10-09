@@ -454,3 +454,71 @@ class TestAutoFixThreshold:
         config = MagicMock()
         checker = JiraConsistencyChecker(config)
         assert checker.get_alert_level(21) == "ERROR"
+
+
+class TestSaveIssueStaleWriteGuard:
+    def _save(self, service, data):
+        with (
+            patch.object(service, "fetch_remote_links", return_value=[]),
+            patch.object(service, "fetch_refresh_fields", return_value=None),
+            patch.object(service, "download_all_attachments", return_value=[]),
+            patch("connectors.jira.service.trigger_incremental_transform", return_value=True) as transform,
+        ):
+            path = service.save_issue(data)
+        return path, transform
+
+    def _issue(self, status, updated):
+        data = _fake_issue_data("PROJ-9")
+        data["fields"]["status"] = {"name": status}
+        if updated is not None:
+            data["fields"]["updated"] = updated
+        return data
+
+    def _stored_status(self, path):
+        with open(path) as f:
+            return json.load(f)["fields"]["status"]["name"]
+
+    def test_older_fetch_finishing_last_does_not_overwrite_newer(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        path, transform = self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        assert path is not None
+        assert self._stored_status(path) == "Done"
+        transform.assert_not_called()
+
+    def test_newer_fetch_overwrites_older(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:05.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_equal_timestamps_still_write(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path, transform = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"
+        transform.assert_called()
+
+    def test_comparison_respects_timezone_offsets(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("Done", "2026-10-09T09:00:00.000+0000"))
+        path, _ = self._save(service, self._issue("In Progress", "2026-10-09T10:30:00.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_missing_incoming_updated_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "2026-10-09T10:00:01.000+0200"))
+        path, _ = self._save(service, self._issue("Done", None))
+        assert self._stored_status(path) == "Done"
+
+    def test_missing_stored_updated_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", None))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"
+
+    def test_unparseable_updated_fails_open(self, jira_env):
+        service = _make_jira_service(jira_env)
+        self._save(service, self._issue("In Progress", "not-a-date"))
+        path, _ = self._save(service, self._issue("Done", "2026-10-09T10:00:01.000+0200"))
+        assert self._stored_status(path) == "Done"

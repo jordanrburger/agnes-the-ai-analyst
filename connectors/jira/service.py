@@ -399,6 +399,33 @@ def _sync_incomplete_marker(json_path: Path, issue_data: dict[str, Any]) -> None
         marker_path.unlink(missing_ok=True)
 
 
+def _parse_jira_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
+
+
+def _stored_issue_is_newer(file_path: Path, incoming: dict[str, Any]) -> bool:
+    incoming_updated = _parse_jira_timestamp((incoming.get("fields") or {}).get("updated"))
+    if incoming_updated is None:
+        return False
+    try:
+        with open(file_path) as f:
+            stored = json.load(f)
+        stored_updated = _parse_jira_timestamp((stored.get("fields") or {}).get("updated"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    if stored_updated is None:
+        return False
+    return stored_updated > incoming_updated
+
+
 def _dedupe_comments_by_id(comments: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """De-duplicate ``comments`` by ``id``, first occurrence wins, order preserved.
 
@@ -1141,6 +1168,9 @@ class JiraService:
             # Lock protects the JSON write + Parquet transform from concurrent
             # SLA poll writes. Attachment download stays outside the lock.
             with issue_json_lock(issues_dir, issue_key):
+                if _stored_issue_is_newer(file_path, issue_data):
+                    logger.info(f"Skipping stale webhook write for {issue_key}: stored copy is newer")
+                    return file_path
                 # Atomic write: temp file + replace
                 fd, tmp_path = tempfile.mkstemp(dir=str(file_path.parent), suffix=".tmp")
                 os.fchmod(fd, 0o660)  # Restore group rw for ACL
