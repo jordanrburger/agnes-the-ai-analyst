@@ -368,7 +368,7 @@ def _run_queue(
         inbox.resolve_except(event_key, recipient_ids, "You are no longer an admin")
         baseline = max(len(backlog), last)
     else:
-        inbox.resolve(event_key, "Queue cleared")
+        inbox.resolve(event_key, "Split into separate items" if queue_key in NO_BACKLOG_QUEUES else "Queue cleared")
         baseline = 0
     _sync_items(
         inbox,
