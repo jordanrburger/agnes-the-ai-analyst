@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from app.instance_config import get_memory_config
 from src.anonymization import find_contact_details, redact_contact_details
@@ -48,3 +49,43 @@ def prepare_statement(content: str) -> PreparedStatement:
         pii_findings=list(dict.fromkeys(find_contact_details(text))),
         directive_findings=[finding.to_dict() for finding in scan_for_agent_directives(statement)],
     )
+
+
+class SuggestRefused(Exception):
+    def __init__(self, status_code: int, code: str) -> None:
+        super().__init__(code)
+        self.status_code = status_code
+        self.code = code
+
+
+def _enqueue() -> bool:
+    from app.worker.kinds_corporate_memory import enqueue_direct_improvement
+
+    return enqueue_direct_improvement()
+
+
+def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -> dict:
+    from src.repositories import memory_signals_repo
+
+    if not organization_capture_available():
+        raise SuggestRefused(501, "organization_scope_unavailable")
+    if note.get("status") != "pending":
+        raise SuggestRefused(409, "memory_not_pending")
+    signals = memory_signals_repo()
+    since = datetime.now(UTC) - timedelta(hours=1)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    if recent >= cfg.agent_memory_writes_per_hour:
+        raise SuggestRefused(429, "memory_rate_limited")
+    prepared = prepare_statement(content if content is not None else note["content"])
+    signal = signals.suggest_note(
+        note_id=note["id"],
+        owner_user_id=user_id,
+        content=content,
+        subject=prepared.subject,
+        statement=prepared.statement,
+        pii_findings=prepared.pii_findings,
+    )
+    if signal is None:
+        raise SuggestRefused(409, "memory_not_pending")
+    _enqueue()
+    return signal

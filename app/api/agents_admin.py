@@ -41,6 +41,7 @@ from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
 from app.services.library_sharing import withdraw_pending_shares
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
+from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
@@ -1629,7 +1630,13 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest"})
+
+_SUGGEST_REFUSALS = {
+    "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
+    "organization_scope_unavailable": "Suggesting a fact for everyone is not turned on on this instance",
+    "memory_rate_limited": "Too many suggestions in the last hour; try again later",
+}
 
 
 class MemoryActionRequest(BaseModel):
@@ -1791,8 +1798,10 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
 
-    if payload.content is not None and payload.action not in ("approve", "edit"):
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve or edit action")
+    if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
+        raise _err(
+            400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action"
+        )
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
@@ -1827,6 +1836,19 @@ async def update_agent_memory(
     elif payload.action == "restore":
         if not repo.restore(memory_id):
             raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
+    elif payload.action == "suggest":
+        from app.api.agent_memory import current_memory_config
+
+        try:
+            signal = suggest_memory_note(
+                note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
+            )
+        except SuggestRefused as exc:
+            raise _err(exc.status_code, exc.code, _SUGGEST_REFUSALS[exc.code]) from exc
+        audit_params["signal_id"] = signal["id"]
+        if payload.content is not None:
+            audit_params["edited"] = True
+            audit_params["content_length"] = len(payload.content)
     else:
         repo.archive(memory_id)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)

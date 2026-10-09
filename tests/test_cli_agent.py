@@ -1030,6 +1030,42 @@ class TestMemory:
         assert result.exit_code == 1
         assert "invalid_action" in result.output
 
+    def test_memory_suggest_sends_patch_with_action(self):
+        suggested = dict(self._PENDING_ROW)
+        suggested["status"] = "suggested"
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, suggested)) as m,
+        ):
+            result = runner.invoke(app, ["agent", "memory", "suggest", "research", "mem_1"])
+        assert result.exit_code == 0
+        assert m.call_args.args[0] == "/api/v1/agents/ag_1/memories/mem_1"
+        assert m.call_args.kwargs["json"] == {"action": "suggest"}
+        assert "suggested for everyone" in result.output
+
+    def test_memory_suggest_content_is_sent(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch("cli.commands.agent.api_patch", return_value=_resp(200, {"id": "mem_1", "status": "suggested"})) as m,
+        ):
+            result = runner.invoke(
+                app, ["agent", "memory", "suggest", "research", "mem_1", "--content", "Our fiscal year starts in July."]
+            )
+        assert result.exit_code == 0
+        assert m.call_args.kwargs["json"] == {"action": "suggest", "content": "Our fiscal year starts in July."}
+
+    def test_memory_suggest_error_renders_detail_code(self):
+        with (
+            patch("cli.commands.agent.api_get", return_value=self._agents_resp()),
+            patch(
+                "cli.commands.agent.api_patch",
+                return_value=_resp(501, {"detail": {"code": "organization_scope_unavailable"}}),
+            ),
+        ):
+            result = runner.invoke(app, ["agent", "memory", "suggest", "research", "mem_1"])
+        assert result.exit_code == 1
+        assert "organization_scope_unavailable" in result.output
+
     # -- delete ------------------------------------------------------------
 
     def test_memory_delete_requires_confirm_without_yes(self):

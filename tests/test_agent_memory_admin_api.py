@@ -617,3 +617,52 @@ def test_an_edit_that_loses_the_race_to_a_removal_is_a_conflict(owner_client, en
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "memory_not_active"
     assert real_repo.get(note)["content"] == "old"
+
+
+def test_patch_suggest_hands_the_note_to_corporate_memory(owner_client, env, monkeypatch):
+    import app.api.agents_admin as admin
+
+    memory_id = _create_memory(env["agent_id"], status="pending")
+    seen = {}
+
+    def fake_suggest(*, note, user_id, content, cfg):
+        from src.repositories import agent_memories_repo
+
+        seen.update(note_id=note["id"], user_id=user_id, content=content)
+        agent_memories_repo().archive(note["id"])
+        return {"id": "msig_1"}
+
+    monkeypatch.setattr(admin, "suggest_memory_note", fake_suggest)
+    resp = _patch(owner_client, env, memory_id, {"action": "suggest"})
+    assert resp.status_code == 200, resp.text
+    assert seen == {"note_id": memory_id, "user_id": "owner1", "content": None}
+
+
+@pytest.mark.parametrize(
+    ("status_code", "code"),
+    [(409, "memory_not_pending"), (501, "organization_scope_unavailable"), (429, "memory_rate_limited")],
+)
+def test_patch_suggest_passes_refusals_through(owner_client, env, monkeypatch, status_code, code):
+    import app.api.agents_admin as admin
+    from src.corporate_memory.explicit_capture import SuggestRefused
+
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    def refuse(**_kw):
+        raise SuggestRefused(status_code, code)
+
+    monkeypatch.setattr(admin, "suggest_memory_note", refuse)
+    resp = _patch(owner_client, env, memory_id, {"action": "suggest"})
+    assert resp.status_code == status_code
+    assert resp.json()["detail"]["code"] == code
+
+
+def test_patch_suggest_is_refused_for_a_chat_session_credential(env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+    token = create_access_token("owner1", "owner@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"})
+    resp = env["client"].patch(
+        f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}",
+        json={"action": "suggest"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
