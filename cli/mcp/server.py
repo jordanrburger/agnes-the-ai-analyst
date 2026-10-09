@@ -858,15 +858,19 @@ def chat_upload_file(
 
     import httpx
 
+    from cli.client import error_detail
+    from cli.lib.upload_name import safe_upload_name
+
     with path.open("rb") as fh, httpx.Client() as c:
         r = c.post(
             f"{server_url}/api/chat/uploads",
             headers={"Authorization": f"Bearer {token}"},
             data=data,
-            files={"file": (path.name, fh, content_type)},
+            files={"file": (safe_upload_name(path.name), fh, content_type)},
             timeout=60,
         )
-    r.raise_for_status()
+    if r.status_code >= 400:
+        raise ValueError(f"Upload of '{path.name}' failed ({r.status_code}): {error_detail(r)}")
     return r.json()
 
 

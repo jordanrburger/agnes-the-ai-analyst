@@ -21,8 +21,9 @@ Two rules hold for every agent:
   conversation that helps you build an agent works on your whole access, like
   your chat. The finished agent reaches only the data packages, memory and
   files you attach under **Data & resources**, plus the semantic models you
-  hold or that belong to an attached data package. Data you can see in chat
-  but did not attach is out of its reach.
+  hold or that belong to an attached data package. Semantic models you hold
+  directly are not narrowed by what you attach. Any other data you can see in
+  chat but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 

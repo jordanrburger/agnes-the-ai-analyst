@@ -7109,6 +7109,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       renderMessage(m);
       if (m.role === "user") {
         lastUserText = m.content || "";
+        const recalled = ChatAttachments.splitUploadLines(lastUserText).rest;
         // Recall is "this conversation's own sent messages" — a co-drive
         // peer's prompt (sender_email set and not ours) must not surface
         // under MY ArrowUp, matching submitUserMessage's live-send path,
@@ -7118,10 +7119,11 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
         // live session would have ended up with, not re-materialize
         // duplicates the live path would have collapsed).
         if (
+          recalled &&
           (!m.sender_email || m.sender_email === currentUserEmail) &&
-          _promptHistory[_promptHistory.length - 1] !== lastUserText
+          _promptHistory[_promptHistory.length - 1] !== recalled
         ) {
-          _promptHistory.push(lastUserText);
+          _promptHistory.push(recalled);
         }
       }
     }

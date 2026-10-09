@@ -391,6 +391,11 @@ def require_agent_usage_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
+def _require_chat_access(user: dict) -> None:
+    if not can_access(user["id"], ResourceType.CHAT.value, "chat"):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
+
+
 def _job_payload_owner_id(job: dict) -> str | None:
     return (job.get("payload_json") or {}).get("owner_user_id")
 
@@ -2664,6 +2669,7 @@ async def list_agent_job_files(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
@@ -2708,6 +2714,7 @@ async def download_agent_job_file(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     rel = _validate_rel_path(path)
     chat_id = _job_session_id(job)
     if chat_id is None:
@@ -2777,6 +2784,7 @@ def _session_not_found() -> HTTPException:
 def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *, mint: bool = False) -> Any:
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise _session_not_found()
+    _require_chat_access(user)
     try:
         validate_chat_session_id(session_id)
     except ValueError:
