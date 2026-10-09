@@ -215,10 +215,42 @@ def _insert_notice(conn: Connection, notice: NoticeDraft) -> bool:
     return row is not None
 
 
+def _upsert_open_notice(conn: Connection, notice: NoticeDraft) -> bool:
+    conn.execute(
+        sa.text(
+            "UPDATE wallet_notices SET dedupe_key = dedupe_key || :suffix || id"
+            " WHERE dedupe_key = :key AND resolved_at IS NOT NULL"
+        ),
+        {"key": notice.dedupe_key, "suffix": _RESOLVED_KEY_SUFFIX},
+    )
+    row = conn.execute(
+        sa.text(
+            "INSERT INTO wallet_notices AS n (id, dedupe_key, kind, recipients, payload)"
+            " VALUES (:id, :key, :kind, CAST(:recipients AS jsonb), CAST(:payload AS jsonb))"
+            " ON CONFLICT (dedupe_key) DO UPDATE SET"
+            " payload = n.payload || (EXCLUDED.payload - 'first_observed_at'), updated_at = CURRENT_TIMESTAMP"
+            " WHERE n.resolved_at IS NULL"
+            " AND COALESCE(CAST(n.payload->>'block_number' AS bigint), -1)"
+            " <= COALESCE(CAST(EXCLUDED.payload->>'block_number' AS bigint), -1)"
+            " RETURNING (xmax = 0) AS inserted"
+        ),
+        {
+            "id": _new_id(),
+            "key": notice.dedupe_key,
+            "kind": notice.kind,
+            "recipients": json.dumps(notice.recipients),
+            "payload": json.dumps(notice.payload),
+        },
+    ).first()
+    return row is not None and bool(row.inserted)
+
+
 AUTOMATIC_RESOLUTION_ACTOR = "system"
 AUTOMATIC_RESOLUTION_ACTION = "wallet.notice.auto_resolve"
 _RESOLVED_KEY_SUFFIX = "#resolved:"
-_NOTICE_PAYLOAD_KEYS = frozenset({"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id"})
+_NOTICE_PAYLOAD_KEYS = frozenset(
+    {"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id", "address"}
+)
 
 
 def _auto_resolve_rows(conn: Connection, where: str, params: dict[str, Any], reason: str) -> int:
@@ -1164,6 +1196,18 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             return _insert_notice(conn, NoticeDraft(dedupe_key, kind, recipients, payload))
 
+    def upsert_open_notice(self, notice: NoticeDraft) -> bool:
+        with self._engine.begin() as conn:
+            return _upsert_open_notice(conn, notice)
+
+    def open_notice_payload(self, dedupe_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT payload FROM wallet_notices WHERE dedupe_key = :key AND resolved_at IS NULL"),
+                {"key": dedupe_key},
+            ).first()
+        return dict(row.payload) if row is not None and row.payload is not None else None
+
     def usage_for(self, *, since: datetime | None = None, until: datetime | None = None, **scope: Any) -> Usage:
         with self._engine.connect() as conn:
             return _usage(conn, scope, since, until)
@@ -1182,7 +1226,9 @@ class WalletPgRepository:
         settings: ReservationSettings,
         expected_mandate_revision: int | None,
         access_operation_token: str | None = None,
+        spent_by_user_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
+        spender = spent_by_user_id or funding_user_id
         unknown = set(fields) - _PURCHASE_FIELDS
         if unknown:
             raise ValueError(f"unknown purchase fields: {sorted(unknown)}")
@@ -1197,13 +1243,13 @@ class WalletPgRepository:
             raise ValueError("merchant_id is required")
         _check_kind(fields)
         with self._engine.begin() as conn:
-            existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
+            existing = self._existing_for_key(conn, spender, idempotency_key, fields["request_sha256"])
             if existing is not None:
                 return existing, False
             wallet, allowance, mandate, merchant = _lock_chain(
                 conn, wallet_id, funding_user_id, mandate_id, merchant_id
             )
-            existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
+            existing = self._existing_for_key(conn, spender, idempotency_key, fields["request_sha256"])
             if existing is not None:
                 return existing, False
             if fields.get("kind") == "access":
@@ -1233,12 +1279,13 @@ class WalletPgRepository:
                 raise WalletRefused(Refusal.purchase_in_flight)
             duplicate = conn.execute(
                 sa.text(
-                    "SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND request_sha256 = :sha"
-                    " AND (state = 'signed' OR (state IN ('reserved', 'settled') AND reserved_at >= :since))"
+                    "SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND spent_by_user_id = :spender"
+                    " AND request_sha256 = :sha AND (state = 'signed' OR (state IN ('reserved', 'settled') AND reserved_at >= :since))"
                     " LIMIT 1"
                 ),
                 {
                     "m": mandate_id,
+                    "spender": spender,
                     "sha": fields["request_sha256"],
                     "since": now - timedelta(seconds=settings.duplicate_window_s),
                 },
@@ -1257,6 +1304,7 @@ class WalletPgRepository:
                     "mandate_id": mandate_id,
                     "merchant_id": merchant_id,
                     "funding_user_id": funding_user_id,
+                    "spent_by_user_id": spender,
                     "agent_id": agent_id,
                     "idempotency_key": idempotency_key,
                     "amount_atomic": amount,
@@ -1269,11 +1317,11 @@ class WalletPgRepository:
             row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
         return _row(row)
 
-    def get_purchase_by_key(self, funding_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
+    def get_purchase_by_key(self, spent_by_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT * FROM wallet_purchases WHERE funding_user_id = :u AND idempotency_key = :k"),
-                {"u": funding_user_id, "k": idempotency_key},
+                sa.text("SELECT * FROM wallet_purchases WHERE spent_by_user_id = :u AND idempotency_key = :k"),
+                {"u": spent_by_user_id, "k": idempotency_key},
             ).first()
         return _row(row)
 
@@ -1319,12 +1367,12 @@ class WalletPgRepository:
         return [dict(r._mapping) for r in rows]
 
     def _existing_for_key(
-        self, conn: Connection, funding_user_id: str, idempotency_key: str, request_sha256: str
+        self, conn: Connection, spent_by_user_id: str, idempotency_key: str, request_sha256: str
     ) -> dict[str, Any] | None:
         row = _row(
             conn.execute(
-                sa.text("SELECT * FROM wallet_purchases WHERE funding_user_id = :u AND idempotency_key = :k"),
-                {"u": funding_user_id, "k": idempotency_key},
+                sa.text("SELECT * FROM wallet_purchases WHERE spent_by_user_id = :u AND idempotency_key = :k"),
+                {"u": spent_by_user_id, "k": idempotency_key},
             ).first()
         )
         if row is None:
@@ -1394,16 +1442,21 @@ class WalletPgRepository:
         row = conn.execute(
             sa.text(
                 f"INSERT INTO wallet_purchases ({', '.join(columns)}, state) VALUES ({', '.join(placeholders)},"
-                " 'reserved') ON CONFLICT (funding_user_id, idempotency_key) DO NOTHING RETURNING *"
+                " 'reserved') ON CONFLICT (spent_by_user_id, idempotency_key) DO NOTHING RETURNING *"
             ),
             params,
         ).first()
         if row is None:
             existing = self._existing_for_key(
-                conn, values["funding_user_id"], values["idempotency_key"], values["request_sha256"]
+                conn, values["spent_by_user_id"], values["idempotency_key"], values["request_sha256"]
             )
             assert existing is not None
             return existing, False
+        if values.get("access_credential_id") is not None:
+            conn.execute(
+                sa.text("UPDATE access_credentials SET mandate_id = :m WHERE id = :c"),
+                {"m": values["mandate_id"], "c": values["access_credential_id"]},
+            )
         return dict(row._mapping), True
 
     def mark_signed(

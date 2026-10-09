@@ -1693,6 +1693,12 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin opened the cross-owner agent inventory (/admin/agents or GET /api/admin/agents).",
     ),
+    "admin.agent_tools_inspect": AuditEvent(
+        "admin.agent_tools_inspect",
+        "read",
+        "An admin looked up which passthrough tools a named person would have on an agent "
+        "(GET /api/admin/agents/{agent_id}/tools). Read-only: no run, token or upstream call is made.",
+    ),
     "admin.user_sessions_read": AuditEvent(
         "admin.user_sessions_read", "read", "An admin read a specific user's session list."
     ),
@@ -1902,6 +1908,16 @@ CATALOG: dict[str, AuditEvent] = {
         "A linked data app's declared data_package_ids (which data package(s) "
         "it's built on) were set by its owner or an Admin, via PATCH/CLI/MCP. "
         "IDs only, never expanded package contents — see issue #2554.",
+    ),
+    "data_app.broad_share_confirmed": AuditEvent(
+        "data_app.broad_share_confirmed",
+        "mutation",
+        "An owner or Admin confirmed past the broad-share guard on a data app "
+        "(confirm_broad_share=true) while it was in the risky state: declared "
+        "data_package_ids in 'owner' data identity, and/or an audience with no "
+        "grant on a declared package. Params carry the group ids, the declared "
+        "package ids, which of them carry access policies (rls_package_ids) "
+        "and the packages lacking a grant. See issue #2554.",
     ),
     "data_app.broad_share_risk_on_deploy": AuditEvent(
         "data_app.broad_share_risk_on_deploy",
@@ -2674,6 +2690,24 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "A file produced by a background agent-response job's run was downloaded by its owner "
         "(GET /api/v1/jobs/{job_id}/files/download).",
+    ),
+    "agent.session_file_download": AuditEvent(
+        "agent.session_file_download",
+        "read",
+        "A file an agent session produced was downloaded by its owner "
+        "(GET /api/v1/sessions/{session_id}/files/download).",
+    ),
+    "agent.session_file_link": AuditEvent(
+        "agent.session_file_link",
+        "mutation",
+        "The owner minted a short-lived signed link to a file an agent session produced "
+        "(POST /api/v1/sessions/{session_id}/files/link); the token itself is never recorded.",
+    ),
+    "agent.session_file_shared_download": AuditEvent(
+        "agent.session_file_shared_download",
+        "read",
+        "A file an agent session produced was downloaded through a signed link, "
+        "without a credential header (GET /api/v1/files/shared/{token}).",
     ),
     "observability.otlp_headers.set": AuditEvent(
         "observability.otlp_headers.set",

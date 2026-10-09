@@ -168,8 +168,8 @@ class ChainClient:
             raise ChainUnavailable(f"{method}: rpc error") from None
         return body.get("result")
 
-    def _eth_call(self, to: str, data: str) -> bytes:
-        result = self._call("eth_call", [{"to": to, "data": data}, "latest"])
+    def _eth_call(self, to: str, data: str, block: str = "latest") -> bytes:
+        result = self._call("eth_call", [{"to": to, "data": data}, block])
         if not isinstance(result, str):
             raise ChainUnavailable("eth_call: empty result")
         return _hex_bytes(result)
@@ -193,6 +193,15 @@ class ChainClient:
         except Exception as exc:
             raise ChainUnavailable("balance undecodable") from exc
 
+    def balance_at(self, asset: str, address: str, block_number: int) -> int:
+        data = _BALANCE_OF + encode(["address"], [address]).hex()
+        try:
+            return decode(["uint256"], self._eth_call(asset, data, hex(block_number)))[0]
+        except ChainUnavailable:
+            raise
+        except Exception as exc:
+            raise ChainUnavailable("balance undecodable") from exc
+
     def chain_id(self) -> int:
         result = self._call("eth_chainId", [])
         try:
@@ -208,6 +217,9 @@ class ChainClient:
 
     def finalized_block(self) -> Block:
         return self._block_by("finalized")
+
+    def latest_block(self) -> Block:
+        return self._block_by("latest")
 
     def block(self, number: int) -> Block:
         return self._block_by(hex(number))

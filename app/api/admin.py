@@ -2407,6 +2407,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "agent_runtime",
     "knowledge",
     "agents",
 )
@@ -2632,6 +2633,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "agent_runtime": "live",
     "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
@@ -3314,6 +3316,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
                 "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
                 "Read on every request; a save applies without a restart."
+            ),
+        },
+    },
+    "agent_runtime": {
+        "file_link_ttl_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": (
+                "Seconds a signed link to an agent-produced file stays valid "
+                "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
+                "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
+                "to the next link without a restart."
             ),
         },
     },
@@ -16817,12 +16831,14 @@ async def admin_download_store_submission_bundle(
             zf.write(f, arcname)
     buf.seek(0)
 
+    from app.api.chat_session_files import _attachment_headers
+
     safe_name = (sub.get("name") or "bundle").replace("/", "_")
     filename = f"{safe_name}-{submission_id[:8]}.zip"
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=_attachment_headers(filename),
     )
 
 

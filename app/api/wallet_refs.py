@@ -56,6 +56,7 @@ class LiveConditionView(BaseModel):
         "reconciliation_stale",
         "unexplained_outflow",
         "overdue_settlement",
+        "balance_shortfall",
     ]
     severity: Literal["urgent", "warning"]
     entity_type: str

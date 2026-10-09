@@ -41,7 +41,7 @@ def _open(
     return repo.open_operation(
         adapter="apify",
         buying_agent_id=agent,
-        funding_user_id=user,
+        manager_user_id=user,
         idempotency_key=key,
         fingerprint=fingerprint,
         amount_atomic=1_000_000,
@@ -83,7 +83,7 @@ def test_open_operation_creates_access_and_pending_generation(repo):
     access = repo.get_access(cred["access_id"])
     assert access["status"] == "provisioning"
     assert access["group_ids"] == ["g1"]
-    assert access["buying_agent_id"] == "a1" and access["funding_user_id"] == "u1"
+    assert access["buying_agent_id"] == "a1" and access["manager_user_id"] == "u1"
 
 
 def test_open_operation_same_key_returns_existing(repo):
@@ -627,9 +627,9 @@ def test_purchase_kind_defaults_to_fetch(repo):
     with repo._engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic)"
-                " VALUES ('p1', :w, :m, 'u1', 'a1', 'i1', 'GET', 'https://x', 'sha', 1)"
+                " VALUES ('p1', :w, :m, 'u1', 'u1', 'a1', 'i1', 'GET', 'https://x', 'sha', 1)"
             ),
             {"w": wallet["id"], "m": mandate["id"]},
         )
@@ -734,7 +734,7 @@ def test_renewal_checks_owner(repo):
         repo.open_operation(
             adapter="other",
             buying_agent_id="a1",
-            funding_user_id="u1",
+            manager_user_id="u1",
             idempotency_key="k-adapter",
             fingerprint="f",
             amount_atomic=1,

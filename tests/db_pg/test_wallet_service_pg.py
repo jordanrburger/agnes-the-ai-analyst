@@ -101,7 +101,7 @@ def _service(repo, merchant, account, *, chain=None, intent=None, signer=None, e
 def _spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+    return Spender(agent_id="a1", session_id="s1", spender_user_id="u1")
 
 
 def _request(url=None, *, key=None, max_usd="1", headers=None, body=None, method="GET"):
@@ -1473,7 +1473,7 @@ def test_purchase_after_a_refused_refetch_stays_refused(repo, world, account, fr
 def _teammate_spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id=None, funding_user_id="u2")
+    return Spender(agent_id="a1", session_id=None, spender_user_id="u2")
 
 
 def _teammate_mandate(repo, world):
