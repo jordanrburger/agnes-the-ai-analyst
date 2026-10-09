@@ -169,7 +169,7 @@ class Signals:
     checks: tuple[Check, ...]
     devin_status: DevinStatus | None
     threads: tuple[Thread, ...]
-    bridge_last_run_at: datetime | None
+    bridge_last_success_at: datetime | None
     devin_verdict: DevinVerdict | None = None
     devin_retry_at: datetime | None = None
     approved_at: datetime | None = None
@@ -295,7 +295,7 @@ def _devin_is(state: str) -> Predicate:
 def _bridge_stalled(s: Signals, now: datetime) -> bool:
     if s.review_decision == "APPROVED":
         return False
-    return s.bridge_last_run_at is None or now - s.bridge_last_run_at > BRIDGE_STALE_AFTER
+    return s.bridge_last_success_at is None or now - s.bridge_last_success_at > BRIDGE_STALE_AFTER
 
 
 TELL = "Tell the human you work for: "
@@ -491,11 +491,12 @@ RULES: tuple[Rule, ...] = (
         State.BRIDGE_STALLED,
         Verdict.ESCALATE,
         _bridge_stalled,
-        "The Devin approval bridge has not run for over 30 minutes (gh run list --workflow "
+        "The Devin approval bridge has had no successful scheduled run for over 30 minutes: it is not running, "
+        "or every run fails (gh run list --workflow "
         + BRIDGE_WORKFLOW
         + " --limit 3). "
         + TELL
-        + "'The Devin approval bridge is not running; PR #{n} waits on it.'",
+        + "'The Devin approval bridge is not running or keeps failing; PR #{n} waits on it.'",
     ),
     Rule(
         State.AWAITING_APPROVAL,
@@ -562,13 +563,31 @@ def _context(s: Signals, now: datetime) -> dict[str, object]:
     }
 
 
+REPAIR_STATES = frozenset(
+    {
+        State.CONFLICTS,
+        State.CI_FAILED,
+        State.CHANGES_REQUESTED,
+        State.DEVIN_FINDINGS_OPEN,
+        State.DEVIN_VERDICT_UNTHREADED,
+    }
+)
+DISARM_FIRST = (
+    "Auto-merge is armed. Before you change anything, disarm it: gh pr merge {n} --disable-auto. "
+    "This command leads you back to arming it once the fix is through. Then: "
+)
+
+
 def classify(s: Signals, *, now: datetime) -> Decision:
     rule = next((r for r in RULES if r.applies(s, now)), FALLBACK)
     context = _context(s, now)
     deadline = rule.deadline(s) if rule.deadline else None
     if deadline is not None and now > deadline and rule.escalation:
         return Decision(s.number, s.head_sha, rule.state, rule.overdue, rule.escalation.format(**context), None)
-    return Decision(s.number, s.head_sha, rule.state, rule.verdict, rule.step.format(**context), deadline)
+    step = rule.step.format(**context)
+    if rule.state in REPAIR_STATES and (s.auto_merge_since is not None or s.queued_since is not None):
+        step = DISARM_FIRST.format(n=s.number) + step
+    return Decision(s.number, s.head_sha, rule.state, rule.verdict, step, deadline)
 
 
 class SignalsUnavailable(RuntimeError):
@@ -669,7 +688,7 @@ def parse_signals(
     pr: dict,
     *,
     pushed_at: datetime,
-    bridge_last_run_at: datetime | None,
+    bridge_last_success_at: datetime | None,
     default_branch: str = "main",
     parent_pr: int | None = None,
 ) -> Signals:
@@ -721,7 +740,7 @@ def parse_signals(
         checks=checks,
         devin_status=devin,
         threads=threads,
-        bridge_last_run_at=bridge_last_run_at,
+        bridge_last_success_at=bridge_last_success_at,
         devin_verdict=_devin_verdict(reviews),
         devin_retry_at=max(retries, default=None),
         approved_at=max(approvals, default=None),
@@ -748,7 +767,7 @@ def terminal_signals(pr: dict) -> Signals:
         checks=(),
         devin_status=None,
         threads=(),
-        bridge_last_run_at=None,
+        bridge_last_success_at=None,
     )
 
 
@@ -800,13 +819,15 @@ def collect(repo: str, number: int) -> Signals:
             BRIDGE_WORKFLOW,
             "--event",
             "schedule",
+            "--status",
+            "success",
             "--limit",
             "1",
             "--json",
             "createdAt",
         )
     )
-    bridge_last_run_at = _ts(runs[0]["createdAt"]) if runs else None
+    bridge_last_success_at = _ts(runs[0]["createdAt"]) if runs else None
     default_branch = repository["defaultBranchRef"]["name"]
     parent_pr = None
     if pr["baseRefName"] != default_branch:
@@ -817,7 +838,7 @@ def collect(repo: str, number: int) -> Signals:
     return parse_signals(
         pr,
         pushed_at=pushed_at,
-        bridge_last_run_at=bridge_last_run_at,
+        bridge_last_success_at=bridge_last_success_at,
         default_branch=default_branch,
         parent_pr=parent_pr,
     )

@@ -79,7 +79,7 @@ def _ready(**changes: object) -> Signals:
         checks=_green(),
         devin_status=DevinStatus("SUCCESS", "Completed analysis in 2m 16s", _at(3)),
         threads=(),
-        bridge_last_run_at=_at(25),
+        bridge_last_success_at=_at(25),
     )
     return dataclasses.replace(base, **changes)
 
@@ -115,7 +115,7 @@ def test_pr_3626_devin_resolved_every_thread_without_a_new_review_so_wait_for_th
         review_decision="REVIEW_REQUIRED",
         devin_status=DevinStatus("SUCCESS", "Completed analysis in 7m 9s", _at(7)),
         threads=tuple(_devin_thread(DEVIN_BOT) for _ in range(7)),
-        bridge_last_run_at=_at(10),
+        bridge_last_success_at=_at(10),
     )
     decision = _decide(signals, minutes=12)
     assert (decision.state, decision.verdict) == (State.AWAITING_APPROVAL, Verdict.WAIT)
@@ -132,7 +132,7 @@ def test_pr_3643_red_ci_on_own_head_is_act_even_when_approved_and_armed():
     signals = parse_signals(
         raw,
         pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC),
-        bridge_last_run_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
+        bridge_last_success_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
     )
     assert signals.review_decision == "APPROVED"
     assert signals.auto_merge_since is not None
@@ -256,14 +256,14 @@ STATE_CASES = [
         Verdict.WAIT,
     ),
     (
-        {"review_decision": "REVIEW_REQUIRED", "bridge_last_run_at": _at(-40)},
+        {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(-40)},
         30,
         State.BRIDGE_STALLED,
         Verdict.ESCALATE,
     ),
     ({"review_decision": "REVIEW_REQUIRED"}, 30, State.AWAITING_APPROVAL, Verdict.WAIT),
     (
-        {"review_decision": "REVIEW_REQUIRED", "bridge_last_run_at": _at(30)},
+        {"review_decision": "REVIEW_REQUIRED", "bridge_last_success_at": _at(30)},
         34,
         State.AWAITING_APPROVAL,
         Verdict.ESCALATE,
@@ -301,13 +301,13 @@ def test_a_status_named_devin_review_from_anyone_else_is_ignored():
     for node in contexts:
         if node.get("context") == DEVIN_STATUS_CONTEXT:
             node["creator"] = {"login": AUTHOR}
-    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None)
     assert signals.devin_status is None
 
 
 def test_parse_reads_resolver_and_last_reply_of_each_thread():
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
-    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None)
     resolvers = {t.resolver for t in signals.threads}
     assert DEVIN_BOT in resolvers
     assert signals.author in resolvers
@@ -318,7 +318,7 @@ def test_more_than_one_page_of_threads_refuses_to_classify():
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
     raw["reviewThreads"]["pageInfo"]["hasNextPage"] = True
     with pytest.raises(SignalsUnavailable):
-        parse_signals(raw, pushed_at=PUSHED, bridge_last_run_at=None)
+        parse_signals(raw, pushed_at=PUSHED, bridge_last_success_at=None)
 
 
 def test_push_time_comes_from_the_push_or_force_push_that_set_the_head():
@@ -375,7 +375,7 @@ def test_an_unknown_pr_number_is_signals_unavailable(monkeypatch):
 
 def test_parse_reads_the_latest_devin_verdict_and_the_approval_after_it():
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
-    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None)
     assert signals.devin_verdict is not None and signals.devin_verdict.kind == "issues"
     assert signals.approved_at is not None and signals.approved_at > signals.devin_verdict.at
     assert signals.unanswered_devin_verdict is None
@@ -396,7 +396,7 @@ def test_a_retry_hidden_behind_a_full_page_of_newer_comments_refuses_to_classify
         "nodes": [{"body": "a comment", "createdAt": "2026-10-08T11:00:00Z"}],
     }
     with pytest.raises(SignalsUnavailable):
-        parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_run_at=None)
+        parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None)
 
 
 def test_a_stacked_pr_names_its_parent_and_never_says_arm():
@@ -464,7 +464,7 @@ def test_the_ejection_reason_is_read_as_github_reports_it(reason, state):
     signals = parse_signals(
         raw,
         pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC),
-        bridge_last_run_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
+        bridge_last_success_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
     )
     assert signals.last_removal is not None and signals.last_removal.reason == reason
     assert signals.ejection == reason
@@ -685,3 +685,21 @@ def test_watch_json_says_when_it_gave_up(monkeypatch, capsys):
     assert main(["1", "--watch", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["verdict"] == "WAIT" and out["watch_gave_up"] is True
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"threads": (_devin_thread(resolved=False),)},
+        {"checks": (*_green(), Check("lint", "FAILURE", _at(1), _at(5)))},
+        {"mergeable": "CONFLICTING"},
+        {"review_decision": "CHANGES_REQUESTED"},
+    ],
+)
+def test_a_fix_on_an_armed_pr_starts_by_disarming_auto_merge(changes):
+    armed = _decide(_ready(auto_merge_since=_at(21), **changes))
+    assert armed.verdict == Verdict.ACT
+    assert armed.step.startswith(
+        "Auto-merge is armed. Before you change anything, disarm it: gh pr merge 1 --disable-auto"
+    )
+    assert "--disable-auto" not in _decide(_ready(**changes)).step
