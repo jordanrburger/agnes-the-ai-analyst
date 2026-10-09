@@ -45,6 +45,8 @@ PUSH_RE = re.compile(r"\bgit\s+push\b")
 PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
 PR_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
 PR_ARGUMENT_RE = re.compile(r"^#?(\d+)$|/pull/(\d+)")
+REDIRECT_RE = re.compile(r"^\d*(?:[<>]|&>)")
+REDIRECT_ONLY_RE = re.compile(r"^\d*(?:>>?|<|&>)$")
 GH_VALUE_FLAGS = frozenset(
     {
         "--body",
@@ -888,6 +890,9 @@ def _positional(args: list[str]) -> str | None:
     for token in args:
         if skip:
             skip = False
+            continue
+        if REDIRECT_RE.match(token):
+            skip = bool(REDIRECT_ONLY_RE.match(token))
             continue
         if token.startswith("-"):
             skip = "=" not in token and token in GH_VALUE_FLAGS

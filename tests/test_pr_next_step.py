@@ -641,6 +641,10 @@ def test_the_hook_warns_when_a_pr_was_opened_ready(command, warned):
         ("gh pr ready my-branch", (None, "my-branch")),
         ("gh pr create --head feature-b --fill && gh pr ready 42", (42, None)),
         ("gh pr ready 42 && gh pr create --head feature-b", (None, "feature-b")),
+        ("gh pr merge --auto >merge.log", (None, None)),
+        ("gh pr merge --auto > merge.log 2>&1", (None, None)),
+        ("gh pr merge --auto 2>err.log 42", (42, None)),
+        ("gh pr ready &> out.log", (None, None)),
     ],
 )
 def test_the_hook_reads_the_pr_a_command_names(command, target):
