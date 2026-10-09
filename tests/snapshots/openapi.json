@@ -122773,7 +122773,7 @@
     },
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": {
       "post": {
-        "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.",
+        "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.\n\nOwner only: the owner's session or PAT, or this agent's own agent PAT. A\nrun asks its owner, so only its owner may say it has been seen; a grantee\nwho may RUN a shared agent, admin included, may not silence the owner's\nnotice. One they started themselves is `403 agent_run_acknowledge_owner_only`;\nanyone else's run is a `404 run_not_found`.",
         "operationId": "acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post",
         "parameters": [
           {
