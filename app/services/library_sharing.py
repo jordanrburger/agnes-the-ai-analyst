@@ -50,7 +50,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from app.resource_types import ResourceType
@@ -308,6 +308,8 @@ def artifact_audience(resource_id: str) -> str | None:
 
         row = artifacts_repo().get(resource_id) or {}
     except Exception:
+        return None
+    if row.get("status") == "trashed":
         return None
     if row.get("visibility") == "instance" and row.get("instance_audience") == "everyone":
         return "everyone"

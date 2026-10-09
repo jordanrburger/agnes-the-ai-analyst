@@ -129,6 +129,13 @@ Then choose **who can open the link**:
   **password**. Your admins may have turned public links off for the whole
   instance.
 
+An artifact open to **everyone signed in** shows as workspace-wide when you
+check its sharing, even if you also added groups or people. A **public link**
+is not workspace-wide access: it stays behind its password and your admins'
+external-access setting, so sharing reports it as a public link instead. An
+artifact in the bin can be opened only by its owner and admins, whatever its
+settings say.
+
 People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you

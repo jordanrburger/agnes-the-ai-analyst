@@ -44297,6 +44297,11 @@ export interface components {
         };
         /** ShareStateResponse */
         ShareStateResponse: {
+            /**
+             * Audience
+             * @description Artifacts only: everyone (every signed-in account) | public_link | null (grants only)
+             */
+            audience?: string | null;
             /** Declined */
             declined?: components["schemas"]["DeclinedShareOut"][] | null;
             /** Group Ids */

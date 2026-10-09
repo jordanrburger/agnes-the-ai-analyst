@@ -143,3 +143,38 @@ def test_mcp_share_state_carries_audience():
     assert out["audience"] == "everyone"
     assert out["visibility"] == "workspace"
     assert _share_state_dict({"visibility": "private"}, [])["audience"] is None
+
+
+@pytest.mark.parametrize("visibility,audience", [("instance", "everyone"), ("public", "everyone")])
+def test_trashed_artifact_claims_no_audience(monkeypatch, visibility, audience):
+    _install(monkeypatch, {"status": "trashed", "visibility": visibility, "instance_audience": audience})
+    assert library_sharing.artifact_audience("A1") is None
+    assert library_sharing.visibility_for("artifact", "A1") == "private"
+
+
+def test_trashed_everyone_artifact_with_grants_is_grant_derived(monkeypatch):
+    _install(monkeypatch, {"status": "trashed", "visibility": "instance", "instance_audience": "everyone"}, ("g1",))
+    assert library_sharing.visibility_for("artifact", "A1") == "shared"
+
+
+@pytest.mark.parametrize(
+    "row,visibility,audience",
+    [
+        ({"visibility": "instance", "instance_audience": "everyone"}, "workspace", "everyone"),
+        ({"visibility": "public", "instance_audience": "everyone"}, "private", "public_link"),
+        ({"status": "trashed", "visibility": "instance", "instance_audience": "everyone"}, "private", None),
+    ],
+)
+def test_authenticated_http_share_state_serializes_audience(seeded_app, monkeypatch, row, visibility, audience):
+    _install(monkeypatch, row)
+    _stub_share_state_helpers(monkeypatch)
+    resp = seeded_app["client"].get(
+        "/api/sharing/artifact/A1", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["visibility"] == visibility
+    assert resp.json()["audience"] == audience
+
+
+def test_unauthenticated_http_share_state_is_refused(seeded_app):
+    assert seeded_app["client"].get("/api/sharing/artifact/A1").status_code in (401, 403)

@@ -43658,6 +43658,18 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
+            "title": "Audience"
+          },
           "declined": {
             "anyOf": [
               {
