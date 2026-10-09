@@ -98,6 +98,16 @@ def test_a_long_request_is_cut_to_fit_the_hook_context_cap(tmp_path):
     assert "earlier message" not in replayed
 
 
+def test_a_request_just_over_the_cap_loses_only_what_does_not_fit(tmp_path):
+    _submit(tmp_path, "y" * (hook.REQUEST_LIMIT_CHARS + 1))
+
+    kept = _replayed(_context(_after_compact(tmp_path)))[0]
+
+    prefix = kept.removesuffix(hook.TRUNCATION_NOTE)
+    assert len(json.dumps(kept)) <= hook.REQUEST_LIMIT_CHARS
+    assert len(json.dumps(prefix + "y" + hook.TRUNCATION_NOTE)) > hook.REQUEST_LIMIT_CHARS
+
+
 def test_older_messages_are_dropped_before_the_newest_is_cut(tmp_path):
     _submit(tmp_path, "a" * 6000)
     _submit(tmp_path, "b" * 6000)

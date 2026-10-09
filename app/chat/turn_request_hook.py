@@ -52,10 +52,14 @@ def _encoded_len(text: str) -> int:
 
 
 def _cut_to_fit(text: str, room: int) -> str:
-    cut = text
-    while cut and _encoded_len(cut + TRUNCATION_NOTE) > room:
-        cut = cut[: int(len(cut) * 0.8)]
-    return cut + TRUNCATION_NOTE
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _encoded_len(text[:middle] + TRUNCATION_NOTE) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + TRUNCATION_NOTE
 
 
 def pinned_context(messages: list[str]) -> str:
