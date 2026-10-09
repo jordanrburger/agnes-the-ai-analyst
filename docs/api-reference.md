@@ -6877,15 +6877,25 @@ reported_at}]}`, the person's recent phone calls, newest first.
 call → `200 {id, reported_at, session_deleted}`; its chat session is deleted.
 `404 phone_call_not_found`.
 
-Audit actions `phone.enrolment.*`, `phone.number.*` and `phone.call.report`
-carry the number, never the code. No CLI or MCP surface in this release; the
-page is `/me/profile`.
+`GET /api/me/phone-pin` → `200 {is_set, locked, updated_at}`, the person's
+Phone PIN status; the PIN itself is never returned.
+
+`PUT /api/me/phone-pin` with `{"pin": "4 to 6 digits"}` → `200`, same shape.
+Sets or changes the Phone PIN a phone call to a PIN-protected agent asks for;
+it is stored as an argon2id hash, and setting it lifts a lock. `422` on a
+malformed PIN. `DELETE /api/me/phone-pin` → `204`; `404 phone_pin_not_set`.
+Both are session-only (`403` for a personal access token).
+
+Audit actions `phone.enrolment.*`, `phone.number.*`, `phone.pin.*` and
+`phone.call.report` carry the number, never the code or the PIN. No CLI or MCP
+surface in this release; the page is `/me/profile`.
 
 - /api/me/phone-numbers
 - /api/me/phone-numbers/{challenge_id}/verify
 - /api/me/phone-numbers/{number_id}
 - /api/me/phone-calls
 - /api/me/phone-calls/{call_id}/report
+- /api/me/phone-pin
 
 ### `/api/memory` — Corporate memory (knowledge base)
 
@@ -7758,16 +7768,25 @@ session `voice-<call_id>` with the transcript and, from the `voice-call-post`
 worker job, a summary.
 
 `GET /api/v1/agents/{agent_id}/voice-settings` — owner or admin. → `200
-{agent_id, enabled, voice_name, language_hint, twilio_number, updated_at,
-usage: {calls_this_month, minutes_this_month, active_calls}, limits:
+{agent_id, enabled, voice_name, language_hint, twilio_number, require_pin,
+extension, switchboard_number, dial_string, updated_at, usage:
+{calls_this_month, minutes_this_month, active_calls}, limits:
 {max_concurrent_calls, monthly_minutes, max_call_minutes}}`. Usage never names
-a caller.
+a caller. `extension` is the agent's permanent four-digit Agent Extension
+(`null` until calls are first turned on); `dial_string` is
+`<switchboard_number>,,<extension>`, what a phone contact dials, and is `null`
+when `voice.switchboard_number` is not set.
 
 `PUT /api/v1/agents/{agent_id}/voice-settings` — owner, or admin on any agent.
-Body `{enabled, voice_name?, language_hint: "auto"|"cs"|"en", twilio_number?}`
-(`twilio_number` in E.164; `422` on a malformed value) → `200`, same shape.
-`409 twilio_number_taken` when another agent answers that number. Turning calls
-off stops new calls; running calls finish.
+Body `{enabled, voice_name?, language_hint: "auto"|"cs"|"en", twilio_number?,
+require_pin?}` (`twilio_number` in E.164; `422` on a malformed value; an absent
+`require_pin` keeps the current value) → `200`, same shape. `409
+twilio_number_taken` when another agent answers that number. Turning calls on
+for the first time allocates the agent's extension, which is never reassigned
+(not after turning calls off, not after the agent is deleted); `409
+agent_extensions_exhausted` when all 9000 are used. Turning calls off stops new
+calls; running calls finish. `require_pin: true` makes every phone call to the
+agent ask for the caller's Phone PIN; browser calls do not.
 
 `POST /api/v1/agents/{slug}/voice/ticket` — anyone who may run the agent
 (owner, grantee, admin), session token or user PAT. Body `{lang?}` (the
@@ -7809,6 +7828,27 @@ and hang-up (unregistered number, failed caller-ID attestation, an agent that
 does not take calls, no access, line busy). A retried webhook for the same
 `CallSid` gets the same answer and creates nothing new.
 
+When the dialled number is `voice.switchboard_number`, the webhook answers
+the identified caller with a silent DTMF `<Gather numDigits="4">` posting to
+`/api/voice/twilio/extension` instead of a stream.
+
+`POST /api/voice/twilio/extension` — the switchboard's Gather callback, same
+signature check (over the action URL, query included). Silence gets one spoken
+prompt for the four-digit code, then a goodbye. An unknown extension, an agent
+that does not take calls, and one the caller may not run are all answered
+"not found" and count as a wrong code: three per call, ten per calling number
+per hour and 200 per instance per hour end the call, as does a routing phase
+longer than two minutes. A valid extension continues exactly as a call to the
+agent's own number.
+
+`POST /api/voice/twilio/pin` — the Gather callback of a PIN-protected agent
+(reached from the switchboard or the agent's own number), same signature
+check. The right Phone PIN admits the call; three wrong PINs end it
+(`pin_failed`), ten in 24 hours lock the person's phone access to
+PIN-protected agents until they set a new PIN (`pin_locked`, audited as
+`phone.pin.locked`). A caller with no PIN hears that the agent needs one
+(`pin_not_set`).
+
 `POST /api/voice/twilio/status` — Twilio's status callback, same signature
 check → `204`. A terminal `CallStatus` closes the call.
 
@@ -7816,11 +7856,11 @@ check → `204`. A terminal `CallStatus` closes the call.
 signature check on the handshake plus a single-use stream token issued by the
 webhook.
 
-Audit actions `voice.call.*` and `voice.twilio.incoming` carry agent, channel,
-outcome and, for phone calls, the numbers; never transcript text. The settings
-are on the `/agents` page and in `agnes agent voice-settings <slug>
-[--enabled|--disabled] [--voice NAME] [--language auto|cs|en] [--twilio-number
-+E164] [--json]` (no option shows the settings and usage; an empty `--voice` or
+Audit actions `voice.call.*` and `voice.twilio.*` carry agent, channel,
+outcome and, for phone calls, the numbers; never transcript text, typed digits
+or a PIN. The settings are on the `/agents` page and in `agnes agent
+voice-settings <slug> [--enabled|--disabled] [--voice NAME] [--language
+auto|cs|en] [--twilio-number +E164] [--require-pin|--no-require-pin] [--json]` (no option shows the settings and usage; an empty `--voice` or
 `--twilio-number` clears it). Calls themselves are browser and phone audio,
 which no CLI or MCP client carries, and there is no MCP tool for the settings:
 configuring an agent's phone line is owner configuration, not an action an
@@ -7831,6 +7871,8 @@ agent invokes.
 - /api/v1/agents/{slug}/voice
 - /api/v1/voice/calls/current
 - /api/voice/twilio/incoming
+- /api/voice/twilio/extension
+- /api/voice/twilio/pin
 - /api/voice/twilio/status
 - /api/voice/twilio/stream
 

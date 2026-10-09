@@ -1549,6 +1549,33 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
 
 
+def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("voice")
+    if not isinstance(patch, dict) or not patch.get("switchboard_number"):
+        return
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+    from src.voice.enrolment import normalize_e164
+
+    try:
+        number = normalize_e164(str(patch["switchboard_number"]))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="voice.switchboard_number must be an E.164 phone number"
+        ) from exc
+    try:
+        owner = agent_voice_settings_repo().by_twilio_number(number)
+    except RequiresPostgresBackend:
+        return
+    if owner is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "voice.switchboard_number is already an agent's own phone number; "
+                "clear that agent's number first or pick another switchboard number"
+            ),
+        )
+
+
 def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("agents")
     if patch is None:
@@ -3959,6 +3986,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "string",
             "default": "",
             "hint": "E.164 number that places the phone-number verification call. Empty turns phone-number enrolment off.",
+        },
+        "switchboard_number": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "E.164 Twilio number that answers as the switchboard: callers type an agent's four-digit "
+                "extension. Its Twilio webhook is the same incoming URL as an agent's number. Empty turns it off."
+            ),
         },
         "connect_timeout_s": {
             "kind": "int",
@@ -7147,6 +7182,7 @@ def update_server_config(
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
+    _validate_voice_switchboard_number(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     _probe_artifacts_code_review_model(scrubbed_sections, user)

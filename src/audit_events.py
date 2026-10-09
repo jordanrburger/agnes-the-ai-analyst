@@ -742,6 +742,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "Twilio reported a phone call's status change; a finished call was closed and its minutes recorded.",
     ),
+    "voice.twilio.extension": AuditEvent(
+        "voice.twilio.extension",
+        "mutation",
+        "A caller typed an agent extension on the switchboard; the routing outcome was recorded, never the digits.",
+    ),
+    "voice.twilio.pin": AuditEvent(
+        "voice.twilio.pin",
+        "mutation",
+        "A caller answered the phone PIN prompt of a PIN-protected agent; the outcome was recorded, never the PIN.",
+    ),
+    "phone.pin.set": AuditEvent(
+        "phone.pin.set", "mutation", "A user set or changed their personal phone PIN, which also lifts a lock."
+    ),
+    "phone.pin.clear": AuditEvent("phone.pin.clear", "mutation", "A user removed their personal phone PIN."),
+    "phone.pin.read": AuditEvent("phone.pin.read", "read", "A user read whether they have a personal phone PIN."),
+    "phone.pin.locked": AuditEvent(
+        "phone.pin.locked",
+        "mutation",
+        "Too many wrong phone PINs in a day locked a user's phone access to PIN-protected agents.",
+    ),
     "voice.call.current_read": AuditEvent(
         "voice.call.current_read",
         "read",
