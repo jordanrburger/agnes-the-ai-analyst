@@ -1263,13 +1263,8 @@ if [ -n "$APPS_SUBDOMAIN_BASE" ] && [ -f "$APP_DIR/Caddyfile" ]; then
         :  # already wired this boot — idempotent
     else
         {
-            if [ "$(head -n 1 "$APP_DIR/Caddyfile")" = "{" ]; then
-                printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n'
-                tail -n +2 "$APP_DIR/Caddyfile"
-            else
-                printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
-                cat "$APP_DIR/Caddyfile"
-            fi
+            printf '{\n\ton_demand_tls {\n\t\task http://app:8000/api/data-apps-tls-check\n\t}\n}\n\n'
+            cat "$APP_DIR/Caddyfile"
             printf '\n'
             cat "$APP_DIR/Caddyfile.apps-subdomain"
         } > "$APP_DIR/.Caddyfile.new" && mv "$APP_DIR/.Caddyfile.new" "$APP_DIR/Caddyfile"

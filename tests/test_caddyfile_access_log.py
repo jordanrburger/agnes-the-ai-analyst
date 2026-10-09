@@ -132,18 +132,12 @@ def test_every_log_block_redacts_the_signed_link_token() -> None:
                 )
 
 
-def test_default_logger_redacts_what_handler_errors_log() -> None:
+def test_shipped_caddyfiles_carry_no_global_options_block() -> None:
     for path in _GLOBAL_LOG_CONFIGS:
-        text = path.read_text()
-        assert text.lstrip().startswith("{\n\tlog {"), (
-            f"{path.name} needs a global options block with a default `log` first: "
-            "Caddy writes handler errors (http.log.error.*) to the default logger, "
-            "not to a site's log"
+        assert not path.read_text().lstrip().startswith("{\n"), (
+            f"{path.name} starts with a global options block: the boot script prepends its own "
+            "(on_demand_tls) and Caddy refuses a second one"
         )
-        global_block = text.split("\n}\n", 1)[0]
-        assert "output stdout" in global_block and "wrap json" in global_block
-        for field in _REDACTED_FIELDS:
-            assert f"{field} regexp {_TOKEN_PATTERN}" in global_block
 
 
 def test_token_pattern_covers_the_encoded_routes_the_app_accepts() -> None:
