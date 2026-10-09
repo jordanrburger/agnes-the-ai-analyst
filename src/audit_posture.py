@@ -1480,6 +1480,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agents_admin --
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
+    "GET /api/v1/agents/{agent_id}/reach": "exempt:self",
     "GET /api/v1/agents/{agent_id}/memories": "exempt:self",
     "GET /api/v1/agents/{agent_id}/tool-approvals": "exempt:self",
     # The owner's (or an admin's governance) read of one agent's execution

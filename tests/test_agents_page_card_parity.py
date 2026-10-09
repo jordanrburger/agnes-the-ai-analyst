@@ -86,8 +86,19 @@ def rendered() -> dict:
             # `FACT_ICONS` is rendered by the `ico` macro at template time, so
             # the raw source holds Jinja, not JavaScript; the snapshot records
             # the slots with empty icons and pins everything around them.
-            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '' };",
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '', phone: '' };",
+            "var CHAT_ENABLED = true, CAN_CHAT = true;",
             extract_function(template_src, "cardOf"),
+            extract_function(template_src, "mayEdit"),
+            extract_function(template_src, "isRecipient"),
+            extract_function(template_src, "isPaused"),
+            extract_function(template_src, "ownerLabel"),
+            extract_function(template_src, "viaGroupsText"),
+            extract_function(template_src, "viaEveryone"),
+            extract_function(template_src, "viaCardText"),
+            extract_function(template_src, "sharedMetaHtml"),
+            extract_function(template_src, "canChatWith"),
+            extract_function(template_src, "callButtonHtml"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
             extract_function(template_src, "statusPill"),
@@ -148,6 +159,14 @@ def test_the_switched_functions_render_the_same_html_as_before_the_card(rendered
     the shared-default-agent regression case (Important 1): a shared agent
     that happens to be its owner's default reads "Owned by Dana", never
     "Default agent"."""
+    row = next(r for r in ROWS if r["id"] == row_id)
+    if row.get("mine") is False:
+        # A row shared INTO the caller renders its own recipient card since
+        # TEAG-292 PR 2 (tests/test_agents_recipient_ui.py pins that). The
+        # helpers it still shares with the owner's card must not drift.
+        for key in ("agentCounts", "statusPill", "ownedByHtml", "readyBand"):
+            assert rendered[row_id][key] == before[row_id][key]
+        return
     assert rendered[row_id] == before[row_id]
 
 
