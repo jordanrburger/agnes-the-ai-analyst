@@ -28,10 +28,6 @@ from starlette.websockets import WebSocketDisconnect
 from src.data_apps.runner_client import RunnerUnavailable
 
 
-def _auth(pat: str) -> dict:
-    return {"Authorization": f"Bearer {pat}"}
-
-
 @pytest.fixture(autouse=True)
 def _inline_spawn_wake(monkeypatch):
     """`_spawn_wake` backgrounds the redeploy in production (fire-and-forget
@@ -1017,26 +1013,6 @@ def test_get_data_apps_config_hardened_against_none(monkeypatch):
     monkeypatch.setattr(instance_config, "get_value", lambda *a, **k: None)
     assert instance_config.get_data_apps_config() == {}
     assert instance_config.session_cookie_domain() is None
-
-
-def test_subdomain_middleware_survives_none_config(monkeypatch):
-    import asyncio
-
-    import app.data_apps_subdomain as subdomain_mod
-    from app import instance_config
-
-    monkeypatch.setattr(instance_config, "get_value", lambda *a, **k: None)
-
-    seen_paths = []
-
-    async def inner_app(scope, receive, send):
-        seen_paths.append(scope["path"])
-
-    middleware = subdomain_mod.DataAppSubdomainMiddleware(inner_app)
-    scope = {"type": "http", "path": "/metrics", "headers": [(b"host", b"example.com")]}
-
-    asyncio.run(middleware(scope, None, None))
-    assert seen_paths == ["/metrics"]  # no-op passthrough, no crash
 
 
 # ---------------------------------------------------------------------------

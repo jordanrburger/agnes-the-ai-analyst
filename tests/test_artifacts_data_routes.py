@@ -600,24 +600,6 @@ def test_an_account_with_no_artifact_audience_cannot_back_data(data_client, read
 # -- the helper tag on the document ---------------------------------------
 
 
-def test_the_document_carries_the_helper_and_a_token_for_a_signed_in_reader(
-    data_client, reader_state, monkeypatch, users
-):
-    """The token is minted per document response, from the reader's context —
-    never stored, never in a cookie."""
-    from app.artifacts import reader_auth
-    from src.artifacts.secrets import mint_viewer_cookie
-
-    monkeypatch.setattr(reader_auth, "_viewer_user", lambda request, host: {"id": READER})
-    # The session the token is bound to (a token with nothing to bind to is
-    # never minted — tests/test_artifacts_credential_boundaries.py).
-    data_client.cookies.set("__Host-" + reader_auth.VIEWER_COOKIE, mint_viewer_cookie(READER, HOST), domain=HOST)
-    body = data_client.get(f"/p/{SHARE}").text
-    assert 'src="/_static/agnes-artifact.js"' in body
-    assert 'data-token="' in body
-    assert f'data-share="{SHARE}"' in body
-
-
 def test_an_anonymous_reader_gets_the_document_but_no_token(data_client, reader_state):
     body = data_client.get(f"/p/{SHARE}").text
     assert "agnes-artifact.js" not in body

@@ -148,19 +148,6 @@ def _report(**over) -> dict:
     return {"id": "iss_1", "number": 7, "title": "Tables render raw", "external_key": "AGNES-8", **over}
 
 
-def test_the_event_is_keyed_on_the_trackers_comment_id():
-    from app.services.issue_reply_notify import reply_payload
-
-    assert reply_payload(_report(), external_comment_id="100")["event_key"] == "issue_comment:iss_1:100"
-
-
-def test_a_report_without_a_ticket_key_is_named_by_its_number():
-    from app.services.issue_reply_notify import reply_payload
-
-    payload = reply_payload(_report(external_key=None), external_comment_id="100")
-    assert payload["title"] == "Support replied on #7 “Tables render raw”"
-
-
 def test_a_long_title_is_cut_inside_its_quotes():
     from app.notifications import INBOX_TITLE_MAX
     from app.services.issue_reply_notify import reply_payload

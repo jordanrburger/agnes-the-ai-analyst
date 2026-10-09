@@ -2829,17 +2829,6 @@ class TestProfileNotifications:
 
 
 class TestStackWorkspace:
-    """My Stack the PAGE is retired (#1088) — folded into the Library, which
-    already renders every kind it did off the same StackResolver.browse()
-    call. This class used to pin the page's own DOM (a two-group `stk-*`
-    table: Required vs. Added by you); that markup no longer exists, so the
-    business semantics it guarded — a required-tier grant reads "In stack"
-    but LOCKED with no remove affordance, an optional self-subscription is
-    removable — are folded into the Library's own suite instead:
-    ``tests/test_web_library.py::test_library_required_grant_is_locked_in_stack``
-    and ``::test_library_available_grant_classic_is_not_claimed_in_stack``.
-    What remains here is the redirect contract itself."""
-
     @pytest.mark.parametrize("layout", ["topnav", "rail"])
     def test_stack_page_redirects_to_library_in_stack_view(self, web_client, admin_cookie, monkeypatch, layout):
         """Unconditional — unlike /corporate-memory and /apps (#1278), there

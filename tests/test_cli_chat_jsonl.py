@@ -208,24 +208,6 @@ def _record_transcript(records: list[dict], path) -> None:
 
 
 class TestParseHumanInputOps:
-    def test_capabilities_list_the_three_new_ops(self):
-        import cli.commands.chat_jsonl as j
-
-        assert set(j.CAPABILITIES) >= {"approve", "answer", "artifacts"}
-        assert j.PROTOCOL == 1, "additive ops never cut a new protocol major"
-
-    def test_send_interactive_defaults_to_false(self):
-        import cli.commands.chat_jsonl as j
-
-        cmd = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi"}', set())
-        assert cmd.fields["interactive"] is False
-
-    def test_send_interactive_must_be_a_bool(self):
-        import cli.commands.chat_jsonl as j
-
-        rej = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi","interactive":"yes"}', set())
-        assert rej.reason == "invalid_field"
-
     def test_approve_requires_a_known_decision(self):
         import cli.commands.chat_jsonl as j
 

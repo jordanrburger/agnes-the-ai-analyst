@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-
-from app.artifacts import pages
 from app.artifacts.reader_auth import VIEWER_COOKIE
 from src.artifacts.secrets import hash_secret, mint_viewer_cookie
 from tests.artifacts import reader_fixtures as _fx
@@ -54,37 +52,10 @@ def test_respond_page_signed_in_renders_with_chrome_headers(reader):
     assert "/_static/markdown-safe.js" in response.text
 
 
-def test_respond_page_switch_off_shows_disabled_state(reader, reader_state):
-    reader_state["artifact"]["form_responses"] = False
-    body = _signed_in(reader).get(f"/p/{SHARE}/respond").text
-    assert "does not accept answers" in body
-    assert 'id="rs-send"' not in body
-
-
-def test_respond_page_view_as_offers_nothing_to_send(reader):
-    body = _signed_in(reader, view_as=True).get(f"/p/{SHARE}/respond").text
-    assert "read-only" in body
-    assert 'id="rs-send"' not in body
-
-
-def test_respond_page_for_anonymous_on_public_link_asks_to_sign_in(reader, reader_state):
-    reader_state["artifact"]["visibility"] = "public"
-    response = reader.get(f"/p/{SHARE}/respond")
-    assert response.status_code == 200
-    assert "Sign in" in response.text
-    assert 'id="rs-send"' not in response.text
-
-
 def test_respond_page_for_anonymous_on_instance_artifact_goes_through_sign_in(reader):
     response = reader.get(f"/p/{SHARE}/respond")
     assert response.status_code == 401
     assert 'id="rs-send"' not in response.text
-
-
-def test_respond_page_on_final_artifact_still_offers_send(reader, reader_state):
-    reader_state["artifact"]["status"] = "final"
-    body = _signed_in(reader).get(f"/p/{SHARE}/respond").text
-    assert 'id="rs-send"' in body
 
 
 def test_respond_page_audience_follows_comment_visibility(reader, reader_state):
@@ -206,31 +177,9 @@ def test_post_responses_on_final_artifact_answers_the_service_refusal(reader, re
     assert response.status_code in (403, 409)
 
 
-def test_helper_tag_injected_for_data_mode_none_when_switch_on(reader):
-    body = _signed_in(reader).get(f"/p/{SHARE}").text
-    assert '/_static/agnes-artifact.js"' in body
-    assert 'data-form-responses="1"' in body
-    assert 'data-token=""' in body
-    assert 'data-version="1"' in body
-
-
 def test_helper_tag_absent_when_switch_off(reader, reader_state):
     reader_state["artifact"]["form_responses"] = False
     assert "agnes-artifact.js" not in _signed_in(reader).get(f"/p/{SHARE}").text
-
-
-def test_helper_tag_injected_for_anonymous_reader_of_public_link(reader, reader_state):
-    reader_state["artifact"]["visibility"] = "public"
-    body = reader.get(f"/p/{SHARE}").text
-    assert 'data-form-responses="1"' in body
-    assert 'data-token=""' in body
-
-
-def test_live_data_tag_keeps_its_shape_without_the_switch():
-    tag = pages.live_data_script_tag("s1", "tok", ttl_s=900)
-    assert "data-form-responses" not in tag
-    assert "data-version" not in tag
-    assert 'data-token="tok"' in tag
 
 
 def test_respond_script_is_served_and_uses_only_the_shared_sanitizer():

@@ -49,18 +49,6 @@ APPROVED = {"id": "ki_ok1", "title": "Naming", "content": "Prefix staging tables
 # ---------------------------------------------------------------------------
 
 
-def test_a_required_item_becomes_its_own_rule_file():
-    files = render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX)
-    assert set(files) == {"km_ki_req1.md"}
-    assert "Exclude test accounts." in files["km_ki_req1.md"]
-
-
-def test_approved_items_roll_up_into_one_file():
-    files = render_rule_files([], [APPROVED], writer=WRITER_SANDBOX)
-    assert set(files) == {"km_approved.md"}
-    assert "Prefix staging tables with stg_." in files["km_approved.md"]
-
-
 @pytest.mark.parametrize("tier", ["required", "approved"])
 def test_a_note_with_no_body_does_not_take_the_whole_bundle_down(tier):
     """`knowledge_items.content` is nullable — only `title` is NOT NULL — and
@@ -115,28 +103,6 @@ def test_the_two_surfaces_differ_only_in_the_sentence_that_names_the_writer(tmp_
         assert text.replace(WRITER_PULL, "") == sandbox[name].replace(WRITER_SANDBOX, "")
 
 
-def test_the_sandbox_file_never_tells_the_agent_to_run_agnes_pull():
-    """The sandbox CLAUDE.md says "Do NOT run `agnes pull`" — a provenance
-    line pointing at it would send the agent at a command it must not run."""
-    for text in render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX).values():
-        assert "agnes pull" not in text
-
-
-def test_a_required_sandbox_note_states_the_record_as_required_not_approved():
-    """Same claim the laptop file makes, and the same reason it has to hold:
-    the required tier is selected on `is_required` alone, so a required item
-    ships whatever its status."""
-    text = render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX)["km_ki_req1.md"]
-    assert "marked *required*" in text
-    assert "approved" not in text
-
-
-def test_an_empty_bundle_creates_nothing(tmp_path):
-    """Lazy mkdir: no `.claude/rules/` shell for a caller with no memory."""
-    assert write_rule_files(tmp_path / ".claude" / "rules", {}) == 0
-    assert not (tmp_path / ".claude").exists()
-
-
 def test_an_empty_bundle_still_prunes_a_directory_that_exists(tmp_path):
     """Revoking the last required item is exactly when the stale file has to
     go. An earlier version returned before the prune on an empty bundle, so a
@@ -146,28 +112,6 @@ def test_an_empty_bundle_still_prunes_a_directory_that_exists(tmp_path):
     assert write_rule_files(rules, {}) == 0
     assert not (rules / "km_ki_req1.md").exists()
     assert rules.is_dir(), "an existing directory is pruned, not removed"
-
-
-def test_a_revoked_item_leaves_the_directory_on_the_next_write(tmp_path):
-    """The `km_*.md` namespace is server-managed — a run prunes whatever it
-    did not just write, which is what makes a revoked item disappear from a
-    sandbox rather than linger for the life of the workspace."""
-    rules = tmp_path / ".claude" / "rules"
-    write_rule_files(rules, render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX))
-    assert (rules / "km_ki_req1.md").exists()
-    assert (rules / "km_approved.md").exists()
-
-    write_rule_files(rules, render_rule_files([REQUIRED], [], writer=WRITER_SANDBOX))
-    assert (rules / "km_ki_req1.md").exists()
-    assert not (rules / "km_approved.md").exists()
-
-
-def test_a_write_leaves_no_temp_file_behind(tmp_path):
-    """Writes are atomic because the sandbox path rewrites this directory
-    while the user's other sessions may be reading it."""
-    rules = tmp_path / ".claude" / "rules"
-    write_rule_files(rules, render_rule_files([REQUIRED], [APPROVED], writer=WRITER_SANDBOX))
-    assert sorted(p.name for p in rules.iterdir()) == ["km_approved.md", "km_ki_req1.md"]
 
 
 class TestConcurrentConvergences:

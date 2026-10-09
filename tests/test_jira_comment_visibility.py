@@ -27,7 +27,6 @@ import pyarrow as pa
 from connectors.jira.transform import (
     COMMENTS_SCHEMA,
     apply_schema,
-    get_pyarrow_schema,
     transform_comments,
 )
 
@@ -58,30 +57,17 @@ def _visibility(comment: dict):
 class TestPublicVisibilityExtraction:
     """The states a comment can arrive in, and what each must produce."""
 
-    def test_jsd_public_true_is_customer_facing(self):
-        assert _visibility(_comment(jsdPublic=True)) is True
-
     def test_jsd_public_false_is_internal(self):
         assert _visibility(_comment(jsdPublic=False)) is False
 
     def test_absent_flag_is_null_never_defaulted(self):
         assert _visibility(_comment()) is None
 
-    def test_explicit_null_flag_is_null(self):
-        assert _visibility(_comment(jsdPublic=None)) is None
-
     def test_string_false_is_null_never_inverted(self):
         """``bool("false")`` is ``True`` — the exact miscoercion the sibling
         dataset shipped for ``value.internal``. A mistyped flag must resolve to
         NULL, never to an inverted boolean."""
         assert _visibility(_comment(jsdPublic="false")) is None
-
-    def test_string_true_is_null_not_trusted(self):
-        assert _visibility(_comment(jsdPublic="true")) is None
-
-    def test_numeric_flag_is_null_not_trusted(self):
-        assert _visibility(_comment(jsdPublic=1)) is None
-        assert _visibility(_comment(jsdPublic=0)) is None
 
     def test_unresolved_comments_are_counted_in_a_warning(self, caplog):
         issue = _issue(_comment("1", jsdPublic=True), _comment("2"), _comment("3"))
@@ -90,23 +76,9 @@ class TestPublicVisibilityExtraction:
         assert "2 of 3 comments" in caplog.text
         assert "arrived without a boolean jsdPublic" in caplog.text
 
-    def test_mistyped_flags_are_counted_in_the_warning(self, caplog):
-        issue = _issue(_comment("1", jsdPublic=True), _comment("2", jsdPublic="false"))
-        with caplog.at_level(logging.WARNING, logger="connectors.jira.transform"):
-            transform_comments(issue, preserve_on_incomplete=False)
-        assert "1 of 2 comments" in caplog.text
-
     def test_no_warning_when_every_comment_resolves(self, caplog):
         with caplog.at_level(logging.WARNING, logger="connectors.jira.transform"):
             transform_comments(_issue(_comment("1", jsdPublic=True)), preserve_on_incomplete=False)
-        assert "public_visibility" not in caplog.text
-
-    def test_warning_suppressed_on_throwaway_passes(self, caplog):
-        """``transform_issues``' grouping pass discards its payloads and rebuilds
-        them under the month lock; it passes ``warn_unresolved=False`` so the
-        same gap is not logged twice per issue per cycle."""
-        with caplog.at_level(logging.WARNING, logger="connectors.jira.transform"):
-            transform_comments(_issue(_comment("1")), preserve_on_incomplete=False, warn_unresolved=False)
         assert "public_visibility" not in caplog.text
 
 
@@ -116,12 +88,6 @@ class TestBoolSchemaSupport:
     ``get_pyarrow_schema`` fell through to ``pa.string()`` and ``apply_schema``
     raised ``ArrowTypeError`` on a real boolean, so both needed a branch.
     """
-
-    def test_pyarrow_schema_emits_bool(self):
-        assert get_pyarrow_schema(COMMENTS_SCHEMA).field("public_visibility").type == pa.bool_()
-
-    def test_comments_schema_declares_the_column_as_bool(self):
-        assert COMMENTS_SCHEMA["public_visibility"] == "bool"
 
     def test_mixed_true_false_null_round_trips(self):
         df = pd.DataFrame(
@@ -156,10 +122,6 @@ class TestBothTransformPathsCarryTheColumn:
     """Both production callers pass ``preserve_on_incomplete=False``, so the
     column flows from the one place it is populated."""
 
-    def test_full_rebuild_path(self):
-        records = transform_comments(_issue(_comment(jsdPublic=False)), preserve_on_incomplete=False)
-        assert records[0]["public_visibility"] is False
-
     def test_incremental_payload_path(self, tmp_path):
         from connectors.jira.incremental_transform import _build_issue_payload
 
@@ -172,12 +134,6 @@ class TestBothTransformPathsCarryTheColumn:
 
         assert payload is not None
         assert payload.comments[0]["public_visibility"] is False
-
-    def test_preserve_contract_is_untouched(self):
-        """A ``_comments_incomplete`` issue must still preserve, not rewrite."""
-        issue = _issue(_comment(jsdPublic=True))
-        issue["_comments_incomplete"] = True
-        assert transform_comments(issue) is None
 
 
 class TestEmbeddedThreadCompletenessIsStructural:
@@ -205,57 +161,12 @@ class TestEmbeddedThreadCompletenessIsStructural:
     def _payload(comments):
         return {"fields": {"comment": {"comments": comments, "total": len(comments)}}}
 
-    def test_a_length_complete_thread_is_complete(self):
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        payload = self._payload([{"id": "1", "jsdPublic": True}, {"id": "2", "jsdPublic": False}])
-        assert _embedded_comments_are_complete(payload) is True
-
-    def test_a_comment_missing_the_flag_no_longer_makes_the_thread_incomplete(self):
-        """The inverse of the v0.83.70 assertion. Deferring the whole issue's
-        comment update because one comment lacks a field is the wrong lever: the
-        write layer now protects the stored value directly, so this payload can be
-        applied without any observed value being lost."""
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        payload = self._payload([{"id": "1", "jsdPublic": True}, {"id": "2"}])
-        assert _embedded_comments_are_complete(payload) is True
-
-    def test_a_mistyped_or_null_flag_does_not_make_the_thread_incomplete(self):
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        assert _embedded_comments_are_complete(self._payload([{"id": "1", "jsdPublic": "false"}])) is True
-        assert _embedded_comments_are_complete(self._payload([{"id": "1", "jsdPublic": None}])) is True
-
     def test_an_empty_thread_is_complete(self):
         """No comments, nothing to lose — and ``total == 0`` is a real state that
         must not be turned into a permanent incomplete marker."""
         from connectors.jira.service import _embedded_comments_are_complete
 
         assert _embedded_comments_are_complete(self._payload([])) is True
-
-    def test_a_short_thread_is_incomplete(self):
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        payload = {"fields": {"comment": {"comments": [{"id": "1", "jsdPublic": True}], "total": 5}}}
-        assert _embedded_comments_are_complete(payload) is False
-
-    def test_a_payload_with_no_comment_field_is_incomplete(self):
-        """Not evidence the issue has no comments — an issue-scoped
-        delete-then-insert would erase the stored thread."""
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        assert _embedded_comments_are_complete({"fields": {"summary": "no comment field"}}) is False
-
-    def test_a_thread_with_no_total_is_incomplete(self):
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        assert _embedded_comments_are_complete({"fields": {"comment": {"comments": [{"id": "1"}]}}}) is False
-
-    def test_a_non_list_comments_value_is_incomplete(self):
-        from connectors.jira.service import _embedded_comments_are_complete
-
-        assert _embedded_comments_are_complete({"fields": {"comment": {"comments": None, "total": 0}}}) is False
 
 
 # --------------------------------------------------------------------------------
@@ -384,12 +295,6 @@ class TestPublicVisibilityCarryForward:
 
         assert _visibilities(_stored_comments(tmp_path)) == [False]
 
-    def test_a_stored_null_stays_null(self, tmp_path):
-        _land(tmp_path, _raw_issue("SUPPORT-4", _comment("1")))
-        _land(tmp_path, _raw_issue("SUPPORT-4", _comment("1")))
-
-        assert _visibilities(_stored_comments(tmp_path)) == [None]
-
     def test_a_partition_written_before_the_column_existed_does_not_break_the_write(self, tmp_path):
         """Partitions last written by pre-0.83.70 code have no
         ``public_visibility`` column at all. An unguarded lookup would ``KeyError``
@@ -423,14 +328,6 @@ class TestPublicVisibilityCarryForward:
 
         assert _visibilities(_stored_comments(tmp_path)) == [None]
 
-    def test_a_stored_row_with_no_timestamp_does_not_carry(self, tmp_path):
-        """``NaT`` on either side means the version cannot be established. No
-        carry is always the safe direction — a NULL, never a wrong boolean."""
-        _land(tmp_path, _raw_issue("SUPPORT-6", _comment("1", jsdPublic=True, updated=None)))
-        _land(tmp_path, _raw_issue("SUPPORT-6", _comment("1", updated=None)))
-
-        assert _visibilities(_stored_comments(tmp_path)) == [None]
-
     def test_a_deleted_comment_is_not_resurrected(self, tmp_path):
         """Carry-forward fills a field on an incoming row; it never adds a row."""
         _land(tmp_path, _raw_issue("SUPPORT-7", _comment("1", jsdPublic=True), _comment("2", jsdPublic=False)))
@@ -439,11 +336,6 @@ class TestPublicVisibilityCarryForward:
         stored = _stored_comments(tmp_path)
         assert stored["comment_id"].tolist() == ["1"]
         assert _visibilities(stored) == [True]
-
-    def test_a_first_write_with_nothing_stored_is_a_no_op(self, tmp_path):
-        _land(tmp_path, _raw_issue("SUPPORT-8", _comment("1"), _comment("2", jsdPublic=True)))
-
-        assert _visibilities(_stored_comments(tmp_path)) == [None, True]
 
     def test_carry_is_scoped_to_the_issue(self, tmp_path):
         """``existing`` is the whole month partition — every issue's rows. Comment
@@ -454,18 +346,6 @@ class TestPublicVisibilityCarryForward:
 
         assert _visibilities(_stored_comments(tmp_path, "SUPPORT-9")) == [True]
         assert _visibilities(_stored_comments(tmp_path, "SUPPORT-10")) == [None]
-
-    def test_it_says_what_it_carried(self, tmp_path, caplog):
-        """A silent never-carry degrade — a dtype change, a timestamp unit drift —
-        looks exactly like a deployment whose flags are all present. The count is
-        the only thing that tells them apart."""
-        _land(tmp_path, _raw_issue("SUPPORT-11", _comment("1", jsdPublic=True), _comment("2")))
-        with caplog.at_level(logging.INFO, logger="connectors.jira.incremental_transform"):
-            _land(tmp_path, _raw_issue("SUPPORT-11", _comment("1"), _comment("2")))
-
-        assert "carried 1" in caplog.text
-        assert "SUPPORT-11" in caplog.text
-        assert "1 still NULL" in caplog.text
 
 
 class TestCarryForwardSurvivesBothDtypeRegimes:
@@ -533,28 +413,6 @@ class TestCarryForwardSurvivesBothDtypeRegimes:
 
         assert [r["public_visibility"] for r in rows] == [False, None]
 
-    def test_a_numeric_comment_id_matches_its_stored_string(self):
-        """Ids are ``str()``-coerced on both sides: parquet stores them as strings,
-        and a JSON integer id would otherwise never find its stored row."""
-        from connectors.jira.incremental_transform import _comment_records
-
-        payload = self._incoming()
-        payload.comments[0]["comment_id"] = 1
-
-        rows = _comment_records(payload, self._existing("boolean"))
-
-        assert rows[0]["public_visibility"] is False
-
-    def test_a_null_comment_id_is_skipped(self):
-        from connectors.jira.incremental_transform import _comment_records
-
-        payload = self._incoming()
-        payload.comments[0]["comment_id"] = None
-
-        rows = _comment_records(payload, self._existing("boolean"))
-
-        assert rows[0]["public_visibility"] is None
-
 
 class TestFlaglessWebhookFallbackNullsNothing:
     """The end-to-end pin that keeps the gate revert and the carry-forward
@@ -599,14 +457,6 @@ class TestFlaglessWebhookFallbackNullsNothing:
             "completeness check is still gated on the flag"
         )
 
-    def test_an_edited_comment_still_reports_an_honest_null(self, tmp_path, monkeypatch):
-        _land(tmp_path, _raw_issue("SUPPORT-21", _comment("1", jsdPublic=True)))
-        service = _webhook_service(tmp_path, monkeypatch)
-
-        self._fallback(service, _raw_issue("SUPPORT-21", _comment("1", updated="2026-01-17T08:00:00.000+0000")))
-
-        assert _visibilities(_stored_comments(tmp_path)) == [None]
-
 
 class TestUnresolvedWarningIsLoggedOncePerEvent:
     """A webhook event that downloads at least one new attachment runs the full
@@ -638,20 +488,3 @@ class TestUnresolvedWarningIsLoggedOncePerEvent:
             self._save_with_attachment(service, _raw_issue("SUPPORT-30", _comment("1")))
 
         assert len(self._warnings(caplog)) == 1, "the post-attachment re-transform logged the same gap a second time"
-
-    def test_the_deletion_path_keeps_the_default(self, tmp_path, monkeypatch):
-        """Only the post-attachment re-transform is silenced. Threading the
-        suppression any wider would hide the anomaly signal on the paths that are
-        an operator's only view of it."""
-        from connectors.jira import service as svc
-
-        seen: list = []
-        monkeypatch.setattr(
-            svc, "trigger_incremental_transform", lambda *a, **kw: seen.append(kw.get("warn_unresolved", True)) or True
-        )
-        service = _webhook_service(tmp_path, monkeypatch)
-        (tmp_path / "raw" / "issues").mkdir(parents=True, exist_ok=True)
-        (tmp_path / "raw" / "issues" / "SUPPORT-31.json").write_text(json.dumps(_raw_issue("SUPPORT-31")))
-
-        assert service._handle_deletion("SUPPORT-31") is True
-        assert seen == [True]

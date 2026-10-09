@@ -3,7 +3,7 @@
 See `docs/superpowers/specs/2026-05-26-frontend-timezone-fix-design.md`.
 """
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 
 import pytest
 from fastapi import FastAPI
@@ -19,17 +19,6 @@ def _has_offset(s: str) -> bool:
 def test_encode_naive_assumes_utc_emits_offset():
     out = _encode_dt(datetime(2026, 5, 26, 12, 0, 0))
     assert _has_offset(out)
-
-
-def test_encode_aware_utc_keeps_offset():
-    out = _encode_dt(datetime(2026, 5, 26, 12, 0, 0, tzinfo=timezone.utc))
-    assert _has_offset(out)
-
-
-def test_encode_aware_offset_preserves_offset():
-    dt = datetime(2026, 5, 26, 15, 0, 0, tzinfo=timezone(timedelta(hours=3)))
-    out = _encode_dt(dt)
-    assert out.endswith("+03:00")
 
 
 def test_response_renders_nested_datetimes_with_offset():

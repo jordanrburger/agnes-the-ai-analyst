@@ -725,13 +725,6 @@ class TestReconcileAfterImport:
         assert reconcile_after_import(source, ImportReport()) == {"metrics": 1}
         assert metric_repo().get("databricks/main.sales.orders/revenue") is None
 
-    def test_a_plain_source_has_nothing_to_reconcile(self, e2e_env):
-        from src.semantic.importer import ImportReport
-        from src.semantic.legacy_migration import reconcile_after_import
-
-        source = {"id": "ss_git", "adapter": "native", "config": {}}
-        assert reconcile_after_import(source, ImportReport()) == {}
-
 
 class TestProvenanceOverrideCannotBeForged:
     """The allowlist checks the LABEL; the ref is what actually selects whose

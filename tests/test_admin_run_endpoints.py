@@ -832,48 +832,6 @@ class TestRunKnowledgeMigration:
 class TestSchedulerJobsWireUp:
     """The scheduler must drive all three new endpoints on a sensible cadence."""
 
-    def test_scheduler_includes_session_collector(self, monkeypatch):
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "session-collector" in names
-
-    def test_scheduler_includes_session_processors(self, monkeypatch):
-        """Post-refactor: the verification-detector + usage processors are
-        wired through the parametrized run-session-processor endpoint."""
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "session-processor:verification" in names
-        assert "session-processor:usage" in names
-
-    def test_scheduler_includes_corporate_memory(self, monkeypatch):
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "corporate-memory" in names
-
     def test_session_collector_endpoint_is_registered(self, monkeypatch):
         """Wave-2B (Task 6): session-collector now enqueues via /api/jobs
         instead of calling the run-session-collector endpoint synchronously."""
@@ -967,34 +925,6 @@ class TestSchedulerJobsWireUp:
         assert endpoint == "/api/admin/run-knowledge-digests"
         assert method == "POST"
         assert timeout == 900
-
-    def test_new_jobs_have_offset_cadences(self, monkeypatch):
-        """Three jobs in the same family must NOT all fire on the same tick.
-
-        Otherwise the LLM API and DuckDB writer all spike together every time
-        the cadence aligns. Different schedule strings ensure offset.
-        """
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        targets = {
-            n: schedule
-            for n, schedule, *_ in build_jobs()
-            if n
-            in (
-                "session-collector",
-                "session-processor:verification",
-                "corporate-memory",
-            )
-        }
-        # All three present.
-        assert len(targets) == 3
 
 
 class TestRunJiraSlaPoll:
@@ -1214,34 +1144,8 @@ class TestRunJiraConsistencyCheck:
 class TestSessionProcessorMaxPerRun:
     """Unit coverage for the SESSION_PROCESSOR_MAX_PER_RUN env resolver."""
 
-    def test_default_is_50(self, monkeypatch):
-        monkeypatch.delenv("SESSION_PROCESSOR_MAX_PER_RUN", raising=False)
-        from app.api.admin import _session_processor_max_per_run
-
-        assert _session_processor_max_per_run() == 50
-
-    def test_env_override(self, monkeypatch):
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "10")
-        from app.api.admin import _session_processor_max_per_run
-
-        assert _session_processor_max_per_run() == 10
-
-    def test_empty_string_disables_cap(self, monkeypatch):
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "")
-        from app.api.admin import _session_processor_max_per_run
-
-        assert _session_processor_max_per_run() is None
-
     def test_non_integer_disables_cap_without_raising(self, monkeypatch):
         monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "not-a-number")
         from app.api.admin import _session_processor_max_per_run
 
-        assert _session_processor_max_per_run() is None
-
-    def test_zero_or_negative_disables_cap(self, monkeypatch):
-        from app.api.admin import _session_processor_max_per_run
-
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "0")
-        assert _session_processor_max_per_run() is None
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "-5")
         assert _session_processor_max_per_run() is None

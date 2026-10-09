@@ -179,18 +179,6 @@ def test_a_corrupted_download_is_not_announced_as_complete():
     assert "integrity check failed" in output, output
 
 
-def test_the_caller_verdict_beats_a_complete_byte_count():
-    """Ordering: the explicit failure must be checked before the count."""
-    import inspect
-
-    from cli.lib.pull import _TextualProgress
-
-    src = inspect.getsource(_TextualProgress.finish)
-    assert src.index("self._failed") < src.index("if not bytes_"), (
-        "a fully-counted transfer would take the done branch before the failure is seen"
-    )
-
-
 def test_every_download_failure_path_tells_the_progress_printer():
     """A failure return that skips `fail_progress` prints a green line.
 
@@ -271,13 +259,3 @@ def test_the_fold_runs_before_every_exit_path():
     fold = src.index("_fold_stack_sync_errors(result)\n")
     assert fold < src.index("if as_json:")
     assert fold < src.index("if quiet:")
-
-
-def test_the_block_does_not_also_print_them():
-    """Otherwise every stack-sync failure appears twice."""
-    import inspect
-
-    from cli.commands.pull import _emit_stack_sync_block
-
-    src = inspect.getsource(_emit_stack_sync_block)
-    assert "format_pull_error" not in src

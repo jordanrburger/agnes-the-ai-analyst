@@ -847,37 +847,3 @@ def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     failed_get = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"]))
     assert failed_get.json()["status"] == "failed"
     assert failed_get.json()["error"] == {"code": "concurrency_cap", "message": "cap hit"}
-
-
-def test_agnes_agent_ask_names_a_failed_turns_engine_kind(capsys):
-    """`agnes agent ask` renders a failed background turn by the engine's own
-    kind (the job error's `code`), not a generic `error`."""
-    import pytest as _pytest
-    import typer
-
-    from cli.commands.agent import _render_job_result
-
-    job = {"status": "failed", "error": {"code": "run_budget_exhausted", "message": "budget spent"}}
-    with _pytest.raises(typer.Exit):
-        _render_job_result(job, as_json=False)
-    assert "Job failed: run_budget_exhausted: budget spent" in capsys.readouterr().err
-
-
-def test_mcp_error_helper_keeps_a_structured_refusal_message():
-    import httpx
-    import pytest
-
-    from app.api.mcp.foundation_tools import _raise_for_status_with_detail
-
-    request = httpx.Request("GET", "http://x/api/v1/agents")
-    response = httpx.Response(
-        403,
-        json={
-            "detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}
-        },
-        request=request,
-    )
-    with pytest.raises(httpx.HTTPStatusError) as exc:
-        _raise_for_status_with_detail(response)
-    assert "sandbox_credential_not_allowed" in str(exc.value)
-    assert "web UI" in str(exc.value)

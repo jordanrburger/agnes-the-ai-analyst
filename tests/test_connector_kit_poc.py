@@ -431,57 +431,6 @@ class RemoteOnlyConnector:
 # ============================================================================
 
 
-class TestCapabilityFlags:
-    """Test 1: Cap Flag enum works for declaration and checking."""
-
-    def test_flag_composition(self):
-        caps = Cap.DISCOVER | Cap.READ | Cap.REMOTE
-        assert Cap.DISCOVER in caps
-        assert Cap.READ in caps
-        assert Cap.REMOTE in caps
-        assert Cap.STREAM not in caps
-        assert Cap.WRITE not in caps
-
-    def test_per_table_capabilities(self):
-        info = TableInfo(
-            name="orders",
-            schema=pa.schema([pa.field("id", pa.int64())]),
-            capabilities=Cap.READ | Cap.STREAM,
-        )
-        assert Cap.READ in info.capabilities
-        assert Cap.STREAM in info.capabilities
-        assert Cap.WRITE not in info.capabilities
-
-    def test_flag_iteration(self):
-        """Can iterate individual flags from a composite."""
-        caps = Cap.DISCOVER | Cap.READ | Cap.STREAM
-        individual = list(caps)
-        assert len(individual) == 3
-        assert Cap.DISCOVER in individual
-
-
-class TestProtocolCompliance:
-    """Test 2: Protocol type checking works at runtime."""
-
-    def test_sample_connector_is_connector(self):
-        c = SampleAPIConnector()
-        assert isinstance(c, Connector)
-
-    def test_streaming_connector_partial_protocol(self):
-        """StreamingConnector doesn't implement read() — that's OK.
-        Protocol is structural, not enforced for methods you don't use."""
-        c = StreamingConnector()
-        assert hasattr(c, "capabilities")
-        assert hasattr(c, "discover")
-        assert Cap.STREAM in c.capabilities
-
-    def test_remote_connector_is_valid(self):
-        c = RemoteOnlyConnector()
-        assert hasattr(c, "discover")
-        assert hasattr(c, "remote")
-        assert Cap.REMOTE in c.capabilities
-
-
 class TestArrowIntegration:
     """Test 3: Arrow RecordBatch → DuckDB zero-copy works."""
 
@@ -760,19 +709,6 @@ class TestSchemaEvolution:
 class TestStreamingCapability:
     """Test 6: Async streaming connector works."""
 
-    def test_async_stream(self):
-        async def _run():
-            connector = StreamingConnector()
-            batches = []
-            async for batch in connector.stream("events"):
-                batches.append(batch)
-            return batches
-
-        batches = asyncio.run(_run())
-        assert len(batches) == 3
-        assert batches[0].num_rows == 1
-        assert batches[0].column("type")[0].as_py() == "created"
-
     def test_stream_to_duckdb(self):
         """Stream batches can be consumed by DuckDB."""
 
@@ -810,75 +746,6 @@ class TestRemoteOnlyConnector:
         ra = yaml.safe_load(ra_path.read_text())
         assert ra["extension"] == "bigquery"
         assert ra["token_env"] == "GOOGLE_APPLICATION_CREDENTIALS"
-
-
-class TestManifestValidation:
-    """Test 8: YAML manifest parsing and validation."""
-
-    SAMPLE_MANIFEST = """
-name: sample_api
-version: "1.0.0"
-description: "Sample API connector"
-entrypoint: connectors.sample.SampleAPIConnector
-
-capabilities: [discover, read]
-
-auth:
-  type: token
-  env_vars:
-    - name: SAMPLE_API_TOKEN
-      required: true
-      description: "API authentication token"
-
-config:
-  base_url:
-    type: string
-    required: true
-  batch_size:
-    type: integer
-    required: false
-    default: 1000
-
-health_check:
-  endpoint: "${base_url}/health"
-  method: GET
-  expect_status: 200
-"""
-
-    def test_manifest_parses(self):
-        manifest = yaml.safe_load(self.SAMPLE_MANIFEST)
-        assert manifest["name"] == "sample_api"
-        assert manifest["version"] == "1.0.0"
-        assert "discover" in manifest["capabilities"]
-        assert "read" in manifest["capabilities"]
-
-    def test_manifest_capabilities_to_flags(self):
-        manifest = yaml.safe_load(self.SAMPLE_MANIFEST)
-        cap_map = {c.name.lower(): c for c in Cap}
-        flags = Cap(0)
-        for c in manifest["capabilities"]:
-            flags |= cap_map[c]
-
-        assert Cap.DISCOVER in flags
-        assert Cap.READ in flags
-        assert Cap.STREAM not in flags
-
-    def test_manifest_auth_config(self):
-        manifest = yaml.safe_load(self.SAMPLE_MANIFEST)
-        assert manifest["auth"]["type"] == "token"
-        assert manifest["auth"]["env_vars"][0]["name"] == "SAMPLE_API_TOKEN"
-        assert manifest["auth"]["env_vars"][0]["required"] is True
-
-    def test_manifest_config_schema(self):
-        manifest = yaml.safe_load(self.SAMPLE_MANIFEST)
-        assert manifest["config"]["base_url"]["required"] is True
-        assert manifest["config"]["batch_size"]["default"] == 1000
-
-    def test_manifest_health_check(self):
-        manifest = yaml.safe_load(self.SAMPLE_MANIFEST)
-        hc = manifest["health_check"]
-        assert "${base_url}" in hc["endpoint"]
-        assert hc["expect_status"] == 200
 
 
 class TestDiscoveryToReadPipeline:

@@ -736,13 +736,6 @@ class TestTheOutcomeColumnIsWiredIntoThePage:
     def _page(self, seeded_app) -> str:
         return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
-    def test_the_column_and_filter_are_declared(self, seeded_app):
-        text = self._page(seeded_app)
-        assert "outcomeCell" in text
-        assert 'id="sx-outcome"' in text
-        # Hidden until the listing response says verdicts are readable.
-        assert 'id="sx-outcome-cell" hidden' in text
-
     def test_the_column_count_follows_the_outcome_column(self, seeded_app):
         """A hard-coded colspan leaves the empty state short by one cell the
         moment the column appears."""

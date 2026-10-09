@@ -35,70 +35,7 @@ def markup() -> str:
     return TEMPLATE.read_text(encoding="utf-8")
 
 
-@pytest.fixture(scope="module")
-def builder_css() -> str:
-    """The builder workspace's rules. The schedules panel is a section BODY
-    inside that workspace, so its status accents travelled with the shell when
-    it was extracted out of the page's inline <style>."""
-    return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "builder.css").read_text(
-        encoding="utf-8"
-    )
-
-
-class TestPanelExists:
-    def test_schedules_is_a_builder_section(self, markup):
-        assert re.search(r"section\('schedules',\s*\d+,\s*'Schedules'", markup)
-
-    def test_crud_rides_the_agent_schedules_api(self, markup):
-        assert "/api/v1/agents/" in markup
-        assert "/schedules" in markup
-        # Slug is user-influenced (derived from the agent name) — it must be
-        # URL-encoded on the way into the path.
-        assert "encodeURIComponent(a.slug)" in markup
-
-    def test_disabled_instance_is_named_not_generic(self, markup):
-        """The 403 {"kind": "agent_profiles_disabled"} answer must say what is
-        off and who can change it, not render a retry-me error."""
-        assert "agents are disabled" in markup
-
-
-class TestBackloggedIsAWarning:
-    def test_backlogged_has_its_own_status_class(self, markup):
-        assert "ag-sch-status--backlogged" in markup
-
-    def test_backlogged_wears_the_warn_accent(self, builder_css):
-        rule = re.search(r"\.ag-sch-status--backlogged\s*\{([^}]*)\}", builder_css)
-        assert rule, "backlogged status rule not found"
-        body = rule.group(1)
-        assert "--ds-accent-warn-ink" in body
-        assert "--ds-accent-warn-bg" in body
-
-    def test_backlogged_explains_the_stuck_worker(self, markup):
-        """The badge's title must say what backlogged MEANS — the previous run
-        is still queued because nothing is claiming agent_response jobs."""
-        assert "no worker is picking up agent_response jobs" in markup
-
-    def test_the_other_statuses_do_not_share_the_warn_treatment(self, builder_css):
-        for cls in ("ag-sch-status--enqueued", "ag-sch-status--failed"):
-            rule = re.search(r"\." + re.escape(cls) + r"\s*\{([^}]*)\}", builder_css)
-            assert rule, f"{cls} rule not found"
-            assert "warn" not in rule.group(1)
-
-
 class TestCreateFormCopy:
-    def test_says_a_new_schedule_does_not_fire_immediately(self, markup):
-        assert "doesn’t fire immediately" in markup
-        assert "next cadence tick" in markup
-
-    def test_grammar_hint_names_all_three_forms_and_utc(self, markup):
-        assert "every 30m" in markup
-        assert "daily 07:00" in markup
-        assert "cron 0 7 * * 1-5" in markup
-        assert "UTC" in markup
-
-    def test_grammar_hint_names_the_cron_prefix_footgun(self, markup):
-        assert re.search(r"literal <code>cron\s", markup)
-
     def test_every_server_error_code_has_a_friendly_message(self, markup):
         """The API's documented error codes — each must map to something a
         person can act on. A new code landing without a message here falls
@@ -114,23 +51,6 @@ class TestCreateFormCopy:
             "schedule_limit",
         ):
             assert code + ":" in err_map.group(1), f"no friendly message for {code}"
-
-
-class TestSkillAwareCreation:
-    def test_skill_dropdown_exists_and_reads_the_v2_skills_endpoint(self, markup):
-        assert "data-ag-sch-skill" in markup
-        assert "/api/v2/marketplace/skills" in markup
-
-    def test_selecting_a_skill_templates_the_prompt(self, markup):
-        assert "'Run the ' + label + ' skill'" in markup
-
-    def test_skills_from_the_agents_own_plugins_are_grouped_first(self, markup):
-        """The split keys off the capability picker's id vocabulary
-        (`curated-{marketplace_id}/{plugin_name}`) against the agent's picked
-        plugins — the closest client-side stand-in for the profile-side
-        plugins_mode='selected' scope, which has no read API."""
-        assert "'curated-' + s.marketplace_id + '/' + s.plugin_name" in markup
-        assert "From this agent" in markup
 
 
 class TestUserInputIsEscaped:

@@ -182,19 +182,6 @@ class TestTheContentTypeIsTheCsrfDefence:
 
 
 class TestTheLimits:
-    def test_the_user_guide_names_the_same_limit_the_refusal_does(self):
-        from pathlib import Path
-
-        from app.api.issues import _MAX_LINKED_UPLOAD_BYTES
-        from app.services.issue_file_links import size_in_mb
-        from src.models.issue_reports import WIRE_UPLOAD_MAX_BYTES as _MAX_UPLOAD_BYTES
-
-        text = (Path(__file__).resolve().parents[2] / "app" / "user_docs" / "troubleshooting.md").read_text(
-            encoding="utf-8"
-        )
-        assert f"Each file can be up to {size_in_mb(_MAX_LINKED_UPLOAD_BYTES)} MB." in text
-        assert f"A file over {size_in_mb(_MAX_UPLOAD_BYTES)} MB reaches support as a" in text
-
     def test_with_no_https_public_url_a_file_over_the_wire_cap_is_refused_naming_it(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):

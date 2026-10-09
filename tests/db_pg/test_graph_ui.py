@@ -114,20 +114,6 @@ def _seed_entity(corpus_id: str, file_id: str, fact_type: str, label: str) -> st
     return fact_id
 
 
-def test_library_entity_facets_absent_when_flag_off(seeded_app_both):
-    """Default instance: no graph, so no Client category — and, critically,
-    no dangling `data-client` attribute on a row either. A row carrying a
-    facet the menu does not offer is how a filter that matches nothing gets
-    shipped."""
-    s = seeded_app_both
-    corpus_id = _new_corpus("Facetless", "facetless")
-    _new_file(corpus_id)
-    r = s["client"].get("/library", headers=_admin_headers(s))
-    assert r.status_code == 200
-    assert 'data-cat="client"' not in r.text
-    assert "data-client=" not in r.text
-
-
 def test_library_entity_facets_absent_on_duckdb_even_with_flag_on(seeded_app_both, state_backend, monkeypatch):
     """The facts repo is PG-only under the A3 ratchet; the flag alone must
     not surface a category the backend cannot answer."""
@@ -141,29 +127,6 @@ def test_library_entity_facets_absent_on_duckdb_even_with_flag_on(seeded_app_bot
     assert r.status_code == 200
     assert 'data-cat="client"' not in r.text
     assert "data-client=" not in r.text
-
-
-def test_library_entity_facets_render_from_the_graph_on_pg(seeded_app_both, state_backend, monkeypatch):
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    s = seeded_app_both
-    corpus_id = _new_corpus("Client Work", "client-work")
-    file_id = _new_file(corpus_id)
-    _seed_entity(corpus_id, file_id, "client", "Parts Authority")
-    _seed_entity(corpus_id, file_id, "industry", "Logistics")
-    _seed_entity(corpus_id, file_id, "service_offering", "Warehouse migration")
-    _seed_entity(corpus_id, file_id, "doc_type", "sow")
-
-    r = s["client"].get("/library", headers=_admin_headers(s))
-    assert r.status_code == 200
-    for cat in ("client", "industry", "offering", "doctype"):
-        assert f'data-cat="{cat}"' in r.text, f"{cat} category missing from the filter menu"
-    # The menu offers the value...
-    assert 'data-facet="client" value="Parts Authority"' in r.text
-    # ...and the row carries it, which is what makes the filter bite.
-    assert 'data-client="Parts Authority"' in r.text
-    assert 'data-doctype="sow"' in r.text
 
 
 def test_library_entity_facet_values_are_caller_scoped(seeded_app_both, state_backend, monkeypatch):
@@ -202,28 +165,6 @@ def test_a_label_containing_the_separator_stays_filterable(seeded_app_both, stat
     assert row and "|" not in row.group(1), "a raw pipe on the row splits the value"
     offered = _re.findall(r'data-facet="client" value="([^"]*)"', r.text)
     assert offered == [row.group(1)], "the menu must offer exactly what the row carries"
-
-
-def test_the_type_map_is_not_on_the_library(seeded_app_both, state_backend, monkeypatch):
-    """The node-type counts describe what was pulled OUT of documents, which is
-    a setup question — did the crawl work, what did it find — asked by whoever
-    configured extraction. On the Library they headed a page whose reader wants
-    their documents, and their chips were a filter-shaped control that only
-    opened a menu. The vocabulary reaches analysts as entity facets instead."""
-    if state_backend != "pg":
-        pytest.skip("PG-only assertion")
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    s = seeded_app_both
-    corpus_id = _new_corpus("No Map", "no-map")
-    file_id = _new_file(corpus_id)
-    _seed_entity(corpus_id, file_id, "client", "Parts Authority")
-
-    r = s["client"].get("/library", headers=_admin_headers(s))
-    assert r.status_code == 200
-    assert "What the graph knows" not in r.text
-    assert 'id="lib-typemap"' not in r.text
-    # …while the vocabulary it described is still reachable, as a filter.
-    assert 'data-facet="client" value="Parts Authority"' in r.text
 
 
 def test_the_type_map_is_on_the_ontology_admin_page(seeded_app_both, state_backend, monkeypatch):

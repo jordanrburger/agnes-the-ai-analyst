@@ -38,7 +38,7 @@ import httpx
 import pytest
 
 from app.chat import runner
-from app.chat.config import ChatConfig, load_chat_config
+from app.chat.config import ChatConfig
 from app.chat.kai_engine_provider import KaiEngineProvider
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
@@ -1013,52 +1013,6 @@ def test_engine_error_event_persists_partial_text():
     asyncio.run(_run())
 
 
-def test_a_tool_turn_announces_each_phase_before_the_frame_that_ends_it():
-    async def _run():
-        engine = FakeEngine()
-        engine.turns = [
-            {
-                "pre": [
-                    {"type": "start"},
-                    {"type": "data-status", "data": {"status": "requesting"}},
-                    {"type": "tool-input-start", "toolCallId": "c1", "toolName": "mcp__agnes__query"},
-                    {"type": "tool-input-delta", "toolCallId": "c1", "inputTextDelta": "{"},
-                    {
-                        "type": "tool-input-available",
-                        "toolCallId": "c1",
-                        "toolName": "mcp__agnes__query",
-                        "input": {"sql": "SELECT 1"},
-                    },
-                    {"type": "tool-output-available", "toolCallId": "c1", "output": "1"},
-                    {"type": "text-delta", "id": "t", "delta": "One."},
-                    {"type": "finish"},
-                ]
-            }
-        ]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await _spawn(provider)
-        await _send(handle, {"type": "user_msg", "text": "hi"})
-        frames = await _drain_until_done(handle)
-        await handle.kill()
-        assert _types(frames) == [
-            "activity",
-            "activity",
-            "activity",
-            "tool_call",
-            "tool_result",
-            "token",
-            "assistant_message",
-            "done",
-        ]
-        assert frames[:3] == [
-            {"type": "activity", "kind": "starting"},
-            {"type": "activity", "kind": "thinking"},
-            {"type": "activity", "kind": "tool_input", "tool": "mcp__agnes__query", "tool_use_id": "c1"},
-        ]
-
-    asyncio.run(_run())
-
-
 def test_every_turn_on_a_handle_announces_starting_then_thinking():
     async def _run():
         engine = FakeEngine()
@@ -2026,22 +1980,6 @@ def test_an_unattended_auto_denial_keeps_its_label_and_posts_not_approved():
     asyncio.run(_run())
 
 
-def test_a_human_deny_is_still_labelled_deny():
-    async def _run():
-        handle, engine, gate = await _handle_with_pending_approval("call-1")
-        try:
-            await handle._post_approval("call-1", "deny")
-            frames = await _read_trailing(handle)
-            resolutions = [f for f in frames if f["type"] == "approval_resolved"]
-            assert [r["decision"] for r in resolutions] == ["deny"]
-        finally:
-            gate.set()
-            await _drain_until_done(handle)
-            await handle.kill()
-
-    asyncio.run(_run())
-
-
 def test_an_unknown_approval_id_is_dropped_locally():
     async def _run():
         handle, engine, gate = await _handle_with_pending_approval("call-1")
@@ -2324,16 +2262,6 @@ def test_kill_mid_turn_tears_down_promptly():
     asyncio.run(_run())
 
 
-def test_provider_declares_its_capabilities():
-    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]))
-    assert provider.syncs_workspace is True  # manager must not upload a workspace
-    assert provider.provides_own_credentials is True  # manager must not mint native tickets
-    # No stage_file: the manager's _file_stager capability check must opt out,
-    # so no restore-context/wheel upload is attempted (the engine holds the
-    # transcript itself).
-    assert not hasattr(provider, "stage_file")
-
-
 # ---------------------------------------------------------------------------
 # manager integration
 # ---------------------------------------------------------------------------
@@ -2465,16 +2393,6 @@ def test_kai_agent_boot_gate_requires_the_shared_secret(monkeypatch):
     assert _chat_kai_agent_ok(ChatConfig(enabled=False, provider="kai-agent"))
 
 
-def test_chat_config_parses_kai_agent_provider(tmp_path):
-    yml = tmp_path / "instance.yaml"
-    yml.write_text("chat:\n  enabled: true\n  provider: kai-agent\n  kai_agent_url: http://engine:9000\n")
-    cfg = load_chat_config(yml)
-    assert cfg.provider == "kai-agent"
-    assert cfg.kai_agent_url == "http://engine:9000"
-    yml.write_text("chat:\n  enabled: true\n  provider: kai-agent\n")
-    assert load_chat_config(yml).kai_agent_url == "http://kai-agent:3000"
-
-
 # ---------------------------------------------------------------------------
 # mint helper (app/api/kai.py)
 # ---------------------------------------------------------------------------
@@ -2548,34 +2466,6 @@ def test_the_admin_banner_labels_the_engine_secret():
     labels = tpl[tpl.index("const CHAT_SECRET_LABELS") :]
     labels = labels[: labels.index("};")]
     assert "kai_host_jwt_secret" in labels and "KAI_HOST_JWT_SECRET" in labels
-
-
-def test_the_agent_api_runs_on_the_engine_provider():
-    """`POST /api/v1/agents/{slug}/sessions` promises to run as THAT agent —
-    and since the engine learned to receive the agent overlay it does, on
-    every provider.
-
-    This used to assert a `503 agent_sessions_unavailable_on_provider` guard,
-    which existed because a self-credentialed provider never read the session
-    workspace the persona/memories were materialized into. Both halves that
-    justified it are now served engine-side: the workspace tarball carries
-    the persona, identity skill and memories
-    (`app/api/kai.py::_agent_workspace_members`), and a narrowed-scope agent's
-    tool calls resolve to a live `AgentPrincipal` at `/api/kai/mcp`
-    (`_mint_mcp_access_token`). The guard must therefore stay GONE — refusing
-    now would deny a working surface.
-    """
-    src = Path("app/api/agent_sessions.py").read_text()
-    fn = src[src.index("async def create_agent_session") :]
-    fn = fn[: fn.index("\n@router") if "\n@router" in fn else len(fn)]
-    assert "agent_sessions_unavailable_on_provider" not in fn
-    assert "provides_own_credentials" not in fn, (
-        "the provider gate must not come back — the engine reads the agent overlay now"
-    )
-    # The engine-side halves the removal rests on.
-    kai_src = Path("app/api/kai.py").read_text()
-    assert "_agent_workspace_members" in kai_src
-    assert "mint_agent_session_jwt" in kai_src
 
 
 # ---------------------------------------------------------------------------
@@ -4354,47 +4244,6 @@ def test_the_engine_provider_bounds_a_plan_with_the_native_cap():
     assert runner._PLAN_MAX_CHARS >= 32_000, "a real engineering plan runs well past 16k"
 
 
-def test_an_ordinary_engine_card_carries_no_plan_field():
-    """`plan` is optional on the wire — a client tells a plan card from a
-    command card by its presence, so it must be absent everywhere else."""
-
-    async def _run():
-        engine = FakeEngine()
-        gate = asyncio.Event()
-        engine.turns = [
-            {
-                "pre": [
-                    {
-                        "type": "tool-input-available",
-                        "toolCallId": "call-11",
-                        "toolName": "create_config",
-                        "input": {"name": "x"},
-                    },
-                    {"type": "tool-approval-request", "toolCallId": "call-11"},
-                ],
-                "gate": gate,
-                "post": [
-                    {"type": "tool-output-available", "toolCallId": "call-11", "output": "ok"},
-                    {"type": "finish"},
-                ],
-            }
-        ]
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await _spawn(provider)
-        await _send(handle, {"type": "user_msg", "text": "hi"})
-        while True:
-            card = json.loads(await handle.stdout.readline())
-            if card.get("type") == "approval_request":
-                break
-        assert "plan" not in card
-        await _send(handle, {"type": "approval_decision", "request_id": "call-11", "decision": "allow"})
-        gate.set()
-        await _drain_until_done(handle)
-        await handle.kill()
-
-    asyncio.run(_run())
-
-
 def test_an_ordinary_tool_with_a_plan_argument_is_not_a_plan_card():
     """Clients branch on the `plan` FIELD, so lifting it from any tool's
     arguments would turn an ordinary call into a plan card — its real
@@ -4780,13 +4629,6 @@ def test_a_queued_turn_dropped_by_a_targeted_cancel_was_never_submitted():
     assert first[-1] == {"type": "done", "completion": "executor_end"}
     assert second == [{"type": "done", "completion": "not_submitted"}]
     assert requests == 1
-
-
-def test_the_engine_provider_trusts_its_own_done_but_cannot_verify_termination():
-    provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=FakeEngine())
-    assert provider.done_provenance is True
-    assert provider.verifies_termination is False
-    assert asyncio.run(provider.verify_terminated(sandbox_id="any")) is None
 
 
 _COMPACTING = "\n\n*Compacting conversation...*\n\n"

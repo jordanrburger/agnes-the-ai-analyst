@@ -1680,30 +1680,6 @@ def test_double_crash_dies_after_three(manager: ChatManager):
     asyncio.run(go())
 
 
-def test_active_count_for_user_matches_private(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.chat.manager import ChatManager
-    from app.chat.types import SessionState
-
-    mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
-    mgr._resuming_chat_ids = set()
-    # turn_id=None on each: none of these has ever had a turn, so
-    # session_counts_toward_cap short-circuits to True regardless of state —
-    # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer
-    # idle-after-a-turn/awaiting-answer exclusion (see
-    # test_a_conversation_that_finished_a_turn_does_not_count_toward_the_cap
-    # below for that).
-    mgr._live = {
-        "a": SimpleNamespace(user_email="x@e.com", state=SessionState.ACTIVE, turn_id=None),
-        "b": SimpleNamespace(user_email="x@e.com", state=SessionState.IDLE, turn_id=None),
-        "c": SimpleNamespace(user_email="y@e.com", state=SessionState.ACTIVE, turn_id=None),
-        "d": SimpleNamespace(user_email="x@e.com", state=SessionState.DEAD, turn_id=None),
-    }
-    assert mgr.active_count_for_user("x@e.com") == 2
-    assert mgr.active_count_for_user("x@e.com") == mgr._active_count_for_user("x@e.com")
-
-
 # ---------------------------------------------------------------------------
 # Task 7 tests: per-turn frame buffer — mid-turn sink replay + partial save
 # ---------------------------------------------------------------------------

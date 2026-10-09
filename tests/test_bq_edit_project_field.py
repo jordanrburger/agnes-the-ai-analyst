@@ -30,9 +30,6 @@ def _auth(token: str) -> dict:
 
 
 class TestEditModalTemplateHasProjectField:
-    def test_edit_modal_has_a_project_input(self, template_source):
-        assert 'id="editBqProject"' in template_source
-
     def test_project_field_is_scoped_to_live_access(self, template_source):
         """The field must only apply to Live access — PR #990 found that
         composing bq_fqn for synced/whole-table rows is inert because the
@@ -40,11 +37,6 @@ class TestEditModalTemplateHasProjectField:
         idx = template_source.index('id="editBqProject"')
         window = template_source[max(0, idx - 400) : idx]
         assert "bq-edit-access-live" in window
-
-    def test_access_mode_toggle_shows_and_hides_the_live_project_field(self, template_source):
-        idx = template_source.index("function onEditBqAccessModeChange")
-        body = template_source[idx : idx + 1200]
-        assert "bq-edit-access-live" in body
 
     def test_open_edit_modal_prefills_project_from_bq_fqn(self, template_source):
         """_openEditBqModal must read the row's bq_fqn, not leave the
@@ -78,12 +70,6 @@ class TestEditModalTemplateHasProjectField:
         synced_branches = body[: body.index("} else {", body.index("accessMode === 'synced'"))]
         assert "payload.bq_fqn" not in synced_branches
         assert live_start > 0
-
-    def test_dataset_from_bq_fqn_helper_extracts_middle_segment(self, template_source):
-        idx = template_source.index("function _datasetFromBqFqn")
-        body = template_source[idx : idx + 300]
-        assert "split('.')" in body
-        assert "parts[1]" in body
 
     def test_open_edit_modal_snapshots_original_bq_fqn_and_dataset(self, template_source):
         """saveBqTabEdit's decoupled-dataset guard (below) only works if

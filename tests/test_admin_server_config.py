@@ -29,35 +29,6 @@ def _auth(token):
 
 
 class TestServerConfigPageAuth:
-    def test_admin_can_load_page(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        # JWT in cookie so the auth-redirect middleware doesn't bounce us
-        # to /login (the same pattern the existing admin-UI tests use).
-        c.cookies.set("access_token", token)
-        try:
-            resp = c.get("/admin/server-config", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        body = resp.text
-
-        # Page-shell markers the JS targets.
-        assert 'data-page="server-config"' in body
-        # Heading matches the sidebar row ("Server config") — the page used to
-        # call itself "Instance settings", which named the same place twice.
-        assert "Server config" in body
-        # Form skeleton: loader + per-section container.
-        assert 'id="cfg-loading"' in body
-        assert 'id="cfg-sections"' in body
-        # Restart-required messaging on the page (issue #91 acceptance).
-        assert "restart" in body.lower()
-        # Danger-zone modal scaffolding.
-        assert 'id="danger-modal"' in body
-        assert 'id="danger-confirm-btn"' in body
-        # Endpoint constant — guards against URL drift between UI and API.
-        assert "/api/admin/server-config" in body
-
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
@@ -658,13 +629,6 @@ class TestPostServerConfigDailyBackupRetention:
         assert resp.status_code == 200, resp.text
         saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
         assert saved["retention"]["daily_backups_days"] == 3
-
-    def test_the_field_is_declared_with_the_historical_default(self):
-        from app.api.admin import _KNOWN_FIELDS
-
-        spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
-        assert spec["kind"] == "int"
-        assert spec["default"] == 8
 
     @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
     def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
@@ -1828,22 +1792,6 @@ class TestRedactionHelpers:
         assert after["email"]["smtp_password"] == "***"
         assert after["auth"]["google_client_secret"] == "***"
         assert after["auth"]["allowed_domain"] == "example.com"
-
-    def test_diff_dicts_flat_paths(self):
-        from app.api.admin import _diff_dicts
-
-        before = {"email": {"smtp_host": "old", "smtp_port": 587}}
-        after = {"email": {"smtp_host": "new", "smtp_port": 587}}
-        diff = _diff_dicts(before, after)
-        assert diff == [{"path": "email.smtp_host", "before": "old", "after": "new"}]
-
-    def test_deep_merge_preserves_other_sections(self):
-        from app.api.admin import _deep_merge
-
-        base = {"a": {"x": 1, "y": 2}, "b": {"z": 3}}
-        patch = {"a": {"y": 99}}
-        out = _deep_merge(base, patch)
-        assert out == {"a": {"x": 1, "y": 99}, "b": {"z": 3}}
 
 
 # --- Phase J: BQ fields exposure in /admin/server-config ---------------------

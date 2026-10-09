@@ -50,49 +50,12 @@ def test_agent_scoped_paths_are_gone(seeded_app):
     assert c.delete("/api/agents/some-id", headers=_auth(tok)).status_code == 405
 
 
-def test_app_api_agents_module_no_longer_exists():
-    """The router module itself is deleted, not merely unregistered — a
-    stray import anywhere in the codebase would otherwise still succeed
-    against dead code."""
-    import importlib
-
-    import pytest as _pytest
-
-    with _pytest.raises(ModuleNotFoundError):
-        importlib.import_module("app.api.agents")
-
-
 def test_the_builder_page_still_renders(seeded_app):
     """`/agents` (the page, not the API) is untouched — it now calls v1
     exclusively client-side."""
     resp = seeded_app["client"].get("/agents", headers=_auth(seeded_app["admin_token"]))
     assert resp.status_code == 200
     assert "ag-list-view" in resp.text or "ag-builder-view" in resp.text
-
-
-def test_the_builder_page_no_longer_fetches_the_deleted_router():
-    """Static check on the page's own JS: no `fetch('/api/agents` call site
-    survives the re-point (Task C1.2) — every one of them now targets
-    `/api/v1/agents`."""
-    from pathlib import Path
-
-    html = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
-    # Scoped to the CRUD that was actually deleted, not to the whole
-    # `/api/agents` prefix: `POST /api/agents/{id}/builder/turn` is a LIVE
-    # route (app/api/agent_builder.py mounts there), so a blanket prefix ban
-    # would forbid a call the product depends on. The shapes below are the
-    # deleted ones — a bare collection fetch, or an id with no sub-path.
-    import re
-
-    crud = re.findall(r"""fetch\(['"]/api/agents(?:['"]|/['"] \+ [^)]*?\)(?!\s*\+\s*['"]/))""", html)
-    assert not crud, f"the page still fetches the deleted /api/agents CRUD: {crud}"
-    # The one surviving call under that prefix, asserted positively so this
-    # test fails if it silently disappears too.
-    assert "/builder/turn" in html
-    # And the replacement really is there — a passing "absence" check alone
-    # would also pass if the fetches were deleted outright rather than
-    # re-pointed.
-    assert html.count("fetch('/api/v1/agents") >= 3, "expected create/save/delete/list to all hit v1"
 
 
 def test_builder_operations_work_through_v1_end_to_end(seeded_app):

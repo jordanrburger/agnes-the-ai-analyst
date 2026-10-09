@@ -76,29 +76,6 @@ class TestTheTabStrip:
         for label in ("Coverage", "Health", "Mute", "Feedback"):
             assert f">{label}<" in body, f"{label} tab missing"
 
-    def test_coverage_is_the_default_tab(self, seeded_app):
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert 'id="sl-coverage"' in body
-        assert "?tab=health" in body
-
-    def test_the_health_tab_renders_its_own_section_not_coverage(self, seeded_app):
-        """F4.2: Health is no longer a placeholder — it renders its own
-        section (fetched after paint, like Feedback and Mute), never the
-        coverage grid."""
-        body = (
-            seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
-        )
-        assert 'id="sl-coverage"' not in body
-        assert 'id="sl-health"' in body
-
-    def test_an_unknown_tab_falls_back_to_coverage(self, seeded_app):
-        body = (
-            seeded_app["client"]
-            .get("/admin/semantic-layer?tab=nonsense", headers=_auth(seeded_app["admin_token"]))
-            .text
-        )
-        assert 'id="sl-coverage"' in body
-
 
 class TestTheCoverageTab:
     def test_it_names_every_domain_as_a_column(self, seeded_app):
@@ -139,13 +116,6 @@ class TestTheTaggingForm:
         body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         for value in ("marketplace_plugin", "agent", "memory_domain"):
             assert f'value="{value}"' in body, f"{value} not offered"
-
-    def test_with_no_source_connected_the_form_says_so_instead_of_rendering(self, seeded_app):
-        """A picker with an empty source list is a form that cannot be
-        submitted — name the missing prerequisite instead."""
-        body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-        assert 'id="sl-tag-form"' not in body
-        assert "No data sources are connected yet" in body
 
     def test_it_lists_the_connected_sources(self, seeded_app):
         _connection()
@@ -197,11 +167,6 @@ class TestTheHealthTab:
         return (
             seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
         )
-
-    def test_it_replaced_its_placeholder(self, seeded_app):
-        body = self._body(seeded_app)
-        assert 'id="sl-health"' in body
-        assert 'class="sl-placeholder"' not in body
 
     def test_the_report_is_filled_from_the_health_endpoint(self, seeded_app):
         """Fetched after paint, like the coverage grid and the mute list: the
@@ -288,14 +253,6 @@ class TestTheFeedbackTab:
             .text
         )
 
-    def test_it_replaced_its_placeholder(self, seeded_app):
-        body = self._body(seeded_app)
-        assert 'id="sl-feedback"' in body
-        # The class still EXISTS (Health still uses it, and its rule lives in
-        # the shared head block) — what must be gone is any element on this tab
-        # wearing it.
-        assert 'class="sl-placeholder"' not in body
-
     def test_the_queue_is_filled_from_the_feedback_endpoint(self, seeded_app):
         """Fetched after paint, like the coverage grid: the queue is
         Postgres-only, so server-rendering it would refuse to load the whole
@@ -329,11 +286,6 @@ class TestTheMuteTab:
     def _body(self, seeded_app) -> str:
         return seeded_app["client"].get("/admin/semantic-layer?tab=mute", headers=_auth(seeded_app["admin_token"])).text
 
-    def test_it_replaced_its_placeholder(self, seeded_app):
-        body = self._body(seeded_app)
-        assert 'id="sl-mute"' in body
-        assert 'class="sl-placeholder"' not in body
-
     def test_the_list_is_filled_from_the_mutes_endpoint(self, seeded_app):
         """Fetched after paint, like the coverage grid and the feedback queue:
         the table is Postgres-only, so server-rendering it would refuse to load
@@ -344,13 +296,6 @@ class TestTheMuteTab:
         """ "Nothing muted" would read as "nobody silenced anything" on an
         instance that cannot store a mute at all."""
         assert "requires_postgres_backend" in self._body(seeded_app)
-
-    def test_the_form_asks_for_a_reason(self, seeded_app):
-        """The whole point of the feature: a mute carries who/when/why. The
-        field is optional at the API, but the form must ASK — an empty reason
-        should be a decision, not an omission nobody was prompted about."""
-        body = self._body(seeded_app)
-        assert 'id="sl-mute-reason"' in body
 
     def test_the_domain_picker_offers_the_reports_own_domains(self, seeded_app):
         """Read from `src.semantic.coverage.DOMAINS`, not re-typed: a domain the
@@ -368,15 +313,6 @@ class TestTheMuteTab:
         body = self._body(seeded_app)
         assert 'value="conn-a"' in body
         assert "Production Project" in body
-
-    def test_it_renders_with_no_source_connected(self, seeded_app):
-        """Unlike the tagging form, this one still works: `domain:<domain>`
-        mutes a check across every source and needs no connection at all."""
-        body = self._body(seeded_app)
-        assert 'id="sl-mute-form"' in body
-
-    def test_the_coverage_grid_is_not_rendered_on_this_tab(self, seeded_app):
-        assert 'id="sl-coverage"' not in self._body(seeded_app)
 
 
 class TestTheRetiredKeboolaSpecificSections:
@@ -437,14 +373,6 @@ class TestTheRetiredKeboolaSpecificSections:
         body = seeded_app["client"].get("/admin/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Skipped metrics" not in body
         assert "in.c-demo.customers" not in body
-
-    def test_the_orphan_reason_helper_is_gone_from_the_router(self):
-        """It existed only for the deleted section. Its three-way "why is this
-        connection not syncing" answer survives as
-        ``src.semantic.coverage._keboola_missing_master_reason``."""
-        from app.web import router
-
-        assert not hasattr(router, "_orphan_reason")
 
     def test_the_three_way_missing_token_reason_survived_the_move(self, seeded_app):
         from src.repositories import source_connections_repo

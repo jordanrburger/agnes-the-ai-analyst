@@ -423,20 +423,6 @@ def history_prompt_section(history: Sequence[BuilderMessage]) -> list[str]:
     return lines
 
 
-#: Markdown markers a suggestion CHIP must not carry. A chip is a plain
-#: button, so ``**Just** sales`` would show its asterisks. The reply is NOT
-#: stripped: every builder page renders it through ``AgnesMarkdown.render``
-#: (the one sanitizer — see
-#: ``tests/test_every_builder_behaves_the_same.py::test_replies_render_as_markdown_and_the_authors_words_do_not``),
-#: and stripping it there only flattened its lists, bold and headings.
-#:
-#: The markers are found with a plain regex and paired in code, not with the
-#: pattern this used to be, `(\*\*|__)(?=\S)(.+?)(?<=\S)\1` under DOTALL. Its lazy
-#: body rescanned to the end of the text for every opener whose closer the
-#: lookbehind refuses, so text made of them (`**a **a **a ...`, where every
-#: closer follows a space) was quadratic: 16,000 of them, 64 KB, took 4.6 s. The
-#: text is the model's, steered by whoever writes the prompt, and `re` holds
-#: the GIL for a whole match (security playbook, section 5).
 _EMPHASIS_OPEN_RE = re.compile(r"\*\*|__")
 _LEADING_MARKUP_RE = re.compile(r"^\s{0,3}(#{1,6}\s+|[-*+]\s+|\d+\.\s+)", re.MULTILINE)
 

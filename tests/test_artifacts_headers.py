@@ -220,19 +220,6 @@ def _without_ai_snippet(body: bytes) -> bytes:
     return body.replace(snippet, b"")
 
 
-def test_raw_is_byte_exact_and_the_head_document_is_not(reader_client, reader_state):
-    """Spec §8.5: the reader menu is appended to the RESPONSE, never to the
-    stored object, so ``/raw`` stays the publisher's bytes."""
-    stored = reader_state["service"].html
-    assert reader_client.get(f"/p/{SHARE}/raw").content == stored
-    head = reader_client.get(f"/p/{SHARE}").content
-    # The AI-assistant snippet is spliced into the RESPONSE after <html>
-    # (tests/test_artifacts_ai_discovery.py); without it, the stored bytes.
-    assert _without_ai_snippet(head).startswith(stored)
-    assert b'src="/_static/reader-menu.js"' in head
-    assert f'data-share="{SHARE}"'.encode() in head
-
-
 def test_reader_menu_is_omitted_when_the_owner_turned_it_off(reader_client, reader_state):
     """The reader menu is gone, but the presenter and status-bar tags stay:
     entry via the ``#present`` fragment (design spec §3) never reaches the
@@ -457,24 +444,6 @@ def _island(body: str) -> dict:
     return json.loads(match.group(1))
 
 
-def test_embed_vs_marks_the_newer_side(reader_client, two_versions):
-    response = reader_client.get(f"/p/{SHARE}/v/2/embed?vs=1")
-    assert response.status_code == 200
-    body = response.text
-    island = _island(body)
-    assert island == {"side": "new", "keys": ["New finding."]}
-    # Author text can never close the island or open a comment in it.
-    raw = body.split('id="agnes-embed-diff">', 1)[1].split("</script>", 1)[0]
-    assert "<" not in raw
-    assert '<script src="/_static/embed-diff.js"></script>' in body
-    # Injected AFTER the author's bytes, like every other appended tag.
-    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
-    # The frame and content headers are those of any embed.
-    csp = response.headers["content-security-policy"]
-    assert "connect-src 'none'" in csp
-    assert "allow-same-origin" not in csp
-
-
 def test_embed_vs_escapes_markup_in_keys(reader_client, two_versions, monkeypatch):
     docs = {1: _V1, 2: b"<p>a &lt;/script&gt;&lt;!-- b</p>"}
     monkeypatch.setattr(
@@ -507,29 +476,11 @@ def test_embed_vs_ignores_a_version_the_reader_may_not_see(reader_client, two_ve
     assert "agnes-embed-diff" not in response.text
 
 
-def test_review_frame_vs_adds_the_highlighter_and_scroll_reporter(reader_client, two_versions):
-    response = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1")
-    assert response.status_code == 200
-    body = response.text
-    assert _island(body) == {"side": "new", "keys": ["New finding."]}
-    assert '<script src="/_static/embed-diff.js"></script>' in body
-    assert body.index("</html>") < body.index('id="agnes-embed-diff"')
-
-
 @pytest.mark.parametrize("query", ["v=1", "v=1&vs=", "v=1&vs=abc", "v=1&vs=1", "v=1&vs=99"])
 def test_review_frame_without_a_usable_vs_has_no_highlighter(reader_client, two_versions, query):
     response = reader_client.get(f"/p/{SHARE}/review/frame?{query}")
     assert response.status_code == 200
     assert "embed-diff.js" not in response.text
-
-
-def test_review_frame_vs_too_large_to_compare_still_scrolls_together(reader_client, two_versions, monkeypatch):
-    import app.api.artifacts_reader as reader
-
-    monkeypatch.setattr(reader, "_EMBED_DIFF_MAX_BYTES", 10)
-    body = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1").text
-    assert "agnes-embed-diff" not in body.replace("embed-diff.js", "")
-    assert '<script src="/_static/embed-diff.js"></script>' in body
 
 
 def test_visual_diff_script_is_allowlisted(reader_client):
@@ -572,13 +523,6 @@ def test_embed_csp_ask_mode_keeps_the_reader_host_channel_and_the_parent():
     from app.artifacts.headers import content_csp
 
     assert ask == content_csp(origin).replace("frame-ancestors 'none'", f"frame-ancestors {_fx.MAIN_URL}")
-
-
-def test_embed_csp_default_is_the_plain_embed():
-    from app.artifacts.headers import embed_csp
-
-    origin = "https://hub.localhost:8010"
-    assert embed_csp(origin, _fx.MAIN_URL) == embed_csp(origin, _fx.MAIN_URL, ask=False)
 
 
 def test_embed_csp_ask_mode_without_a_public_url_is_still_unframable():

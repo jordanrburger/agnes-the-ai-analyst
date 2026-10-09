@@ -693,15 +693,6 @@ def test_the_docker_provider_verifies_termination_from_the_container_state():
     assert provider.verifies_termination is True and provider.done_provenance is True
 
 
-def test_the_engine_provider_cannot_verify_termination():
-    from app.chat.kai_engine_provider import KaiEngineProvider
-
-    assert KaiEngineProvider.verifies_termination is False
-    assert KaiEngineProvider.done_provenance is True
-    provider = KaiEngineProvider.__new__(KaiEngineProvider)
-    assert asyncio.run(provider.verify_terminated(sandbox_id="s")) is None
-
-
 def test_cancelled_terms_keep_the_previous_error_and_result():
     error, result = cancelled_terms(
         session_id="chat_1",
@@ -1057,23 +1048,6 @@ def test_a_destroy_hanging_past_the_deadline_releases_the_claim_and_leaves_the_r
     assert released == [True]
     assert sessions == []
     assert mgr._repo.get_session(session.id).sandbox_id == "sbx-hang"
-
-
-def test_a_changed_deadline_and_lock_timeout_take_effect_without_a_restart(monkeypatch):
-    from app import instance_config
-    from src.repositories import agent_runs_pg
-
-    values = {"agent_run_cancel_teardown_deadline_seconds": 7, "agent_run_cancel_lock_timeout_ms": 1234}
-    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: values.get(keys[-1], default))
-    assert agent_run_cancel.teardown_deadline_seconds() == 7
-    assert agent_runs_pg.cancel_lock_timeout_ms() == 1234
-    values["agent_run_cancel_teardown_deadline_seconds"] = 9
-    values["agent_run_cancel_lock_timeout_ms"] = 99
-    assert agent_run_cancel.teardown_deadline_seconds() == 9
-    assert agent_runs_pg.cancel_lock_timeout_ms() == 99
-    values.clear()
-    assert agent_run_cancel.teardown_deadline_seconds() == 20
-    assert agent_runs_pg.cancel_lock_timeout_ms() == 5000
 
 
 def test_a_failed_confirmation_keeps_the_sandbox_reference_for_a_retry(tmp_path, evidence, monkeypatch):

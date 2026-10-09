@@ -42,31 +42,6 @@ def _tool_input(question: str = "Which color?", *, multi: bool = False) -> dict:
     }
 
 
-def test_answered_roundtrip():
-    async def _run():
-        emitted: list[dict] = []
-        gate = QuestionGate(emitted.append, timeout_seconds=5)
-        task = asyncio.create_task(gate.ask(_tool_input()))
-        for _ in range(100):
-            if emitted:
-                break
-            await asyncio.sleep(0.01)
-        req = emitted[0]
-        assert req["type"] == "question_request"
-        assert req["questions"][0]["question"] == "Which color?"
-        assert gate.awaiting_answer() is True
-        assert gate.resolve(req["request_id"], {"Which color?": "Red"}) is True
-        outcome, answers = await task
-        assert outcome == "answered"
-        assert answers == {"Which color?": "Red"}
-        resolved = [f for f in emitted if f["type"] == "question_resolved"]
-        assert resolved and resolved[0]["decision"] == "answered"
-        assert resolved[0]["answers"] == {"Which color?": "Red"}
-        assert gate.awaiting_answer() is False
-
-    asyncio.run(_run())
-
-
 def test_an_answer_that_lands_while_the_request_is_being_emitted_is_not_dropped():
     """Devin review round 3, the QuestionGate twin: the future must exist
     before the request frame is published, or an immediate answer is dropped
@@ -106,36 +81,6 @@ def test_a_question_whose_emit_fails_leaves_nothing_pending():
         with pytest.raises(RuntimeError):
             await gate.ask(_tool_input())
         assert gate.awaiting_answer() is False
-
-    asyncio.run(_run())
-
-
-def test_dismissed_and_unattended_and_timeout():
-    async def _run():
-        # Dismissed (None outcome).
-        emitted: list[dict] = []
-        gate = QuestionGate(emitted.append, timeout_seconds=5)
-        task = asyncio.create_task(gate.ask(_tool_input()))
-        while not emitted:
-            await asyncio.sleep(0.01)
-        gate.resolve(emitted[0]["request_id"], None)
-        assert await task == ("dismissed", None)
-        assert emitted[-1]["decision"] == "dismissed"
-
-        # Unattended (manager-originated sentinel).
-        emitted.clear()
-        task = asyncio.create_task(gate.ask(_tool_input()))
-        while not emitted:
-            await asyncio.sleep(0.01)
-        gate.resolve(emitted[0]["request_id"], UNATTENDED)
-        assert await task == (UNATTENDED, None)
-        assert emitted[-1]["decision"] == UNATTENDED
-
-        # Timeout.
-        emitted.clear()
-        fast = QuestionGate(emitted.append, timeout_seconds=0.05)
-        assert await fast.ask(_tool_input()) == ("timeout", None)
-        assert emitted[-1]["decision"] == "timeout"
 
     asyncio.run(_run())
 

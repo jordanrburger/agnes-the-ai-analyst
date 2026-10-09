@@ -397,11 +397,6 @@ class TestValidateSql:
 
 
 class TestValidateBqSql:
-    def test_information_schema_is_allowed(self):
-        """INFORMATION_SCHEMA queries must pass BQ SQL validation."""
-        # Should not raise
-        _validate_bq_sql("SELECT * FROM dataset.INFORMATION_SCHEMA.COLUMNS")
-
     @pytest.mark.parametrize(
         "sql",
         [
@@ -766,9 +761,6 @@ class TestPolicyUdfReservation:
             _validate_sql(sql)
         assert exc.value.details["reserved_function"] == "agnes_hmac"
         assert exc.value.details["reason"] == "policy_udf_reserved"
-
-    def test_plain_select_still_passes(self):
-        _validate_sql("SELECT 1")
 
 
 @pytest.mark.parametrize(

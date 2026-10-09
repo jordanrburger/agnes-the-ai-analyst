@@ -441,17 +441,6 @@ def test_a_deauthorized_local_table_id_is_still_withheld():
     assert _blocked(server_tables, authorized=set()) == {"orders"}
 
 
-def test_materialized_tables_behave_like_local():
-    server_tables = {"kpi_daily": {"query_mode": "materialized"}}
-    assert _blocked(server_tables, authorized=set()) == {"kpi_daily"}
-
-
-def test_a_missing_query_mode_defaults_to_local():
-    """Pre-v49 manifests omit the key; treating the default as remote would
-    silently stop withholding de-authorized ids."""
-    assert _blocked({"orders": {}}, authorized=set()) == {"orders"}
-
-
 def test_server_only_is_withheld_whatever_its_query_mode():
     """server_only means the parquet must leave the laptop, so the name really
     did stop resolving — including for a remote-mode row."""

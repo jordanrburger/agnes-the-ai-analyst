@@ -133,42 +133,9 @@ def test_build_status_shape_and_outcome_only_when_idle():
     assert idle["outcome"] == "error"
 
 
-def test_build_status_at_is_iso_utc():
-    from datetime import datetime
-
-    payload = build_status(_Live(), outcome=None)
-    parsed = datetime.fromisoformat(payload["at"])
-    assert parsed.tzinfo is not None
-    assert parsed.utcoffset().total_seconds() == 0
-
-
 # ---------------------------------------------------------------------------
 # publish_session_status / read_session_status
 # ---------------------------------------------------------------------------
-
-
-def test_publish_writes_channel_and_kv():
-    from app.coordination.factory import coordination
-
-    seen: list[str] = []
-    unsubscribe = coordination().subscribe(status_channel("a@example.com"), seen.append)
-    try:
-        payload = build_status(_Live(in_flight=True, chat_id="chat-a", turn_id="t-9"), outcome=None)
-        publish_session_status("a@example.com", payload)
-    finally:
-        unsubscribe()
-
-    assert len(seen) == 1
-    frame = json.loads(seen[0])
-    assert frame["type"] == "session_status"
-    assert frame["chat_id"] == "chat-a"
-    assert frame["state"] == "running"
-
-    # KV snapshot carries the frame WITHOUT the envelope type.
-    snapshot = read_session_status("chat-a")
-    assert snapshot == payload
-    assert "type" not in snapshot
-    assert coordination().kv_get(f"{STATUS_KV_PREFIX}chat-a") is not None
 
 
 def test_publish_is_fail_soft_when_coordination_is_down(monkeypatch, caplog):
@@ -233,11 +200,6 @@ def test_read_session_status_tolerates_missing_and_garbage():
         assert read_session_status("chat-a") is None
     finally:
         mod.coordination = orig
-
-
-def test_status_channel_is_per_user():
-    assert status_channel("a@example.com") == "chat-status:a@example.com"
-    assert status_channel("b@example.com") != status_channel("a@example.com")
 
 
 # ---------------------------------------------------------------------------

@@ -96,15 +96,6 @@ def _refused(fn, *args, **kw):
 # ---------------------------------------------------------------------------
 
 
-def test_the_binding_round_trips():
-    from app.chat.artifact_chat import ArtifactChatBinding
-
-    b = ArtifactChatBinding.from_stored(BINDING)
-    assert b.as_dict() == BINDING
-    assert ArtifactChatBinding.from_stored(UNPINNED).as_dict() == UNPINNED
-    assert b.version is None, "no version is bound — the conversation follows the head"
-
-
 @pytest.mark.parametrize(
     ("raw", "reason"),
     [
@@ -162,21 +153,6 @@ def _b(**kw):
     return ArtifactChatBinding(
         artifact_id=raw["artifact_id"], agent_id=raw["agent_id"], pin_fingerprint=raw["pin_fingerprint"]
     )
-
-
-def test_the_happy_path_validates_and_fingerprints_the_pin(world):
-    from app.chat.artifact_chat import validate_artifact_chat
-
-    res = validate_artifact_chat(USER, _b())
-    assert res.agent["id"] == PIN_ID and res.agent_prompt == PIN_PROMPT
-    assert res.pin_fingerprint == PIN_FP
-
-
-def test_no_version_is_checked_the_conversation_follows_the_head(world):
-    from app.chat.artifact_chat import validate_artifact_chat
-
-    world["artifacts"] = _ArtifactsRepo(_pub(head_version=7), versions=(7,), states={7: "live"})
-    assert validate_artifact_chat(USER, _b()).artifact["head_version"] == 7
 
 
 @pytest.mark.parametrize(

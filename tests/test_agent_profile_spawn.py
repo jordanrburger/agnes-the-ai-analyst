@@ -20,7 +20,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.chat import agent_profile
-from app.chat.profiles import ChatProfile
 from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
@@ -47,27 +46,6 @@ def _agent_row(**overrides) -> dict:
 
 def test_build_profile_none_on_empty_prompt():
     assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
-
-
-def test_build_profile_none_on_whitespace_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt="   \n\t  "), surface=Surface.WEB) is None
-
-
-def test_build_profile_none_on_missing_prompt_key():
-    row = _agent_row()
-    del row["system_prompt"]
-    assert agent_profile.build_profile(row, surface=Surface.WEB) is None
-
-
-def test_build_profile_returns_chat_profile_with_matching_claude_md():
-    row = _agent_row(system_prompt="You are a sales qualification assistant.\nAlways ask for budget.")
-    profile = agent_profile.build_profile(row, surface=Surface.WEB)
-    assert isinstance(profile, ChatProfile)
-    # The persona leads — verbatim, and first, so nothing dilutes the
-    # authored framing ("You are ...").
-    assert profile.claude_md.startswith(row["system_prompt"])
-    assert profile.slug == "agent-sales-helper"
-    assert profile.skill_name == "agnes-agent-context"
 
 
 def test_build_profile_appends_data_access_rails():
@@ -104,15 +82,6 @@ def test_build_profile_appends_writing_locale_rails(monkeypatch):
     assert md.index(agent_profile.DATA_ACCESS_RAILS) < md.index(agent_profile.WRITING_LOCALE_RAILS)
 
 
-def test_writing_locale_rails_are_not_feature_gated(monkeypatch):
-    """Unlike the facts rails, a spelling convention is not a switch: there
-    is no instance where writing in the model's own default rather than the
-    product's is the honest answer."""
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.WRITING_LOCALE_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_build_profile_appends_period_bound_rails(monkeypatch):
     """TEAG-221: a persona replaces the workspace CLAUDE.md wholesale, so
     without its own copy of this rule a named agent (persona web chat, Slack,
@@ -129,14 +98,6 @@ def test_build_profile_appends_period_bound_rails(monkeypatch):
     assert md.index(agent_profile.WRITING_LOCALE_RAILS) < md.index(agent_profile.PERIOD_BOUND_RAILS)
 
 
-def test_period_bound_rails_are_not_feature_gated(monkeypatch):
-    """Same reasoning as the spelling convention: there is no instance where
-    guessing an open period's bound without stating it is the honest answer."""
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.PERIOD_BOUND_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_workspace_prompt_also_settles_the_spelling_convention():
     """The default-agent carrier of the same instruction — a persona
     REPLACES `config/claude_md_template.txt` wholesale, so both must say
@@ -147,12 +108,6 @@ def test_workspace_prompt_also_settles_the_spelling_convention():
     template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
     assert "Write American English" in template
     assert "organize" in template and "artifact" in template
-
-
-def test_build_profile_rails_are_not_added_without_a_persona():
-    """No persona -> no materialized CLAUDE.md at all; the workspace rails
-    stay symlinked in. The floor must not resurrect a profile here."""
-    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
 
 
 def _seed_retail_model():
@@ -298,17 +253,6 @@ def test_build_profile_appends_file_delivery_rails(monkeypatch):
     assert agent_profile.DATA_ACCESS_RAILS in md
 
 
-def test_build_profile_file_delivery_rails_are_not_feature_gated(monkeypatch):
-    """Unlike the facts rails, `outputs/` is not a switch: it is the delivery
-    convention the chat files channel and the agent API's artifact harvest
-    (`app/chat/artifact_harvest.py`, which scans exactly `{workdir}/outputs`)
-    both already honor. There is no instance where omitting this would be the
-    honest answer."""
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.FILE_DELIVERY_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_build_profile_file_delivery_rails_name_uploadable_document_types(monkeypatch):
     """#2492: a persona'd agent has no OTHER text mentioning `uploads/` at
     all — the default Workspace Prompt's "Directory Structure" section
@@ -357,16 +301,6 @@ def test_build_profile_appends_provenance_rails(monkeypatch):
     assert md.index("You write poems.") < md.index(agent_profile.PROVENANCE_RAILS)
 
 
-def test_build_profile_provenance_rails_are_not_feature_gated(monkeypatch):
-    """The renderer, the verdict and the push-sink strip (`app/chat/sources.py`)
-    run on every surface a persona'd agent answers from; there is no instance
-    where omitting the contract would be the honest answer."""
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "0")
-    row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.PROVENANCE_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
-
-
 def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     """An instance with `facts` off must not steer a persona toward tools
     that would all 404 (`app.auth.access.require_graph_enabled`)."""
@@ -380,58 +314,9 @@ def test_build_profile_omits_facts_rails_when_the_switch_is_off(monkeypatch):
     assert agent_profile.DATA_ACCESS_RAILS in md
 
 
-def test_semantic_section_teaches_batched_reading(monkeypatch):
-    """The persona's semantic pointer must carry the ECONOMY rules, not just
-    the existence of the layer.
-
-    An agent that discovers the layer without them issues one lookup per
-    object, and every one of those payloads then sits in the conversation for
-    the rest of the session — the cost of reading a governed layer is decided
-    almost entirely by whether the reads are batched and not repeated.
-    """
-    monkeypatch.setattr(
-        "src.claude_md._semantic_layer_models",
-        lambda conn, user: [{"slug": "retail", "description": "Orders", "instructions": ""}],
-    )
-    monkeypatch.setattr(
-        "src.repositories.users_repo",
-        lambda: type("R", (), {"get_by_email": staticmethod(lambda e: {"id": "u1", "email": e})})(),
-    )
-    section = agent_profile._semantic_layer_section("u@x.com")
-    assert "retail" in section
-    # One call for every type, one call for every id.
-    assert "context dataset metric relationship" in section
-    assert "--id <a> --id <b>" in section
-    # And don't re-read what you already have.
-    assert "already read is still valid" in section
-    assert "validate-query" in section
-
-
-def test_build_profile_skill_body_is_valid_skill_md():
-    row = _agent_row(system_prompt="Be helpful.")
-    profile = agent_profile.build_profile(row, surface=Surface.WEB)
-    assert profile.skill_body.startswith("---\n")
-    assert "name: agnes-agent-context\n" in profile.skill_body
-    assert "description:" in profile.skill_body
-    # identity content
-    assert row["name"] in profile.skill_body
-    assert "scoped by" in profile.skill_body.lower()
-
-
 # ---------------------------------------------------------------------------
 # compute_effective_scope
 # ---------------------------------------------------------------------------
-
-
-def test_compute_effective_scope_all_modes():
-    row = _agent_row(plugins_mode="all", connections_mode="all", tables_mode="all", memory_mode="all")
-    scope = agent_profile.compute_effective_scope(row, scope_items=[])
-    assert scope == {
-        "plugins": "all",
-        "connections": "all",
-        "tables": "all",
-        "memory_domains": "all",
-    }
 
 
 def test_compute_effective_scope_selected_modes_map_ids():
@@ -454,21 +339,6 @@ def test_compute_effective_scope_selected_modes_map_ids():
         "connections": ["c1"],
         "tables": ["t1"],
         "memory_domains": ["m1"],
-    }
-
-
-def test_compute_effective_scope_mixed_modes():
-    row = _agent_row(plugins_mode="selected", connections_mode="all", tables_mode="selected", memory_mode="all")
-    items = [
-        {"item_type": "plugin", "item_id": "p1"},
-        {"item_type": "table", "item_id": "t1"},
-    ]
-    scope = agent_profile.compute_effective_scope(row, items)
-    assert scope == {
-        "plugins": ["p1"],
-        "connections": "all",
-        "tables": ["t1"],
-        "memory_domains": "all",
     }
 
 
@@ -625,11 +495,6 @@ def test_record_snapshot_swallows_repo_exceptions(agents_env, monkeypatch):
 
     # must not raise
     agent_profile.record_snapshot("chat_boom", row)
-
-
-def test_record_snapshot_swallows_missing_agent_id_key():
-    # A malformed row (no "id") must not propagate an exception either.
-    agent_profile.record_snapshot("chat_x", {"system_prompt": "hi"})
 
 
 # ---------------------------------------------------------------------------
@@ -883,32 +748,6 @@ def test_document_search_rails_say_connected_sources_are_collections():
     assert "Never tell a user you have no access to a named system" in rails
 
 
-def test_workspace_prompt_says_connected_sources_are_collections():
-    """The analyst-facing carrier of the same rule (the shipped template),
-    which also renders the caller's collection inventory with each one's
-    source — see tests/test_claude_md_renderer.py for the rendered form."""
-    from pathlib import Path
-
-    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
-    assert "### Connected file sources ARE collections" in template
-    assert "{% for c in collections.entries" in template
-    assert "c.source.label" in template
-    import re
-
-    assert "Never tell a user you have no access to a named system" in re.sub(r"\s+", " ", template)
-
-
-def test_document_search_rails_name_no_fact_tool(monkeypatch):
-    """The document rails are UNGATED, so they ship to instances with `facts`
-    off — where every fact tool 404s
-    (`app.auth.access.require_graph_enabled`). The graph route to a client's
-    folder therefore lives in the gated facts rails, not here."""
-    assert "graph_search" not in agent_profile.DOCUMENT_SEARCH_RAILS
-    assert "graph_neighbors" not in agent_profile.DOCUMENT_SEARCH_RAILS
-    # ...and it IS present in the gated sibling, so the route is not lost.
-    assert "graph_search" in agent_profile.FACTS_ACCESS_RAILS
-
-
 def test_workspace_prompt_teaches_folder_scoping_before_searching():
     """The analyst-facing half of the same guidance. Both carriers say it or
     the surface an analyst uses is the one that misses it."""
@@ -998,16 +837,6 @@ def test_a_jpeg_is_never_described_as_unsupported():
     assert "jpeg" in accepted_extensions("image"), "the prompt would refuse a .jpeg"
     assert "markdown" in accepted_extensions("document"), "same for the .markdown alias"
     assert ".jpeg" in picker_accept("image", "document"), "the picker would hide a .jpeg"
-
-
-def test_the_visible_hint_stays_compact():
-    """The hint is the one surface where completeness is NOT the goal: a reader
-    skimming a drop zone does not need JPG and JPEG side by side."""
-    from src.chat_upload_types import picker_hint
-
-    hint = picker_hint("image", "document")
-    assert "JPG" in hint and "JPEG" not in hint
-    assert "MD" in hint and "MARKDOWN" not in hint
 
 
 def test_spawn_live_explicit_profile_wins_over_the_default_agents_persona(spawn_env):

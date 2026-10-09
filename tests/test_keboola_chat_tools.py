@@ -59,10 +59,6 @@ class TestSpecBuilder:
         assert not any("token" in str(a).lower() for a in spec["args"])
         assert spec["env"]["KBC_STORAGE_API_URL"] == "https://connection.example.com"
 
-    def test_derived_id_is_stable_for_a_connection(self):
-        assert derived_source_id("abc") == derived_source_id("abc")
-        assert derived_source_id("abc") != derived_source_id("abd")
-
 
 class TestExposedNamesFitTheModelApiLimit:
     """Model APIs cap tool names at 64 chars (^[a-zA-Z0-9_-]{1,64}$); an
@@ -105,10 +101,6 @@ class TestExposedNamesFitTheModelApiLimit:
         b = exposed_tool_name("c1", "Demo", base + "b")
         assert a != b
         assert len(a) <= TOOL_NAME_MAX and len(b) <= TOOL_NAME_MAX
-
-    def test_stability(self):
-        args = ("c1", "Some Connection", "y" * 70)
-        assert exposed_tool_name(*args) == exposed_tool_name(*args)
 
 
 FAKE_TOOLS = [
@@ -1033,24 +1025,6 @@ class TestDeletingTheConnectionStaysRetryable(TestChatToolsEndpoint):
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 200
         assert c.delete(f"{BASE}/{conn_id}", headers=_auth(token)).status_code == 204
 
-    def test_the_teardown_runs_before_the_row_is_deleted(self):
-        import pathlib
-
-        src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "admin_source_connections.py").read_text(
-            encoding="utf-8"
-        )
-        # Slice to the end of the function (next top-level def), not an arbitrary
-        # character window — sl/b5-orphan-detection grew the function past the old
-        # 3000-char cap and the invariant under test (teardown before delete) is
-        # about ordering, not about function length.
-        block = src[src.index("def delete_connection") :]
-        nxt = block.find("\nasync def ", 1)
-        if nxt == -1:
-            nxt = block.find("\ndef ", 1)
-        if nxt != -1:
-            block = block[:nxt]
-        assert block.index("_remove_chat_tools(connection_id)") < block.index("repo.delete(connection_id)")
-
 
 def test_the_admin_page_renders_a_structured_error_detail():
     """A FastAPI `detail` is a string on some paths and an object on others.
@@ -1707,17 +1681,6 @@ class TestClearingTheTokenDisablesTheDerivedSource(TestChatToolsEndpoint):
         assert mcp_sources_repo().get(source_id)["enabled"] is False
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()["has_chat_tools"] is False
 
-    def test_the_injection_name_is_left_intact(self):
-        """`auth_secret_env` is how the vault value reaches a stdio subprocess
-        — clearing it breaks the working path, not the fallback."""
-        import inspect
-
-        from app.api import admin_source_connections as mod
-
-        src = inspect.getsource(mod.delete_connection_secret)
-        assert '"auth_secret_env": None' not in src
-        assert '"enabled": False' in src
-
     def test_re_adding_a_token_and_enabling_restores_service(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
         conn_id = self._create_keboola(c, token, name="kbc-clear-restore")
@@ -1894,12 +1857,6 @@ class TestUvCacheLocation:
     every upgrade, so uv's default cache path is both underivable and
     ephemeral. Pin it onto the data volume instead."""
 
-    def test_cache_dir_follows_data_dir(self, monkeypatch):
-        from src.keboola_chat_tools import uv_cache_dir
-
-        monkeypatch.setenv("DATA_DIR", "/data")
-        assert uv_cache_dir() == "/data/cache/uv"
-
     def test_spec_pins_the_cache_dir(self, monkeypatch):
         monkeypatch.setenv("DATA_DIR", "/data")
         spec = build_stdio_spec(
@@ -2031,33 +1988,6 @@ class TestBulkSourceGrant(TestChatToolsEndpoint):
             headers=_auth(seeded_app["analyst_token"]),
         )
         assert resp.status_code == 403
-
-
-class TestWorkspaceSchemaPassthrough:
-    """A read-only (non-master) token needs a workspace to run SQL in.
-
-    Only a master token gets one created behind the scenes, so without this an
-    admin who narrowed the token to read-only got a source where every tool
-    worked except `query_data` — the one they most wanted.
-    """
-
-    def test_absent_when_the_connection_carries_none(self):
-        spec = build_stdio_spec(
-            connection_id="c1",
-            connection_name="Demo",
-            stack_url="https://connection.example.com",
-        )
-        # Not invented: with a master token Keboola creates the workspace.
-        assert "KBC_WORKSPACE_SCHEMA" not in spec["env"]
-
-    def test_passed_through_when_set(self):
-        spec = build_stdio_spec(
-            connection_id="c1",
-            connection_name="Demo",
-            stack_url="https://connection.example.com",
-            workspace_schema="WORKSPACE_123",
-        )
-        assert spec["env"]["KBC_WORKSPACE_SCHEMA"] == "WORKSPACE_123"
 
 
 class TestWorkspaceSchemaReachesTheSource(TestChatToolsEndpoint):

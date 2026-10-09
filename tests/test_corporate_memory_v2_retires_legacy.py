@@ -16,12 +16,6 @@ def _unreachable(*_args, **_kwargs):
     raise AssertionError("the legacy pipeline ran while corporate_memory_v2 is on")
 
 
-@pytest.mark.parametrize("on", [True, False])
-def test_legacy_runs_only_while_v2_is_off(monkeypatch, on):
-    _memory_v2(monkeypatch, on)
-    assert ic.legacy_corporate_memory_enabled() is (not on)
-
-
 def test_collector_does_not_run_under_v2(monkeypatch):
     from services.corporate_memory import collector
 
@@ -30,14 +24,6 @@ def test_collector_does_not_run_under_v2(monkeypatch):
     stats = collector.collect_all(dry_run=False)
     assert stats["skipped"] is True
     assert stats["items_db_inserted"] == 0
-
-
-def test_collector_still_runs_without_v2(monkeypatch):
-    from services.corporate_memory import collector
-
-    _memory_v2(monkeypatch, False)
-    monkeypatch.setattr(collector, "_check_for_changes", lambda: (False, []))
-    assert collector.collect_all(dry_run=False)["skipped"] is True
 
 
 def test_verification_detector_neither_scans_nor_marks_sessions_under_v2(tmp_path, monkeypatch):

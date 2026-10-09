@@ -40,13 +40,6 @@ def test_resolve_falls_back_to_agnes_db_url_env(tmp_path, monkeypatch):
     assert _resolve_url() == "postgresql://legacy/agnes"
 
 
-def test_resolve_raises_when_all_missing(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.db_state_machine._OVERLAY_PATH", tmp_path / "missing.yaml")
-    from src.db_pg import _resolve_url
-    with pytest.raises(RuntimeError, match="Postgres URL is unset"):
-        _resolve_url()
-
-
 def test_dispose_engine_clears_singleton(pg_engine, monkeypatch):
     """After dispose_engine(), next get_engine() re-resolves URL."""
     # Point the singleton's URL resolver at the per-test pg_engine

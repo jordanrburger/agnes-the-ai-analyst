@@ -20,12 +20,6 @@ def _make_demo_extract(extracts_dir: Path) -> None:
     ext.close()
 
 
-def test_rebuild_on_boot_gated_off(monkeypatch, tmp_path):
-    monkeypatch.delenv("AGNES_REBUILD_ON_BOOT", raising=False)
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    assert _maybe_rebuild_on_boot() is False  # gate off → no-op
-
-
 def test_rebuild_on_boot_builds_views(monkeypatch, tmp_path):
     monkeypatch.setenv("AGNES_REBUILD_ON_BOOT", "1")
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

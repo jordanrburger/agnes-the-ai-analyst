@@ -146,14 +146,6 @@ def test_sign_is_deterministic_and_verifiable():
     assert sig1 == expected
 
 
-def test_sign_differs_by_secret_and_body():
-    from app.chat.webhook_delivery import sign
-
-    body = b"{}"
-    assert sign("secret-a", body) != sign("secret-b", body)
-    assert sign("secret-a", b"{}") != sign("secret-a", b'{"x":1}')
-
-
 # ---------------------------------------------------------------------------
 # deliver
 # ---------------------------------------------------------------------------

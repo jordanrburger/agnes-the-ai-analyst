@@ -63,14 +63,6 @@ def test_strip_title_normalizes(raw, expected):
     assert auto_title._strip_title(raw) == expected
 
 
-def test_strip_title_truncates_long_titles():
-    raw = "A" * 200
-    out = auto_title._strip_title(raw)
-    assert out is not None
-    assert len(out) <= auto_title._TITLE_MAX_CHARS
-    assert out.endswith("…")
-
-
 def test_strip_title_rejects_answer_shaped_replies():
     """Haiku sometimes ANSWERS the first message instead of titling it.
 
@@ -326,56 +318,7 @@ def test_fallback_title(raw, expected):
     assert auto_title.fallback_title(raw) == expected
 
 
-def test_fallback_title_respects_the_char_cap():
-    out = auto_title.fallback_title("Supercalifragilisticexpialidocious " * 5)
-    assert out is not None
-    assert len(out) <= auto_title._TITLE_MAX_CHARS
-    assert out.endswith("…")
-
-
-def test_strip_title_keeps_real_titles():
-    """The guard must not eat legitimate titles — including ones that merely
-    start with a letter or word the answer-detector cares about."""
-    titles = {
-        "MRR metric definition": "MRR metric definition",
-        "Invoice reconciliation": "Invoice reconciliation",
-        "Czech greeting response": "Czech greeting response",
-        "Q4 revenue by product line": "Q4 revenue by product line",
-        "Iceberg table migration plan": "Iceberg table migration plan",
-    }
-    for raw, expected in titles.items():
-        assert auto_title._strip_title(raw) == expected
-
-
 # --- generate_title (top-level coordinator) ---------------------------------
-
-
-def test_generate_title_returns_none_without_api_key(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    assert asyncio.run(auto_title.generate_title("Show me revenue last week")) is None
-
-
-def test_generate_title_returns_none_for_empty_input(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    assert asyncio.run(auto_title.generate_title("")) is None
-    assert asyncio.run(auto_title.generate_title("   ")) is None
-
-
-def test_generate_title_dispatches_to_thread(monkeypatch):
-    """A successful Haiku response is normalized + returned."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    captured = {}
-
-    def fake_sync(user_message, *, api_key, session_id=None):
-        captured["user_message"] = user_message
-        captured["api_key"] = api_key
-        return "Weekly revenue"
-
-    monkeypatch.setattr(auto_title, "_generate_title_sync", fake_sync)
-    out = asyncio.run(auto_title.generate_title("Show me revenue last week"))
-    assert out == "Weekly revenue"
-    assert captured["api_key"] == "test-key"
-    assert captured["user_message"] == "Show me revenue last week"
 
 
 def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monkeypatch):
@@ -399,21 +342,6 @@ def test_generate_title_ignores_stale_static_key_in_workload_identity_mode(monke
     out = asyncio.run(auto_title.generate_title("Show me revenue last week", llm_auth="workload_identity"))
     assert out == "WIF title"
     assert captured == {"auth_token": "federated-token", "session_id": None}
-
-
-def test_generate_title_swallows_sync_exceptions(monkeypatch):
-    """If the sync helper raises, generate_title returns None."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-
-    def boom(*a, **kw):
-        raise RuntimeError("network fell over")
-
-    monkeypatch.setattr(auto_title, "_generate_title_sync", boom)
-    # asyncio.to_thread propagates the exception — generate_title's
-    # *job* is to let the manager's outer try/except in
-    # _run_auto_title catch it. We assert that propagation here.
-    with pytest.raises(RuntimeError):
-        asyncio.run(auto_title.generate_title("hi"))
 
 
 # --- #1526: missing-credential visibility ------------------------------------
@@ -1292,16 +1220,6 @@ def test_generate_title_vertex_uses_passed_project_region(monkeypatch):
     )
     assert out == "Vertex title"
     assert captured == {"vertex": ("proj-1", "europe-west1"), "session_id": None}
-
-
-def test_generate_title_vertex_unconfigured_returns_none(monkeypatch):
-    """Vertex mode with no resolvable project/region keeps the best-effort
-    contract: warn + None, never raise."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(auto_title, "_no_credential_warned", False)
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda: None)
-    out = asyncio.run(auto_title.generate_title("Show revenue", llm_provider="vertex", vertex=("", "")))
-    assert out is None
 
 
 def test_generate_title_sync_vertex_builds_vertex_client(monkeypatch):

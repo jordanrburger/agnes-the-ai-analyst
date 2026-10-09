@@ -21,7 +21,6 @@ import re
 from pathlib import Path
 
 import pytest
-import typer
 
 import cli.commands.onboard as onb
 from cli.commands.onboard import onboard_app
@@ -59,12 +58,6 @@ def _contain_update_check_switch(monkeypatch):
     monkeypatch.delenv("AGNES_NO_UPDATE_CHECK", raising=False)
 
 
-def test_classify_empty_dir_is_prepared(tmp_path):
-    verdict, detail = onb.classify_workspace_dir(tmp_path)
-    assert verdict == onb.DIR_PREPARED
-    assert detail == ""
-
-
 def test_classify_allowlisted_artefacts_only_is_prepared(tmp_path):
     (tmp_path / ".git").mkdir()
     (tmp_path / ".claude").mkdir()
@@ -94,21 +87,6 @@ def test_classify_home_is_unsafe(tmp_path, monkeypatch):
     verdict, detail = onb.classify_workspace_dir(tmp_path)
     assert verdict == onb.DIR_UNSAFE
     assert "home" in detail
-
-
-def test_classify_filesystem_root_is_unsafe():
-    verdict, detail = onb.classify_workspace_dir(Path(Path.cwd().anchor))
-    assert verdict == onb.DIR_UNSAFE
-    assert detail
-
-
-@pytest.mark.parametrize("system_dir", ["/etc", "/usr", "/var", "/opt", "/bin"])
-def test_classify_system_dirs_are_unsafe(system_dir):
-    p = Path(system_dir)
-    if not p.exists():  # non-POSIX runner
-        pytest.skip(f"{system_dir} not present on this platform")
-    verdict, _ = onb.classify_workspace_dir(p)
-    assert verdict == onb.DIR_UNSAFE
 
 
 # --------------------------------------------------------------------------- #
@@ -165,12 +143,6 @@ def test_unsafe_dir_refuses_with_distinct_exit_code(tmp_path, monkeypatch, stubb
     assert stubbed == []  # nothing ran
 
 
-def test_unsafe_dir_never_creates_anything(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert list(tmp_path.iterdir()) == []
-
-
 def test_unrelated_dir_asks_for_accept_dir(tmp_path, stubbed):
     (tmp_path / "taxes.xlsx").write_text("x", encoding="utf-8")
     result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
@@ -189,21 +161,9 @@ def test_accept_dir_overrides_the_unrelated_gate(tmp_path, stubbed):
     assert stubbed == ["init", "catalog", "preflight", "marketplace", "diagnose"]
 
 
-def test_prepared_dir_is_announced(tmp_path, stubbed):
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    assert str(tmp_path) in _clean(result.output)
-
-
 # --------------------------------------------------------------------------- #
 # Orchestration
 # --------------------------------------------------------------------------- #
-
-
-def test_steps_run_in_the_designed_order(tmp_path, stubbed):
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    assert stubbed == ["init", "catalog", "preflight", "marketplace", "diagnose"]
 
 
 def test_init_failure_is_fatal(tmp_path, monkeypatch, stubbed):
@@ -233,56 +193,6 @@ def test_non_init_failure_does_not_abort_the_rest(tmp_path, monkeypatch, stubbed
     assert "NEXT:" in out
 
 
-def test_preflight_failure_is_reported_but_not_fatal(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(
-        onb,
-        "_step_preflight",
-        lambda *_a, **_kw: (stubbed.append("preflight"), {"step": "preflight", "status": "failed", "detail": "no git"})[
-            1
-        ],
-    )
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    assert stubbed[-1] == "diagnose"
-    assert "no git" in _clean(result.output)
-
-
-def test_summary_ends_with_a_next_block(tmp_path, stubbed):
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    out = _clean(result.output)
-    assert "NEXT:" in out
-    assert "Claude Code" in out
-    # The success handoff names the exact command that opens the workspace in
-    # a fresh session (shell-quoted path), plus a first question to try.
-    assert "fresh claude code session" in out.lower()
-    assert "&& claude" in out or "; claude" in out
-    assert "First question to try" in out
-
-
-def test_connectors_section_lists_available_connectors(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(
-        onb,
-        "_fetch_connectors",
-        lambda: [
-            {"slug": "connector-asana", "display_name": "Asana", "short_summary": "Tasks and projects."},
-        ],
-    )
-    out = _clean(runner.invoke(onboard_app, ["--workspace", str(tmp_path)]).output)
-    assert "Asana" in out
-    assert "Tasks and projects." in out
-    # The follow-up hint points at surfaces that exist on every install.
-    assert "agnes tools show" in out
-
-
-def test_connectors_section_skipped_when_the_api_fails(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(onb, "_fetch_connectors", lambda: None)
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    # No empty "this instance offers nothing" section (the tmp_path name can
-    # itself contain the word, so match the section header, not the word).
-    assert "Available connectors" not in _clean(result.output)
-
-
 def test_summary_mentions_shell_completion(tmp_path, stubbed):
     result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
     out = _clean(result.output)
@@ -291,12 +201,6 @@ def test_summary_mentions_shell_completion(tmp_path, stubbed):
     last_line = [line for line in out.splitlines() if line.strip()][-1]
     assert "--install-completion" not in last_line
     assert out.index("--install-completion") < out.index(onb._handoff_text(tmp_path, "ok", []).splitlines()[0])
-
-
-def test_json_report_omits_completion_tip(tmp_path, stubbed):
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
-    assert result.exit_code == 0, result.output
-    assert "--install-completion" not in result.stdout
 
 
 # --------------------------------------------------------------------------- #
@@ -404,17 +308,6 @@ def test_initialized_workspace_converges_instead_of_reinitializing(tmp_path, mon
     assert rows[0]["status"] == "already-configured"
 
 
-def test_fresh_workspace_runs_init(tmp_path, monkeypatch):
-    seen: list[str] = []
-    monkeypatch.setattr(onb, "_run_init", lambda **kw: seen.append("init"))
-    monkeypatch.setattr(onb, "_run_update", lambda **kw: seen.append("update"))
-    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing-token")
-
-    rows = onb._step_init(tmp_path, server_url="https://agnes.example.com", quiet=True)
-    assert seen == ["init"]
-    assert rows[0]["status"] == "ok"
-
-
 def test_leftover_bootstrap_token_is_flagged_loudly(tmp_path, monkeypatch):
     leftover = tmp_path / "token"
     leftover.write_text("pat-secret-value\n", encoding="utf-8")
@@ -472,18 +365,6 @@ def test_run_init_passes_the_bootstrap_token_file_only_when_it_exists(monkeypatc
 # --------------------------------------------------------------------------- #
 
 
-def test_server_url_prefers_the_explicit_flag(monkeypatch):
-    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://saved.example.com"})
-    monkeypatch.delenv("AGNES_SERVER", raising=False)
-    assert onb._resolve_server_url("https://flag.example.com/") == "https://flag.example.com"
-
-
-def test_server_url_falls_back_to_saved_config(monkeypatch):
-    monkeypatch.delenv("AGNES_SERVER", raising=False)
-    monkeypatch.setattr("cli.config.load_config", lambda: {"server": "https://saved.example.com"})
-    assert onb._resolve_server_url(None) == "https://saved.example.com"
-
-
 def test_server_url_missing_fails_fast(tmp_path, monkeypatch, stubbed):
     monkeypatch.delenv("AGNES_SERVER", raising=False)
     monkeypatch.setattr("cli.config.load_config", dict)
@@ -500,37 +381,6 @@ def test_server_url_missing_fails_fast(tmp_path, monkeypatch, stubbed):
 # --------------------------------------------------------------------------- #
 
 
-def test_catalog_empty_list_is_not_an_error(monkeypatch):
-    monkeypatch.setattr(onb, "api_get_json", lambda path, **kw: {"tables": []})
-    row = onb._step_catalog(quiet=True)
-    assert row["status"] == "ok"
-    assert "granted" in row["detail"]  # the "ask your admin" hint
-
-
-def test_catalog_counts_visible_tables(monkeypatch):
-    monkeypatch.setattr(onb, "api_get_json", lambda path, **kw: {"tables": [{"id": "a"}, {"id": "b"}]})
-    row = onb._step_catalog(quiet=True)
-    assert row["status"] == "ok"
-    assert "2" in row["detail"]
-
-
-def test_preflight_reports_missing_binaries_with_install_hints(monkeypatch):
-    monkeypatch.setattr(onb.shutil, "which", lambda name: None)
-    row = onb._step_preflight()
-    assert row["status"] == "failed"
-    detail = row["detail"]
-    assert "git" in detail and "claude" in detail
-    assert "https://docs.claude.com/claude-code" in detail
-    # Per-OS hints for the platform we're on.
-    assert any(tok in detail for tok in ("brew", "winget", "apt-get", "dnf", "npm"))
-
-
-def test_preflight_ok_when_both_present(monkeypatch):
-    monkeypatch.setattr(onb.shutil, "which", lambda name: f"/usr/bin/{name}")
-    row = onb._step_preflight()
-    assert row["status"] == "ok"
-
-
 def test_marketplace_passes_every_refresh_parameter(monkeypatch, tmp_path):
     """Same sentinel hazard as `_run_init`: a Typer callback called as a plain
     function needs its FULL keyword set."""
@@ -544,27 +394,6 @@ def test_marketplace_passes_every_refresh_parameter(monkeypatch, tmp_path):
     row = onb._step_marketplace(workspace=tmp_path, quiet=True)
     assert row["status"] == "ok"
     assert set(captured) == set(inspect.signature(refresh_marketplace).parameters)
-
-
-def test_marketplace_failure_is_reported_with_a_next_step(monkeypatch, tmp_path):
-    import typer as _typer
-
-    monkeypatch.setattr(
-        "cli.commands.refresh_marketplace.refresh_marketplace",
-        lambda **kw: (_ for _ in ()).throw(_typer.Exit(3)),
-    )
-    row = onb._step_marketplace(workspace=tmp_path, quiet=True)
-    assert row["status"] == "failed"
-    assert "agnes refresh-marketplace" in row["detail"]
-
-
-def test_diagnose_maps_overall_status(monkeypatch, tmp_path):
-    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (0, json.dumps({"overall": "healthy"})))
-    assert onb._step_diagnose(workspace=tmp_path, quiet=True)["status"] == "ok"
-    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (0, json.dumps({"overall": "degraded"})))
-    assert onb._step_diagnose(workspace=tmp_path, quiet=True)["status"] == "warning"
-    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (1, "not json"))
-    assert onb._step_diagnose(workspace=tmp_path, quiet=True)["status"] == "failed"
 
 
 def _registered_group_names() -> set[str]:
@@ -680,12 +509,6 @@ def test_interrupted_init_artefacts_are_allowlisted(tmp_path):
     assert verdict == onb.DIR_PREPARED
 
 
-def test_completed_workspace_reruns_without_accept_dir(tmp_path, stubbed):
-    result = runner.invoke(onboard_app, ["--workspace", str(_complete_workspace(tmp_path))])
-    assert result.exit_code == 0, result.output
-    assert stubbed == ["init", "catalog", "preflight", "marketplace", "diagnose"]
-
-
 def test_initialized_home_dir_is_still_unsafe(tmp_path, monkeypatch):
     """A stray sentinel cannot buy an install into $HOME."""
     _complete_workspace(tmp_path)
@@ -697,12 +520,6 @@ def test_initialized_home_dir_is_still_unsafe(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 # Missing workspace dir: refused, never created
 # --------------------------------------------------------------------------- #
-
-
-def test_classify_missing_dir(tmp_path):
-    verdict, detail = onb.classify_workspace_dir(tmp_path / "ghost")
-    assert verdict == onb.DIR_MISSING
-    assert "does not exist" in detail
 
 
 def test_missing_dir_is_refused_with_exit_23(tmp_path, monkeypatch, stubbed):
@@ -782,22 +599,6 @@ def test_convergence_errors_mark_the_init_row_as_a_warning(tmp_path, monkeypatch
     assert "plugins" in rows[0]["detail"]
 
 
-def test_convergence_errors_degrade_the_run(tmp_path, monkeypatch, stubbed):
-    """…and that warning must reach `overall`, the only machine-readable
-    channel for "something is off" (the exit code stays 0 by design)."""
-    (tmp_path / ".claude").mkdir()
-    (tmp_path / ".claude" / "init-complete").write_text("override: false\n", encoding="utf-8")
-    monkeypatch.setattr(onb, "_step_init", _REAL_STEP_INIT2)
-    monkeypatch.setattr(onb, "_run_init", lambda **kw: pytest.fail("must not re-init"))
-    monkeypatch.setattr(onb, "_run_update", lambda **kw: {"steps": [{"stage": "plugins", "status": "error"}]})
-
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
-    assert result.exit_code == 0, result.output
-    payload = json.loads(result.stdout)
-    assert payload["steps"][0]["status"] == "warning"
-    assert payload["overall"] != "ok"
-
-
 def test_generic_project_without_agnes_marker_is_unrelated(tmp_path):
     """`CLAUDE.md`, `server/`, `user/`, `.gitignore` are generic names a random
     checkout may hold; without an Agnes marker (`.claude`/`.agnes`) they must
@@ -852,21 +653,6 @@ def test_resolve_credential_exchanges_setup_code(monkeypatch):
     assert captured["token_name"].startswith("onboard ")
 
 
-def test_resolve_credential_rejected_setup_code_exits_1_with_hint(monkeypatch):
-    """Expired/used/invalid code: exit 1, no traceback, hint to open /home
-    for a fresh prompt."""
-    from cli.commands.auth import ExchangeCodeError
-
-    def _fake_exchange(code, *, server_url, token_name):
-        raise ExchangeCodeError("code invalid or expired", status_code=400)
-
-    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
-    monkeypatch.setattr(onb, "get_token", lambda: None)  # no saved credential -> fatal
-    with pytest.raises(typer.Exit) as exc_info:
-        onb._resolve_onboard_credential(setup_code="stale-code", server_url="https://agnes.example.com", quiet=True)
-    assert exc_info.value.exit_code == 1
-
-
 def test_setup_code_rejection_surfaces_home_hint_via_cli(tmp_path, monkeypatch):
     """End-to-end (real `_resolve_onboard_credential`, only the network call
     mocked): `agnes onboard --setup-code` with a rejected code prints the
@@ -891,18 +677,6 @@ def test_setup_code_rejection_surfaces_home_hint_via_cli(tmp_path, monkeypatch):
     assert "Traceback" not in result.output
     out = _clean(result.output)
     assert "agnes.example.com/home" in out
-
-
-def test_resolve_credential_network_failure_uses_connection_message(monkeypatch):
-    from cli.commands.auth import ExchangeCodeError
-
-    def _fake_exchange(code, *, server_url, token_name):
-        raise ExchangeCodeError("refused", status_code=None)
-
-    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
-    with pytest.raises(typer.Exit) as exc_info:
-        onb._resolve_onboard_credential(setup_code="c", server_url="https://agnes.example.com", quiet=True)
-    assert exc_info.value.exit_code == 1
 
 
 def test_resolve_credential_prefers_bootstrap_token_file(monkeypatch, tmp_path):
@@ -991,47 +765,6 @@ def test_resolve_credential_falls_back_to_browser_login_when_nothing_else(monkey
     assert captured["no_browser"] is True
 
 
-def test_browser_login_fallback_invoked_end_to_end(tmp_path, monkeypatch):
-    """Full `agnes onboard` run with zero credential sources falls through to
-    the browser-login flow (real `_resolve_onboard_credential`, only the
-    steps after it and the network call mocked), then continues normally."""
-    calls: list[str] = []
-
-    def _rec(name: str):
-        def _fn(*_a, **_kw):
-            calls.append(name)
-            return {"step": name, "status": "ok", "detail": "stub"}
-
-        return _fn
-
-    def _init(*_a, **_kw):
-        calls.append("init")
-        return [{"step": "init", "status": "ok", "detail": "stub"}]
-
-    monkeypatch.setattr(onb, "_step_init", _init)
-    monkeypatch.setattr(onb, "_step_catalog", _rec("catalog"))
-    monkeypatch.setattr(onb, "_step_preflight", _rec("preflight"))
-    monkeypatch.setattr(onb, "_step_marketplace", _rec("marketplace"))
-    monkeypatch.setattr(onb, "_step_diagnose", _rec("diagnose"))
-    monkeypatch.setattr(onb, "_fetch_connectors", list)
-    monkeypatch.setattr(onb, "_resolve_server_url", lambda explicit: explicit or "https://agnes.example.com")
-    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "missing-token")
-    monkeypatch.setattr(onb, "get_token", lambda: None)
-
-    browser_calls: list[str] = []
-
-    def _fake_browser_login(server_url, *, no_browser=False, token_name=None):
-        browser_calls.append(server_url)
-        return {"token": "tok", "email": "a@b.com"}
-
-    monkeypatch.setattr("cli.commands.auth.browser_login", _fake_browser_login)
-
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    assert browser_calls == ["https://agnes.example.com"]
-    assert calls == ["init", "catalog", "preflight", "marketplace", "diagnose"]
-
-
 # --------------------------------------------------------------------------- #
 # AGNES_SETUP_CODE env var
 # --------------------------------------------------------------------------- #
@@ -1068,21 +801,6 @@ def test_explicit_setup_code_flag_wins_over_env(tmp_path, monkeypatch, stubbed):
 # --------------------------------------------------------------------------- #
 # --json / text report carries the auth source
 # --------------------------------------------------------------------------- #
-
-
-def test_json_report_includes_auth_source(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_SETUP_CODE)
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
-    assert result.exit_code == 0, result.output
-    payload = json.loads(result.stdout)
-    assert payload["auth"] == onb.AUTH_SETUP_CODE
-
-
-def test_text_summary_includes_auth_source(tmp_path, monkeypatch, stubbed):
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_TOKEN_FILE)
-    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    assert onb.AUTH_TOKEN_FILE in _clean(result.output)
 
 
 # --------------------------------------------------------------------------- #

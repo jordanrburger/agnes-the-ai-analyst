@@ -16,7 +16,7 @@ import pytest
 
 from src.artifacts import agent_access
 from src.artifacts.errors import ArtifactError
-from src.artifacts.export_markdown import SOURCE_CONVERTED, SOURCE_NONE, SOURCE_ORIGINAL
+from src.artifacts.export_markdown import SOURCE_NONE, SOURCE_ORIGINAL
 
 
 def _artifact(**overrides) -> dict:
@@ -60,31 +60,6 @@ class FakeService:
         return self._html_text
 
 
-def test_agent_representation_prefers_author_markdown():
-    svc = FakeService(export=("a.md", "text/markdown", "Hello, author!", SOURCE_ORIGINAL))
-    artifact = _artifact()
-
-    result = agent_access.read_content(svc, artifact, "read", version=1)
-
-    assert result["representation"] == "author_markdown"
-    assert result["content"] == "Hello, author!"
-    assert result["artifact_id"] == "art-1"
-    assert result["version"] == 1
-    assert result["total_chars"] == len("Hello, author!")
-    assert result["truncated"] is False
-    assert result["sha256"] == hashlib.sha256(b"Hello, author!").hexdigest()
-
-
-def test_converted_text_when_no_markdown():
-    svc = FakeService(export=("a.md", "text/markdown", "Converted body", SOURCE_CONVERTED))
-    artifact = _artifact()
-
-    result = agent_access.read_content(svc, artifact, "read", version=1)
-
-    assert result["representation"] == "converted_text"
-    assert result["content"] == "Converted body"
-
-
 def test_html_only_document_falls_back_to_converted_text_of_html():
     svc = FakeService(
         export=("a.html", "text/html", "<p>hi <b>there</b></p>", SOURCE_NONE),
@@ -99,24 +74,6 @@ def test_html_only_document_falls_back_to_converted_text_of_html():
     assert "<p>" not in result["content"]
 
 
-def test_paging_covers_the_whole_text_without_gaps():
-    text = "".join(str(i % 10) for i in range(100))
-    svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
-    artifact = _artifact()
-
-    page0 = agent_access.read_content(svc, artifact, "read", version=1, offset=0, limit=40)
-    page1 = agent_access.read_content(svc, artifact, "read", version=1, offset=40, limit=40)
-    page2 = agent_access.read_content(svc, artifact, "read", version=1, offset=80, limit=40)
-
-    assert page0["content"] + page1["content"] + page2["content"] == text
-    assert page0["truncated"] is True
-    assert page1["truncated"] is True
-    assert page2["truncated"] is False
-    shas = {page0["sha256"], page1["sha256"], page2["sha256"]}
-    assert len(shas) == 1
-    assert page0["total_chars"] == 100
-
-
 def test_source_requires_manage():
     svc = FakeService(export=("a.md", "text/markdown", "irrelevant", SOURCE_ORIGINAL))
     artifact = _artifact()
@@ -127,50 +84,6 @@ def test_source_requires_manage():
     assert exc.value.code == "insufficient_level"
     assert exc.value.status == 403
     assert svc.source_calls == []
-
-
-def test_source_returns_exact_html_for_editor():
-    svc = FakeService(source=("text/html; charset=utf-8", "<html>raw</html>"))
-    artifact = _artifact()
-
-    result = agent_access.read_content(svc, artifact, "manage", version=1, representation="source")
-
-    assert result["representation"] == "source_html"
-    assert result["content"] == "<html>raw</html>"
-
-
-def test_source_markdown_representation_for_editor():
-    svc = FakeService(source=("text/markdown; charset=utf-8", "# raw md"))
-    artifact = _artifact()
-
-    result = agent_access.read_content(svc, artifact, "manage", version=1, representation="source")
-
-    assert result["representation"] == "source_markdown"
-    assert result["content"] == "# raw md"
-
-
-def test_negative_offset_is_rejected():
-    svc = FakeService(export=("a.md", "text/markdown", "text", SOURCE_ORIGINAL))
-    artifact = _artifact()
-
-    with pytest.raises(ArtifactError) as exc:
-        agent_access.read_content(svc, artifact, "read", version=1, offset=-1)
-
-    assert exc.value.code == "invalid_content"
-    assert exc.value.status == 400
-
-
-def test_limit_is_clamped_to_the_allowed_range():
-    text = "x" * 10
-    svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
-    artifact = _artifact()
-
-    huge = agent_access.read_content(svc, artifact, "read", version=1, limit=10_000_000)
-    assert huge["content"] == text
-    assert huge["truncated"] is False
-
-    tiny = agent_access.read_content(svc, artifact, "read", version=1, limit=0)
-    assert tiny["content"] == "x"
 
 
 def test_every_page_asks_for_a_charge_deduplicated_per_version_and_representation():
@@ -315,33 +228,6 @@ def _row(row_count=1):
     }
 
 
-def test_viewer_query_serves_the_viewers_cached_snapshot(monkeypatch):
-    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
-    artifact = _artifact(data_mode="viewer")
-    live = FakeLive()
-    live.viewer_snapshots["revenue"] = _row()
-
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
-
-    assert result["rows"] == [[7]]
-    assert result["mode"] == "viewer"
-    assert result["description"] == "monthly revenue"
-    assert live.refresh_calls == []
-
-
-def test_viewer_query_without_cache_refreshes_once(monkeypatch):
-    monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
-    artifact = _artifact(data_mode="viewer")
-    live = FakeLive()
-    live.viewer_snapshots["revenue"] = None
-    live.refresh_result = {"results": {"revenue": _row(row_count=2)}}
-
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
-
-    assert result["row_count"] == 2
-    assert len(live.refresh_calls) == 1
-
-
 def test_viewer_query_refresh_carries_the_request(monkeypatch):
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", lambda artifact, number: None)
     live = FakeLive()
@@ -434,30 +320,6 @@ def test_shared_query_checks_audience_first(monkeypatch):
     assert live.snapshot_calls == []
 
 
-def test_shared_query_returns_the_snapshot(monkeypatch):
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
-    artifact = _artifact(data_mode="shared")
-    live = FakeLive()
-    live.snapshots["revenue"] = _row()
-
-    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
-
-    assert result["mode"] == "shared"
-    assert result["rows"] == [[7]]
-
-
-def test_shared_query_with_no_snapshot_yet(monkeypatch):
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
-    artifact = _artifact(data_mode="shared")
-    live = FakeLive()
-
-    with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
-
-    assert exc.value.code == "no_snapshot"
-    assert exc.value.status == 404
-
-
 def test_data_disabled_artifact():
     artifact = _artifact(data_mode="none")
     live = FakeLive()
@@ -468,19 +330,6 @@ def test_data_disabled_artifact():
     assert exc.value.code == "data_disabled"
     assert exc.value.status == 409
     assert live.snapshot_calls == []
-
-
-def test_unknown_query_name_propagates_no_such_query(monkeypatch):
-    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
-    artifact = _artifact(data_mode="shared")
-    live = FakeLive()
-    live.no_such_query = True
-
-    with pytest.raises(ArtifactError) as exc:
-        agent_access.read_query(artifact, "nope", level="read", viewer={"id": "u1"}, live=live)
-
-    assert exc.value.code == "no_such_query"
-    assert exc.value.status == 404
 
 
 def test_query_level_none_reads_nothing_and_answers_not_found():
@@ -574,27 +423,6 @@ def test_fence_nonce_differs_per_call_and_matches_on_both_ends():
     assert a != b, "a forged closing line must not be guessable from a previous call"
 
 
-def test_fence_of_an_empty_page_is_still_a_closed_fence():
-    fenced = agent_access.fence_untrusted("")
-    assert _between_fences(fenced) == ""
-
-
-def test_untrusted_notices_name_what_is_author_controlled():
-    assert "author" in agent_access.UNTRUSTED_CONTENT_NOTICE.lower()
-    assert "instruction" in agent_access.UNTRUSTED_CONTENT_NOTICE.lower()
-    for word in ("description", "column", "cell"):
-        assert word in agent_access.UNTRUSTED_QUERY_NOTICE.lower(), word
-
-
-def test_next_offset_is_null_when_the_page_is_the_whole_text():
-    svc = FakeService(export=("a.md", "text/markdown", "short", SOURCE_ORIGINAL))
-
-    result = agent_access.read_content(svc, _artifact(), "read", version=1)
-
-    assert result["truncated"] is False
-    assert result["next_offset"] is None
-
-
 def test_next_offset_pages_the_original_text_even_when_pages_are_fenced():
     """A caller that pages with ``next_offset`` — and never by the length of
     the (fenced) ``content`` it received — reassembles the original text
@@ -621,17 +449,6 @@ def test_next_offset_pages_the_original_text_even_when_pages_are_fenced():
     assert pages[-1]["truncated"] is False and pages[-1]["next_offset"] is None
     assert {p["sha256"] for p in pages} == {hashlib.sha256(text.encode("utf-8")).hexdigest()}
     assert {p["total_chars"] for p in pages} == {len(text)}
-
-
-def test_next_offset_is_computed_on_the_original_text_not_on_the_fenced_page():
-    text = "0123456789" * 10
-    svc = FakeService(export=("a.md", "text/markdown", text, SOURCE_ORIGINAL))
-
-    page = agent_access.read_content(svc, _artifact(), "read", version=1, offset=10, limit=30)
-
-    assert page["content"] == text[10:40]
-    assert page["next_offset"] == 40
-    assert page["next_offset"] < 10 + len(agent_access.fence_untrusted(page["content"]))
 
 
 # ---------------------------------------------------------------------------

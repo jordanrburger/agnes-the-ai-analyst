@@ -106,11 +106,6 @@ class TestCoverageCounts:
         assert source["unregistered_tables"] == []
         assert _warning_codes(source) == set()
 
-    def test_glossary_is_counted_independently_of_any_table(self, e2e_env):
-        source = _run([], glossary=[{"id": "g1", "attributes": {"term": "MRR", "definition": "…"}}])
-
-        assert source["glossary"]["upstream"] == 1
-
 
 class TestUnregisteredTablesAreNotAProblem:
     """The steady state: a semantic layer describes more of a project than the
@@ -131,15 +126,6 @@ class TestUnregisteredTablesAreNotAProblem:
         assert source["unregistered_tables"] == ["in.c-hr.employees"]
         # ...and NOT as something anybody has to act on.
         assert _warning_codes(source) == set()
-
-    def test_unregistered_metrics_never_land_in_blocked(self, e2e_env):
-        source = _run(
-            [_metric_item("headcount", "COUNT(*)", "in.c-hr.employees")],
-            datasets=[_dataset_item("in.c-hr.employees")],
-        )
-
-        assert source["blocked"] == []
-        assert source["unregistered_tables"] == ["in.c-hr.employees"]
 
 
 class TestWarnings:

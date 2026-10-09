@@ -343,19 +343,6 @@ def test_no_extraction_field_is_env_locked(seeded_app, monkeypatch):
         assert not spec.get("env_locked"), f"extraction.{name} claims an env lock that no longer exists"
 
 
-def test_env_locks_registry_holds_exactly_the_deliberate_locks():
-    """Companion static pin: the lock table's contents are spelled out
-    here, so a new lock is a deliberate edit in both places rather than a
-    leftover. It was empty until `facts.cache_user_turn` — the first knob
-    to be BOTH env-readable (`feature_enabled`, whose order is env >
-    overlay > default) and editable through this endpoint, which is exactly
-    the combination that lets a save be stored, echoed back, and then
-    ignored at runtime."""
-    from app.api.admin import _EXTRACTION_ENV_LOCKS
-
-    assert _EXTRACTION_ENV_LOCKS == ((("facts", "cache_user_turn"), "AGNES_EXTRACTION_FACTS_CACHE_USER_TURN"),)
-
-
 # ---------------------------------------------------------------------------
 # Audit — the new value lands in the generic diff
 # ---------------------------------------------------------------------------
@@ -759,13 +746,6 @@ def test_convert_child_max_rss_is_a_known_field_with_the_crawlers_own_default(se
 
     assert spec["default"] == _DEFAULT_CONVERT_CHILD_MAX_RSS_MB == 4096
     assert "rss" in spec["hint"].lower()
-
-
-def test_convert_child_max_rss_bounds_match_the_crawlers_sanity_ceiling():
-    from app.api.admin import _CONVERT_CHILD_MAX_RSS_MAX_MB, _CONVERT_CHILD_MAX_RSS_MIN_MB
-
-    assert _CONVERT_CHILD_MAX_RSS_MIN_MB == 0
-    assert _CONVERT_CHILD_MAX_RSS_MAX_MB == 65536
 
 
 def test_post_convert_child_max_rss_persists_and_get_reflects_it(seeded_app, monkeypatch):

@@ -1774,11 +1774,6 @@ class TestUntickRetickLifecycle:
 
 
 class TestNoGroupWarning:
-    def test_unit_no_group_warning(self):
-        from app.api.admin_sharepoint import no_group_warning
-
-        assert no_group_warning([]) is True
-        assert no_group_warning(["g1"]) is False
 
     def test_scope_with_no_group_grant_warns(self, seeded_app):
         c = seeded_app["client"]

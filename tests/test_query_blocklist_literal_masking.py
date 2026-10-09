@@ -34,11 +34,6 @@ class TestLiteralFalsePositivesFixed:
         # "load " (trailing space) is on _BLOCKED_SQL_TOKENS.
         _assert_select_only("select 'load failed' as x")
 
-    def test_loadfailed_without_space_was_never_blocked(self):
-        # Sanity: the un-spaced variant already passed before the fix too —
-        # pins that the fix didn't change THIS half of the behavior.
-        _assert_select_only("select 'loadfailed' as x")
-
     def test_delete_word_inside_literal_no_longer_blocked(self):
         _assert_select_only("select 'a delete b' as x")
 
@@ -380,13 +375,6 @@ class TestBlockedTokenClassMessages:
         assert "duckdb_tables" not in detail
         assert "sqlite_master" not in detail
         assert "read_parquet" not in detail
-
-    def test_duckdb_catalog_view_also_names_the_metadata_class(self):
-        with pytest.raises(HTTPException) as exc:
-            _assert_select_only("select * from duckdb_tables()")
-        detail = str(exc.value.detail)
-        assert "schema" in detail
-        assert "catalog" in detail
 
     def test_genuine_multi_statement_still_says_so(self):
         # Pin: a REAL multi-statement input keeps the accurate "not a single

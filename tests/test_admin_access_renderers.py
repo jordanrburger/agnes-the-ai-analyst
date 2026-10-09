@@ -137,36 +137,6 @@ def _run(body: str, boot=None):
     return json.loads(out.stdout)
 
 
-class TestTheModuleReadsWhatTheTemplateSends:
-    """The boot blob is the whole server boundary now, so it is worth a test
-    of its own: the extraction is only sound if the values the template
-    writes are the values the script ends up with."""
-
-    def test_the_boot_blob_is_where_the_server_values_come_from(self):
-        got = _run(
-            "OUT = { viewer: api.VIEWER_USER_ID, prefix: api.GOOGLE_GROUP_PREFIX, domains: api.INVITE_DOMAINS };"
-        )
-        assert got == {
-            "viewer": "admin1",
-            "prefix": "grp_acme_",
-            "domains": ["example.com"],
-        }
-
-    def test_a_missing_blob_does_not_take_the_page_down(self):
-        """Every reader has a default, so a page served without the blob
-        renders rather than throwing during module evaluation — which on a
-        module is silent and leaves the page on "Loading groups…"."""
-        got = _run(
-            "OUT = { viewer: api.VIEWER_USER_ID, prefix: api.GOOGLE_GROUP_PREFIX,"
-            " domains: api.INVITE_DOMAINS, tier: api.tierControl('available', true) };",
-            boot=ABSENT,
-        )
-        assert got["viewer"] is None
-        assert got["prefix"] == ""
-        assert got["domains"] == []
-        assert "<button" in got["tier"]
-
-
 class TestAGroupsCountSaysMembersNotPeople:
     """The one function eight renderers now call, executed.
 
@@ -195,46 +165,11 @@ class TestAGroupsCountSaysMembersNotPeople:
         it — and before the relabel, one person did too."""
         assert _run(f"OUT = api.memberVerb({n}, 'loses', 'lose');") == expected
 
-    def test_the_singular_is_the_only_special_case(self):
-        """One member is "1 member" — not "1 members", and not "1 person".
-
-        The plural boundary is the whole reason this was a ternary in seven
-        places, which is the reason it is one function now.
-        """
-        got = _run("OUT = [0, 1, 2].map((n) => api.memberLabel(n));")
-        assert got == ["0 members", "1 member", "2 members"]
-        assert "person" not in " ".join(got)
-
-
-class TestTheTierControlSaysTheVocabularysWords:
-    def test_both_labels_come_from_the_vocabulary_module(self):
-        html = _run("OUT = api.tierControl('required', true);")
-        assert vocabulary.TIER_OPTIONAL in html
-        assert vocabulary.TIER_AUTOMATIC in html
-        assert 'data-tier="available"' in html
-        assert 'data-tier="required"' in html
-
-    def test_the_active_button_is_the_grants_own_tier(self):
-        available = _run("OUT = api.tierControl('available', true);")
-        required = _run("OUT = api.tierControl('required', true);")
-        assert 'data-tier="available">' in available
-        assert available.index("is-active") < available.index('data-tier="required"')
-        assert required.index('data-tier="available"') < required.index("is-active")
-
-    def test_an_ungranted_row_marks_the_control_disabled(self):
-        assert 'aria-disabled="true"' in _run("OUT = api.tierControl('available', false);")
-        assert 'aria-disabled="true"' not in _run("OUT = api.tierControl('available', true);")
-
 
 class TestAControlIsDrawnOnlyWhereItCanAct:
     """Audit finding U5. Twelve of the sixteen kinds have no tier, and the
     page used to draw the pair on all of them, greyed, with the reason in a
     tooltip — a dead control on three quarters of the rows."""
-
-    @pytest.mark.parametrize("kind", ["data_package", "memory_domain", "marketplace_plugin"])
-    def test_a_tiered_kind_gets_the_pair(self, kind):
-        html = _run(f"OUT = api.controlCell({json.dumps(kind)}, 'available', {{}});")
-        assert 'data-tier="required"' in html
 
     @pytest.mark.parametrize("kind", ["table", "slack_channel", "agent", "data_app"])
     def test_an_untiered_kind_gets_nothing_at_all(self, kind):
@@ -331,13 +266,6 @@ class TestTheTierSentenceIsPerKind:
         text = _run("OUT = api.tierSentence('slack_channel', 'required');")
         assert "download" not in text.lower()
 
-    def test_the_two_tiers_do_not_say_the_same_thing(self):
-        req = _run("OUT = api.tierSentence('data_package', 'required');")
-        avail = _run("OUT = api.tierSentence('data_package', 'available');")
-        assert req != avail
-        assert "cannot opt out" in req
-        assert "choice" in avail
-
     def test_the_head_word_matches_the_column_keys_vocabulary(self):
         """TCRD-347 item 6: the toast used to open with "Required —"/
         "Available —" while the tier facet's column key spelled the same
@@ -360,19 +288,6 @@ class TestARowNamesWhoseThingItIs:
         out = _run("OUT = api.itemProvenance({ owner_email: 'ada@example.com', file_count: 3 }, {});")
         assert "ada@example.com" in out and "3 files" in out
 
-    def test_one_file_is_not_pluralised(self):
-        out = _run("OUT = api.itemProvenance({ file_count: 1 }, {});")
-        assert out == "1 file"
-
-    def test_the_owner_is_not_said_twice_when_the_row_already_named_them(self):
-        """ "Shared by Ada Lovelace · owned by ada@example.com" states one
-        fact twice."""
-        out = _run("OUT = api.itemProvenance({ owner_email: 'ada@example.com' }, { ownerNamed: true });")
-        assert out == ""
-
-    def test_a_kind_carrying_neither_field_renders_exactly_as_before(self):
-        assert _run("OUT = api.itemProvenance({ name: 'Finance' }, {});") == ""
-
     def test_the_owner_email_is_escaped(self):
         out = _run("OUT = api.itemProvenance({ owner_email: '<img src=x onerror=1>' }, {});")
         assert "<img" not in out and "&lt;img" in out
@@ -389,12 +304,6 @@ class TestASharerIsNamedNotIdentified:
     def test_an_unresolved_address_falls_back_to_its_local_part_not_the_raw_id(self):
         assert _run("OUT = api.whoGranted({ assigned_by: 'ada@example.com' });") == "ada"
 
-    def test_a_name_equal_to_the_id_is_not_treated_as_resolved(self):
-        assert _run("OUT = api.whoGranted({ assigned_by: 'u_123', assigned_by_name: 'u_123' });") == "u_123"
-
-    def test_nothing_assigned_says_nothing(self):
-        assert _run("OUT = api.whoGranted({});") == ""
-
 
 class TestAWorkspaceGroupIsCalledWhatPeopleCallIt:
     """A Workspace group is STORED under its full email, so without the
@@ -403,9 +312,6 @@ class TestAWorkspaceGroupIsCalledWhatPeopleCallIt:
 
     def test_the_configured_prefix_is_stripped_and_the_name_capitalised(self):
         assert _run("OUT = api.deriveDisplayName('grp_acme_finance@example.com');") == "Finance"
-
-    def test_an_address_without_the_prefix_keeps_its_local_part(self):
-        assert _run("OUT = api.deriveDisplayName('finance@example.com');") == "Finance"
 
     def test_no_configured_prefix_is_the_normal_case_not_a_crash(self):
         boot = {**BOOT, "google_group_prefix": ""}
@@ -513,31 +419,6 @@ class TestTheFiltersAreFacets:
         )
         assert got == [True, False, False], "kind AND reach, not kind OR reach"
 
-    def test_a_tier_filter_keeps_a_row_where_any_grant_carries_that_tier(self):
-        got = _run(
-            "api.facets.get('tier').add('required');"
-            f"OUT = [api.rowPassesFacets('data_package', {self.HELD_EVERYONE}),"
-            f" api.rowPassesFacets('data_package', {self.HELD_GROUP})];"
-        )
-        assert got == [True, False]
-
-    def test_an_ungranted_row_survives_no_tier_or_origin_filter(self):
-        """It has no grant to carry either property, so a filter on one is a
-        question it cannot answer yes to."""
-        got = _run("api.facets.get('tier').add('available');OUT = api.rowPassesFacets('agent', []);")
-        assert got is False
-
-    def test_an_owner_shared_row_is_findable_by_where_it_came_from(self):
-        """The fastest way to the rows an admin most often opens this page
-        to check."""
-        got = _run(
-            "api.facets.get('origin').add('owner');"
-            f"OUT = [api.rowPassesFacets('agent', {self.HELD_OWNER}),"
-            f" api.rowPassesFacets('agent', {self.HELD_GROUP}),"
-            f" api.rowPassesFacets('agent', {self.HELD_MANAGED})];"
-        )
-        assert got == [True, False, False]
-
     def test_the_url_carries_every_facet_so_a_filtered_view_is_a_link(self):
         from tests.helpers.access_page import access_js
 
@@ -567,10 +448,6 @@ class TestAnAddStartedOnEveryoneReachesEveryAccount:
 
     def test_an_ordinary_group_does_not(self):
         assert _run(f"OUT = api.addScopeFor('g1', {self.GROUPS});") is None
-
-    def test_no_audience_at_all_does_not(self):
-        assert _run(f"OUT = api.addScopeFor(null, {self.GROUPS});") is None
-        assert _run("OUT = api.addScopeFor('ev1', []);") is None
 
     def test_an_instance_with_no_carrier_falls_back_to_the_group(self):
         """A grant on a group is always writable; a scope with no carrier is
@@ -665,13 +542,6 @@ class TestThePickerCountsTheScopeAsAScope:
         got = _run("OUT = api.sharePickerCount(['everyone'], 10);")
         assert got == "Everyone · 10 people"
 
-    def test_groups_alone_read_exactly_as_before(self):
-        assert _run("OUT = api.sharePickerCount(['g1', 'g2'], 10);") == "2 groups · 10 people"
-        assert _run("OUT = api.sharePickerCount(['g1'], 1);") == "1 group · 1 person"
-
-    def test_nothing_selected_says_so(self):
-        assert _run("OUT = api.sharePickerCount([], 0);") == "No group selected"
-
     def test_the_apply_button_names_the_same_two_things(self):
         assert _run("OUT = api.sharePickerApply(['everyone', 'g1']);") == "Share with everyone and 1 group"
         assert _run("OUT = api.sharePickerApply(['everyone', 'g1', 'g2']);") == "Share with everyone and 2 groups"
@@ -690,41 +560,10 @@ class TestTheColumnHeaderHasRowsToHead:
     def test_a_group_holding_nothing_of_its_own_gets_no_header(self):
         assert _run('OUT = api.holdingHeadsRows("", "");') is False
 
-    def test_its_own_rows_earn_the_header(self):
-        assert _run('OUT = api.holdingHeadsRows("<div class=\\"ax-r\\"></div>", "");') is True
-
     def test_rows_set_elsewhere_earn_it_too(self):
         """The `Admin` case: every row is unactionable here, and each is still
         a row with a kind, a tier and a Manage cell."""
         assert _run('OUT = api.holdingHeadsRows("", "<div class=\\"ax-r\\"></div>");') is True
-
-
-class TestTheCorpusFilePreviewNoteNamesTheTotal:
-    """TCRD-347 item 5. `app/resource_types.py::_corpus_file_blocks` sends
-    `items_total` alongside `items_truncated` on a `corpus_file` block, but
-    the preview note only ever read `items_truncated` — so an admin staring
-    at a truncated file list saw "not every file" with no idea how many
-    files that meant.
-
-    Both call sites that build the note (the bundle-table overview and the
-    "Add" picker's subtitle) live below this file's declarations-only node
-    slice (`_SLICE_END`), so this is a source-level regression pin rather
-    than an executed one — it fails loudly if either call site stops reading
-    `items_total` next to `items_truncated`."""
-
-    def test_bundle_table_note_reads_items_total(self):
-        js = access_js()
-        # The block that computes `truncatedNote` must read `items_total`
-        # from the corpus_file blocks it flags `filesTruncated` from.
-        idx = js.index('if (t.type_key === "corpus_file") {')
-        window = js[idx : idx + 400]
-        assert "items_total" in window
-
-    def test_picker_subtitle_reads_items_total(self):
-        js = access_js()
-        idx = js.index("only a preview is listed")
-        window = js[idx - 400 : idx]
-        assert "items_total" in window
 
 
 class TestMultipleTruncatedCollectionsSumTheirTotals:

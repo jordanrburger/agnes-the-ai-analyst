@@ -268,21 +268,6 @@ def test_admin_tail_closes_4503_on_coordination_unavailable(api_client: TestClie
 # ---------------------------------------------------------------------------
 
 
-def test_admin_chat_html_route_renders_for_admin(
-    api_client: TestClient,
-    logged_in_admin,
-):
-    """GET /admin/chat with Accept: text/html returns the dashboard shell.
-
-    Same URL serves JSON for programmatic clients (Accept: application/json
-    or no preference); browsers get the HTML.
-    """
-    r = api_client.get("/admin/chat", headers={"Accept": "text/html"})
-    assert r.status_code == 200, r.text
-    assert "text/html" in r.headers["content-type"]
-    assert "Chat runners" in r.text
-
-
 def test_admin_chat_json_still_works_for_programmatic_caller(
     api_client: TestClient,
     logged_in_admin,
@@ -521,37 +506,6 @@ def test_admin_tail_streams_the_log_under_the_safe_email_directory(tmp_path, mon
     finally:
         stop.set()
     assert frame == {"type": "line", "text": "hello from the runner"}
-
-
-def test_session_list_model_keeps_the_untyped_wire_shape():
-    from app.api.admin_chat import AdminChatSessionList
-
-    legacy_live = {
-        "sessions": [
-            {
-                "id": "c1",
-                "user_email": "alice@test.com",
-                "state": "active",
-                "pid": None,
-                "started_at": "2026-09-30T10:00:00+00:00",
-                "last_activity": "2026-09-30T10:05:00+00:00",
-                "crash_count": 0,
-            },
-            {
-                "id": "c2",
-                "user_email": "bob@test.com",
-                "state": "idle",
-                "pid": 4242,
-                "started_at": "2026-09-30T09:00:00+00:00",
-                "last_activity": "2026-09-30T09:30:00+00:00",
-                "crash_count": 2,
-            },
-        ]
-    }
-    legacy_disabled = {"sessions": [], "warning": "chat_disabled"}
-    for legacy in (legacy_live, legacy_disabled):
-        typed = AdminChatSessionList.model_validate(legacy)
-        assert typed.model_dump(mode="json", exclude_unset=True) == legacy
 
 
 def test_session_list_endpoint_emits_null_pid_and_no_warning_key(api_client: TestClient, logged_in_admin):

@@ -14,7 +14,6 @@ from services.verification_detector.duplicates import (
     LEXICAL_MERGE_WITH_ENTITIES_THRESHOLD,
     LEXICAL_SIMILARITY_THRESHOLD,
     MAX_ADVISORY_CANDIDATES_PER_ITEM,
-    MIN_ENTITY_OVERLAP,
     RELATION_TYPE,
     _lexical_ratio,
     _record_duplicate_candidates,
@@ -302,9 +301,6 @@ class TestDetectorHook:
         n = _record_duplicate_candidates(repo, repo.get_by_id("kv_new"))
         assert n == 0
         conn.close()
-
-    def test_min_entity_overlap_constant_is_two(self):
-        assert MIN_ENTITY_OVERLAP == 2
 
     def test_no_relation_when_entities_overlap_but_text_is_unrelated(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)

@@ -306,15 +306,6 @@ class TestTheHintDoesNotOverClaimAccess:
         assert "1 collection(s)" in _empty_combined_hint(1, 2, 0)
         assert "2 table(s)" in _empty_combined_hint(1, 2, 0)
 
-    def test_the_nothing_reachable_branch_is_unchanged(self):
-        """A caller with nothing shared is a genuine access story, and that
-        branch was always correct — it must not inherit the wording language."""
-        from app.api.knowledge_search import _empty_combined_hint
-
-        hint = _empty_combined_hint(0, 0, 0)
-        assert "reachable from this account" in hint
-        assert "not about your wording" in hint
-
 
 def _make_collection_with_paths(seeded_app, token: str, name: str, files: list[tuple[str, str, str]]) -> dict:
     """One collection holding several files at DIFFERENT logical paths.

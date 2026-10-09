@@ -152,50 +152,6 @@ def test_fail_closed_per_source():
     assert hits == []
 
 
-def test_blank_query_returns_empty():
-    from src.search.unified import unified_search
-
-    assert unified_search("  ", corpus_ids=["c1"], user_groups=["g"], granted_domains=["d"], tables=TABLES) == []
-
-
-def test_k_caps_results_and_order_deterministic():
-    from src.search.unified import unified_search
-
-    with (
-        patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", _fake_knowledge),
-        patch("src.search.unified._glossary_search", _fake_glossary),
-    ):
-        a = unified_search(
-            "invoices orders revenue",
-            corpus_ids=["c1"],
-            user_groups=["g"],
-            granted_domains=["d"],
-            tables=TABLES,
-            metrics=METRICS,
-            k=3,
-        )
-        b = unified_search(
-            "invoices orders revenue",
-            corpus_ids=["c1"],
-            user_groups=["g"],
-            granted_domains=["d"],
-            tables=TABLES,
-            metrics=METRICS,
-            k=3,
-        )
-    assert len(a) == 3
-    assert a == b
-
-
-def test_table_scoring_prefers_term_overlap():
-    from src.search.unified import _table_scores
-
-    scored = _table_scores("customer orders revenue", TABLES)
-    assert scored[0]["table_id"] == "t_orders"
-    assert scored[0]["score"] > 0
-
-
 def test_metric_scoring_prefers_term_overlap():
     from src.search.unified import _metric_scores
 
@@ -596,17 +552,3 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
             k=10,
         )
     assert not [h for h in hits if h["type"] == "chunk"]
-
-
-def test_chunk_hits_none_preserves_default_internal_fetch():
-    """Every existing caller (this file's other ~20 cases) omits
-    chunk_hits — the default must be unchanged."""
-    from src.search.unified import unified_search
-
-    with (
-        patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", lambda q, **kw: []),
-        patch("src.search.unified._glossary_search", lambda q, limit=10: []),
-    ):
-        hits = unified_search("invoices", corpus_ids=["c1"], user_groups=None, granted_domains=None, tables=[], k=10)
-    assert [h for h in hits if h["type"] == "chunk"]

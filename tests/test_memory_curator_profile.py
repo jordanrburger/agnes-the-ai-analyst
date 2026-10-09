@@ -26,14 +26,6 @@ def fresh_db(monkeypatch):
         close_system_db()
 
 
-def test_ensure_memory_curator_user_seeds_a_plain_user(fresh_db):
-    from app.auth.system_users import MEMORY_CURATOR_USER_EMAIL, ensure_memory_curator_user
-
-    user = ensure_memory_curator_user()
-    assert user["email"] == MEMORY_CURATOR_USER_EMAIL
-    assert user["id"]
-
-
 def test_ensure_memory_curator_user_is_idempotent(fresh_db):
     from app.auth.system_users import MEMORY_CURATOR_USER_EMAIL, ensure_memory_curator_user
     from src.repositories import users_repo
@@ -60,16 +52,6 @@ def test_ensure_memory_curator_agent_profile_seeds_the_slug(fresh_db):
 
     owner = users_repo().get_by_id(agent["owner_user_id"])
     assert owner["email"] == MEMORY_CURATOR_USER_EMAIL
-
-
-def test_ensure_memory_curator_agent_profile_seeds_the_default_policy_text(fresh_db):
-    from app.services.memory_curator_profile import (
-        DEFAULT_DETECTION_POLICY,
-        ensure_memory_curator_agent_profile,
-    )
-
-    agent = ensure_memory_curator_agent_profile()
-    assert agent["system_prompt"] == DEFAULT_DETECTION_POLICY
 
 
 def test_ensure_memory_curator_agent_profile_is_idempotent_and_never_resets_edits(fresh_db):

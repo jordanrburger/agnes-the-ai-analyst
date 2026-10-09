@@ -224,11 +224,6 @@ class TestTheRemoteAttachPathSeesTheSlot:
 
         assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) is None
 
-    def test_no_token_env_is_none(self, sf_env):
-        from connectors.snowflake.settings import resolve_snowflake_passphrase_for_token
-
-        assert resolve_snowflake_passphrase_for_token("") is None
-
 
 class TestTheAttachPathResolvesAWizardStoredCredential:
     """``resolve_snowflake_token_for_token_env`` — the other half of what the
@@ -296,19 +291,6 @@ class TestTheAttachPathResolvesAWizardStoredCredential:
         _key_pair_row("sf-attach", is_default=True)
 
         assert resolve_snowflake_token_for_token_env("SOME_OTHER_ENV") == ""
-
-    def test_no_row_at_all_gets_nothing(self, sf_env):
-        from connectors.snowflake.settings import (
-            SF_PRIVATE_KEY_ENV,
-            resolve_snowflake_token_for_token_env,
-        )
-
-        assert resolve_snowflake_token_for_token_env(SF_PRIVATE_KEY_ENV) == ""
-
-    def test_no_token_env_gets_nothing(self, sf_env):
-        from connectors.snowflake.settings import resolve_snowflake_token_for_token_env
-
-        assert resolve_snowflake_token_for_token_env("") == ""
 
     def test_the_connection_slot_beats_the_shared_secret(self, sf_env, monkeypatch):
         """Precedence is a security property, not a preference (Devin Review

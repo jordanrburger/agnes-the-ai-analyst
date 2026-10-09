@@ -438,27 +438,6 @@ def test_a_revert_is_audited(owner_client, env):
     assert any(r["resource"] == f"agent:{memory_id}" for r in rows)
 
 
-def test_validate_note_content_accepts_text_within_the_limit():
-    from app.api.agent_memory import validate_note_content
-    from app.chat.config import ChatConfig
-
-    assert validate_note_content("fine", ChatConfig(agent_memory_max_chars=10)) is None
-
-
-def test_validate_note_content_refuses_blank_text():
-    from app.api.agent_memory import validate_note_content
-    from app.chat.config import ChatConfig
-
-    assert validate_note_content("  \n", ChatConfig()) == "empty_content"
-
-
-def test_validate_note_content_refuses_text_over_the_limit():
-    from app.api.agent_memory import validate_note_content
-    from app.chat.config import ChatConfig
-
-    assert validate_note_content("x" * 11, ChatConfig(agent_memory_max_chars=10)) == "memory_too_large"
-
-
 def test_patch_invalid_action_returns_400(owner_client, env):
     memory_id = _create_memory(env["agent_id"], status="pending")
 

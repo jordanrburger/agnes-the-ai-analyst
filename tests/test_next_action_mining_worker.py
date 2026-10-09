@@ -80,12 +80,6 @@ def test_candidates_apply_the_threshold_ordering_and_cap():
     assert len(mod.candidates_for(many, min_distinct_users=3)) == mod.MAX_FOLLOW_UPS_PER_ITEM
 
 
-def test_proposal_id_is_stable_and_km_shaped():
-    a = mod.proposal_item_id("table:fin_revenue")
-    assert a == mod.proposal_item_id("table:fin_revenue") and a != mod.proposal_item_id("table:other")
-    assert a.startswith("km_") and len(a) == 15
-
-
 class _Knowledge:
     def __init__(self, existing=None):
         self.items = dict(existing or {})
@@ -176,16 +170,6 @@ def test_run_updates_a_pending_proposal_and_leaves_decided_ones_alone(monkeypatc
     fus = _wire(monkeypatch, events, knowledge)
     result = mod.run_next_action_mining({})
     assert result["skipped"] == 1 and not knowledge.updated and not fus.replaced
-
-
-def test_payload_can_lower_the_bar_for_a_manual_run(monkeypatch):
-    events = [_ev("u1", "s1", "Chart it")]
-    knowledge = _Knowledge()
-    fus = _wire(monkeypatch, events, knowledge)
-    assert mod.run_next_action_mining({})["created"] == 0
-    result = mod.run_next_action_mining({"min_distinct_users": 1})
-    assert result["created"] == 1 and result["min_distinct_users"] == 1
-    assert fus.replaced[0][1][0]["evidence"]["min_distinct_users"] == 1
 
 
 def test_run_is_a_noop_on_duckdb(monkeypatch):

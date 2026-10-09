@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-import time
-
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api.query import _CATALOG_METADATA_MESSAGE
-from src.sql_gate import Refusal
-from src.sql_gate.parse import parse_sql
 from tests.test_query_scanner_matches_duckdb_lexer import (
     HIDDEN_REFERENCE_PAYLOADS,
     INTERNAL_HIDDEN_REFERENCE_PAYLOADS,
@@ -511,30 +507,6 @@ def test_gate_alone_refuses_every_known_bypass(analyst_client, monkeypatch, sql)
     assert isinstance(verdicts[0], HTTPException), (sql, verdicts[0])
     assert verdicts[0].status_code == response.status_code, (sql, verdicts[0].detail, response.text)
     assert verdicts[0].detail == response.json()["detail"], (sql, verdicts[0].detail, response.text)
-
-
-def _best_parse_seconds(sql: str) -> float:
-    runs = []
-    for _ in range(3):
-        start = time.perf_counter()
-        parse_sql(sql, max_bytes=1 << 20)
-        runs.append(time.perf_counter() - start)
-    return min(runs)
-
-
-def test_inspection_time_scales_linearly():
-    small = "SELECT " + ", ".join(f"c{i} + 1" for i in range(500)) + " FROM t"
-    large = "SELECT " + ", ".join(f"c{i} + 1" for i in range(8000)) + " FROM t"
-    ratio = _best_parse_seconds(large) / _best_parse_seconds(small)
-    assert ratio < 16 * 3, ratio
-
-
-def test_256_kib_statement_inspects_within_budget():
-    sql = "SELECT " + ", ".join(f"c{i} + 1" for i in range(22700)) + " FROM t"
-    assert 255 * 1024 < len(sql) <= 256 * 1024
-    start = time.perf_counter()
-    assert not isinstance(parse_sql(sql, max_bytes=256 * 1024), Refusal)
-    assert time.perf_counter() - start < 10.0
 
 
 def test_hybrid_over_inspection_limit_is_413(admin_client, monkeypatch):

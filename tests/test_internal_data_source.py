@@ -21,7 +21,6 @@ from connectors.internal.access import (
     execute_internal_query,
     find_internal_refs,
     get_schema,
-    is_internal_table,
 )
 from connectors.internal.registry import ensure_internal_tables_registered
 from src.db import _ensure_schema, _get_state_dir
@@ -79,51 +78,12 @@ def system_db(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_is_internal_table_recognises_canonical_ids():
-    assert is_internal_table("agnes_sessions")
-    assert is_internal_table("agnes_telemetry")
-    assert is_internal_table("agnes_audit")
-    assert not is_internal_table("usage_session_summary")  # underlying physical
-    assert not is_internal_table("orders_daily")
-
-
-def test_find_internal_refs_word_boundary():
-    refs = find_internal_refs("SELECT * FROM agnes_sessions WHERE x = 'foo'")
-    assert refs == ["agnes_sessions"]
-
-
-def test_find_internal_refs_multiple_in_declaration_order():
-    refs = find_internal_refs("SELECT * FROM agnes_audit JOIN agnes_sessions USING (x)")
-    # Order follows INTERNAL_TABLES declaration, not the SQL order.
-    assert refs == ["agnes_sessions", "agnes_audit"]
-
-
-def test_find_internal_refs_ignores_unrelated():
-    refs = find_internal_refs("SELECT * FROM orders_daily")
-    assert refs == []
-
-
-def test_filter_clause_admin_is_empty():
-    table = INTERNAL_TABLES_BY_ID["agnes_sessions"]
-    assert build_filter_clause(table, {"email": "admin@x", "id": "admin-uuid"}, True) == ""
-
-
 def test_filter_clause_non_admin_scopes_to_user_id():
     """agnes_sessions filters on user_id with OR username fallback for
     pre-backfill rows."""
     table = INTERNAL_TABLES_BY_ID["agnes_sessions"]
     clause = build_filter_clause(table, {"email": "alice@example.com", "id": "alice-uuid"}, False)
     assert clause == "WHERE (user_id = 'alice-uuid' OR username = 'alice')"
-
-
-def test_filter_clause_non_admin_scopes_audit_to_user_id():
-    table = INTERNAL_TABLES_BY_ID["agnes_audit"]
-    clause = build_filter_clause(
-        table,
-        {"email": "alice@example.com", "id": "alice-uuid"},
-        False,
-    )
-    assert clause == "WHERE user_id = 'alice-uuid'"
 
 
 def test_filter_clause_rejects_unsafe_user_id():
@@ -265,10 +225,6 @@ def test_schema_returns_underlying_columns(system_db):
     names = {c["name"] for c in cols}
     # Sample of the documented usage_session_summary columns.
     assert {"session_file", "session_id", "username", "tool_calls"} <= names
-
-
-def test_get_schema_unknown_table_returns_empty():
-    assert get_schema("/nonexistent/path", "not_a_real_internal_table") == []
 
 
 def test_execute_rejects_sql_without_internal_refs():

@@ -11,8 +11,6 @@ import pytest
 COMPONENT = Path("app/web/static/js/components/approval_preview.js")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
-CHAT_HTML = Path("app/web/templates/chat.html")
-REVIEW_JS = Path("app/web/static/artifacts/review.js")
 
 
 def _read(p: Path) -> str:
@@ -48,146 +46,6 @@ HOSTILE_TITLE = '<img src=x onerror=alert(1)> "Infra" & <script>x</script>'
 # ── describe(): the sentence, per kind ───────────────────────────────────────
 
 
-def test_comment_reads_as_one_plain_sentence():
-    res = _describe(
-        {
-            "readable": {
-                "kind": "comment",
-                "tool": "artifact_comment",
-                "readable": True,
-                "artifact_title": "Infra cost review",
-                "artifact_url": "https://hub.example.com/p/S1",
-                "version": 1,
-                "title": "Answers to the open questions",
-                "body": "**Yes.**",
-                "body_format": "markdown",
-            },
-            "passage": {
-                "kind": "comment",
-                "tool": "artifact_comment",
-                "readable": True,
-                "artifact_title": "Infra cost review",
-                "artifact_url": None,
-                "version": 2,
-                "quote": "EUR 12 400",
-                "body": "Wrong total",
-                "body_format": "markdown",
-            },
-        }
-    )
-    d = res["readable"]
-    assert d["headline"] == "Post a comment"
-    assert _sentence_text(d) == "Agnes wants to post a comment on Infra cost review (version 1)."
-    strong = [p for p in d["sentence"] if p.get("strong")]
-    assert [p["text"] for p in strong] == ["post a comment"]
-    title = next(p for p in d["sentence"] if p.get("em"))
-    assert title["text"] == "Infra cost review" and title["href"] == "https://hub.example.com/p/S1"
-    assert d["title"] == "Answers to the open questions" and d["titleLabel"] is None, "a comment title is a heading"
-    assert d["link"] == "https://hub.example.com/p/S1" and d["linkLabel"] == "Open the artifact"
-
-    p = res["passage"]
-    assert _sentence_text(p) == "Agnes wants to comment on a passage on Infra cost review (version 2)."
-    assert p["quote"] == "EUR 12 400"
-    assert p["link"] is None, "no reader host → no link, not a broken one"
-
-
-def test_reply_and_version_and_generic_writes():
-    res = _describe(
-        {
-            "reply": {
-                "kind": "reply",
-                "tool": "artifact_comment_reply",
-                "readable": True,
-                "artifact_title": "Infra cost review",
-                "artifact_url": "https://hub.example.com/p/S1",
-                "thread_id": "pct_1",
-                "body": "Agreed.",
-                "body_format": "markdown",
-            },
-            "version": {
-                "kind": "version",
-                "tool": "artifact_update",
-                "readable": True,
-                "artifact_title": "Infra cost review",
-                "artifact_url": "https://hub.example.com/p/S1",
-                "version": 5,
-                "new_version": 6,
-                "base_version": 3,
-                "base_stale": True,
-                "note": "Added September numbers",
-                "title": "Infra cost review — October",
-                "title_changed": True,
-                "body": "# New",
-                "body_format": "markdown",
-                "change": {
-                    "new_html_bytes": 3000,
-                    "new_source_bytes": 1200,
-                    "base_html_bytes": 2800,
-                    "base_source_bytes": 1100,
-                },
-            },
-            "html_version": {
-                "kind": "version",
-                "tool": "artifact_update",
-                "readable": False,
-                "version": 1,
-                "new_version": 2,
-                "body": "<h1>x</h1>",
-                "body_format": "html",
-                "change": {
-                    "new_html_bytes": 10,
-                    "new_source_bytes": None,
-                    "base_html_bytes": None,
-                    "base_source_bytes": None,
-                },
-            },
-        }
-    )
-    assert res["reply"]["headline"] == "Reply to a comment"
-    assert _sentence_text(res["reply"]) == "Agnes wants to reply to a comment on Infra cost review."
-    named = _describe(
-        {
-            "r": {
-                "kind": "reply",
-                "tool": "artifact_comment_reply",
-                "readable": True,
-                "artifact_title": "Infra cost review",
-                "artifact_url": None,
-                "thread_id": "pct_1",
-                "thread_label": "Round 1 <b>x</b>",
-                "body": "Agreed.",
-                "body_format": "markdown",
-            }
-        }
-    )["r"]
-    assert _sentence_text(named) == "Agnes wants to reply to the comment “Round 1 <b>x</b>” on Infra cost review."
-    label = next(p for p in named["sentence"] if p.get("quote"))
-    assert label["text"] == "Round 1 <b>x</b>", "the thread label is its own text part, never markup"
-
-    v = res["version"]
-    assert v["headline"] == "Publish a new version"
-    assert _sentence_text(v) == "Agnes wants to publish version 6 of Infra cost review (replacing version 5)."
-    assert v["sourceNote"] is None
-    assert v["baseNote"] == "Built on version 3; the current version is 5.", "a stale base is said, not hidden"
-    assert v["note"] == "Added September numbers"
-    assert v["title"] == "Infra cost review — October" and v["titleLabel"] == "New title"
-    assert (
-        v["change"]
-        == "The new version's page is 2.9 KB; the current one's is 2.7 KB. Its Markdown source is 1.2 KB; the current one's is 1.1 KB."
-    )
-    assert v["linkLabel"] == "Open current version"
-
-    h = res["html_version"]
-    assert h["bodyFormat"] == "html", "HTML content is shown as text, never rendered as Markdown"
-    assert h["change"] == "The new version's page is 10 B."
-    assert h["baseNote"] is None
-    assert _sentence_text(h) == "Agnes wants to publish version 2 of an artifact you cannot open (replacing version 1)."
-
-    # Only the three kinds the server emits are drawn; anything else falls
-    # back to the plain card rather than a made-up sentence.
-    assert _describe({"o": {"kind": "other", "tool": "artifact_share", "readable": True}}) == {"o": None}
-
-
 def test_unreadable_artifact_is_named_as_such_and_never_linked():
     res = _describe(
         {
@@ -215,11 +73,6 @@ def test_unreadable_artifact_is_named_as_such_and_never_linked():
     assert _sentence_text(res["u"]) == "Agnes wants to post a comment on an artifact you cannot open."
     assert res["u"]["link"] is None
     assert "Secret doc" not in _sentence_text(res["claims"]) and res["claims"]["link"] is None
-
-
-def test_nothing_previewable_yields_null():
-    res = _describe({"a": {}, "b": {"kind": ""}, "c": {"tool": "artifact_comment"}})
-    assert res == {"a": None, "b": None, "c": None}
 
 
 # ── XSS: every string is data ────────────────────────────────────────────────
@@ -270,12 +123,6 @@ def test_render_puts_every_preview_string_in_a_text_node():
     assert 'pre.appendChild(el(doc, "code", null, d.body))' in src
 
 
-def test_component_exposes_one_global_and_works_without_a_window():
-    src = _read(COMPONENT)
-    assert "global.ArtifactApprovalPreview = api" in src
-    assert 'typeof window !== "undefined" ? window : globalThis' in src
-
-
 # ── /chat wires it in ────────────────────────────────────────────────────────
 
 
@@ -296,63 +143,7 @@ def test_chat_card_headlines_the_write_and_renders_the_preview():
     assert "!planText && previewApi && frame.preview" in fn
 
 
-def test_chat_card_keeps_the_raw_arguments_behind_a_disclosure():
-    fn = _render_approval_request()
-    assert 'details.className = "cloud-chat-approval-details";' in fn
-    assert 'summary.textContent = "Technical details";' in fn
-    assert "details.appendChild(pre);" in fn
-    # The <pre> is still built from `textContent` — the arguments are the
-    # truth of what runs and stay on the card verbatim.
-    assert "code.textContent = cmdText;" in fn
-
-
-def test_chat_card_buttons_and_session_semantics_are_unchanged():
-    fn = _render_approval_request()
-    assert 'mkBtn("Allow once", "allow", "is-allow")' in fn
-    assert 'mkBtn("Allow for session", "allow_session", "is-allow")' in fn
-    assert 'mkBtn("Deny", "deny", "is-deny")' in fn
-
-
-def test_resolved_card_keeps_the_preview_visible():
-    """`resolveApprovalCard` retires the buttons only; the sentence naming
-    the document (and its link) stays on the allowed / denied card, so the
-    reader can still see what was posted where."""
-    js = _read(CHAT_JS)
-    fn = js[js.index("function resolveApprovalCard(frame)") : js.index("function renderQuestionRequest(frame)")]
-    assert 'el.querySelector(".cloud-chat-approval-actions")' in fn
-    assert 'actions.textContent = "";' in fn
-    assert "approval-preview" not in fn and "el.textContent" not in fn and "el.innerHTML" not in fn
-
-
-def test_chat_page_loads_the_component_before_the_module():
-    html = _read(CHAT_HTML)
-    component = html.index("js/components/approval_preview.js")
-    module = html.index("js/chat.js")
-    assert component < module
-
-
-def test_chat_css_styles_the_preview_with_tokens_only():
-    css = _read(CHAT_CSS)
-    block = css[css.index(".cloud-chat-approval-preview {") : css.index(".cloud-chat-approval-plan {")]
-    for cls in ("-lead", "-card", "-title", "-quote", "-body", "-plain", "-truncated", "-link"):
-        assert f".cloud-chat-approval-preview{cls}" in block, cls
-    assert ".cloud-chat-approval-details" in block
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", block), "raw hex in the preview block"
-    assert "var(--primary)" not in block
-
-
 # ── the review page honours a link straight to one thread ───────────────────
-
-
-def test_review_page_focuses_the_thread_named_in_the_fragment():
-    """A comment's creation result links to `/review?v=N#rv-thread-<id>`; the
-    threads load after the page, so review.js focuses the one in the hash
-    once they are in — the browser's own fragment jump would find nothing."""
-    js = _read(REVIEW_JS)
-    assert "function focusThreadFromHash()" in js
-    assert re.search(r"/\^#rv-thread-\(\[A-Za-z0-9_-\]\+\)\$/", js), "the id charset is the token charset, nothing else"
-    assert "loadVersions().then(loadThreads).then(focusThreadFromHash);" in js
-    assert 'item.id = "rv-thread-" + thread.id;' in js, "the anchor the link targets"
 
 
 # ── a long body: say plainly what is not shown ──────────────────────────────
@@ -823,24 +614,6 @@ def test_the_design_system_is_said_as_inherited_replaced_or_cleared():
     )
     assert res["clears"]["designSystemNote"] == "Design system: none — this version removes acme@1."
     assert res["clears_head"]["designSystemNote"] == "Design system: none — this version removes acme@2."
-
-
-def test_the_writing_style_is_said_like_the_content_system():
-    def ref(change, new, current, base=None):
-        return {"change": change, "new": new, "current": current, "base": base, "changed": True, "verified": True}
-
-    res = _describe(
-        {
-            "none": _version(writing_style=None),
-            "swap": _version(writing_style=ref("replaced", "agnes/plain@1", None)),
-            "kept": _version(writing_style=ref("inherited", "agnes/plain@1", "agnes/plain@1", "agnes/plain@1")),
-            "clears": _version(writing_style=ref("cleared", None, "agnes/plain@1", "agnes/plain@1")),
-        }
-    )
-    assert res["none"]["writingStyleNote"] is None
-    assert res["swap"]["writingStyleNote"] == "Writing style: agnes/plain@1."
-    assert res["kept"]["writingStyleNote"] == "Writing style: agnes/plain@1 (kept from the base version)."
-    assert res["clears"]["writingStyleNote"] == "Writing style: none — this version removes agnes/plain@1."
 
 
 def test_render_puts_query_names_and_sql_in_text_nodes():

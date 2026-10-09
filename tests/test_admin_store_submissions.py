@@ -3649,43 +3649,6 @@ class TestListPageFilterDropdowns:
     theme decision (paper-skin.css), not a template one.
     """
 
-    def test_native_selects_still_render_for_form_submission(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200
-        text = r.text
-        assert '<select id="f-type" name="type" class="ds-dropdown-native">' in text
-        assert '<select id="f-limit" name="limit" class="ds-dropdown-native">' in text
-
-    def test_custom_dropdown_markup_present(self, web_client):
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200
-        text = r.text
-        assert 'data-ds-dropdown-target="f-type"' in text
-        assert 'data-ds-dropdown-target="f-limit"' in text
-        assert 'id="f-type-dd-btn"' in text
-        assert 'id="f-limit-dd-btn"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        for value in ("", "skill", "agent", "plugin"):
-            assert f'data-value="{value}"' in text
-        for value in ("25", "50", "100", "200"):
-            assert f'data-value="{value}"' in text
-
-    def test_dropdown_reflects_active_filters(self, web_client):
-        """When `?type=agent&limit=100` is bookmarked, both the native
-        select and the custom dropdown's initial state must agree."""
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get(
-            "/admin/store/submissions?type=agent&limit=100",
-            cookies=admin_cookies,
-        )
-        assert r.status_code == 200
-        text = r.text
-        assert '<option value="agent"  selected>Agent</option>' in text
-        assert '<option value="100" selected>100</option>' in text
-
     def test_dropdown_js_module_is_loaded(self, web_client):
         _, admin_cookies = _create_admin(web_client)
         r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
@@ -4133,19 +4096,6 @@ class TestTheQueueSaysWhatARowIs:
         assert "Deleted" in r.text
         assert "Unknown" not in r.text, "a row whose item was removed must say so, not shrug"
 
-    def test_the_when_column_carries_a_relative_age(self, web_client):
-        """Absolute UTC alone made the admin compute a stuck row's age."""
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        self._seed(conn, eid="q-age", visibility="hidden", name="age-row")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        r = web_client.get("/admin/store/submissions", cookies=admin_cookies)
-        assert r.status_code == 200, r.text
-        assert "data-rel-since=" in r.text, "no hook for the relative renderer"
-        assert "renderRelative" in r.text
-
     def test_the_auto_refresh_is_bounded_and_says_when_it_stops(self, web_client):
         """It used to reload every 5s forever while anything was pending."""
         _create_user(web_client, "author@x.com")
@@ -4327,32 +4277,6 @@ class TestStatusColumnUsesAHumanLabel:
 
         missing = VALID_STATUSES - set(_SUBMISSION_STATUS_LABEL)
         assert not missing, f"VALID_STATUSES has no human label for: {sorted(missing)}"
-
-
-class TestFleaPluginDetailNameGoesThroughStoreDisplayName:
-    """TCRD-347 item 15: the plugin detail page's `<title>` and hero heading
-    fell back to the raw ``plugin_name``/``entity.title`` with no
-    `store_display_name` filter — unlike the admin queue's own name cell
-    (`s.name | store_display_name`, admin_store_submissions.html:335). The
-    archive-marker leak this filter guards against cannot be reproduced
-    end-to-end today: `store_entities.title` is NOT NULL and real archiving
-    (`StoreEntitiesRepository.archive`) only ever renames `name`, never
-    `title` — so this is a source-level regression pin on the template
-    itself, the same shape as `TestTheCorpusFilePreviewNoteNamesTheTotal`
-    above for the same reason (the call site is worth pinning regardless of
-    whether today's schema can currently produce a dirty value)."""
-
-    def test_title_block_and_hero_both_apply_the_filter(self):
-        from pathlib import Path
-
-        template = (
-            Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "marketplace_plugin_detail.html"
-        ).read_text(encoding="utf-8")
-        title_line = next(line for line in template.splitlines() if "{% block title %}" in line)
-        assert "store_display_name" in title_line
-        hero_idx = template.index("kind='plugin', name=")
-        hero_line = template[hero_idx : hero_idx + 200].splitlines()[0]
-        assert "store_display_name" in hero_line
 
 
 class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:

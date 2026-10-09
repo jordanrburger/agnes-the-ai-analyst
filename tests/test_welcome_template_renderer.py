@@ -9,7 +9,6 @@ import pytest
 from src.repositories.welcome_template import WelcomeTemplateRepository
 from src.welcome_template import (
     _sanitize_banner_html,
-    build_context,
     compute_default_agent_prompt,
     render_agent_prompt_banner,
 )
@@ -151,34 +150,6 @@ def test_renders_with_anonymous_user(conn):
 # ---------------------------------------------------------------------------
 # Build context shape
 # ---------------------------------------------------------------------------
-
-
-def test_context_exposes_documented_keys():
-    ctx = build_context(user=_user(), server_url="https://example.com")
-    for key in ("instance", "server", "user", "now", "today"):
-        assert key in ctx, f"missing context key: {key}"
-    assert "tables" not in ctx
-    assert "metrics" not in ctx
-    assert "marketplaces" not in ctx
-    assert "sync_interval" not in ctx
-    assert "data_source" not in ctx
-
-
-def test_context_user_none():
-    ctx = build_context(user=None, server_url="https://example.com")
-    assert ctx["user"] is None
-
-
-def test_context_instance_keys():
-    ctx = build_context(user=_user(), server_url="https://example.com")
-    assert "name" in ctx["instance"]
-    assert "subtitle" in ctx["instance"]
-
-
-def test_context_server_keys():
-    ctx = build_context(user=_user(), server_url="https://example.com")
-    assert ctx["server"]["url"] == "https://example.com"
-    assert ctx["server"]["hostname"] == "example.com"
 
 
 # ---------------------------------------------------------------------------

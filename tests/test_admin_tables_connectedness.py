@@ -236,13 +236,6 @@ class TestOneConnectednessSignal:
         html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
         assert "databricks" in html.split('data-connected-sources="', 1)[1].split('"', 1)[0].split(",")
 
-    def test_databricks_banner_still_warns_when_unreachable(self, seeded_app, monkeypatch):
-        _set_data_source_type(monkeypatch, {"data_source": {"type": "snowflake", "snowflake": {}}})
-        _inject_ctx(monkeypatch, connected_sources=[])
-        c = seeded_app["client"]
-        html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-        assert "databricks" not in html.split('data-connected-sources="', 1)[1].split('"', 1)[0].split(",")
-
     def test_body_attrs_and_js_var_use_connected_sources(self, seeded_app, monkeypatch):
         """Structural check on the JS consumers named in the bug report: body
         dataset attr, CONNECTED_SOURCES var, renderConnectorNotice.

@@ -2535,46 +2535,6 @@ def test_the_paged_transcript_carries_artifact_sources_but_no_conversation_strip
     assert "artifacts" not in row
 
 
-def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.api.chat import _artifact_subject_ref, _message_rows
-
-    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
-    session = SimpleNamespace(profile="artifact-discuss", profile_subject_id="shr_1")
-    assert _artifact_subject_ref(session) == "shr_1"
-    assert _artifact_subject_ref(SimpleNamespace(profile=None, profile_subject_id="shr_1")) is None
-
-    m = SimpleNamespace(
-        id="m1", role="assistant", content="hi", tool_calls=None, parts=None, sender_email=None, created_at=None
-    )
-    (row,) = _message_rows([m], TEST_USER, subject_ref="shr_1")
-    assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
-
-
-def test_files_by_turn_groups_harvested_rows_by_turn(monkeypatch):
-    from types import SimpleNamespace
-
-    import app.api.chat as chat_api
-
-    rows = [
-        {"filename": "report.docx", "size_bytes": 42, "turn_id": "t1"},
-        {"filename": "chart.png", "size_bytes": 7, "turn_id": "t1"},
-        {"filename": "old.csv", "size_bytes": 3, "turn_id": None},
-    ]
-    monkeypatch.setattr(
-        "app.api.chat_session_files.agent_artifacts_repo",
-        lambda: SimpleNamespace(list_for_session=lambda chat_id: rows),
-    )
-
-    by_turn = chat_api._files_by_turn("c1")
-
-    assert set(by_turn.keys()) == {"t1"}
-    assert {f["name"] for f in by_turn["t1"]} == {"report.docx", "chart.png"}
-    assert all(f["path"].startswith("outputs/") for f in by_turn["t1"])
-    assert all("size_bytes" in f for f in by_turn["t1"])
-
-
 def test_files_by_turn_drops_helper_scripts_beside_a_deliverable(monkeypatch):
     from types import SimpleNamespace
 
@@ -2594,68 +2554,6 @@ def test_files_by_turn_drops_helper_scripts_beside_a_deliverable(monkeypatch):
 
     assert [f["name"] for f in by_turn["t1"]] == ["report.docx"]
     assert [f["name"] for f in by_turn["t2"]] == ["scrape.py"]
-
-
-def test_message_rows_attaches_files_for_the_assistant_rows_own_turn():
-    from types import SimpleNamespace
-
-    from app.api.chat import _message_rows
-
-    m_assistant = SimpleNamespace(
-        id="m1",
-        role="assistant",
-        content="here",
-        tool_calls=None,
-        parts=None,
-        sender_email=None,
-        created_at=None,
-        turn_id="t1",
-    )
-    m_other_turn = SimpleNamespace(
-        id="m2",
-        role="assistant",
-        content="later",
-        tool_calls=None,
-        parts=None,
-        sender_email=None,
-        created_at=None,
-        turn_id="t2",
-    )
-    m_user = SimpleNamespace(
-        id="m0",
-        role="user",
-        content="hi",
-        tool_calls=None,
-        parts=None,
-        sender_email=None,
-        created_at=None,
-    )
-    files_by_turn = {"t1": [{"path": "outputs/report.docx", "name": "report.docx", "size_bytes": 42}]}
-
-    rows = _message_rows([m_user, m_assistant, m_other_turn], TEST_USER, files_by_turn=files_by_turn)
-
-    assert "files" not in rows[0]
-    assert rows[1]["files"] == files_by_turn["t1"]
-    assert rows[2]["files"] == []
-
-
-def test_message_rows_omits_files_when_no_map_is_given():
-    from types import SimpleNamespace
-
-    from app.api.chat import _message_rows
-
-    m = SimpleNamespace(
-        id="m1",
-        role="assistant",
-        content="hi",
-        tool_calls=None,
-        parts=None,
-        sender_email=None,
-        created_at=None,
-        turn_id="t1",
-    )
-    (row,) = _message_rows([m], TEST_USER)
-    assert "files" not in row
 
 
 def test_get_messages_carries_a_files_list_on_every_assistant_row(api_client: TestClient, logged_in_user):

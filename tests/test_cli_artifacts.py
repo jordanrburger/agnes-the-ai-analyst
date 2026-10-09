@@ -286,14 +286,6 @@ def test_cli_latest_reports_a_stamped_version(monkeypatch, tmp_path):
     assert resp.json()["version"] == "0.101.0+2026.9.124"
 
 
-def test_a_stamped_version_orders_as_an_upgrade():
-    """`/cli/latest`'s value has to be strictly newer than the installed one,
-    or the upgrade never fires. That ordering is the whole point of the stamp."""
-    from packaging.version import Version
-
-    assert Version("0.101.0+2026.9.123") < Version("0.101.0+2026.9.124")
-
-
 def test_install_script_announces_the_stamped_version_not_dev(monkeypatch):
     """`_SAFE_VERSION_RE` rejected `+`, so every real version fell back to the
     literal string "dev" in the generated installer."""

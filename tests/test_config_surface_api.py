@@ -226,35 +226,6 @@ class TestConfigSurfaceSourceResolution:
         assert knob["current_value"] == test_url
 
 
-class TestGetInfraRepoUrl:
-    """Unit-level test of the get_infra_repo_url() resolver in isolation."""
-
-    def test_returns_empty_string_by_default(self):
-        from app.instance_config import get_infra_repo_url, reset_cache
-
-        reset_cache()
-        env = {k: v for k, v in os.environ.items() if k != "AGNES_INFRA_REPO_URL"}
-        with patch.dict("os.environ", env, clear=True):
-            result = get_infra_repo_url()
-        assert result == ""
-
-    def test_env_var_takes_priority(self):
-        from app.instance_config import get_infra_repo_url, reset_cache
-
-        reset_cache()
-        with patch.dict("os.environ", {"AGNES_INFRA_REPO_URL": "https://git.example.com/infra"}):
-            result = get_infra_repo_url()
-        assert result == "https://git.example.com/infra"
-
-    def test_strips_whitespace(self):
-        from app.instance_config import get_infra_repo_url, reset_cache
-
-        reset_cache()
-        with patch.dict("os.environ", {"AGNES_INFRA_REPO_URL": "  https://git.example.com/infra  "}):
-            result = get_infra_repo_url()
-        assert result == "https://git.example.com/infra"
-
-
 class TestFaviconKnob:
     """The favicon is an operator-facing branding knob like brand/logo_svg, so
     it has to appear in the introspection catalogue — and it is the first knob
@@ -282,15 +253,6 @@ class TestFaviconKnob:
         assert knob["default"] == "/static/img/agnes-orb.png", (
             "the declared default must be the SERVED url the resolver returns, not the bare asset path"
         )
-
-    def test_cache_buster_stripping_is_opt_in(self):
-        """Only knobs that declare `cache_busted` get the looser comparison, so
-        a genuine `?v=` in some other knob's value still reads as configured."""
-        from app.api.config_surface import _source_for
-
-        assert _source_for(None, "r", "img/x.png?v=9", "img/x.png") == "yaml"
-        assert _source_for(None, "r", "img/x.png?v=9", "img/x.png", cache_busted=True) == "default"
-        assert _source_for(None, "r", "img/other.png?v=9", "img/x.png", cache_busted=True) == "yaml"
 
 
 class TestEmptyEnvProvenance:

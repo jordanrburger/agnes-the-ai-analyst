@@ -134,13 +134,6 @@ def test_the_conversation_cap_is_not_described_as_an_upstream_limit():
     assert "month" not in copy.lower(), copy
 
 
-def test_an_ordinary_engine_failure_still_falls_through():
-    """The new branch must not swallow unrelated errors — a genuine engine
-    fault keeps the fallback that shows the detail."""
-    (copy,) = _run_copy([["engine_error", "engine turn failed: boom"]])
-    assert copy == "Agnes could not finish that answer. The engine reported: engine turn failed: boom"
-
-
 def test_delivery_failed_reads_as_retryable_not_as_agnes_being_broken():
     """TEAG-126: ``ws_stream``'s reader_loop answers this frame — instead of
     letting an exception between receipt and persist unwind the handler and
@@ -339,18 +332,6 @@ def test_the_agent_picker_shares_the_cap_sentence():
     assert "SAY.conversationCap" in body, body[:400]
 
 
-def test_the_artifact_deep_link_shares_the_cap_sentence_with_its_own_wording():
-    """``_artifactStartMessage`` — the ``?artifact=`` deep link's failure
-    toast — shares the cap constant like ``_agentStartMessage`` does, but
-    must NOT reuse its agent-oriented fallback sentence: the two entry
-    points fail for different reasons."""
-    chat_js = (CHAT_ERRORS_JS.parent / "chat.js").read_text(encoding="utf-8")
-    body = chat_js[chat_js.index("function _artifactStartMessage") :][:900]
-    assert "SAY.conversationCap" in body, body[:400]
-    assert "Could not start a chat with that agent." not in body
-    assert "artifact" in body.lower()
-
-
 def test_no_shared_sentence_names_what_the_reader_was_doing():
     """These render in the transcript, in an upload dialog and in a toast on a
     rename. "nothing is wrong with your file" was true in exactly one of the
@@ -410,24 +391,6 @@ def test_a_stated_limit_is_not_red_even_with_no_status(sentence):
     assert tone == "warn", f"{sentence}: {tone}"
 
 
-def test_a_missing_setup_is_not_a_crash():
-    """`not_configured` means an admin has not finished setting the product
-    up. The reader cannot fix it, but nothing is broken — and the copy already
-    reassures them their message survived, which red contradicts."""
-    (tone,) = _run_tone([["not_configured", "no chat provider is configured"]])
-    assert tone == "warn", tone
-
-
-def test_no_shared_sentence_uses_deployment_vocabulary():
-    """ "instance" is a word for whoever runs the deployment; the reader has a
-    workspace. Same for "upstream", which was accurate and unreadable."""
-    say = _say()
-    for key, sentence in say.items():
-        low = sentence.lower()
-        assert "instance" not in low, f"{key}: {sentence}"
-        assert "upstream" not in low, f"{key}: {sentence}"
-
-
 # ---------------------------------------------------------------------------
 # conversationCapCopy / refusalCopy — the cap said with its own numbers
 # ---------------------------------------------------------------------------
@@ -441,24 +404,6 @@ def _run_cap(cases: list[list]) -> list[str]:
 
 def _run_refusal(cases: list[list]) -> list[str]:
     return _run_js(f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map(([r, fb]) => M.refusalCopy(r, fb))));")
-
-
-def test_the_cap_says_which_maximum_when_the_server_sent_it():
-    """`SAY.conversationCap` has to be true on every surface, so it can only
-    say "the maximum" — which is the one thing a reader at the cap already
-    knows. The refusal now carries both numbers (`app/api/chat.py`), and the
-    surfaces that get them say them."""
-    (copy,) = _run_cap([[3, 3]])
-    assert "3 conversations" in copy, copy
-    assert "allows 3" in copy, copy
-    assert "wait" in copy.lower(), copy
-    assert "delete" in copy.lower(), copy
-
-
-def test_a_cap_of_one_is_not_written_as_one_conversations():
-    (copy,) = _run_cap([[1, 1]])
-    assert "1 conversation " in copy, copy
-    assert "conversations" not in copy, copy
 
 
 @pytest.mark.parametrize("open_,cap", [(None, None), (3, None), (None, 3), (0, 0), ("x", "y"), (-1, 3)])

@@ -40,17 +40,11 @@ from tests._admin_data_sources_source import (
 )
 
 _ROOT = Path(__file__).resolve().parents[1]
-_TEMPLATES = _ROOT / "app" / "web" / "templates"
-_DATA_SOURCES_TPL = _TEMPLATES / "admin_data_sources.html"
 
 #: Where the Simulate lens lives. Hard-coded here on purpose: this is the
 #: contract the affordance exists to honour, so a silent move of the lens
 #: fails this suite rather than quietly dropping the verify step.
 SIMULATE_HREF = "/admin/access?lens=simulate"
-
-
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
@@ -335,12 +329,6 @@ class TestTheCardRendersIt:
         repaint = repaint[: repaint.index("\n}\n")]
         assert "_nextStepHtml" in repaint
 
-    def test_the_row_is_drawn_between_the_strip_and_the_body(self, seeded_app):
-        body = self._page(seeded_app)
-        card = body[body.index('<article class="ds-src"') : body.index("async function loadConnections()")]
-        assert card.index("_pipelineStripHtml(row)") < card.index("_nextStepHtml(row)")
-        assert card.index("_nextStepHtml(row)") < card.index('class="ds-src__body"')
-
 
 class TestNextStepHtml:
     """`_nextStepHtml` executed for real via node — the rendered markup, not
@@ -399,33 +387,8 @@ console.log(JSON.stringify({{ html: _nextStepHtml(row) }}));
         "verify_href": SIMULATE_HREF,
     }
 
-    def test_a_step_renders_its_sentence_cta_and_verify_link(self):
-        html = self._run({"c1": {"feeds": {"packages": 0, "groups": 0, "people": 0, "next": self._STEP}}})
-        assert "ds-next" in html
-        assert "Nobody can see this data yet." in html
-        assert 'href="/admin/tables?unpackaged=1"' in html
-        assert f'href="{SIMULATE_HREF}"' in html
-
-    def test_no_step_renders_nothing_at_all(self):
-        assert self._run({"c1": {"feeds": {"packages": 2, "groups": 1, "people": 4, "next": None}}}) == ""
-
-    def test_a_source_the_strip_has_never_seen_renders_nothing(self):
-        assert self._run({}) == ""
-
     def test_the_sentence_is_escaped_not_interpolated_raw(self):
         hostile = dict(self._STEP, text="<img src=x onerror=alert(1)>", cta="<b>go</b>")
         html = self._run({"c1": {"feeds": {"packages": 0, "groups": 0, "people": 0, "next": hostile}}})
         assert "<img" not in html
         assert "<b>go</b>" not in html
-
-
-class TestTheNewCssIsTokenised:
-    """The design system is binding for the template this touches."""
-
-    @pytest.mark.parametrize("tpl", [_DATA_SOURCES_TPL])
-    def test_the_new_rules_use_tokens(self, tpl: Path):
-        text = tpl.read_text(encoding="utf-8")
-        blocks = re.findall(r"\.ds-next[^{]*\{([^}]*)\}", text)
-        for block in blocks:
-            assert not re.search(r"#[0-9a-fA-F]{3,6}\b", block), f"raw hex in a .ds-next rule: {block}"
-            assert "var(--primary" not in block

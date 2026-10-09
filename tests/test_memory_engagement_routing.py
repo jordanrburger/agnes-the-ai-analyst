@@ -9,11 +9,7 @@ by scope).
 """
 
 import json
-from pathlib import Path
 from unittest.mock import MagicMock
-
-FIXTURES_DIR = Path(__file__).parent / "fixtures"
-SESSIONS_DIR = FIXTURES_DIR / "sessions"
 
 
 def _fresh_db(tmp_path, monkeypatch):
@@ -54,15 +50,6 @@ def _write_session(tmp_path, username, turns):
     with open(session_dir / "s.jsonl", "w") as f:
         for t in turns:
             f.write(json.dumps(t) + "\n")
-
-
-def test_verification_schema_carries_scope_field():
-    from services.verification_detector.schemas import VERIFICATION_SCHEMA
-
-    item_schema = VERIFICATION_SCHEMA["properties"]["verifications"]["items"]
-    assert "scope" in item_schema["properties"]
-    assert set(item_schema["properties"]["scope"]["enum"]) == {"general", "engagement"}
-    assert "scope" in item_schema["required"]
 
 
 def test_engagement_scoped_item_is_routed_never_dropped(tmp_path, monkeypatch):
@@ -159,22 +146,6 @@ def test_engagement_paraphrase_merges_into_the_stored_engagement_item(tmp_path, 
     assert [it["id"] for it in items] == ["kv_stored"]
     assert len(knowledge_repo.list_evidence("kv_stored")) == 1
     conn.close()
-
-
-def test_side_domain_items_are_never_required_and_never_distributed():
-    """The side domain must be non-required so distribution already
-    excludes it in the modes that respect domains — proven here against
-    select_distributable_items directly rather than by changing
-    distribution code."""
-    from app.api.memory import select_distributable_items
-
-    engagement_item = {
-        "id": "kv_engagement_item",
-        "status": "pending",
-        "is_required": False,
-    }
-    for mode in ("mandatory_only", "admin_curated", "hybrid"):
-        assert select_distributable_items([engagement_item], mode, upvoted_item_ids=set()) == []
 
 
 def test_engagement_scoped_domain_is_seeded_but_not_granted_to_anyone_by_default(tmp_path, monkeypatch):

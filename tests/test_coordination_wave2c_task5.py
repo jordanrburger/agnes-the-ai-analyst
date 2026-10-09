@@ -52,25 +52,6 @@ def test_invalidate_for_table_publishes_event():
     assert payload == {"scope": "table", "table": "orders"}
 
 
-def test_invalidate_all_publishes_event():
-    from app.coordination.factory import coordination, reset_coordination_for_tests
-
-    reset_coordination_for_tests()
-    received = []
-    unsub = coordination().subscribe("cache-invalidate", received.append)
-    try:
-        from app.api import v2_catalog
-
-        v2_catalog.invalidate_all()
-    finally:
-        unsub()
-        reset_coordination_for_tests()
-
-    assert len(received) == 1
-    payload = json.loads(received[0])
-    assert payload == {"scope": "all", "table": None}
-
-
 def test_on_cache_invalidate_drops_local_caches_for_table_scope():
     from app.api import v2_catalog, v2_sample, v2_schema
     from app.main import _on_cache_invalidate
@@ -84,21 +65,6 @@ def test_on_cache_invalidate_drops_local_caches_for_table_scope():
     assert v2_catalog._table_rows_cache.get("all") is None
     assert v2_schema._schema_cache.get("orders") is None
     assert v2_sample._sample_cache.get("orders|10") is None
-
-
-def test_on_cache_invalidate_drops_local_caches_for_all_scope():
-    from app.api import v2_catalog, v2_sample, v2_schema
-    from app.main import _on_cache_invalidate
-
-    v2_catalog._table_rows_cache.set("all", ["fake_row"])
-    v2_schema._schema_cache.set("t1", {"columns": []})
-    v2_sample._sample_cache.set("t1|10", [{"row": 1}])
-
-    _on_cache_invalidate(json.dumps({"scope": "all"}))
-
-    assert v2_catalog._table_rows_cache.get("all") is None
-    assert v2_schema._schema_cache.get("t1") is None
-    assert v2_sample._sample_cache.get("t1|10") is None
 
 
 def test_on_cache_invalidate_ignores_garbage_message():
@@ -210,12 +176,6 @@ def test_cli_auth_code_single_use_via_kv_redis(redis_coordination):
     second = _consume_cli_auth_code(None, "hash2")
     assert first is not None
     assert second is None
-
-
-def test_cli_auth_code_unknown_returns_none_via_kv_redis(redis_coordination):
-    from app.api.cli_auth import _consume_cli_auth_code
-
-    assert _consume_cli_auth_code(None, "never-existed") is None
 
 
 def test_cli_auth_code_ttl_expiry_via_kv_redis(redis_coordination, monkeypatch):

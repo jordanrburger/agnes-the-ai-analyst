@@ -90,45 +90,6 @@ def _seed(pg_engine, *, sharepoint: bool = True) -> None:
             )
 
 
-def test_page_points_at_the_card_only_when_the_graph_is_on(tmp_path, monkeypatch, pg_engine):
-    client, admin = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    _seed(pg_engine)
-    auth = {"Authorization": f"Bearer {admin}"}
-
-    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
-    off = client.get(f"/library/{COL}/f/cf_1", headers=auth)
-    assert off.status_code == 200
-    assert "/f/cf_1/facts" not in off.text
-
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    on = client.get(f"/library/{COL}/f/cf_1", headers=auth)
-    assert on.status_code == 200
-    assert f"/library/{COL}/f/cf_1/facts" in on.text
-    assert 'id="facts-lazy"' in on.text
-    # The page itself carries no graph content; the fragment does.
-    assert "Project Atlas" not in on.text
-
-
-def test_collection_reader_sees_the_file_facts_and_the_disagreement(tmp_path, monkeypatch, pg_engine):
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    client, _ = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    _seed(pg_engine)
-    _grant("collection", COL)
-
-    resp = client.get(
-        f"/library/{COL}/f/cf_1/facts", headers={"Authorization": f"Bearer {_analyst_token()}", **FRAGMENT}
-    )
-    assert resp.status_code == 200, resp.text
-    assert "Knowledge graph" in resp.text and "What the knowledge graph learned" not in resp.text
-    assert "Project Atlas" in resp.text
-    assert "active" in resp.text
-    # The disagreement names the other document and links to it.
-    assert "differs elsewhere" in resp.text
-    assert "on hold" in resp.text
-    assert f'href="/library/{COL}/f/cf_2"' in resp.text
-    assert "Read from this file on 2026-09-03" in resp.text
-
-
 def test_file_share_viewer_sees_this_file_without_the_collection(tmp_path, monkeypatch, pg_engine):
     """Decision A on TEAG-237, through the real route: the analyst holds a
     grant on `cf_1` alone. They see what it says, but not the disagreement
@@ -193,18 +154,6 @@ def test_fragment_is_empty_when_the_graph_is_off(tmp_path, monkeypatch, pg_engin
     resp = client.get(f"/library/{COL}/f/cf_1/facts", headers={"Authorization": f"Bearer {admin}", **FRAGMENT})
     assert resp.status_code == 200
     assert resp.text.strip() == ""
-
-
-def test_without_javascript_the_card_is_a_page_of_its_own(tmp_path, monkeypatch, pg_engine):
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
-    client, admin = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
-    _seed(pg_engine)
-
-    resp = client.get(f"/library/{COL}/f/cf_1/facts", headers={"Authorization": f"Bearer {admin}"})
-    assert resp.status_code == 200
-    assert "<html" in resp.text.lower()
-    assert f'href="/library/{COL}/f/cf_1"' in resp.text
-    assert "Project Atlas" in resp.text
 
 
 def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg_engine):

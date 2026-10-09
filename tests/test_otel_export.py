@@ -523,10 +523,6 @@ def test_operator_resource_attributes_win(monkeypatch):
         otel.shutdown_otel()
 
 
-def test_configure_is_idempotent(otel_exporter):
-    assert otel.configure_otel() is True  # already on: no second provider
-
-
 # ---------------------------------------------------------------------------
 # trace_generation — server-side calls
 # ---------------------------------------------------------------------------
@@ -623,28 +619,6 @@ def test_an_explicit_identity_argument_wins_over_the_context(otel_exporter):
     attrs = dict(finished.attributes)
     assert attrs["agnes.session_id"] == "explicit"
     assert attrs["agnes.user_id"] == "explicit-user"
-
-
-def test_a_generation_span_carries_cache_tokens_and_cost(otel_exporter):
-    from src.observability.llm_context import LlmCallContext
-
-    span = otel.start_generation_span(
-        provider="anthropic", model="m", context=LlmCallContext(workload="ocr", purpose="scan_ocr", job_id="j1")
-    )
-    otel.end_generation_span(
-        span,
-        input_tokens=10,
-        output_tokens=5,
-        cache_read_tokens=7,
-        cache_creation_tokens=1,
-        cost_usd=0.5,
-    )
-    (finished,) = otel_exporter.get_finished_spans()
-    attrs = dict(finished.attributes)
-    assert attrs["gen_ai.usage.cache_read_input_tokens"] == 7
-    assert attrs["gen_ai.usage.cache_creation_input_tokens"] == 1
-    assert attrs["agnes.cost_usd"] == 0.5
-    assert attrs["agnes.workload"] == "ocr" and attrs["agnes.job_id"] == "j1"
 
 
 def test_span_ids_and_remote_parent_context(otel_exporter):

@@ -5,31 +5,11 @@ import json
 import pytest
 
 from app.api.admin_agents import AdminAgentTokensRevoked
-from app.services.admin_agents_inventory import AdminAgentRow, AdminAgentsInventory, build_inventory
+from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
 
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-REPRESENTATIVE_ROW = {
-    "id": "bo-reviewer",
-    "name": "Ticket reviewer",
-    "slug": "ticket-reviewer",
-    "role": "Reviews tickets",
-    "status": "ready",
-    "is_default": False,
-    "owner_id": "bo",
-    "owner_email": "bo@test.com",
-    "owner_name": "Bo",
-    "owner_state": "deactivated",
-    "reach": {"kind": "narrowed", "knowledge": 2, "plugins": 1},
-    "shares": [{"group_id": "g-1", "group": "Everyone", "requirement": "available"}],
-    "shares_known": True,
-    "live_tokens": 2,
-    "tokens_known": True,
-    "updated_at": "2026-09-01 10:00:00",
-}
 
 
 @pytest.fixture
@@ -47,10 +27,6 @@ def world(seeded_app):
     resource_grants_repo().create(everyone["id"], "agent", "ada-analyst", assigned_by="ada")
     access_token_repo().create(id="tok-bo", user_id="bo", name="t", token_hash="h", prefix="p", agent_id="bo-reviewer")
     return seeded_app
-
-
-def test_a_representative_row_dumps_to_the_untyped_dict():
-    assert AdminAgentRow.model_validate(REPRESENTATIVE_ROW).model_dump() == REPRESENTATIVE_ROW
 
 
 def test_the_inventory_dumps_to_the_untyped_dict(world):

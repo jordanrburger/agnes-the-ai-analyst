@@ -371,12 +371,6 @@ def test_the_same_cursor_still_works_for_the_same_query(client):
     assert _page_keys(page2) != _page_keys(page1)
 
 
-def _library_cursor(client, **params) -> str:
-    page = _get(client, limit=1, **params)
-    assert page["next_cursor"], "fixture must produce a second page"
-    return page["next_cursor"]
-
-
 def test_a_cursor_with_malformed_coordinates_is_refused_not_silently_restarted(client):
     """Devin #2529 round 8: a cursor carrying the RIGHT query fingerprint but
     unusable coordinates used to fall back to "from the start" — the one
@@ -561,13 +555,3 @@ def test_concurrent_first_boot_calls_yield_one_id(tmp_path, monkeypatch):
     assert all(results), "every caller must get a non-empty id"
     assert len(set(results)) == 1, f"concurrent first boots diverged: {set(results)}"
     assert (tmp_path / "state" / ".instance_id").read_text().strip() == results[0]
-
-
-def test_instance_id_configured_in_yaml_wins_over_the_persisted_file(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("AGNES_INSTANCE_ID", raising=False)
-    from app import instance_config
-
-    instance_config.reset_cache()
-    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: "configured-instance-id")
-    assert instance_config.get_instance_id() == "configured-instance-id"

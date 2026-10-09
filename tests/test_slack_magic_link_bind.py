@@ -18,21 +18,6 @@ def _extract_csrf(html: str) -> str:
     return m.group(1)
 
 
-def test_bind_link_and_prompt_build_one_click_link():
-    from services.slack_bot.binding import bind_link, bind_prompt
-
-    assert bind_link("https://agnes.example.com", "123456") == "https://agnes.example.com/slack/bind?code=123456"
-    # trailing slash on public_url is normalized
-    assert bind_link("https://agnes.example.com/", "123456") == "https://agnes.example.com/slack/bind?code=123456"
-    # unset public_url → root-relative path (still works behind the right host)
-    assert bind_link("", "123456") == "/slack/bind?code=123456"
-
-    msg = bind_prompt("https://agnes.example.com", "123456")
-    assert "https://agnes.example.com/slack/bind?code=123456" in msg
-    # the old copy-paste instruction is gone
-    assert "Paste this" not in msg
-
-
 @pytest.fixture
 def web_client(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

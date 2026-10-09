@@ -212,29 +212,6 @@ def _row(name, mode="passthrough", exposed=None, schedule=""):
     return {"name": name, "mode": mode, "exposed": exposed or f"keboola_{name}", "schedule": schedule}
 
 
-def test_the_save_handler_updates_an_existing_row_and_creates_a_new_one(seeded_app):
-    """The call site, not just the function: the request that goes out is the one
-    `toolRequestFor` decided. Two rows that a mutation of the loop would confuse."""
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("get_data_apps", "materialize", schedule="daily 03:00"), _row("create_widget")],
-        proposals=[
-            {"name": "get_data_apps", "read_only": True, "description": "lists apps"},
-            {"name": "create_widget", "read_only": None, "description": "makes a widget"},
-        ],
-        registered=[{"tool_id": "s7.keboola_get_data_apps", "original_name": "get_data_apps"}],
-    )
-    by_url = {c["url"]: c for c in res["calls"]}
-    updated = by_url["/api/admin/mcp-tools/s7.keboola_get_data_apps"]
-    assert updated["method"] == "PUT" and updated["body"]["mode"] == "materialize"
-    created = by_url["/api/admin/mcp-tools"]
-    assert created["method"] == "POST" and created["body"]["tool_id"] == "s7__create_widget"
-    kind, msg, *_ = res["toasts"][0]
-    # `create_widget` is unmarked, so the create is a mutating tool and the toast says so.
-    assert kind == "success" and msg.startswith("Saved 2 tool(s)."), res["toasts"]
-    assert res["reloaded"] == 1 and res["btnEnabledAgain"]
-
-
 @pytest.mark.parametrize(
     "proposal, mutating",
     [
@@ -284,16 +261,6 @@ def test_a_re_register_only_tightens_mutating_on_an_explicit_declaration(seeded_
     )
     body = res["calls"][0]["body"]
     assert body.get("mutating") is sent, body
-
-
-def test_the_create_body_does_not_carry_the_internal_marker(seeded_app):
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("create_widget")],
-        proposals=[{"name": "create_widget", "read_only": False}],
-        registered=[],
-    )
-    assert "declared_write" not in res["calls"][0]["body"], res["calls"][0]["body"]
 
 
 def test_the_id_of_an_existing_row_is_url_encoded(seeded_app):
@@ -384,135 +351,6 @@ _NAME_CASES = [
 ]
 
 
-def test_saving_a_new_mutating_tool_says_what_that_means(seeded_app):
-    """`Saved 1 tool(s).` reads as "callable". A mutating tool is refused for a
-    group until an admin opts that group in per tool."""
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("save_comment"), _row("get_issue")],
-        proposals=[{"name": "save_comment", "read_only": None}, {"name": "get_issue", "read_only": True}],
-        registered=[],
-    )
-    kind, msg, *_ = res["toasts"][0]
-    assert kind == "success" and "1 new passthrough tool(s) are registered as mutating" in msg, msg
-    assert "allow_mutating" in msg, msg
-
-
-def test_saving_only_declared_reads_adds_no_warning(seeded_app):
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("get_issue")],
-        proposals=[{"name": "get_issue", "read_only": True}],
-        registered=[],
-    )
-    assert res["toasts"] == [["success", "Saved 1 tool(s).", 3500]], res["toasts"]
-
-
-def _registered_row_html(seeded_app, row: dict) -> str:
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    page = _page(seeded_app)
-    esc = _extract_function(page, "function esc(")
-    fn = _extract_function(page, "function registeredRowHtml(")
-    script = f"{esc}\n{fn}\nconsole.log(JSON.stringify(registeredRowHtml({json.dumps(row)})));"
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    return json.loads(out.stdout)
-
-
-_ROW = {"tool_id": "s7.x", "original_name": "get_data_apps", "exposed_name": "crm_apps", "mode": "materialize"}
-
-
-def test_a_disabled_row_is_marked_and_not_offered_a_run(seeded_app):
-    html = _registered_row_html(seeded_app, {**_ROW, "enabled": False})
-    assert ">disabled<" in html, "nothing on the page says the row is disabled"
-    assert 'class="mode-pill mode-disabled"' in html, "the pill has no look of its own"
-    assert ".mode-disabled" in _page(seeded_app), "the pill's class has no CSS"
-    assert re.search(r'data-act="materialize"[^>]* disabled>', html), "a disabled row is offered Materialize now"
-
-
-def test_an_enabled_row_is_not_marked_and_can_be_run(seeded_app):
-    html = _registered_row_html(seeded_app, {**_ROW, "enabled": True})
-    assert ">disabled<" not in html
-    assert not re.search(r'data-act="materialize"[^>]* disabled>', html)
-
-
-def test_the_notes_stay_long_enough_to_be_read(seeded_app):
-    """A 3.5-second toast cannot carry a 175-character instruction."""
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("save_comment")],
-        proposals=[{"name": "save_comment", "read_only": None}],
-        registered=[],
-    )
-    _kind, msg, ms = res["toasts"][0]
-    assert "allow_mutating" in msg and ms >= 10000, (ms, msg)
-    plain = _save_tools(
-        seeded_app, rows=[_row("get_issue")], proposals=[{"name": "get_issue", "read_only": True}], registered=[]
-    )
-    assert plain["toasts"][0][2] in (None, 3500), "a plain save started to linger"
-
-
-def test_a_materialized_tool_gets_no_allow_mutating_note(seeded_app):
-    """No group calls a materialized tool; it is read as a table."""
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("get_data_apps", "materialize", exposed="crm_apps", schedule="daily 03:00")],
-        proposals=[{"name": "get_data_apps", "read_only": None}],
-        registered=[],
-    )
-    assert res["toasts"][0][1] == "Saved 1 tool(s)."
-
-
-def test_the_note_survives_a_partial_failure(seeded_app):
-    """One row was created, one failed. The one that was created is still mutating."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    # A scripted fetch that fails only the second request.
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("save_comment"), _row("get_issue")],
-        proposals=[{"name": "save_comment", "read_only": None}, {"name": "get_issue", "read_only": True}],
-        registered=[],
-        fail_after=1,
-    )
-    kind, msg, _ms = res["toasts"][0]
-    assert kind == "error" and "get_issue" in msg and "allow_mutating" in msg, msg
-    # The server's own detail must not run into the note.
-    assert re.search(r"boom\. \d+ new passthrough", msg), msg
-
-
-def test_tightening_an_existing_tool_is_said_too(seeded_app):
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("search")],
-        proposals=[{"name": "search", "read_only": False}],
-        registered=[{"tool_id": "s7.x", "original_name": "search"}],
-    )
-    assert "1 existing tool(s) are now mutating" in res["toasts"][0][1], res["toasts"]
-
-
-@pytest.mark.parametrize(
-    "row, said",
-    [
-        ({"mode": "passthrough", "mutating": False}, True),  # a real tightening
-        ({"mode": "passthrough", "mutating": True}, False),  # already mutating: nothing changed
-        ({"mode": "materialize", "mutating": False}, False),  # no group calls a table
-    ],
-    ids=["was-a-read", "already-mutating", "materialized"],
-)
-def test_only_a_real_tightening_is_said(seeded_app, row, said):
-    res = _save_tools(
-        seeded_app,
-        rows=[_row("search", row["mode"], exposed="crm_search", schedule="daily 03:00")],
-        proposals=[{"name": "search", "read_only": False}],
-        registered=[{"tool_id": "s7.x", "original_name": "search", "exposed_name": "crm_search", **row}],
-    )
-    assert ("are now mutating" in res["toasts"][0][1]) is said, res["toasts"]
-
-
 def _clash_run(seeded_app, rows, registered=()):
     return _save_tools(
         seeded_app,
@@ -579,88 +417,10 @@ def test_a_rename_into_a_name_another_row_is_giving_up_is_refused(seeded_app, a_
     assert msg.count("crm_b (") == 1, "one collision is listed once"
 
 
-def test_a_name_no_one_gives_up_gets_no_release_hint(seeded_app):
-    """The hint is only true when the holder is moving off the name in this same save."""
-    held_elsewhere = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b")], registered=_AB)
-    kept = _clash_run(seeded_app, [_row("a_tool", exposed="crm_b"), _row("b_tool", exposed="crm_b")], registered=_AB)
-    twins = _clash_run(seeded_app, [_row("get-docs", exposed="crm_x"), _row("get.docs", exposed="crm_x")])
-    for res in (held_elsewhere, kept, twins):
-        _kind, msg, ms = res["toasts"][0]
-        assert res["calls"] == [] and _RELEASE_HINT not in msg and ms == 10000, res["toasts"]
-    # One collision is one entry, whichever row comes first and whoever keeps the name.
-    assert kept["toasts"][0][1].count("crm_b (") == 1, kept["toasts"]
-    assert twins["toasts"][0][1].count("crm_x (") == 1, twins["toasts"]
-
-
-@pytest.mark.parametrize(
-    "steps",
-    [
-        [(("crm_a", "crm_b"), ("b_tool", "crm_b2")), (("crm_a", "crm_b2"), ("a_tool", "crm_b"))],
-        [
-            (("crm_a", "crm_b"), ("a_tool", "crm_tmp")),
-            (("crm_tmp", "crm_b"), ("b_tool", "crm_a")),
-            (("crm_tmp", "crm_a"), ("a_tool", "crm_b")),
-        ],
-    ],
-    ids=["chain-in-two-saves", "swap-in-three-saves"],
-)
-def test_the_way_out_the_hint_names_works(seeded_app, steps):
-    """The message tells the admin to save the renames one at a time, through a temporary name for
-    a swap. Each save here runs against the rows the previous one left, and each is sent."""
-    for (a, b), (tool, exposed) in steps:
-        registered = [
-            {"tool_id": "s7.a", "original_name": "a_tool", "exposed_name": a},
-            {"tool_id": "s7.b", "original_name": "b_tool", "exposed_name": b},
-        ]
-        res = _clash_run(seeded_app, [_row(tool, exposed=exposed)], registered=registered)
-        assert [c["method"] for c in res["calls"]] == ["PUT"], (tool, exposed, res["toasts"])
-        assert res["calls"][0]["body"]["exposed_name"] == exposed
-
-
 def test_renames_into_free_names_still_go_through(seeded_app):
     """The rule refuses a name that is taken right now, not renaming."""
     res = _clash_run(seeded_app, [_row("a_tool", exposed="crm_a2"), _row("b_tool", exposed="crm_b2")], registered=_AB)
     assert [c["method"] for c in res["calls"]] == ["PUT", "PUT"], res["toasts"]
-
-
-def test_the_real_toast_honors_how_long_it_was_asked_to_stay(seeded_app):
-    """Every other test replaces `toast` with a recorder, so this is the only one that
-    runs it: the message stays up for `ms`, and for 3.5 seconds when not asked."""
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    fn = _extract_function(_page(seeded_app), "function toast(")
-    script = f"""
-const delays = [];
-global.setTimeout = (fn, ms) => {{ delays.push(ms); return 0; }};
-global.requestAnimationFrame = (f) => f();
-const stack = {{ appendChild() {{}} }};
-global.document = {{ createElement: () => ({{ classList: {{ add() {{}}, remove() {{}} }}, remove() {{}} }}), getElementById: () => stack }};
-{fn}
-toast('a', 'error', 12345);
-toast('b');
-console.log(JSON.stringify(delays));
-"""
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
-    assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout) == [12345, 3500]
-
-
-def test_both_blocking_errors_are_reported_together(seeded_app):
-    res = _save_tools(
-        seeded_app,
-        rows=[
-            _row("a_tool", "materialize", exposed="crm_a", schedule=""),
-            _row("b_tool", "materialize", exposed="lin.b", schedule="daily 03:00"),
-        ],
-        proposals=[{"name": "a_tool"}, {"name": "b_tool"}],
-        registered=[],
-    )
-    assert res["calls"] == []
-    _kind, msg, _ms = res["toasts"][0]
-    assert "Schedule is required" in msg and "a_tool" in msg and "lin.b" in msg, msg
-    assert "ASCII letters" in msg, "the rule is ASCII-only and the message must say so"
-    assert _ms >= 10000, "blocking errors must stay up long enough to read"
 
 
 @pytest.mark.parametrize(

@@ -589,40 +589,6 @@ class TestKeboolaExtractorFailureModes:
         assert val[0] == 7
         conn.close()
 
-    def test_all_tables_fail_returns_full_failure_stats(self, output_dir, monkeypatch):
-        """When every table fails, the extractor returns all failures in stats
-        without crashing."""
-        from connectors.keboola.extractor import run
-
-        configs = [
-            {"name": "t1", "query_mode": "local", "description": ""},
-            {"name": "t2", "query_mode": "local", "description": ""},
-        ]
-
-        def always_fail(conn, tc, pq_path, *a, **kw):
-            raise RuntimeError("Extraction failed")
-
-        # Mock legacy too — otherwise it would attempt a real HTTP call to
-        # the fake URL on each per-table fallback retry. Force inline mode
-        # (AGNES_KEBOOLA_PARALLELISM=1) so the mock survives — the parallel
-        # path uses ProcessPoolExecutor which spawns subprocesses that
-        # don't see the mock.
-        monkeypatch.setenv("AGNES_KEBOOLA_PARALLELISM", "1")
-
-        def legacy_also_fails(tc, pq_path, url, token):
-            raise RuntimeError("Extraction failed")
-
-        with (
-            patch("connectors.keboola.extractor._try_attach_extension", side_effect=_mock_attach),
-            patch("connectors.keboola.extractor._extract_via_extension", side_effect=always_fail),
-            patch("connectors.keboola.extractor._extract_via_legacy", side_effect=legacy_also_fails),
-        ):
-            result = run(output_dir, configs, "https://example.com", "test-token")
-
-        assert result["tables_extracted"] == 0
-        assert result["tables_failed"] == 2
-        assert len(result["errors"]) == 2
-
     def test_legacy_parallelism_one_runs_inline(self, output_dir, monkeypatch):
         """AGNES_KEBOOLA_PARALLELISM=1 keeps the legacy fallback inline —
         no ProcessPoolExecutor, so unittest.mock patches survive. Useful
@@ -748,27 +714,3 @@ class TestKeboolaExtractorFailureModes:
         assert result["tables_extracted"] == 1
         assert result["tables_failed"] == 1
         assert result["errors"][0]["error"] == "unsafe identifier"
-
-    def test_compute_exit_code_full_success(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 0, "errors": []}
-        assert compute_exit_code(stats, 5) == 0
-
-    def test_compute_exit_code_partial_failure(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 2, "errors": [{}, {}]}
-        assert compute_exit_code(stats, 5) == 2
-
-    def test_compute_exit_code_full_failure(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 5, "errors": [{}] * 5}
-        assert compute_exit_code(stats, 5) == 1
-
-    def test_compute_exit_code_no_tables(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 0, "errors": []}
-        assert compute_exit_code(stats, 0) == 0

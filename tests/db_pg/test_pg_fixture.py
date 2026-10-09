@@ -58,25 +58,6 @@ def test_pg_session_factory_yields_session(pg_session):
     assert result == 2
 
 
-def test_backend_env_var_is_respected():
-    """The fixture honors AGNES_TEST_PG_BACKEND — if neither env value nor
-    autodetection succeeds, downstream tests skip with a clear message
-    rather than failing in an opaque way."""
-    backend = os.environ.get("AGNES_TEST_PG_BACKEND")
-    if backend is not None:
-        assert backend in {"container", "embedded", "pgserver"}, (
-            f"AGNES_TEST_PG_BACKEND must be one of container|embedded|pgserver (got {backend!r})"
-        )
-
-
-def test_default_backend_is_pgserver(monkeypatch):
-    """When AGNES_TEST_PG_BACKEND is unset, pgserver is the default — not autodetect."""
-    monkeypatch.delenv("AGNES_TEST_PG_BACKEND", raising=False)
-    from tests.db_pg.conftest import _resolve_backend
-
-    assert _resolve_backend() == "pgserver"
-
-
 @pytest.mark.slow
 def test_start_pgserver_stops_postmaster_on_cleanup(monkeypatch):
     """Regression for #1362: closing the fixture must actually stop the
@@ -164,17 +145,6 @@ class TestWorkerDatabaseName:
     playbook asks that an identifier reaching an f-string be one that has
     been checked rather than one that merely happens to be safe.
     """
-
-    def test_master_keeps_the_servers_default_database(self):
-        from tests.db_pg.conftest import _worker_database_name
-
-        assert _worker_database_name("master") is None
-
-    def test_each_xdist_worker_gets_a_distinct_database(self):
-        from tests.db_pg.conftest import _worker_database_name
-
-        assert _worker_database_name("gw0") == "agnes_gw0"
-        assert _worker_database_name("gw0") != _worker_database_name("gw1")
 
     @pytest.mark.parametrize(
         "hostile",

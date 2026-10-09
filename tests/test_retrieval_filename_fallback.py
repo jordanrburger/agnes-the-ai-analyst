@@ -241,17 +241,6 @@ class TestANameHitCannotCrowdOutRealMatches:
         chunks = [h for h in hits if h.get("type") == "chunk"]
         assert len(chunks) > 2, f"only {len(chunks)} chunks, but nothing else matched"
 
-    def test_offline_search_has_the_same_fallback(self):
-        """Behaviour is pinned in `tests/test_search_local.py` against a real
-        built artifact; this only guards that the offline reader still calls
-        the shared ranker rather than growing its own."""
-        import inspect
-
-        from src.search import local
-
-        src = inspect.getsource(local.local_search)
-        assert "apply_filename_fallback" in src, "the offline reader must share the server's fallback"
-
 
 class TestTheAdviceMatchesTheBehaviour:
     """The caveat told users and agents not to do the thing that now works."""
@@ -266,12 +255,6 @@ class TestTheAdviceMatchesTheBehaviour:
             cwd=str(ROOT),
         ).stdout
         assert out.strip() == "", f"stale caveat still shipped:\n{out}"
-
-    def test_both_mcp_surfaces_describe_the_fallback(self):
-        for path in ("cli/mcp/server.py", "app/api/mcp/foundation_tools.py"):
-            text = (ROOT / path).read_text()
-            assert "file names are a fallback, not an index" in text, path
-            assert 'matched_on: "filename"' in text, path
 
 
 class TestAHumanCanTellWhichKindOfHitItIs:

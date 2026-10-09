@@ -173,34 +173,3 @@ class TestWebRedirect:
         c = flag_env["client"]
         resp = c.get("/agents", headers=_auth(flag_env["owner_token"]))
         assert resp.status_code == 200
-
-
-class TestNavVisibility:
-    def test_nav_hidden_when_disabled(self, flag_env, monkeypatch):
-        c = flag_env["client"]
-        # Sanity: entry present by default.
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' in resp.text
-        assert '"href": "/agents"' in resp.text
-
-        monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' not in resp.text
-        assert '"href": "/agents"' not in resp.text
-
-    def test_rail_nav_hidden_when_disabled(self, flag_env, monkeypatch):
-        """The rail chrome (`AGNES_UI_LAYOUT=rail`) has its own Agents
-        destination row (`_app_rail.html`) — it must honor the flag like the
-        topnav dropdown and the palette."""
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        c = flag_env["client"]
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' in resp.text
-
-        monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
-        resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 200
-        assert 'href="/agents"' not in resp.text

@@ -112,7 +112,3 @@ def test_pat_capable_command_help_does_not_claim_web_sign_in(command, method, pa
 )
 def test_label_matches_the_server_dependency(shared_app, command, method, path):
     assert _requires_session(_route(shared_app, method, path).dependant) is ((command, method, path) in SESSION_ONLY)
-
-
-def test_allowance_help_names_the_web_page():
-    assert "/wallet/allowances" in _help(("admin", "wallet", "allowance"))

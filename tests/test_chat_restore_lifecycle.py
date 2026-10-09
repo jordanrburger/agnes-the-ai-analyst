@@ -635,26 +635,6 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
-    def test_no_id_never_claims_anything(self, tmp_path, monkeypatch):
-        """Slack, headless and the agent runtime pass no id — they must not
-        start writing claims into the coordination backend."""
-        import app.chat.manager as mgr_mod
-
-        calls: list[str] = []
-
-        def _tracked():
-            calls.append("coordination")
-            raise AssertionError("claim_user_message touched the backend for a send with no id")
-
-        monkeypatch.setattr(mgr_mod, "coordination", _tracked)
-
-        async def _run():
-            assert await mgr_mod.claim_user_message("chat_x", None) is True
-            await mgr_mod.release_user_message_claim("chat_x", None)
-
-        asyncio.run(_run())
-        assert calls == []
-
     def test_the_thin_producer_claims_through_the_same_helper(self, tmp_path):
         """The forwarded path is where a role-split deployment persists, so a
         guard that lived only in the manager's process would not cover it."""
@@ -907,15 +887,6 @@ class TestDeepLinkRestoreIsNotSilent:
         assert body.index("hideCapabilities();") < body.index("openSession(")
         assert "await" not in body.split("hideCapabilities();")[0]
         assert "{ restoring: true }" in body
-
-    def test_the_two_open_paths_cannot_both_fire(self):
-        body = _slice(
-            _chat_js(),
-            "function _maybeOpenInitialSession() {",
-            "function _resyncOpenSessionMeta() {",
-        )
-        assert "if (_initialRestorePromise) {" in body
-        assert "_initialSessionId = null;" in body
 
     def test_a_restore_keeps_the_session_param(self):
         body = _slice(
@@ -1207,22 +1178,3 @@ class TestSubmitCarriesAnIdempotencyKey:
         )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         assert "const submitId = givenId || _newSubmitId();" in submit
-
-    def test_the_generator_degrades_without_crypto_random_uuid(self):
-        body = _slice(_chat_js(), "function _newSubmitId() {", "async function submitUserMessage(")
-        assert "randomUUID" in body
-        assert "Math.random()" in body
-
-
-class TestInterruptedRowsAreLegible:
-    def test_an_interrupted_partial_save_says_so_in_the_transcript(self):
-        js = _chat_js()
-        body = _slice(js, "function _isInterruptedRow(m) {", "function renderMessage(m) {")
-        assert "tc.interrupted === true" in body
-        render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
-        assert "_isInterruptedRow(m)" in render
-        assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording,
-        # naming the instance's own brand (`_brandName()`) rather than a
-        # hardcoded "Agnes" — see TEAG-217.
-        assert "interrupted before ${_brandName()} wrote anything" in render

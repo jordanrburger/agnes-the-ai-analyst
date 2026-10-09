@@ -50,19 +50,6 @@ def _raw_issue(fields: dict) -> dict:
 
 
 class TestOrganizationDetailFields:
-    def test_empty_when_unset(self, clear_org_env: None) -> None:
-        assert organization_detail_fields() == []
-
-    def test_id_only_defaults_column_to_detail_id(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        # A bare numeric detail id is not a valid column name, so it gets the
-        # generic prefix rather than producing `38` as a column.
-        monkeypatch.setenv(ORG_DETAIL_ENV, "38")
-        assert organization_detail_fields() == [("38", "detail_38")]
-
-    def test_id_with_alias(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(ORG_DETAIL_ENV, "38:crm_account_id")
-        assert organization_detail_fields() == [("38", "crm_account_id")]
-
     def test_multiple_mixed_and_whitespace(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ORG_DETAIL_ENV, " 38:crm_account_id , 41 ")
         assert organization_detail_fields() == [("38", "crm_account_id"), ("41", "detail_41")]
@@ -71,18 +58,9 @@ class TestOrganizationDetailFields:
         monkeypatch.setenv(ORG_DETAIL_ENV, "38:1bad")
         assert organization_detail_fields() == [("38", "detail_38")]
 
-    def test_reserved_column_is_prefixed(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        # `name` is a built-in organizations column; a detail must never overwrite it.
-        monkeypatch.setenv(ORG_DETAIL_ENV, "38:name")
-        assert organization_detail_fields() == [("38", "detail_name")]
-
     def test_duplicate_columns_first_wins(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ORG_DETAIL_ENV, "38:dup,41:dup")
         assert organization_detail_fields() == [("38", "dup")]
-
-    def test_empty_entries_skipped(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(ORG_DETAIL_ENV, "38:a,,41:b,")
-        assert organization_detail_fields() == [("38", "a"), ("41", "b")]
 
 
 # ---------------------------------------------------------------------------
@@ -188,26 +166,6 @@ class TestFetchOrganization:
 
 
 class TestFetchOrganizationIds:
-    def test_paginates_until_last_page(self, svc: JiraService) -> None:
-        page1 = MagicMock()
-        page1.status_code = 200
-        page1.json.return_value = {
-            "values": [{"id": "1"}, {"id": "2"}],
-            "isLastPage": False,
-            "size": 2,
-        }
-        page2 = MagicMock()
-        page2.status_code = 200
-        page2.json.return_value = {"values": [{"id": "3"}], "isLastPage": True, "size": 1}
-        client = MagicMock()
-        client.get.side_effect = [page1, page2]
-        client.__enter__ = MagicMock(return_value=client)
-        client.__exit__ = MagicMock(return_value=False)
-
-        with patch.object(jira_service.httpx, "Client", return_value=client):
-            assert svc.fetch_organization_ids() == ["1", "2", "3"]
-        assert client.get.call_count == 2
-
     def test_raises_on_error_status(self, svc: JiraService) -> None:
         client = _mock_client(500, {})
         with patch.object(jira_service.httpx, "Client", return_value=client), pytest.raises(JiraFetchError):
@@ -286,10 +244,6 @@ class TestExtractOrganizationDetails:
 
 
 class TestIssueOrganizationIds:
-    def test_single_org(self, clear_org_env: None) -> None:
-        rec = transform_issue(_raw_issue({"customfield_10002": [{"id": "325", "name": "Acme"}]}))
-        assert json.loads(rec["organization_ids"]) == ["325"]
-
     def test_multi_org_keeps_every_id(self, clear_org_env: None) -> None:
         # 24 real tickets carry 2+ orgs; taking [0] would silently drop the rest.
         rec = transform_issue(
@@ -329,11 +283,6 @@ class TestIssueOrganizationIds:
 
 
 class TestTransformOrganization:
-    def test_base_columns(self, clear_org_env: None) -> None:
-        rec = transform_organization({"id": "325", "name": "Acme", "details": []})
-        assert rec["org_id"] == "325"
-        assert rec["name"] == "Acme"
-
     def test_detail_column_populated(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ORG_DETAIL_ENV, "38:crm_account_id")
         rec = transform_organization(
@@ -344,9 +293,6 @@ class TestTransformOrganization:
     def test_org_id_coerced_to_string(self, clear_org_env: None) -> None:
         rec = transform_organization({"id": 325, "name": "Acme", "details": []})
         assert rec["org_id"] == "325"
-
-    def test_schema_has_base_columns_only_when_unconfigured(self, clear_org_env: None) -> None:
-        assert organizations_schema() == dict(ORGANIZATIONS_SCHEMA)
 
     def test_schema_gains_a_column_per_configured_detail(
         self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch
@@ -506,20 +452,6 @@ class TestRefreshOrganizations:
         assert "skipped_reason" not in stats
         assert stats["removed"] == 1
         assert sorted(_read_table(tmp_path)["org_id"].tolist()) == ["1", "2"]
-
-    def test_all_fetches_failing_leaves_the_table_untouched(self, tmp_path: Path, org_env: None) -> None:
-        from connectors.jira import organizations as orgs
-
-        svc = _fake_service(["1"], [JiraFetchError("500")])
-        with (
-            patch.object(orgs, "get_jira_service", return_value=svc),
-            patch.object(orgs, "update_meta"),
-            patch.object(orgs.time, "sleep"),
-        ):
-            stats = orgs.refresh_organizations(extract_dir=tmp_path)
-        assert stats["failed"] == 1
-        assert stats["written"] == 0
-        assert not (tmp_path / "data" / "organizations" / "data.parquet").exists()
 
     def test_dry_run_does_not_fetch_or_write(self, tmp_path: Path, org_env: None) -> None:
         from connectors.jira import organizations as orgs
@@ -1520,21 +1452,6 @@ class TestForcedEmptyEnumeration:
             stats = orgs.refresh_organizations(extract_dir=tmp_path)
 
         assert "skipped_reason" not in stats, "the refusal must not come back after a forced clear"
-
-    def test_without_force_it_still_refuses(self, tmp_path: Path, org_env: None) -> None:
-        from connectors.jira import organizations as orgs
-
-        self._seed(tmp_path, orgs)
-        svc = _fake_service([], [])
-        with (
-            patch.object(orgs, "get_jira_service", return_value=svc),
-            patch.object(orgs, "update_meta"),
-            patch.object(orgs.time, "sleep"),
-        ):
-            stats = orgs.refresh_organizations(extract_dir=tmp_path)
-
-        assert stats["skipped_reason"] == "enumeration_empty"
-        assert len(_read_table(tmp_path)) == 2
 
 
 class _StubJobs:

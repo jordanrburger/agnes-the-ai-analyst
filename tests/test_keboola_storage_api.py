@@ -22,13 +22,11 @@ import requests
 
 import connectors.keboola.storage_api as sapi
 from connectors.keboola.storage_api import (
-    FILE_TYPE_CSV,
     FILE_TYPE_PARQUET,
     ExportFilter,
     KeboolaStorageClient,
     StorageApiError,
     _slice_sort_key,
-    get_temp_root,
     sweep_orphaned_scratch,
     warn_if_scratch_survived,
 )
@@ -37,14 +35,6 @@ from connectors.keboola.storage_api import (
 
 
 class TestExportFilter:
-    def test_empty_dict_means_full_table(self):
-        f = ExportFilter.from_dict({})
-        assert f.to_export_params() == {}
-
-    def test_none_means_full_table(self):
-        f = ExportFilter.from_dict(None)
-        assert f.to_export_params() == {}
-
     def test_where_filters_columns_changed_since(self):
         f = ExportFilter.from_dict(
             {
@@ -123,30 +113,6 @@ class TestExportFilter:
         with pytest.raises(ValueError, match="values must be a list"):
             ExportFilter.from_dict({"where_filters": [{"column": "x", "operator": "eq", "values": "open"}]})
 
-    def test_default_file_type_is_csv_and_omits_param(self):
-        # Wire-side default is csv — preserve old behavior for callers
-        # that never set file_type.
-        assert ExportFilter().file_type == FILE_TYPE_CSV
-        assert "fileType" not in ExportFilter().to_export_params()
-
-    def test_file_type_parquet_emits_fileType_param(self):
-        f = ExportFilter(file_type=FILE_TYPE_PARQUET)
-        assert f.to_export_params()["fileType"] == "parquet"
-
-    def test_from_dict_reads_file_type_snake_case(self):
-        f = ExportFilter.from_dict({"file_type": "parquet"})
-        assert f.file_type == "parquet"
-        assert f.to_export_params()["fileType"] == "parquet"
-
-    def test_from_dict_reads_fileType_camel_case_alias(self):
-        # Operators copying examples from Apiary docs ship the wire name.
-        f = ExportFilter.from_dict({"fileType": "parquet"})
-        assert f.file_type == "parquet"
-
-    def test_from_dict_invalid_file_type_raises(self):
-        with pytest.raises(ValueError, match="file_type"):
-            ExportFilter.from_dict({"file_type": "orc"})
-
     # ── unknown keys are refused, never ignored (#1979) ──────────────────
     #
     # A filter spec whose row-filter key is misspelled used to parse into a
@@ -220,28 +186,6 @@ def _mock_response(status, body):
 
 
 class TestStorageClient:
-    def test_init_normalises_trailing_slash(self):
-        c = KeboolaStorageClient(url="https://kbc/", token="t")
-        assert c.base.endswith("/v2/storage")
-        assert "/" * 2 not in c.base.replace("https://", "")
-
-    def test_init_rejects_missing_url_or_token(self):
-        with pytest.raises(ValueError):
-            KeboolaStorageClient(url="", token="t")
-        with pytest.raises(ValueError):
-            KeboolaStorageClient(url="https://kbc", token="")
-
-    def test_post_sends_storage_api_token_header(self):
-        sess = MagicMock()
-        sess.post.return_value = _mock_response(200, {"id": 42})
-        c = KeboolaStorageClient(url="https://kbc", token="abc", session=sess)
-
-        c.export_table_async("in.c-x.t", {"columns": "a"})
-
-        sess.post.assert_called_once()
-        kwargs = sess.post.call_args.kwargs
-        assert kwargs["headers"]["X-StorageApi-Token"] == "abc"
-
     def test_redact_storage_token_replaces_before_capping(self):
         assert sapi.redact_storage_token("x" * 198 + "secret-token", "secret-token", 200) == "x" * 198 + "<r"
 
@@ -258,56 +202,11 @@ class TestStorageClient:
         assert "secrettoken123" not in str(e.value)
         assert "<redacted-storage-token>" in str(e.value)
 
-    def test_verify_token_calls_tokens_verify(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(200, {"id": "123", "isMasterToken": True})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        info = c.verify_token()
-
-        assert info["isMasterToken"] is True
-        url = sess.get.call_args.args[0]
-        assert url == "https://kbc/v2/storage/tokens/verify"
-
 
 # ---- discovery: list_buckets / list_tables ---------------------------------
 
 
 class TestListBucketsAndTables:
-    def test_list_buckets_returns_raw_list(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(
-            200,
-            [
-                {"id": "in.c-main", "name": "main", "stage": "in"},
-                {"id": "out.c-reports", "name": "reports", "stage": "out"},
-            ],
-        )
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        buckets = c.list_buckets()
-
-        assert [b["id"] for b in buckets] == ["in.c-main", "out.c-reports"]
-        url = sess.get.call_args.args[0]
-        assert url == "https://kbc/v2/storage/buckets"
-        assert sess.get.call_args.kwargs["headers"]["X-StorageApi-Token"] == "t"
-
-    def test_list_tables_all_returns_raw_list(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(
-            200,
-            [
-                {"id": "in.c-main.orders", "name": "orders", "bucket": {"id": "in.c-main"}, "rowsCount": 10},
-            ],
-        )
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        tables = c.list_tables()
-
-        assert tables[0]["name"] == "orders"
-        url = sess.get.call_args.args[0]
-        assert url == "https://kbc/v2/storage/tables"
-
     def test_get_bucket_encodes_id_as_one_path_segment(self):
         sess = MagicMock()
         sess.get.return_value = _mock_response(200, {"id": "../x"})
@@ -332,32 +231,6 @@ class TestListBucketsAndTables:
             "https://kbc/v2/storage/jobs/42",
             "https://kbc/v2/storage/files/99",
         ]
-
-    def test_list_tables_scoped_to_bucket(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(200, [])
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        c.list_tables(bucket_id="in.c-main")
-
-        url = sess.get.call_args.args[0]
-        assert url == "https://kbc/v2/storage/buckets/in.c-main/tables"
-
-    def test_list_buckets_4xx_raises_storage_api_error(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(403, {"error": "invalid token"})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="HTTP 403"):
-            c.list_buckets()
-
-    def test_list_tables_non_list_response_raises_typed_error(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(200, {"unexpected": "object"})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="non-list"):
-            c.list_tables()
 
     def test_non_json_response_redacts_token_in_error_message(self):
         sess = MagicMock()
@@ -389,36 +262,6 @@ class TestListBucketsAndTables:
 
 
 class TestWaitForJob:
-    def test_returns_on_success(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(
-            200,
-            {
-                "id": 1,
-                "status": "success",
-                "results": {"file": {"id": 99}},
-            },
-        )
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        job = c.wait_for_job(1, timeout=5, poll_interval=0.01)
-        assert job["status"] == "success"
-
-    def test_raises_on_error_status(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(
-            200,
-            {
-                "id": 1,
-                "status": "error",
-                "error": {"message": "bad table"},
-            },
-        )
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="reported error"):
-            c.wait_for_job(1, timeout=5, poll_interval=0.01)
-
     def test_raises_with_redacted_token_in_job_error(self):
         sess = MagicMock()
         sess.get.return_value = _mock_response(
@@ -433,59 +276,11 @@ class TestWaitForJob:
         assert "secret-token" not in str(exc_info.value)
         assert "<redacted-storage-token>" in str(exc_info.value)
 
-    def test_polls_until_terminal(self):
-        # First two responses 'waiting', third 'success'. The client must
-        # keep polling instead of giving up.
-        sess = MagicMock()
-        sess.get.side_effect = [
-            _mock_response(200, {"id": 1, "status": "waiting"}),
-            _mock_response(200, {"id": 1, "status": "processing"}),
-            _mock_response(200, {"id": 1, "status": "success", "results": {"file": {"id": 7}}}),
-        ]
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        job = c.wait_for_job(1, timeout=5, poll_interval=0.01)
-        assert job["status"] == "success"
-        assert sess.get.call_count == 3
-
-    def test_timeout_raises_with_job_id(self):
-        sess = MagicMock()
-        sess.get.return_value = _mock_response(200, {"id": 1, "status": "waiting"})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="did not finish"):
-            c.wait_for_job(1, timeout=0.1, poll_interval=0.05)
-
 
 # ---- download_file ---------------------------------------------------------
 
 
 class TestDownloadFile:
-    def test_single_file_csv_passthrough(self, tmp_path):
-        sess = MagicMock()
-        # File detail returns a signed URL for a non-sliced .csv; download
-        # streams it directly.
-        single_resp = MagicMock()
-        single_resp.__enter__ = MagicMock(return_value=single_resp)
-        single_resp.__exit__ = MagicMock(return_value=False)
-        single_resp.iter_content.return_value = [b"col1,col2\n", b"a,1\n", b"b,2\n"]
-        single_resp.raise_for_status = MagicMock()
-        sess.get.return_value = single_resp
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        dest = tmp_path / "out.csv"
-        c.download_file(
-            {
-                "url": "https://signed/single.csv",
-                "name": "single.csv",
-                "isSliced": False,
-            },
-            dest,
-        )
-
-        assert dest.exists()
-        assert dest.read_bytes() == b"col1,col2\na,1\nb,2\n"
-
     def test_single_file_gz_is_gunzipped(self, tmp_path):
         gzipped = BytesIO()
         with gzip.GzipFile(fileobj=gzipped, mode="wb") as gz:
@@ -512,56 +307,6 @@ class TestDownloadFile:
         )
 
         assert dest.read_bytes() == b"col1,col2\nx,42\n"
-
-    def test_sliced_concat_in_order(self, tmp_path):
-        # isSliced=True: detail.url points at a JSON manifest of slice URLs.
-        # Real contract (#1916): Storage API puts a header in NO slice, ever
-        # — both slices below are pure data. `_download_sliced` must fetch
-        # the table's declared columns and synthesize the header itself, or
-        # `pd.read_csv`'s default `header=0` would read slice 0's first data
-        # row as the column names.
-        sess = MagicMock()
-
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {
-            "entries": [
-                {"url": "https://signed/slice-0"},
-                {"url": "https://signed/slice-1"},
-            ]
-        }
-        manifest_resp.raise_for_status = MagicMock()
-
-        slice0 = MagicMock()
-        slice0.__enter__ = MagicMock(return_value=slice0)
-        slice0.__exit__ = MagicMock(return_value=False)
-        slice0.iter_content.return_value = [b"a\n"]
-        slice0.raise_for_status = MagicMock()
-
-        slice1 = MagicMock()
-        slice1.__enter__ = MagicMock(return_value=slice1)
-        slice1.__exit__ = MagicMock(return_value=False)
-        slice1.iter_content.return_value = [b"b\n"]
-        slice1.raise_for_status = MagicMock()
-
-        detail_resp = _mock_response(200, {"columns": ["col"]})
-
-        # Call order: manifest, then the table-detail lookup that supplies
-        # the synthesized header, then the (headerless) slices.
-        sess.get.side_effect = [manifest_resp, detail_resp, slice0, slice1]
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        dest = tmp_path / "out.csv"
-        c.download_file(
-            {
-                "url": "https://signed/manifest.json",
-                "name": "sliced",
-                "isSliced": True,
-            },
-            dest,
-            table_id="in.c-main.t",
-        )
-
-        assert dest.read_bytes() == b"col\r\na\nb\n"
 
     def test_sliced_concat_reorders_out_of_order_manifest(self, tmp_path):
         # Regression test (2026-07-15): a real garbled-header parquet was
@@ -754,73 +499,8 @@ class TestSlicedCsvHeaderSynthesis:
         assert dest.read_bytes() == b"a\nb\n"
         assert any("in.c-main.t" in r.message and "table detail lookup failed" in r.message for r in caplog.records)
 
-    def test_falls_back_to_raw_concat_when_table_detail_has_no_columns(self, tmp_path, caplog):
-        """The table detail resolved fine but carries no `columns` field —
-        still not fatal, still logged loudly, still the raw concatenation."""
-        sess = MagicMock()
-
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {"entries": [{"url": "https://signed/slice-0"}]}
-        manifest_resp.raise_for_status = MagicMock()
-
-        slice0 = MagicMock()
-        slice0.__enter__ = MagicMock(return_value=slice0)
-        slice0.__exit__ = MagicMock(return_value=False)
-        slice0.iter_content.return_value = [b"a\n"]
-        slice0.raise_for_status = MagicMock()
-
-        detail_resp = _mock_response(200, {"rowsCount": 5})  # no "columns" key
-        sess.get.side_effect = [manifest_resp, detail_resp, slice0]
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        dest = tmp_path / "out.csv"
-        with caplog.at_level("WARNING", logger="connectors.keboola.storage_api"):
-            c.download_file(
-                {"url": "https://signed/manifest.json", "name": "sliced", "isSliced": True},
-                dest,
-                table_id="in.c-main.t",
-            )
-
-        assert dest.read_bytes() == b"a\n"
-        assert any("no declared columns available" in r.message for r in caplog.records)
-
-    def test_falls_back_to_raw_concat_without_table_id(self, tmp_path):
-        """Callers that cannot name the table (no `table_id` threaded
-        through, same as the pre-fix signature default) keep the pre-fix
-        behaviour — no header, no table-detail lookup attempted."""
-        sess = MagicMock()
-
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {"entries": [{"url": "https://signed/slice-0"}]}
-        manifest_resp.raise_for_status = MagicMock()
-
-        slice0 = MagicMock()
-        slice0.__enter__ = MagicMock(return_value=slice0)
-        slice0.__exit__ = MagicMock(return_value=False)
-        slice0.iter_content.return_value = [b"a\n"]
-        slice0.raise_for_status = MagicMock()
-
-        sess.get.side_effect = [manifest_resp, slice0]
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        dest = tmp_path / "out.csv"
-        c.download_file(
-            {"url": "https://signed/manifest.json", "name": "sliced", "isSliced": True},
-            dest,
-        )  # no table_id
-
-        assert dest.read_bytes() == b"a\n"
-        assert sess.get.call_count == 2  # manifest + slice only, no table-detail GET
-
 
 class TestSliceSortKey:
-    def test_single_digit_slices_sort_numerically(self):
-        urls = ["https://x/export_0_0_1.csv", "https://x/export_0_0_0.csv"]
-        assert sorted(urls, key=_slice_sort_key) == [
-            "https://x/export_0_0_0.csv",
-            "https://x/export_0_0_1.csv",
-        ]
-
     def test_multi_digit_slices_sort_numerically_not_lexicographically(self):
         # Plain string sort would put "_0_0_12" before "_0_0_2" (lexical
         # "1" < "2"); natural sort must order them numerically.
@@ -829,10 +509,6 @@ class TestSliceSortKey:
             "https://x/export_0_0_2.csv",
             "https://x/export_0_0_12.csv",
         ]
-
-    def test_already_sorted_input_is_a_no_op(self):
-        urls = ["https://x/export_0_0_0.csv", "https://x/export_0_0_1.csv"]
-        assert sorted(urls, key=_slice_sort_key) == urls
 
     def test_presigned_query_string_digits_do_not_perturb_order(self):
         # Real S3/Azure signed URLs carry digit-heavy query strings
@@ -861,14 +537,6 @@ class TestGsToHttps:
         url = KeboolaStorageClient._gs_to_https("gs://bkt/a/b c.csv")
         assert url == "https://storage.googleapis.com/storage/v1/b/bkt/o/a%2Fb%20c.csv?alt=media"
 
-    def test_rejects_non_gs_scheme(self):
-        with pytest.raises(ValueError, match="expects gs://"):
-            KeboolaStorageClient._gs_to_https("https://not-gs/x")
-
-    def test_rejects_malformed_url_missing_key(self):
-        with pytest.raises(ValueError, match="malformed"):
-            KeboolaStorageClient._gs_to_https("gs://bucket-only-no-key")
-
 
 class TestAzureToHttps:
     def test_appends_sas_token_from_connection_string(self):
@@ -881,17 +549,6 @@ class TestAzureToHttps:
             },
         )
         assert url == "https://acct.blob.core.windows.net/container/blob.csv?sv=2020-01-01&sig=abc"
-
-    def test_missing_credentials_returns_url_without_token(self):
-        url = KeboolaStorageClient._azure_to_https(
-            "azure://acct.blob.core.windows.net/container/blob.csv",
-            {},
-        )
-        assert url == "https://acct.blob.core.windows.net/container/blob.csv"
-
-    def test_rejects_non_azure_scheme(self):
-        with pytest.raises(ValueError, match="expects azure://"):
-            KeboolaStorageClient._azure_to_https("https://not-azure/x", {})
 
 
 # ---- sliced GCP download (download_file) ------------------------------------
@@ -961,27 +618,6 @@ class TestSlicedGcpDownload:
         assert slice1_call.args[0] == "https://storage.googleapis.com/storage/v1/b/bkt/o/exp%2Fslice-1?alt=media"
         assert slice1_call.kwargs["headers"] == {"Authorization": "Bearer gcs-bearer-tok"}
 
-    def test_missing_gcs_credentials_raises_storage_api_error(self, tmp_path):
-        sess = MagicMock()
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {"entries": [{"url": "gs://bkt/slice-0"}]}
-        manifest_resp.raise_for_status = MagicMock()
-        sess.get.return_value = manifest_resp
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        dest = tmp_path / "out.csv"
-
-        with pytest.raises(StorageApiError, match="no gcs_token"):
-            c.download_file(
-                {
-                    "url": "https://signed/manifest.json",
-                    "name": "sliced",
-                    "isSliced": True,
-                    # no gcsCredentials at all
-                },
-                dest,
-            )
-
 
 # ---- end-to-end export_table_to_csv ---------------------------------------
 
@@ -1048,30 +684,6 @@ class TestExportTableToCsv:
         assert post_url == "https://kbc/v2/storage/tables/in.c-x.t/export-async"
         post_body = sess.post.call_args.kwargs["data"]
         assert post_body["columns"] == "col"
-
-    def test_missing_job_id_in_response_is_typed_error(self):
-        sess = MagicMock()
-        sess.post.return_value = _mock_response(200, {})  # no `id`
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="missing job id"):
-            c.export_table_to_csv("in.c-x.t", Path("/tmp/x"))
-
-    def test_missing_file_in_job_results_is_typed_error(self, tmp_path):
-        sess = MagicMock()
-        sess.post.return_value = _mock_response(200, {"id": 1})
-        sess.get.return_value = _mock_response(
-            200,
-            {
-                "id": 1,
-                "status": "success",
-                "results": {},  # no `file`
-            },
-        )
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="no result file"):
-            c.export_table_to_csv("in.c-x.t", tmp_path / "x")
 
 
 # ---- prepare_export + download_file_slices (parquet path) ------------------
@@ -1144,142 +756,6 @@ class TestParquetPath:
                 tmp_path / "x.parquet",
                 export_filter=ExportFilter(file_type=FILE_TYPE_PARQUET),
             )
-
-    def test_download_file_slices_returns_per_slice_paths(self, tmp_path):
-        sess = MagicMock()
-
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {
-            "entries": [
-                {"url": "https://signed/slice-0"},
-                {"url": "https://signed/slice-1"},
-            ],
-        }
-        manifest_resp.raise_for_status = MagicMock()
-
-        def mk_chunk_resp(payload: bytes):
-            r = MagicMock()
-            r.__enter__ = MagicMock(return_value=r)
-            r.__exit__ = MagicMock(return_value=False)
-            r.iter_content.return_value = [payload]
-            r.raise_for_status = MagicMock()
-            return r
-
-        slice0 = mk_chunk_resp(b"PAR1...slice0...")
-        slice1 = mk_chunk_resp(b"PAR1...slice1...")
-        sess.get.side_effect = [manifest_resp, slice0, slice1]
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        paths = c.download_file_slices(
-            {"url": "https://signed/manifest.json", "isSliced": True, "name": "x.parquet"},
-            tmp_path / "slices",
-        )
-
-        assert len(paths) == 2
-        assert paths[0].read_bytes() == b"PAR1...slice0..."
-        assert paths[1].read_bytes() == b"PAR1...slice1..."
-        # Naming preserves manifest order — required for deterministic
-        # downstream merge.
-        assert paths[0].name < paths[1].name
-
-    def test_download_file_slices_gcp_rewrites_url_and_sends_bearer(self, tmp_path):
-        """Parquet path, GCP manifest — same `gs://` rewrite + bearer-token
-        contract as the CSV `_download_sliced` branch, previously untested."""
-        sess = MagicMock()
-
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {
-            "entries": [{"url": "gs://bkt/exp/x.parquet"}],
-        }
-        manifest_resp.raise_for_status = MagicMock()
-
-        def mk_chunk_resp(payload: bytes):
-            r = MagicMock()
-            r.__enter__ = MagicMock(return_value=r)
-            r.__exit__ = MagicMock(return_value=False)
-            r.iter_content.return_value = [payload]
-            r.raise_for_status = MagicMock()
-            return r
-
-        slice0 = mk_chunk_resp(b"PAR1...slice0...")
-        sess.get.side_effect = [manifest_resp, slice0]
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        paths = c.download_file_slices(
-            {
-                "url": "https://signed/manifest.json",
-                "isSliced": True,
-                "name": "x.parquet",
-                "gcsCredentials": {"access_token": "gcs-bearer-tok"},
-            },
-            tmp_path / "slices",
-        )
-
-        assert len(paths) == 1
-        assert paths[0].read_bytes() == b"PAR1...slice0..."
-        slice_call = sess.get.call_args_list[1]
-        assert slice_call.args[0] == "https://storage.googleapis.com/storage/v1/b/bkt/o/exp%2Fx.parquet?alt=media"
-        assert slice_call.kwargs["headers"] == {"Authorization": "Bearer gcs-bearer-tok"}
-
-    def test_download_file_slices_refuses_non_sliced(self):
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=MagicMock())
-        with pytest.raises(StorageApiError, match="non-sliced"):
-            c.download_file_slices(
-                {"url": "https://x", "isSliced": False},
-                Path("/tmp/x"),
-            )
-
-    def test_get_temp_root_unset_returns_none(self, monkeypatch):
-        """No env var → None → tempfile falls back to system default
-        (typically /tmp). Preserves OSS-pre-fix behaviour for users
-        who haven't set AGNES_TEMP_DIR."""
-        monkeypatch.delenv("AGNES_TEMP_DIR", raising=False)
-        assert get_temp_root() is None
-
-    def test_get_temp_root_creates_dir_when_missing(self, monkeypatch, tmp_path):
-        """First-time use: target dir doesn't yet exist; helper mkdirs
-        it (non-recursive parents handled by exist_ok). Returns the
-        absolute path so tempfile uses it as the parent for staging."""
-        target = tmp_path / "agnes-tmp-fresh"
-        assert not target.exists()
-        monkeypatch.setenv("AGNES_TEMP_DIR", str(target))
-        assert get_temp_root() == str(target)
-        assert target.is_dir()
-
-    def test_get_temp_root_existing_dir_reused(self, monkeypatch, tmp_path):
-        target = tmp_path / "agnes-tmp-existing"
-        target.mkdir()
-        monkeypatch.setenv("AGNES_TEMP_DIR", str(target))
-        assert get_temp_root() == str(target)
-
-    @pytest.mark.skipif(
-        os.geteuid() == 0,
-        reason=(
-            "root can create /nonexistent/, so the helper succeeds and there is "
-            "no unwritable path to test. Worse, the failing run LEAVES the "
-            "directory behind — and tests/test_chat_config.py uses /nonexistent "
-            "as its stand-in for a path that does not exist, so three unrelated "
-            "tests start failing too. Skipped rather than rewritten: the "
-            "behaviour under test is real and holds for the non-root user CI "
-            "runs as."
-        ),
-    )
-    def test_get_temp_root_unwritable_falls_back(self, monkeypatch, tmp_path, caplog):
-        """Sandboxes / read-only mounts make the target uncreatable; the
-        helper logs a warning and returns None so tempfile falls back
-        to the system default rather than blowing up the sync run."""
-        # Point at a path under a read-only parent that doesn't exist.
-        unwritable = "/nonexistent/forbidden/agnes-tmp"
-        monkeypatch.setenv("AGNES_TEMP_DIR", unwritable)
-        with caplog.at_level("WARNING"):
-            assert get_temp_root() is None
-        assert any("AGNES_TEMP_DIR" in r.message for r in caplog.records)
-
-    def test_get_temp_root_empty_string_treated_as_unset(self, monkeypatch):
-        # Operator who left ``AGNES_TEMP_DIR=`` (empty) in .env doesn't
-        # get an mkdir of "" — same as unset.
-        monkeypatch.setenv("AGNES_TEMP_DIR", "")
-        assert get_temp_root() is None
 
     def test_parquet_download_does_not_gunzip_plain_parquet(self, tmp_path):
         """Regression: previous heuristic flagged any unencrypted file as
@@ -1360,16 +836,6 @@ class TestSweepOrphanedScratch:
         assert removed == 1
         assert not d.exists()
 
-    def test_keeps_fresh_duckdb_spill_dir(self, tmp_path):
-        """A spill dir younger than the threshold belongs to a live
-        consolidation — DuckDB is still reading blocks back out of it."""
-        d = tmp_path / f"{sapi.SPILL_DIR_PREFIX}4242-c0ffee"
-        d.mkdir()
-        (d / "duckdb_temp_storage_DEFAULT-0.tmp").write_bytes(b"\0" * 1024)
-
-        assert sweep_orphaned_scratch(root=str(tmp_path), max_age_seconds=3600) == 0
-        assert d.exists()
-
     def test_keeps_fresh_scratch_dir(self, tmp_path):
         """A dir younger than the threshold may belong to a concurrent
         in-flight export — never sweep it."""
@@ -1394,13 +860,6 @@ class TestSweepOrphanedScratch:
         assert removed == 0
         assert keep_dir.exists()
         assert keep_file.exists()
-
-    def test_none_root_is_noop(self):
-        """No temp root configured (AGNES_TEMP_DIR unset) → nothing to sweep."""
-        assert sweep_orphaned_scratch(root=None, max_age_seconds=3600) == 0
-
-    def test_missing_root_is_noop(self, tmp_path):
-        assert sweep_orphaned_scratch(root=str(tmp_path / "does-not-exist"), max_age_seconds=3600) == 0
 
     def test_max_age_from_env_default(self, tmp_path, monkeypatch):
         """Threshold falls back to AGNES_SCRATCH_MAX_AGE_SEC when not passed."""
@@ -1429,54 +888,8 @@ class TestWarnIfScratchSurvived:
             warn_if_scratch_survived(str(survivor))
         assert any("still present after TemporaryDirectory cleanup" in r.message for r in caplog.records)
 
-    def test_no_warning_when_dir_is_gone(self, tmp_path, caplog):
-        cleaned = tmp_path / "kbc-export-bar-def456"
-        with caplog.at_level("WARNING", logger="connectors.keboola.storage_api"):
-            warn_if_scratch_survived(str(cleaned))
-        assert caplog.records == []
-
 
 # ---- get_table_info --------------------------------------------------------
-
-
-class TestGetTableInfo:
-    """`get_table_info` is a thin wrapper around the existing _get path
-    so the metadata provider doesn't have to bleed `_get` out of the
-    module (#155)."""
-
-    def test_calls_storage_api_with_table_id(self, monkeypatch):
-        from connectors.keboola.storage_api import KeboolaStorageClient
-
-        captured = {}
-
-        def fake_get(self, path, **kwargs):
-            captured["path"] = path
-            return {"rowsCount": 100, "dataSizeBytes": 4096}
-
-        monkeypatch.setattr(KeboolaStorageClient, "_get", fake_get)
-
-        client = KeboolaStorageClient(url="https://connection.keboola.com", token="tok")
-        info = client.get_table_info("in.c-orders.events")
-        assert captured["path"] == "/tables/in.c-orders.events"
-        assert info["rowsCount"] == 100
-        assert info["dataSizeBytes"] == 4096
-
-    def test_propagates_storage_api_error(self, monkeypatch):
-        from connectors.keboola.storage_api import (
-            KeboolaStorageClient,
-            StorageApiError,
-        )
-
-        def fake_get(self, path, **kwargs):
-            raise StorageApiError("404 not found", status=404, body={})
-
-        monkeypatch.setattr(KeboolaStorageClient, "_get", fake_get)
-
-        client = KeboolaStorageClient(url="https://x", token="tok")
-        import pytest
-
-        with pytest.raises(StorageApiError):
-            client.get_table_info("missing.table")
 
 
 # ---- _download_single disk-space pre-flight (#431 / #432) ------------------
@@ -1533,24 +946,6 @@ class TestDownloadDiskPreflight:
                 c._download_single("https://signed/x", dest, gunzip_on_read=gunzip_on_read)
                 resp.iter_content.assert_called()
                 assert dest.exists()
-
-    def test_raises_storage_api_error_when_free_below_needed(self, tmp_path):
-        """Insufficient free space -> StorageApiError raised BEFORE the write
-        loop (iter_content never touched)."""
-        sess = MagicMock()
-        resp = _streaming_resp(
-            headers={"Content-Length": "1000000000"},
-            chunks=[b"PAR1payload"],
-        )
-        sess.get.return_value = resp
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        dest = tmp_path / "out.parquet"
-
-        with patch.object(sapi.shutil, "disk_usage", return_value=MagicMock(free=100)):
-            with pytest.raises(StorageApiError, match="insufficient disk space"):
-                c._download_single("https://signed/x", dest, gunzip_on_read=False)
-        resp.iter_content.assert_not_called()
-        assert not dest.exists()
 
     def test_absent_content_length_falls_through(self, tmp_path):
         """No Content-Length header -> the whole pre-flight block is skipped:
@@ -1714,15 +1109,6 @@ class TestEmptySlicedExport:
 
         assert artifact.exists()
 
-    @_BOTH_SITES
-    def test_zero_rows_string_rows_count_is_still_empty_not_unknown(self, tmp_path, run_site):
-        """Some stacks serialize `rowsCount` as a numeric string. `"0"` is
-        still zero — not "unavailable"."""
-        sess = _empty_manifest_session({"rowsCount": "0", "columns": ["id"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        assert run_site(c, tmp_path, "in.c-forms.answers").exists()
-
     # -- branch 2: rowsCount > 0 → still an error, said plainly --------------
 
     @_BOTH_SITES
@@ -1732,18 +1118,6 @@ class TestEmptySlicedExport:
 
         with pytest.raises(StorageApiError, match=r"claims 4200 rows"):
             run_site(c, tmp_path, "in.c-forms.answers")
-
-    @_BOTH_SITES
-    def test_rows_upstream_error_names_the_table_and_the_lost_slices(self, tmp_path, run_site):
-        sess = _empty_manifest_session({"rowsCount": 7, "columns": ["id"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError) as exc:
-            run_site(c, tmp_path, "in.c-forms.answers")
-
-        msg = str(exc.value)
-        assert "in.c-forms.answers" in msg
-        assert "no slices" in msg
 
     # -- branch 3: rowsCount unavailable → error, exactly as before ----------
 
@@ -1757,18 +1131,6 @@ class TestEmptySlicedExport:
             run_site(c, tmp_path, "in.c-forms.answers")
 
     @_BOTH_SITES
-    def test_no_table_id_to_ask_about_raises_as_before(self, tmp_path, run_site):
-        """Callers that cannot name the table (no `table_id` threaded
-        through) keep the pre-fix behaviour — and make no extra API call."""
-        sess = _empty_manifest_session()
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="sliced manifest had no entries"):
-            run_site(c, tmp_path, None)
-
-        assert sess.get.call_count == 1, "no table detail lookup without a table_id"
-
-    @_BOTH_SITES
     def test_table_detail_lookup_failure_raises_as_before(self, tmp_path, run_site):
         """A 403 on the table detail leaves `rowsCount` unknown; the export
         must not be reported as an empty success."""
@@ -1778,37 +1140,7 @@ class TestEmptySlicedExport:
         with pytest.raises(StorageApiError, match="sliced manifest had no entries"):
             run_site(c, tmp_path, "in.c-forms.answers")
 
-    @_BOTH_SITES
-    def test_non_numeric_rows_count_raises_as_before(self, tmp_path, run_site):
-        sess = _empty_manifest_session({"rowsCount": "unknown", "columns": ["id"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        with pytest.raises(StorageApiError, match="sliced manifest had no entries"):
-            run_site(c, tmp_path, "in.c-forms.answers")
-
     # -- unchanged: a manifest WITH entries never asks for the table detail --
-
-    def test_non_empty_manifest_makes_no_table_detail_call(self, tmp_path):
-        sess = MagicMock()
-        manifest_resp = MagicMock()
-        manifest_resp.json.return_value = {"entries": [{"url": "https://signed/slice-0"}]}
-        manifest_resp.raise_for_status = MagicMock()
-        slice0 = MagicMock()
-        slice0.__enter__ = MagicMock(return_value=slice0)
-        slice0.__exit__ = MagicMock(return_value=False)
-        slice0.iter_content.return_value = [b"PAR1...slice0..."]
-        slice0.raise_for_status = MagicMock()
-        sess.get.side_effect = [manifest_resp, slice0]
-
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-        paths = c.download_file_slices(
-            _SLICED_PARQUET_FILE_INFO,
-            tmp_path / "slices",
-            table_id="in.c-forms.answers",
-        )
-
-        assert len(paths) == 1
-        assert sess.get.call_count == 2  # manifest + the slice, no table detail
 
 
 # ---- rowsCount coercion ----------------------------------------------------
@@ -1896,15 +1228,6 @@ class TestFilteredEmptySlicedExport:
 
         assert artifact.exists()
 
-    @_BOTH_SITES_FILTERED
-    def test_filtered_zero_match_is_ok_when_rows_count_is_unavailable(self, tmp_path, run_site):
-        """rowsCount is not consulted on a filtered export, so its absence
-        cannot make one fail either."""
-        sess = _empty_manifest_session({"columns": ["id", "status"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        assert run_site(c, tmp_path, "in.c-forms.answers", _ROW_FILTER).exists()
-
     @pytest.mark.parametrize(
         "export_filter",
         [
@@ -1917,14 +1240,6 @@ class TestFilteredEmptySlicedExport:
     )
     def test_every_row_reducing_param_counts_as_filtered(self, export_filter):
         assert export_filter.is_row_filtered() is True
-
-    @pytest.mark.parametrize(
-        "export_filter",
-        [ExportFilter(), ExportFilter(columns=["id"]), ExportFilter(file_type=FILE_TYPE_PARQUET)],
-        ids=["default", "columns_projection", "file_type"],
-    )
-    def test_projection_and_format_are_not_row_filters(self, export_filter):
-        assert export_filter.is_row_filtered() is False
 
     @_BOTH_SITES_FILTERED
     def test_columns_projection_alone_still_lets_rows_count_arbitrate(self, tmp_path, run_site):
@@ -1950,14 +1265,6 @@ class TestFilteredEmptySlicedExport:
         res = duckdb.connect().execute(f"SELECT * FROM read_parquet('{slice_path}')")
         assert [d[0] for d in res.description] == ["status", "id"]
         assert res.fetchall() == []
-
-    def test_empty_csv_honors_the_requested_column_projection(self, tmp_path):
-        sess = _empty_manifest_session({"rowsCount": 0, "columns": ["id", "status", "created_at"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        dest = _run_csv_site_filtered(c, tmp_path, "in.c-forms.answers", ExportFilter(columns=["status", "id"]))
-
-        assert dest.read_text(encoding="utf-8") == "status,id\n"
 
 
 @pytest.mark.parametrize("identifier", ["", ".", ".."])

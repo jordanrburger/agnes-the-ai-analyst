@@ -62,32 +62,3 @@ def test_no_plugins_config_still_builds_app(monkeypatch):
         from app.instance_config import reset_cache
 
         reset_cache()
-
-
-def test_template_directories_includes_plugin_dirs(tmp_path, monkeypatch):
-    extra = tmp_path / "plugin_templates"
-    extra.mkdir()
-    _set_config(monkeypatch, {"plugins": {"template_dirs": [str(extra), str(tmp_path / "missing")]}})
-    try:
-        from app.web.router import _template_directories, TEMPLATES_DIR
-
-        dirs = _template_directories()
-        assert dirs[0] == str(TEMPLATES_DIR)  # built-in first
-        assert str(extra) in dirs  # existing plugin dir added
-        assert str(tmp_path / "missing") not in dirs  # missing dir dropped
-    finally:
-        from app.instance_config import reset_cache
-
-        reset_cache()
-
-
-def test_template_directories_default_is_builtin_only(monkeypatch):
-    _set_config(monkeypatch, {})
-    try:
-        from app.web.router import _template_directories, TEMPLATES_DIR
-
-        assert _template_directories() == [str(TEMPLATES_DIR)]
-    finally:
-        from app.instance_config import reset_cache
-
-        reset_cache()

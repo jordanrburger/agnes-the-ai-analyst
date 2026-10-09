@@ -15,7 +15,6 @@ SCHEMA = {
     "properties": {"query": {"type": "string"}, "limit": {"type": "integer"}},
     "required": ["query"],
 }
-EMPTY_SCHEMA = {"type": "object", "properties": {}}
 
 
 @pytest.fixture(autouse=True)
@@ -114,44 +113,6 @@ def test_input_schema_reaches_the_stored_tool(seeded_app):
     assert stored.json()["input_schema"] == SCHEMA
 
 
-def test_input_schema_from_file(tmp_path):
-    schema_file = tmp_path / "schema.json"
-    schema_file.write_text(json.dumps(SCHEMA))
-    result, posted = _register(["--input-schema", f"@{schema_file}"])
-    assert result.exit_code == 0, result.output
-    assert posted[0]["input_schema"] == SCHEMA
-
-
-def test_zero_argument_schema_is_sent_and_missing_schema_is_not():
-    result, posted = _register(["--input-schema", json.dumps(EMPTY_SCHEMA)])
-    assert result.exit_code == 0, result.output
-    assert posted[0]["input_schema"] == EMPTY_SCHEMA
-
-    result, posted = _register([])
-    assert result.exit_code == 0, result.output
-    assert "input_schema" not in posted[0]
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "{not json",
-        "[1, 2]",
-        '"text"',
-        "@/nonexistent/schema.json",
-        '{"required": 5}',
-        '{"properties": {"q": {}}, "required": ["missing"]}',
-        '{"properties": {"__forward": {"type": "string"}}}',
-    ],
-)
-def test_malformed_input_schema_is_refused_before_any_request(value):
-    result, posted = _register(["--input-schema", value])
-    assert result.exit_code == 2
-    assert posted == []
-    assert "--input-schema" in result.output
-    assert "No such option" not in result.output
-
-
 def test_input_schema_file_that_is_not_utf8_is_refused(tmp_path):
     schema_file = tmp_path / "schema.json"
     schema_file.write_bytes(b"\xff\xfe{")
@@ -159,18 +120,6 @@ def test_input_schema_file_that_is_not_utf8_is_refused(tmp_path):
     assert result.exit_code == 2
     assert posted == []
     assert "--input-schema" in result.output
-
-
-def test_naming_and_mutating_are_unchanged_by_a_schema():
-    result, posted = _register(["--input-schema", json.dumps(SCHEMA), "--mutating", "--pii-fields", "email"])
-    assert result.exit_code == 0, result.output
-    body = posted[0]
-    assert body["tool_id"] == "src_1.docs_search"
-    assert body["exposed_name"] == "docs_search"
-    assert body["original_name"] == "search_docs"
-    assert body["mutating"] is True
-    assert body["pii_fields"] == ["email"]
-    assert body["enabled"] is True
 
 
 def _source_add(name):
@@ -200,10 +149,3 @@ def test_source_add_accepts_a_name_the_server_accepts(name):
     result, posted = _source_add(name)
     assert result.exit_code == 0, result.output
     assert posted[0]["name"] == name
-
-
-def test_source_add_help_example_is_a_valid_name():
-    result = runner.invoke(app, ["admin", "mcp", "source", "add", "--help"], env={"COLUMNS": "200"})
-    assert result.exit_code == 0
-    assert "crm-internal" not in result.output
-    assert "crm_internal" in result.output

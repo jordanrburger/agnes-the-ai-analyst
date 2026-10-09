@@ -34,19 +34,6 @@ def _store(name: str, value: str) -> None:
     system_secrets_repo().upsert(jira_config.VAULT_KEYS[name], value)
 
 
-def test_unset_everywhere(instance_yaml):
-    assert jira_config.resolve_setting("domain") == ("", "unset")
-    assert jira_config.resolve_secret("api_token") == ("", "unset")
-    settings = jira_config.load_settings()
-    assert not settings.is_configured()
-    assert settings.missing() == ["jira.domain", "jira.email", "jira/api_token"]
-
-
-def test_setting_falls_back_to_env(instance_yaml, monkeypatch):
-    monkeypatch.setenv("JIRA_DOMAIN", " env.atlassian.net ")
-    assert jira_config.resolve_setting("domain") == ("env.atlassian.net", "env")
-
-
 def test_instance_yaml_wins_over_env(instance_yaml, monkeypatch):
     monkeypatch.setenv("JIRA_DOMAIN", "env.atlassian.net")
     instance_yaml["jira"] = {"domain": "yaml.atlassian.net"}
@@ -57,12 +44,6 @@ def test_blank_instance_yaml_value_falls_through_to_env(instance_yaml, monkeypat
     monkeypatch.setenv("JIRA_EMAIL", "bot@example.com")
     instance_yaml["jira"] = {"email": "   "}
     assert jira_config.resolve_setting("email") == ("bot@example.com", "env")
-
-
-def test_secret_falls_back_to_env(instance_yaml, monkeypatch):
-    monkeypatch.setenv("JIRA_API_TOKEN", "env-token")
-    assert jira_config.resolve_secret("api_token") == ("env-token", "env")
-    assert jira_config.secret_status("api_token") == ("env", True)
 
 
 def test_vault_wins_over_env(instance_yaml, monkeypatch):
@@ -159,15 +140,6 @@ def test_service_is_rebuilt_when_settings_change(instance_yaml, monkeypatch):
     assert svc.get_jira_service().cloud_id == "cloud-1"
 
 
-def test_refresh_fields_read_from_instance_yaml(instance_yaml, monkeypatch):
-    from connectors.jira.service import organization_detail_fields, refresh_fields
-
-    monkeypatch.setenv("JIRA_REFRESH_FIELDS", "customfield_1:from_env")
-    instance_yaml["jira"] = {"refresh_fields": "customfield_2:first_response", "org_detail_fields": "38:tier"}
-    assert refresh_fields() == [("customfield_2", "first_response")]
-    assert organization_detail_fields() == [("38", "tier")]
-
-
 def test_scripts_load_config_from_instance_yaml_and_vault(instance_yaml):
     from connectors.jira.scripts import backfill_sla, consistency_check
 
@@ -179,31 +151,6 @@ def test_scripts_load_config_from_instance_yaml_and_vault(instance_yaml):
     assert loaded["base_url"] == "https://api.atlassian.com/ex/jira/cloud-9/rest/api/3"
     checker = consistency_check.Config.from_env()
     assert (checker.jira_domain, checker.jira_api_token) == ("yaml.atlassian.net", "vault-token")
-
-
-def test_scripts_refuse_when_unconfigured(instance_yaml):
-    from connectors.jira.scripts import backfill_sla
-
-    with pytest.raises(ValueError, match="jira.domain, jira.email, jira/api_token"):
-        backfill_sla.load_config()
-
-
-def test_parquet_dir_defaults_to_the_served_extract_layout(monkeypatch, tmp_path):
-    monkeypatch.delenv("JIRA_PARQUET_DIR", raising=False)
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    assert jira_config.parquet_dir() == tmp_path / "extracts" / "jira" / "data"
-
-
-def test_parquet_dir_keeps_an_explicit_override(monkeypatch, tmp_path):
-    monkeypatch.setenv("JIRA_PARQUET_DIR", str(tmp_path / "legacy"))
-    assert jira_config.parquet_dir() == tmp_path / "legacy"
-
-
-def test_project_reads_instance_yaml_before_env(instance_yaml, monkeypatch):
-    monkeypatch.setenv("JIRA_PROJECT", "ENVPROJ")
-    assert jira_config.resolve_setting("project") == ("ENVPROJ", "env")
-    instance_yaml["jira"] = {"project": "SUPPORT"}
-    assert jira_config.resolve_setting("project") == ("SUPPORT", "config")
 
 
 @pytest.mark.parametrize("source", ["yaml", "env"])

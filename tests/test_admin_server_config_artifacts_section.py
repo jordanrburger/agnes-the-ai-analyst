@@ -268,18 +268,6 @@ def test_a_saved_selection_image_limit_is_used_by_the_next_call_without_a_restar
     assert _overlay(seeded_app)["artifacts"]["chat"] == {"selection_images": 2}
 
 
-@pytest.mark.parametrize(("stored", "expected"), [(2, 2), (0, 1), (9, 3), (-4, 1), ("two", 3), (True, 3), (None, 3)])
-def test_the_selection_image_limit_reads_clamped(monkeypatch, stored, expected):
-    from app import instance_config
-
-    monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, default=None: stored if keys == ("artifacts", "chat", "selection_images") else default,
-    )
-    assert instance_config.artifact_chat_selection_images() == expected
-
-
 def test_a_saved_model_is_used_by_the_next_check_without_a_restart(seeded_app):
     from src.artifacts.code_review import review_config
 

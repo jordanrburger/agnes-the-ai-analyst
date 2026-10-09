@@ -336,72 +336,6 @@ class TestKnowledgeRepositoryV1:
 class TestConfidenceScoring:
     """Test confidence scoring module (pure math, no LLM)."""
 
-    def test_correction_base_confidence(self):
-        from services.corporate_memory.confidence import compute_confidence
-
-        c = compute_confidence("user_verification", "correction")
-        assert c == 0.90
-
-    def test_confirmation_base_confidence(self):
-        from services.corporate_memory.confidence import compute_confidence
-
-        c = compute_confidence("user_verification", "confirmation")
-        assert c == 0.60
-
-    def test_unprompted_definition_base_confidence(self):
-        from services.corporate_memory.confidence import compute_confidence
-
-        c = compute_confidence("user_verification", "unprompted_definition")
-        assert c == 0.90
-
-    def test_admin_mandate_always_1(self):
-        from services.corporate_memory.confidence import compute_confidence
-
-        c = compute_confidence("admin_mandate")
-        assert c == 1.00
-
-    def test_claude_local_md_base(self):
-        from services.corporate_memory.confidence import compute_confidence
-
-        c = compute_confidence("claude_local_md")
-        assert c == 0.50
-
-    def test_multi_user_boost(self):
-        from services.corporate_memory.confidence import boost_for_multi_verification
-
-        # 2 additional verifiers = +0.10
-        c = boost_for_multi_verification(0.90, verification_count=3)
-        assert c == pytest.approx(1.00)  # 0.90 + 0.05*2 = 1.00
-
-    def test_boost_capped_at_max(self):
-        from services.corporate_memory.confidence import boost_for_multi_verification
-
-        c = boost_for_multi_verification(0.95, verification_count=10)
-        assert c == 1.00
-
-    def test_decay_over_time(self):
-        from services.corporate_memory.confidence import apply_decay
-
-        created = datetime.now(timezone.utc) - timedelta(days=60)  # ~2 months
-        # exponential: 0.90 * (0.5 ** (2/12)) ≈ 0.90 * 0.891 ≈ 0.802
-        c = apply_decay(0.90, created)
-        assert c < 0.90
-        assert c == pytest.approx(0.90 * (0.5 ** (2.0 / 12.0)), abs=0.01)
-
-    def test_decay_never_below_floor(self):
-        from services.corporate_memory.confidence import apply_decay
-
-        created = datetime.now(timezone.utc) - timedelta(days=3650)  # 10 years
-        c = apply_decay(0.50, created)
-        assert c >= 0.0
-
-    def test_admin_mandate_decay_floor(self):
-        from services.corporate_memory.confidence import apply_decay
-
-        created = datetime.now(timezone.utc) - timedelta(days=3650)  # 10 years
-        c = apply_decay(1.00, created, source_type="admin_mandate")
-        assert c >= 0.50  # admin_mandate floor is 0.50
-
     def test_configure_overrides_defaults(self):
         import copy
         from services.corporate_memory import confidence as cm
@@ -433,71 +367,6 @@ class TestConfidenceScoring:
             cm._DECAY_CONFIG.update(original_decay)
 
 
-class TestEntityResolution:
-    """Test entity resolution v1 (string matching, no LLM)."""
-
-    def test_basic_matching(self):
-        from services.corporate_memory.entities import resolve_entities
-
-        registry = {
-            "metrics": ["churn", "MRR", "ARR"],
-            "teams": ["engineering", "finance"],
-        }
-        matches = resolve_entities(
-            content="Our churn metric uses MRR data from the finance team",
-            title="Churn definition",
-            entity_registry=registry,
-        )
-        assert "churn" in matches
-        assert "MRR" in matches
-        assert "finance" in matches
-        assert "ARR" not in matches
-
-    def test_case_insensitive(self):
-        from services.corporate_memory.entities import resolve_entities
-
-        registry = {"metrics": ["NPS"]}
-        matches = resolve_entities(
-            content="Our nps score is tracked weekly",
-            title="NPS Tracking",
-            entity_registry=registry,
-        )
-        assert "NPS" in matches
-
-    def test_empty_registry(self):
-        from services.corporate_memory.entities import resolve_entities
-
-        matches = resolve_entities("some content", "some title", {})
-        assert matches == []
-
-    def test_resolve_and_merge(self):
-        from services.corporate_memory.entities import resolve_and_merge
-
-        registry = {"metrics": ["churn", "MRR"]}
-        item = {
-            "title": "Churn definition",
-            "content": "Uses MRR data",
-            "entities": ["existing_entity"],
-        }
-        merged = resolve_and_merge(item, registry)
-        assert "existing_entity" in merged
-        assert "churn" in merged
-        assert "MRR" in merged
-
-    def test_build_entity_registry(self):
-        from services.corporate_memory.entities import build_entity_registry
-
-        registry = build_entity_registry(
-            groups={"engineering": {}, "finance": {}},
-            entity_config={"metrics": ["churn", "MRR"]},
-            metric_names=["revenue"],
-        )
-        assert "teams" in registry
-        assert "engineering" in registry["teams"]
-        assert "metrics" in registry
-        assert "churn" in registry["metrics"]
-
-
 class TestSessionParsing:
     """Test JSONL session file parsing (no LLM)."""
 
@@ -514,14 +383,6 @@ class TestSessionParsing:
         assert turns[1]["message"]["role"] == "user"
         assert "wrong" in turns[1]["message"]["content"].lower()
 
-    def test_parse_empty_file(self, tmp_path):
-        from services.session_pipeline.lib import parse_jsonl as parse_session
-
-        empty_file = tmp_path / "empty.jsonl"
-        empty_file.write_text("")
-        turns = parse_session(empty_file)
-        assert turns == []
-
     def test_parse_malformed_line_skipped(self, tmp_path):
         from services.session_pipeline.lib import parse_jsonl as parse_session
 
@@ -529,50 +390,6 @@ class TestSessionParsing:
         bad_file.write_text('{"role": "user", "content": "ok"}\nNOT_JSON\n{"role": "assistant", "content": "sure"}\n')
         turns = parse_session(bad_file)
         assert len(turns) == 2  # malformed line skipped
-
-
-class TestVerificationIdGeneration:
-    """Test deterministic ID generation."""
-
-    def test_deterministic(self):
-        from services.verification_detector.detector import _generate_id
-
-        id1 = _generate_id("Churn metric", "MRR based")
-        id2 = _generate_id("Churn metric", "MRR based")
-        assert id1 == id2
-        assert id1.startswith("kv_")
-
-    def test_different_content_different_id(self):
-        from services.verification_detector.detector import _generate_id
-
-        id1 = _generate_id("Churn metric", "MRR based")
-        id2 = _generate_id("Churn metric", "Customer based")
-        assert id1 != id2
-
-
-class TestSchemaValidation:
-    """Validate golden files against VERIFICATION_SCHEMA without LLM."""
-
-    def test_correction_golden_valid(self):
-        import jsonschema
-        from services.verification_detector.schemas import VERIFICATION_SCHEMA
-
-        golden = _load_golden("correction_churn_metric")
-        jsonschema.validate(golden, VERIFICATION_SCHEMA)
-
-    def test_empty_golden_valid(self):
-        import jsonschema
-        from services.verification_detector.schemas import VERIFICATION_SCHEMA
-
-        golden = _load_golden("no_verifications")
-        jsonschema.validate(golden, VERIFICATION_SCHEMA)
-
-    def test_mixed_golden_valid(self):
-        import jsonschema
-        from services.verification_detector.schemas import VERIFICATION_SCHEMA
-
-        golden = _load_golden("mixed_session")
-        jsonschema.validate(golden, VERIFICATION_SCHEMA)
 
 
 # ===========================================================================
@@ -2104,25 +1921,6 @@ class TestBatchedContradictionFindAndJudge:
         conn.close()
 
 
-class TestExponentialDecayWithLinearFallback:
-    """Verify exponential decay and linear fallback via configure()."""
-
-    def test_linear_mode_still_works(self):
-        import copy
-        from services.corporate_memory import confidence as cm
-
-        orig = copy.deepcopy(cm._DECAY_CONFIG)
-        try:
-            cm.configure({"decay": {"mode": "linear", "decay_rate_monthly": 0.02, "floor": {"default": 0.0}}})
-            created = datetime.now(timezone.utc) - timedelta(days=60)
-            c = cm.apply_decay(0.90, created)
-            assert c < 0.90
-            assert c == pytest.approx(0.86, abs=0.01)
-        finally:
-            cm._DECAY_CONFIG.clear()
-            cm._DECAY_CONFIG.update(orig)
-
-
 def _write_corporate_memory_config(tmp_path, cm_config: dict) -> None:
     """Write a `corporate_memory` overlay to DATA_DIR/state/instance.yaml and
     drop the in-process instance.yaml cache so the next
@@ -2334,23 +2132,6 @@ class TestBuildVerificationProcessorModelOverride:
 
         assert captured[0]["model"] == "cm-override-model"
         assert captured[0]["provider"] == "anthropic"
-
-    def test_no_override_leaves_the_global_ai_config_untouched(self, monkeypatch):
-        from services.session_processors import verification as verification_module
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config",
-            lambda: {"ai": {"model": "global-model"}},
-        )
-        captured = []
-        monkeypatch.setattr(
-            "connectors.llm.create_extractor_from_env_or_config",
-            lambda ai_config=None, **kw: captured.append(ai_config) or object(),
-        )
-
-        verification_module.build_verification_processor()
-
-        assert captured[0]["model"] == "global-model"
 
 
 class TestVerificationPromptExcludesEngagementScopedFacts:

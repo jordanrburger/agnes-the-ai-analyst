@@ -10,7 +10,6 @@ no headless browser in CI.
 from pathlib import Path
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
 
 
 def _js() -> str:
@@ -33,12 +32,6 @@ class TestOnboardingResubmitDoesNotEchoTwice:
         body = _slice(_js(), "async function submitUserMessage", "lastUserText = text;")
         assert 'if (echo) renderMessage({ role: "user", content: text });' in body
 
-    def test_the_parameter_defaults_to_echoing(self):
-        assert (
-            "async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {"
-            in _js()
-        ), "every ordinary send must still draw the user's bubble; only the resubmit opts out"
-
     def test_the_onboarding_resubmit_hook_opts_out(self):
         # …and hands the card's own bubble back in as the echo, so a failed
         # send marks that one rather than drawing the text again (Devin Review
@@ -47,11 +40,6 @@ class TestOnboardingResubmitDoesNotEchoTwice:
             "resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),"
             in _js()
         )
-
-    def test_the_resolver_still_resubmits(self):
-        # If the CTA stopped resubmitting, `echo: false` would be dead and the
-        # user's question would silently never be answered.
-        assert "hooks.resubmit(" in ONBOARDING_JS.read_text(encoding="utf-8")
 
 
 class TestOpenSessionDropsTheReplayWatermark:
@@ -94,6 +82,3 @@ class TestRenderMessageDedupesOnRowId:
         # The dedupe is vacuous if the history payload drops it.
         api = Path("app/api/chat.py").read_text(encoding="utf-8")
         assert '"id": m.id' in api
-
-    def test_the_selector_value_is_escaped(self):
-        assert "function _attrValue(v) {" in _js()

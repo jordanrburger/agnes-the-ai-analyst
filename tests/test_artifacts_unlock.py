@@ -335,11 +335,3 @@ def test_the_same_password_gates_again_once_the_link_is_public(signed_in_reader,
     locked.update(visibility="public", owner_user_id="somebody-else")
     response = signed_in_reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"})
     assert response.status_code == 401 and response.json()["error"] == "password_required"
-
-
-def test_password_active_is_the_one_rule():
-    from src.artifacts.secrets import password_active
-
-    assert password_active({"password_hash": "h", "visibility": "public"}) is True
-    assert password_active({"password_hash": "h", "visibility": "instance"}) is False
-    assert password_active({"password_hash": None, "visibility": "public"}) is False

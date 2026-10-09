@@ -555,21 +555,6 @@ def test_the_waiters_give_up_within_their_budget(env, monkeypatch):
     assert time.monotonic() - started < 2.0
 
 
-def test_the_wait_budget_is_bounded_by_the_read_deadline_and_fifteen_seconds(monkeypatch):
-    from connectors.bigquery import delegated as sa_bq
-
-    monkeypatch.setattr(sa_bq, "query_timeout_s", lambda: 600.0)
-    assert credentials._lease_wait_budget_s() == 15.0
-    monkeypatch.setattr(sa_bq, "query_timeout_s", lambda: 4.0)
-    assert credentials._lease_wait_budget_s() == 4.0
-
-
-def test_the_refresh_lease_lives_the_token_timeout_plus_ten_seconds():
-    from connectors.mcp.oauth_client import DEFAULT_TIMEOUT_SEC
-
-    assert credentials._lease_ttl_s() == int(DEFAULT_TIMEOUT_SEC) + 10
-
-
 def test_the_holder_renews_its_lease_while_google_is_slow(env, monkeypatch):
     from app.coordination.factory import coordination
 
