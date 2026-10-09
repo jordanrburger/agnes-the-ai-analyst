@@ -1520,11 +1520,10 @@ async def create_grant(
                 rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
             )
         except Exception:
-            logger.error(
+            logger.exception(
                 "access: grant %s created for agent %s but its share request could not be closed",
                 grant_id,
                 payload.resource_id,
-                exc_info=True,
             )
             closed = True
         if not closed:
