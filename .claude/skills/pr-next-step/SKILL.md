@@ -20,12 +20,26 @@ with a named message. Waiting without a signal and a deadline is never right.
 python3 scripts/dev/pr_next_step.py <N>          # verdict, state, next step
 python3 scripts/dev/pr_next_step.py <N> --json   # the same, for a script
 python3 scripts/dev/pr_next_step.py <N> --ship   # the person wants this change shipped: a draft may go ready
+python3 scripts/dev/pr_next_step.py <N> --watch  # re-check every minute until it is not WAIT
 ```
+
+You rarely start it by hand. A `PostToolUse` hook (`.claude/settings.json`,
+and `.codex/hooks.json` through `scripts/codex_hook.py`) runs it after every
+`git push`, `gh pr create`, `gh pr ready` and `gh pr merge`, and puts the
+verdict in your context. A PR opened without `--draft` also gets a reminder
+that it is now on its way to merge, and how to put it back in draft. When the verdict is WAIT, start `--watch` in the
+background and let it wake you: it checks once a minute and exits as soon as
+the verdict is ACT, ESCALATE or DONE, or after 60 minutes of WAIT, so it
+always ends. When it stops on the 60-minute limit it says so: do not start
+another watch, tell the human. Do not end your turn on a WAIT without it.
+The hooks run the script with the repository's `.venv` Python when there is
+one, since it needs Python 3.11 or newer.
 
 It reads every signal below with `gh`, picks the first matching rule, and
 prints `WAIT (until HH:MM UTC)`, `ACT`, `ESCALATE` or `DONE` with the next
-step. Do what it says. When it says WAIT, check again at the deadline it
-printed, not sooner in a loop; when the deadline passes, the same command
+step. Do what it says. When it says WAIT, start it again with `--watch` in
+the background (see below) rather than polling it yourself; without
+`--watch`, check again at the deadline it printed. When the deadline passes, the same command
 returns that state's overdue verdict: ESCALATE, except `devin-not-started`,
 which turns ACT (ask Devin once) and then escalates as `devin-retried`. Run in a checkout of the PR's branch, it also notes commits you have not
 pushed yet; that is information, not a verdict. It never answers WAIT from data it could not read: a failed
@@ -38,6 +52,12 @@ The rules are ordered: the first state that matches wins, so a red check
 outranks a pending review, and anything that needs you outranks anything you
 could wait for.
 
+When auto-merge is armed and the next step is a fix (`conflicts`, `ci-failed`,
+`changes-requested`, `devin-findings-open`, `devin-verdict-unthreaded`), the
+step starts with `gh pr merge <N> --disable-auto`: disarm before you change
+anything, so nothing merges half-fixed. The classifier leads you back to
+`auto-merge-off` once the fix is through.
+
 ## The states
 
 | State | Verdict | How it is observed | What to do |
@@ -46,7 +66,7 @@ could wait for.
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
-| `queue-ejected-checks` | ACT | last `RemovedFromMergeQueueEvent.reason == failed_checks`, after the last push | Read the merge-group run (`gh run list --workflow ci.yml --event merge_group --limit 5`). Your change: fix and push; auto-merge stays armed and re-enqueues it. Not your change: `gh pr merge <N> --merge --auto`. |
+| `queue-ejected-checks` | ACT | last `RemovedFromMergeQueueEvent.reason == failed_checks`, after the last push | Read the merge-group run (`gh run list --workflow ci.yml --event merge_group --limit 5`). The ejection turns auto-merge off (seen on #3796, Agent guidance: wait, act or escalate on a PR). Your change: fix and push; the classifier leads you back to arming it. Not your change: name the failing test in the PR body and arm it again: `gh pr merge <N> --merge --auto`. |
 | `queue-ejected-conflict` | ACT | reason `merge_conflict` | Merge `origin/main`, resolve, push. |
 | `queue-ejected-manual` | ESCALATE | any other reason | Someone took it out on purpose. Do not re-queue; ask the human you work for. |
 | `changes-requested` | ACT | `reviewDecision == CHANGES_REQUESTED` | Address the human review, push, ask that reviewer to re-review. |
@@ -63,7 +83,7 @@ could wait for.
 | `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
 | `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no current approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
 | `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from each pending required check's own start (from the push before it starts), so a re-run gets its own hour and a stalled check is not hidden by one that started later. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
-| `bridge-stalled` | ESCALATE | not approved and the bridge's newest scheduled run is over 30 min old | The bridge is a 10-minute cron; it has stopped. Tell the human you work for. |
+| `bridge-stalled` | ESCALATE | not approved and the bridge's newest *successful* scheduled run is over 30 min old | The bridge is a 10-minute cron; it has stopped or every run fails. Tell the human you work for. |
 | `awaiting-approval` | WAIT 30 min | Devin done, its threads settled, not yet approved | The bridge approves on its next poll (seen: 8–19 min). After 30 min: read its log for your PR (below), then escalate. |
 | `stacked-armed` | ACT | the PR sits on another open PR's branch and auto-merge is armed (or it is queued) | Auto-merge would merge it into the parent's branch. Disarm it: `gh pr merge <N> --disable-auto`. |
 | `stacked` | WAIT | the PR's base is another open PR's head branch | CI does not run on it (`ci.yml` runs on PRs to `main` and `integration` only), so verify with the impacted lane locally. Follow the parent with this command; its verdict is this PR's deadline. When the parent merges, GitHub retargets this PR to `main`, CI runs, and the normal states apply. |
@@ -153,11 +173,12 @@ the REST timeline shows `removed_from_merge_queue` with no reason.
 
 ## Commands that never end
 
-A local server, `--watch`, `tail -f` or a monitor never exits, so waiting for
+A local server, `tail -f`, `gh run watch` or a monitor may never exit, so waiting for
 it to finish is waiting forever. Start it detached, poll a readiness check
 with a deadline (`curl --retry` with a max time, or a loop with a count), and
 stop it when done. The same applies to the waits above: every wait has a
-deadline, and the deadline's verdict is ESCALATE.
+deadline, and the deadline's verdict is ESCALATE. `pr_next_step.py --watch`
+is the exception that is safe to wait on: it ends by itself.
 
 ## Escalating
 
