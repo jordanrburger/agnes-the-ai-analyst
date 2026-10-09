@@ -47,7 +47,7 @@ def enforcement_bullets(enforcement: str) -> dict[str, str]:
     return bullets
 
 
-def test_paths(bullet: str) -> list[str]:
+def enforcement_paths(bullet: str) -> list[str]:
     return [token for token in BACKTICKED.findall(bullet) if TEST_FILE.search(token)]
 
 
@@ -73,7 +73,7 @@ def entry_problems(directory: Path, repo_root: Path) -> list[str]:
                 problems.append(f"{slug}: Enforcement has no '- {surface}:' bullet")
                 continue
             bullet = bullets[surface]
-            paths = test_paths(bullet)
+            paths = enforcement_paths(bullet)
             if "review only" not in bullet and not paths:
                 problems.append(f"{slug}: Enforcement {surface} names no test path and does not say 'review only'")
             for rel in paths:
