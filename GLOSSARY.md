@@ -612,7 +612,7 @@ The engine shortening a long conversation to stay inside the model's context win
 _Avoid_: Summarization, truncation, context reset
 
 **PDF Conversion**:
-The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
+The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit, or that links to a resource outside itself, is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
 _Avoid_: Export, re-encoding, upload processing
 
 **Paused Turn**:

@@ -8,7 +8,7 @@ from src.ingest import convert
 def test_convert_office_to_pdf_delegates_with_its_own_engine(monkeypatch, tmp_path: Path) -> None:
     seen = {}
 
-    def fake(path, filename, target_format, *, engine, timeout=None):
+    def fake(path, filename, target_format, *, engine, timeout=None, isolate_network=False):
         seen.update(path=path, filename=filename, target=target_format, engine=engine)
         out = tmp_path / "out" / "deck.pdf"
         out.parent.mkdir()
@@ -31,7 +31,7 @@ def test_convert_office_to_pdf_delegates_with_its_own_engine(monkeypatch, tmp_pa
 
 
 def test_convert_office_to_pdf_propagates_missing_libreoffice(monkeypatch, tmp_path: Path) -> None:
-    def missing(path, filename, target_format, *, engine, timeout=None):
+    def missing(path, filename, target_format, *, engine, timeout=None, isolate_network=False):
         raise convert.MissingConversionDependency(filename, "libreoffice", engine=engine)
 
     monkeypatch.setattr(convert, "_run_libreoffice_convert", missing)

@@ -12,7 +12,12 @@ from app.chat.workdir import UPLOADS_OBJECTS_DIRNAME
 from app.instance_config import get_value
 from app.switches import switch_value
 from src.audit_helpers import log_safe
-from src.ingest.convert import ConversionError, refuse_oversized_office_markup
+from src.ingest.convert import (
+    ConversionError,
+    ExternalReferenceRefused,
+    refuse_external_references,
+    refuse_oversized_office_markup,
+)
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
@@ -125,6 +130,12 @@ def check_source(path: Path, filename: str, cfg: PdfConversionSettings) -> tuple
         if "unreadable OOXML archive" in str(exc):
             return STATUS_REFUSED, "invalid_archive"
         return STATUS_REFUSED, "markup_too_large"
+    try:
+        refuse_external_references(path, filename)
+    except ExternalReferenceRefused:
+        return STATUS_REFUSED, "external_references"
+    except ConversionError:
+        return STATUS_REFUSED, "invalid_archive"
     return None
 
 

@@ -269,7 +269,8 @@ Good to know:
   the copy sits beside it as `<name>.pdf`. The file shows a small status next
   to its name (Converting to PDF, Converted to PDF, or a note that conversion
   failed, was refused or is unavailable). A document whose contents expand
-  to an unusually large size is refused, and Excel files are not converted.
+  to an unusually large size, or that links to pictures or files stored
+  elsewhere, is refused, and Excel files are not converted.
   When conversion does not happen, the assistant is told the file could not
   be read. An administrator can turn the conversion off or change its limits
   in server configuration.

@@ -563,7 +563,7 @@ class TestJobHandler:
         outdir = objects_dir.parent / "converted"
         outdir.mkdir()
 
-        def _fake_convert(path, filename, *, timeout=None):
+        def _fake_convert(path, filename, *, timeout=None, isolate_network=False):
             result = outdir / "report.pdf"
             result.write_bytes(b"%PDF-1.4 fake")
             return result
@@ -588,7 +588,7 @@ class TestJobHandler:
     def test_the_configured_timeout_reaches_the_converter(self, job, monkeypatch):
         seen = {}
 
-        def _fake_convert(path, filename, *, timeout=None):
+        def _fake_convert(path, filename, *, timeout=None, isolate_network=False):
             seen["timeout"] = timeout
             result = job.outdir / "report.pdf"
             result.write_bytes(b"%PDF")
@@ -603,8 +603,23 @@ class TestJobHandler:
 
         assert seen["timeout"] == 7
 
+    def test_the_converter_runs_without_network(self, job, monkeypatch):
+        seen = {}
+
+        def _fake_convert(path, filename, *, timeout=None, isolate_network=False):
+            seen["isolate_network"] = isolate_network
+            result = job.outdir / "report.pdf"
+            result.write_bytes(b"%PDF")
+            return result
+
+        monkeypatch.setattr(job.module, "convert_office_to_pdf", _fake_convert)
+
+        job.module.run_chat_upload_pdf_convert(self._payload())
+
+        assert seen == {"isolate_network": True}
+
     def test_a_converter_failure_is_recorded_not_raised(self, job, monkeypatch):
-        def _boom(path, filename, *, timeout=None):
+        def _boom(path, filename, *, timeout=None, isolate_network=False):
             raise convert.ConversionError(filename, "too slow", error_class=convert.ERROR_CLASS_TIMEOUT)
 
         monkeypatch.setattr(job.module, "convert_office_to_pdf", _boom)
@@ -672,7 +687,7 @@ class TestJobHandler:
     def test_a_late_worker_does_not_revive_a_row_already_declared_lost(self, job, monkeypatch):
         original = job.module.convert_office_to_pdf
 
-        def _convert_then_lose(path, filename, *, timeout=None):
+        def _convert_then_lose(path, filename, *, timeout=None, isolate_network=False):
             result = original(path, filename, timeout=timeout)
             job.repos.conversions.fail_if_pending(UPLOAD_ID, "job_lost")
             return result
@@ -752,3 +767,128 @@ def test_a_real_conversion_produces_a_pdf(objects_dir):
         assert converted.read_bytes().startswith(b"%PDF")
     finally:
         shutil.rmtree(converted.parent, ignore_errors=True)
+
+
+def _docx_with_relationship(directory: Path, name: str, relationship_type: str, target_mode: str | None) -> UploadEntry:
+    mode = f' TargetMode="{target_mode}"' if target_mode else ""
+    relationships = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        f'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{relationship_type}" '
+        f'Target="http://127.0.0.1:8765/probe.png"{mode}/>'
+        "</Relationships>"
+    )
+    path = directory / name
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", b"<w:document/>")
+        archive.writestr("word/_rels/document.xml.rels", relationships)
+    stat = path.stat()
+    return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
+
+
+class TestExternalReferences:
+    @pytest.mark.parametrize("relationship_type", ["image", "oleObject", "attachedTemplate", "subDocument"])
+    def test_a_document_linking_a_fetched_external_resource_is_refused(self, objects_dir, relationship_type):
+        entry = _docx_with_relationship(objects_dir, "linked.docx", relationship_type, "External")
+
+        refusal = pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings())
+
+        assert refusal == ("refused", "external_references")
+
+    def test_an_external_hyperlink_is_allowed_because_nothing_fetches_it(self, objects_dir):
+        entry = _docx_with_relationship(objects_dir, "links.docx", "hyperlink", "External")
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+
+    def test_an_internal_relationship_is_allowed(self, objects_dir):
+        entry = _docx_with_relationship(objects_dir, "inside.docx", "image", None)
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) is None
+
+    def test_a_pptx_is_checked_like_a_docx(self, objects_dir):
+        entry = _docx_with_relationship(objects_dir, "deck.pptx", "image", "External")
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
+            "refused",
+            "external_references",
+        )
+
+    def test_a_legacy_format_is_not_parsed_as_an_archive(self, objects_dir):
+        entry = _entry(objects_dir, "old.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"x" * 64)
+
+        convert.refuse_external_references(entry.path, entry.name)
+
+    def test_oversized_relationship_parts_are_refused(self, objects_dir, monkeypatch):
+        monkeypatch.setattr(convert, "_RELATIONSHIPS_MEMBER_MAX_BYTES", 10)
+        entry = _docx_with_relationship(objects_dir, "big.docx", "hyperlink", "External")
+
+        assert pdf_conversion.check_source(entry.path, entry.name, pdf_conversion.settings()) == (
+            "refused",
+            "external_references",
+        )
+
+
+class TestNetworkIsolation:
+    @pytest.fixture
+    def argv_seen(self, monkeypatch, tmp_path):
+        import subprocess
+
+        seen = []
+
+        def _run(argv, **kwargs):
+            seen.append(list(argv))
+            outdir = Path(argv[argv.index("--outdir") + 1])
+            (outdir / "doc.pdf").write_bytes(b"%PDF")
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(convert.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr(convert.subprocess, "run", _run)
+        source = tmp_path / "doc.docx"
+        source.write_bytes(b"PK")
+        return SimpleNamespace(seen=seen, source=source)
+
+    def _convert(self, argv_seen, **kwargs):
+        result = convert.convert_office_to_pdf(argv_seen.source, "doc.docx", **kwargs)
+        shutil.rmtree(result.parent, ignore_errors=True)
+        return argv_seen.seen[-1]
+
+    def test_the_converter_runs_without_network_when_asked_and_available(self, argv_seen, monkeypatch):
+        monkeypatch.setattr(convert, "_network_isolation_probe", [True])
+
+        argv = self._convert(argv_seen, isolate_network=True)
+
+        assert argv[:3] == ["unshare", "-rn", "--"]
+        assert argv[3] == "soffice"
+
+    def test_the_converter_is_not_wrapped_unless_asked(self, argv_seen, monkeypatch):
+        monkeypatch.setattr(convert, "_network_isolation_probe", [True])
+
+        assert self._convert(argv_seen)[0] == "soffice"
+
+    def test_the_converter_still_runs_where_isolation_is_unavailable(self, argv_seen, monkeypatch):
+        monkeypatch.setattr(convert, "_network_isolation_probe", [False])
+
+        assert self._convert(argv_seen, isolate_network=True)[0] == "soffice"
+
+    def test_the_probe_is_made_once_and_remembered(self, monkeypatch):
+        import subprocess
+
+        calls = []
+
+        def _run(argv, **kwargs):
+            calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(convert, "_network_isolation_probe", [])
+        monkeypatch.setattr(convert.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+        monkeypatch.setattr(convert.subprocess, "run", _run)
+
+        assert convert._network_isolation_available() is True
+        assert convert._network_isolation_available() is True
+        assert calls == [["unshare", "-rn", "--", "true"]]
+
+    def test_a_host_without_unshare_reports_isolation_unavailable(self, monkeypatch):
+        monkeypatch.setattr(convert, "_network_isolation_probe", [])
+        monkeypatch.setattr(convert.shutil, "which", lambda cmd: None)
+
+        assert convert._network_isolation_available() is False

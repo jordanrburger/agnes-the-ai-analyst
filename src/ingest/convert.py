@@ -146,6 +146,7 @@ import threading
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 logger = logging.getLogger(__name__)
 
@@ -1170,6 +1171,29 @@ _LIBREOFFICE_LOCK = threading.Lock()
 #: must not inherit (and race on) the parent's profile.
 _LIBREOFFICE_PROFILES: dict[int, str] = {}
 
+_NETWORK_ISOLATION_PREFIX = ("unshare", "-rn", "--")
+_network_isolation_probe: list[bool] = []
+
+
+def _network_isolation_available() -> bool:
+    if not _network_isolation_probe:
+        available = False
+        if shutil.which("unshare") is not None:
+            try:
+                probe = subprocess.run(
+                    [*_NETWORK_ISOLATION_PREFIX, "true"], capture_output=True, timeout=10, check=False
+                )
+                available = probe.returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                available = False
+        if not available:
+            logger.warning(
+                "convert: network isolation for LibreOffice is unavailable on this host; "
+                "only the document-level checks keep conversions from fetching external resources"
+            )
+        _network_isolation_probe.append(available)
+    return _network_isolation_probe[0]
+
 
 def _libreoffice_profile_dir() -> str:
     """A LibreOffice ``UserInstallation`` directory private to this process,
@@ -1204,7 +1228,13 @@ def _libreoffice_exit_error_class(returncode: int) -> str:
 
 
 def _run_libreoffice_convert(
-    path: Path, filename: str, target_format: str, *, engine: str, timeout: float | None = None
+    path: Path,
+    filename: str,
+    target_format: str,
+    *,
+    engine: str,
+    timeout: float | None = None,
+    isolate_network: bool = False,
 ) -> Path:
     """Shell out to headless LibreOffice (``soffice --headless --convert-to
     <target> --outdir <tmpdir> <file>``) and return the path to the
@@ -1245,6 +1275,7 @@ def _run_libreoffice_convert(
             with _LIBREOFFICE_LOCK:
                 completed = subprocess.run(
                     [
+                        *(_NETWORK_ISOLATION_PREFIX if isolate_network and _network_isolation_available() else ()),
                         "soffice",
                         f"-env:UserInstallation=file://{_libreoffice_profile_dir()}",
                         "--headless",
@@ -1289,7 +1320,9 @@ def _run_libreoffice_convert(
         raise
 
 
-def convert_office_to_pdf(path: Path, filename: str, *, timeout: float | None = None) -> Path:
+def convert_office_to_pdf(
+    path: Path, filename: str, *, timeout: float | None = None, isolate_network: bool = False
+) -> Path:
     """Convert one Office document to PDF with this process's LibreOffice.
 
     The public face of ``_run_libreoffice_convert`` for callers that want the
@@ -1298,7 +1331,9 @@ def convert_office_to_pdf(path: Path, filename: str, *, timeout: float | None = 
     The returned PDF lives in a fresh temp directory the CALLER must remove
     (``shutil.rmtree(result.parent)``).
     """
-    return _run_libreoffice_convert(path, filename, "pdf", engine=ENGINE_DECK_PREVIEW, timeout=timeout)
+    return _run_libreoffice_convert(
+        path, filename, "pdf", engine=ENGINE_DECK_PREVIEW, timeout=timeout, isolate_network=isolate_network
+    )
 
 
 def _convert_legacy_office(path: Path, filename: str, suffix: str, *, max_chars: int) -> tuple[str, str, str]:
@@ -1643,6 +1678,36 @@ def _convert_pdf(path: Path, filename: str, *, source_path: str | None = None) -
 
 
 # ------------------------------------------------------------------ helpers
+
+
+class ExternalReferenceRefused(ConversionError):
+    pass
+
+
+_RELATIONSHIPS_MEMBER_MAX_BYTES = 1024 * 1024
+_RELATIONSHIPS_NAMESPACE = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+_NON_FETCHED_RELATIONSHIP_TYPES = ("/hyperlink",)
+
+
+def refuse_external_references(path: Path, filename: str) -> None:
+    if Path(filename).suffix.lower() not in {".docx", ".pptx", ".potx"}:
+        return
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for member in archive.infolist():
+                if not member.filename.lower().endswith(".rels"):
+                    continue
+                if member.file_size > _RELATIONSHIPS_MEMBER_MAX_BYTES:
+                    raise ExternalReferenceRefused(filename, "document relationships are unusually large")
+                root = ElementTree.fromstring(archive.read(member))
+                for relationship in root.iter(f"{_RELATIONSHIPS_NAMESPACE}Relationship"):
+                    if relationship.get("TargetMode", "").lower() != "external":
+                        continue
+                    if relationship.get("Type", "").endswith(_NON_FETCHED_RELATIONSHIP_TYPES):
+                        continue
+                    raise ExternalReferenceRefused(filename, "document links to an external resource")
+    except (zipfile.BadZipFile, ElementTree.ParseError, OSError) as exc:
+        raise ConversionError(filename, f"unreadable OOXML archive: {exc}") from exc
 
 
 def refuse_oversized_office_markup(path: Path, filename: str) -> None:

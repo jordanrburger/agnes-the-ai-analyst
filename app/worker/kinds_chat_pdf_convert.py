@@ -102,7 +102,7 @@ def run_chat_upload_pdf_convert(payload: dict) -> dict:
         return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_UNAVAILABLE, "soffice_missing")
     converted: Path | None = None
     try:
-        converted = convert_office_to_pdf(source, filename, timeout=cfg.timeout_s)
+        converted = convert_office_to_pdf(source, filename, timeout=cfg.timeout_s, isolate_network=True)
         if converted.stat().st_size > cfg.max_output_bytes:
             return _finish(repo, owner_email, upload_id, filename, pdf_conversion.STATUS_FAILED, "output_too_large")
         derived_name = pdf_conversion.derived_pdf_name(filename)
