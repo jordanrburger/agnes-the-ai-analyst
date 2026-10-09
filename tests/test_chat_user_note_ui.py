@@ -166,6 +166,8 @@ const snap = (el) => {
     reason: q(el, "cloud-chat-note-reason"),
     outcome: q(el, "cloud-chat-note-outcome"),
     buttons: el.querySelectorAll("button").map((b) => b.textContent),
+    primary: el.querySelectorAll(".cloud-chat-note-save").map((b) => b.textContent),
+    secondary: el.querySelectorAll("button").filter((b) => b.classList.contains("cloud-chat-note-link")).map((b) => b.textContent),
     links: el.querySelectorAll("a").map((a) => [a.textContent, a.getAttribute("href")]),
     error: err && !err.hidden ? err.textContent : "",
     tags: [...new Set(el.querySelectorAll("*").map((n) => n.tag))].sort(),
@@ -1521,3 +1523,128 @@ out.flags = el.querySelectorAll(".cloud-chat-note-flag").length;
     )
     assert out["state"] == "saved"
     assert out["flags"] == 0
+
+
+def test_a_line_that_may_suggest_offers_both_choices_with_the_models_scope_first():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ scope: "organization", can_suggest: true })); _renderTurnUserNotes();
+out.line = snap(lines()[0]);
+"""
+    )
+    assert out["line"]["heading"] == "Remember for everyone"
+    assert out["line"]["primary"] == ["Suggest for everyone"]
+    assert out["line"]["secondary"] == ["Save for me", "Edit", "Dismiss"]
+
+
+def test_a_personal_line_that_may_suggest_preselects_save_for_me():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ scope: "personal", can_suggest: true })); _renderTurnUserNotes();
+out.line = snap(lines()[0]);
+"""
+    )
+    assert out["line"]["heading"] == "Remember for next time"
+    assert out["line"]["primary"] == ["Save for me"]
+    assert out["line"]["secondary"] == ["Suggest for everyone", "Edit", "Dismiss"]
+
+
+def test_without_suggest_the_line_is_unchanged():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ scope: "organization" })); _renderTurnUserNotes();
+out.line = snap(lines()[0]);
+"""
+    )
+    assert out["line"]["heading"] == "Remember for next time"
+    assert out["line"]["buttons"] == ["Save", "Edit", "Dismiss"]
+
+
+def test_suggest_for_everyone_patches_suggest_and_collapses():
+    out = _run(
+        """
+respond = () => ({ status: "suggested" });
+newArticle(); deliver("c1", NOTE, ok({ scope: "organization", can_suggest: true })); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Suggest for everyone"); await flush();
+out.line = snap(el);
+out.calls = calls;
+"""
+    )
+    assert [(c["method"], c["body"]) for c in out["calls"]] == [("PATCH", {"action": "suggest"})]
+    assert out["line"]["state"] == "suggested"
+    assert out["line"]["collapsed"] is True
+    assert out["line"]["outcome"] == "Suggested for everyone. A reviewer decides whether everyone gets it."
+    assert out["line"]["buttons"] == [] and out["line"]["links"] == []
+
+
+def test_an_edited_suggestion_sends_the_new_text():
+    out = _run(
+        """
+respond = () => ({ status: "suggested" });
+newArticle(); deliver("c1", NOTE, ok({ can_suggest: true })); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Edit"); await flush();
+out.editing = snap(el);
+el.querySelector(".cloud-chat-note-input").value = "Our fiscal year starts on 1 July.";
+press(el, "Suggest for everyone"); await flush();
+out.line = snap(el);
+out.calls = calls;
+"""
+    )
+    assert out["editing"]["buttons"] == ["Save for me", "Suggest for everyone", "Cancel"]
+    assert out["calls"][0]["body"] == {"action": "suggest", "content": "Our fiscal year starts on 1 July."}
+    assert out["line"]["state"] == "suggested"
+
+
+def test_save_for_me_still_approves():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ scope: "organization", can_suggest: true })); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Save for me"); await flush();
+out.line = snap(el);
+out.calls = calls;
+""".replace("newArticle();", 'respond = () => ({ status: "active" }); newArticle();', 1)
+    )
+    assert [(c["method"], c["body"]) for c in out["calls"]] == [("PATCH", {"action": "approve"})]
+    assert out["line"]["state"] == "saved"
+
+
+def test_a_replacing_note_never_offers_suggest():
+    out = _run(
+        """
+newArticle(); deliver("c1", NOTE, ok({ replaces: "m0", can_suggest: true })); _renderTurnUserNotes();
+out.line = snap(lines()[0]);
+"""
+    )
+    assert out["line"]["buttons"] == ["Replace", "Edit", "Dismiss"]
+
+
+def test_a_failed_suggest_stays_put_and_says_so():
+    out = _run(
+        """
+respond = () => { throw fail(500); };
+newArticle(); deliver("c1", NOTE, ok({ can_suggest: true })); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Suggest for everyone"); await flush();
+out.line = snap(el);
+"""
+    )
+    assert out["line"]["state"] == "proposal"
+    assert out["line"]["error"] == "Couldn't suggest this note. Try again."
+
+
+def test_a_reloaded_suggested_note_reads_suggested():
+    out = _run(
+        _reload_scenario(
+            """
+respond = () => rowsOf([{ id: "n1", status: "suggested", content: "Our fiscal year starts in July." }]);
+reload(tailBubble(), [part("n1", {}, { can_suggest: true })]);
+await flush();
+out.line = snap(lines()[0]);
+"""
+        )
+    )
+    assert out["line"]["state"] == "suggested"
+    assert out["line"]["outcome"] == "Suggested for everyone. A reviewer decides whether everyone gets it."
