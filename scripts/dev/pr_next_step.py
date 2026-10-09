@@ -211,7 +211,7 @@ class Signals:
     @property
     def ejection(self) -> str | None:
         removal = self.last_removal
-        if self.queued_since or self.is_draft or removal is None or removal.reason == "MERGED":
+        if self.queued_since or self.is_draft or removal is None or removal.reason == "merged":
             return None
         return removal.reason if removal.at >= self.pushed_at else None
 
@@ -299,7 +299,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         State.QUEUE_EJECTED_CHECKS,
         Verdict.ACT,
-        lambda s, now: s.ejection == "FAILED_CHECKS",
+        lambda s, now: s.ejection == "failed_checks",
         "The merge queue ejected it on failed checks. Read the merge-group run: "
         "gh run list --workflow ci.yml --event merge_group --limit 5. Your change: fix and push; auto-merge "
         "re-enqueues it. Not your change: gh pr merge {n} --merge --auto",
@@ -307,7 +307,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         State.QUEUE_EJECTED_CONFLICT,
         Verdict.ACT,
-        lambda s, now: s.ejection == "MERGE_CONFLICT",
+        lambda s, now: s.ejection == "merge_conflict",
         "The merge queue ejected it on a conflict: git fetch origin && git merge origin/main, resolve, push.",
     ),
     Rule(
@@ -641,9 +641,7 @@ def parse_signals(
         raise SignalsUnavailable("more than 100 review threads or checks; read them by hand")
     checks, devin = _checks(rollup["contexts"]["nodes"])
     removals = [n for n in pr["timelineItems"]["nodes"] if n]
-    last_removal = (
-        Removal(str(removals[-1]["reason"]).upper(), _ts_required(removals[-1]["createdAt"])) if removals else None
-    )
+    last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
     reviews = pr["reviews"]["nodes"]
     approvals = [_ts_required(r["submittedAt"]) for r in reviews if r["state"] == "APPROVED" and r.get("submittedAt")]
     comments = pr["comments"]

@@ -185,10 +185,10 @@ STATE_CASES = [
     ({"is_draft": True, "ship_intent": True}, 30, State.DRAFT_TO_SHIP, Verdict.ACT),
     ({"mergeable": "CONFLICTING"}, 30, State.CONFLICTS, Verdict.ACT),
     ({"checks": (*_green(), Check("lint", "CANCELLED", _at(1), _at(5)))}, 30, State.CI_FAILED, Verdict.ACT),
-    ({"last_removal": Removal("FAILED_CHECKS", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
-    ({"last_removal": Removal("MERGE_CONFLICT", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
-    ({"last_removal": Removal("MANUAL", _at(40))}, 45, State.QUEUE_EJECTED_MANUAL, Verdict.ESCALATE),
-    ({"last_removal": Removal("FAILED_CHECKS", _at(-1))}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
+    ({"last_removal": Removal("failed_checks", _at(40))}, 45, State.QUEUE_EJECTED_CHECKS, Verdict.ACT),
+    ({"last_removal": Removal("merge_conflict", _at(40))}, 45, State.QUEUE_EJECTED_CONFLICT, Verdict.ACT),
+    ({"last_removal": Removal("manual", _at(40))}, 45, State.QUEUE_EJECTED_MANUAL, Verdict.ESCALATE),
+    ({"last_removal": Removal("failed_checks", _at(-1))}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
     ({"review_decision": "CHANGES_REQUESTED"}, 30, State.CHANGES_REQUESTED, Verdict.ACT),
     ({"devin_status": None}, 5, State.DEVIN_NOT_STARTED, Verdict.WAIT),
     ({"devin_status": None}, 11, State.DEVIN_NOT_STARTED, Verdict.ACT),
@@ -440,7 +440,7 @@ def test_a_red_draft_without_ship_intent_still_gets_its_repair_action():
     assert _decide(signals).state == State.CI_FAILED
 
 
-@pytest.mark.parametrize("reason", ["FAILED_CHECKS", "MERGE_CONFLICT", "MANUAL"])
+@pytest.mark.parametrize("reason", ["failed_checks", "merge_conflict", "manual"])
 def test_a_pr_put_back_in_draft_after_a_queue_ejection_is_a_draft(reason):
     signals = _ready(is_draft=True, devin_status=None, last_removal=Removal(reason, _at(25)))
     assert _decide(signals).state == State.DRAFT
@@ -449,7 +449,7 @@ def test_a_pr_put_back_in_draft_after_a_queue_ejection_is_a_draft(reason):
 @pytest.mark.parametrize(
     ("reason", "state"), [("failed_checks", State.QUEUE_EJECTED_CHECKS), ("manual", State.QUEUE_EJECTED_MANUAL)]
 )
-def test_github_reports_the_ejection_reason_in_lower_case(reason, state):
+def test_the_ejection_reason_is_read_as_github_reports_it(reason, state):
     raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
     raw["timelineItems"] = {"nodes": [{"createdAt": "2026-10-08T11:00:00Z", "reason": reason}]}
     raw["autoMergeRequest"] = None
@@ -462,6 +462,6 @@ def test_github_reports_the_ejection_reason_in_lower_case(reason, state):
         pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC),
         bridge_last_run_at=datetime(2026, 10, 8, 10, 50, tzinfo=UTC),
     )
-    assert signals.last_removal is not None and signals.last_removal.reason == reason.upper()
-    assert signals.ejection == reason.upper()
+    assert signals.last_removal is not None and signals.last_removal.reason == reason
+    assert signals.ejection == reason
     assert classify(signals, now=datetime(2026, 10, 8, 11, 5, tzinfo=UTC)).state == state
