@@ -30,7 +30,7 @@
     "shared": [
       {
         "path": "app/web/static/css/admin_store_submissions.css",
-        "note": "the page stylesheet the React head links through spa-routes.json `stylesheets`; a selector that stops matching one head's markup silently restyles only the other"
+        "note": "the page stylesheet the React head links through its route record's `stylesheets`; a selector that stops matching one head's markup silently restyles only the other"
       }
     ]
   }

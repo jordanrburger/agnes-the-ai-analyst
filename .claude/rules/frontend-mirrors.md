@@ -10,12 +10,12 @@ legacy JS modules and the `:root` token namespace. Changing one head without
 the other is the characteristic defect of this migration.
 
 A page can have two heads before it is flipped: its React head is built and
-merged while `web/spa-routes.json` still says `spa: false`, so users see Jinja
+merged while its `web/pages/` route record still says `spa: false`, so users see Jinja
 and no gate compares the two. Those pages are the `staged` list in
-`web/mirrors.json`, and the same rule holds for them — change both heads. A
+the `mirror` and `staged` records in `web/pages/`, and the same rule holds for them — change both heads. A
 React head left behind there surfaces only when the page flips.
 
-**Which pages, and which files:** `web/mirrors.json`. Do not keep a copy of
+**Which pages, and which files:** the `mirror` and `staged` records in `web/pages/`. Do not keep a copy of
 that list here — the registry changes with every flip and this file must not
 grow with it. It lists page-level shared files only; a change to an asset every
 page inherits (design-system tokens, `base_ds.html`, the SPA shell, global JS)

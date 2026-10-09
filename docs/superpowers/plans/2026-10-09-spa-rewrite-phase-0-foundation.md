@@ -23,7 +23,7 @@
 
 1. **Route order.** A literal path and a `{param}` path under the same prefix (`/admin/users/new` vs `/admin/users/{id}`) must still resolve to the literal. Fragments have no order, so the loader sorts deterministically, and the literal-before-param rule in `app/web/spa.py` (around line 899) must keep holding.
 2. **Gate-only paths.** `pages.json` has 126 entries and `spa-routes.json` has 62. A path with a gate entry and no route (a Jinja-only page) still gets a fragment holding only `gate`.
-3. **A fragment whose file name disagrees with its path.** For example, `admin__users.json` holding `/admin/user` must fail loudly, never load silently.
+3. **A fragment whose file name disagrees with its path.** For example, `admin.users.json` holding `/admin/user` must fail loudly, never load silently.
 4. **Concurrent additions.** Two branches each adding a page must merge without a conflict. That is the reason for this work, so a test asserts that no committed file aggregates every page.
 5. **Readers outside Python and TS.** The c4 DSL files, `docs/frontend-spa.md`, `.claude/rules/frontend-*.md`, `web/.prettierignore` and the error text in `.github/workflows/ci.yml` must name the new location, or the next agent edits a file that no longer exists.
 
@@ -67,7 +67,7 @@ Lever 5.4 (web-only CI scope) needs no task. `scripts/ci/ci_scope.py::impacted_s
 **Interfaces:**
 - Produces:
   - `PAGES_DIR: Path = REPO_ROOT / "web" / "pages"`
-  - `fragment_name(path: str) -> str`. It maps `/` to `index`. For any other path it strips the leading `/`, replaces `/` with `__`, and replaces `{x}` with `_x_`.
+  - `fragment_name(path: str) -> str`. It maps `/` to `index`. For any other path it strips the leading `/`, replaces `/` with `.`, and writes a `{x:converter}` segment as `{x}`.
   - `load_fragments(pages_dir: Path = PAGES_DIR) -> list[dict]`. It sorts by `path`, with literal segments before `{param}`. It raises `ValueError(f"{file.name}: …")` when the file name does not equal `fragment_name(path)` or when a key falls outside `{"path","route","gate","mirror","staged","status"}`.
   - `routes_document() -> dict`, returning `{"routes": [...]}` in the old shape
   - `gate_document() -> dict`, returning `{"viewport", "globalMasks", "pages": [...]}` in the old shape
@@ -92,18 +92,18 @@ def _write(d: Path, name: str, body: dict) -> None:
 
 def test_fragment_name():
     assert reg.fragment_name("/") == "index"
-    assert reg.fragment_name("/admin/users/{id}") == "admin__users___id_"
+    assert reg.fragment_name("/admin/users/{id}") == "admin.users.{id}"
 
 
 def test_literal_sorts_before_param(tmp_path):
-    _write(tmp_path, "admin__users___id_", {"path": "/admin/users/{id}", "gate": {}})
-    _write(tmp_path, "admin__users__new", {"path": "/admin/users/new", "gate": {}})
+    _write(tmp_path, "admin.users.{id}", {"path": "/admin/users/{id}", "gate": {}})
+    _write(tmp_path, "admin.users.new", {"path": "/admin/users/new", "gate": {}})
     assert [f["path"] for f in reg.load_fragments(tmp_path)] == ["/admin/users/new", "/admin/users/{id}"]
 
 
 def test_name_mismatch_raises(tmp_path):
-    _write(tmp_path, "admin__users", {"path": "/admin/user"})
-    with pytest.raises(ValueError, match="admin__users.json"):
+    _write(tmp_path, "admin.users", {"path": "/admin/user"})
+    with pytest.raises(ValueError, match="admin.users.json"):
         reg.load_fragments(tmp_path)
 
 
