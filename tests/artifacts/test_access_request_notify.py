@@ -216,8 +216,8 @@ def test_decline_writes_a_neutral_inbox_notice(wired):
     assert user == "req1"
     assert payload == {
         "kind": "artifact_access_request_declined",
-        "title": "Q3 <Plan>",
-        "body": "Access declined · Olivia Owner",
+        "title": "Access request",
+        "body": "Declined",
         "event_key": "access_request:rq1:declined",
         "target_type": "artifact_access_request",
         "target_id": "rq1",

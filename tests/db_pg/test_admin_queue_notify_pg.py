@@ -156,9 +156,7 @@ class Env:
 
         self.counter += 1
         kid = f"km{self.counter}"
-        knowledge_repo().create(
-            id=kid, title=title, content="c", category="engineering", source_user="analyst1"
-        )
+        knowledge_repo().create(id=kid, title=title, content="c", category="engineering", source_user="analyst1")
         self.sql("UPDATE knowledge_items SET domain = 'data' WHERE id = :id", id=kid)
         if old:
             self.age("knowledge_items", kid)
@@ -391,7 +389,10 @@ def test_a_deleted_item_has_no_deciding_admin(env):
 def test_a_share_request_whose_agent_was_deleted_leaves_the_queue(env):
     shr = env.share()
     env.run()
-    env.sql("UPDATE agents SET deleted_at = now() WHERE id = (SELECT resource_id FROM share_requests WHERE id = :id)", id=shr)
+    env.sql(
+        "UPDATE agents SET deleted_at = now() WHERE id = (SELECT resource_id FROM share_requests WHERE id = :id)",
+        id=shr,
+    )
     env.run()
     assert env.item_row(env.admins[0], "agent_share_requests", shr)["resolution"] == "Agent deleted"
 
@@ -620,6 +621,15 @@ def test_the_cap_limits_how_many_items_one_run_announces(env, monkeypatch):
     assert len(env.rows(env.admins[0], "memory_items")) == 2
 
 
+def test_later_runs_announce_items_beyond_the_cap_once_newer_ones_are_covered(env, monkeypatch):
+    monkeypatch.setattr(aqn, "ITEMS_PER_QUEUE_CAP", 2)
+    for i in range(4):
+        env.memory(title=f"Item {i}")
+    env.run()
+    env.run()
+    assert len(env.rows(env.admins[0], "memory_items")) == 4
+
+
 def test_the_rows_explain_why_the_admin_got_them(env):
     from app.notifications import inbox_reason
 
@@ -788,7 +798,10 @@ def test_an_existing_share_backlog_row_is_replaced_by_one_row_per_request(env):
     _unrolled(env)
     old = [env.share(old=True) for _ in range(2)]
     env.run()
-    env.sql("INSERT INTO admin_queue_backlog (queue_key, item_id) SELECT 'agent_share_requests', unnest(CAST(:ids AS text[]))", ids=old)
+    env.sql(
+        "INSERT INTO admin_queue_backlog (queue_key, item_id) SELECT 'agent_share_requests', unnest(CAST(:ids AS text[]))",
+        ids=old,
+    )
     env.inbox.upsert_rolling(
         user_id=env.admins[0],
         rearm=False,

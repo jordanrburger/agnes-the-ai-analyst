@@ -5,7 +5,7 @@ export interface FramedPageProps {
   title: string
   onLocation: (href: string) => void
   onEscape: () => void
-  onUnavailable: () => void
+  onUnavailable: (confirmed: boolean) => void
   onLoaded?: () => void
   onChanged?: () => void
 }
@@ -17,6 +17,14 @@ export function isEmbeddedPage(frame: HTMLIFrameElement | null): boolean {
     const doc = frame?.contentDocument
     if (!doc || doc.documentElement.dataset.embedded !== 'pane') return false
     return doc.querySelector('meta[name="agnes-page-error"]') === null
+  } catch {
+    return false
+  }
+}
+
+function hasPageError(frame: HTMLIFrameElement | null): boolean {
+  try {
+    return frame?.contentDocument?.querySelector('meta[name="agnes-page-error"]') != null
   } catch {
     return false
   }
@@ -68,7 +76,7 @@ export function FramedPage({
       title={title}
       style={FRAME_STYLE}
       onLoad={() => {
-        if (!isEmbeddedPage(frame.current)) onUnavailable()
+        if (!isEmbeddedPage(frame.current)) onUnavailable(hasPageError(frame.current))
         onLoaded?.()
       }}
     />

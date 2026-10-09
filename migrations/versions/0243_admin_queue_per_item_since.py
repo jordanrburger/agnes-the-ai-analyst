@@ -1,10 +1,3 @@
-"""Admin queue notifications: per-queue cutoff for one-notification-per-item mode.
-
-Revision ID: 0243_admin_queue_per_item_since
-Revises: 0242_share_requests_owner_seen
-Create Date: 2026-10-08
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

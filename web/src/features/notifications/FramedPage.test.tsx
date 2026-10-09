@@ -50,6 +50,23 @@ describe('FramedPage', () => {
     expect(onLoaded).toHaveBeenCalledTimes(1)
   })
 
+  it('reports an unconfirmed failure when the frame is blocked rather than denied', () => {
+    const onUnavailable = vi.fn()
+    const view = render(
+      <FramedPage
+        src="about:blank"
+        title="Item"
+        onLocation={vi.fn()}
+        onEscape={vi.fn()}
+        onUnavailable={onUnavailable}
+      />,
+    )
+    const frame = view.container.querySelector('iframe')
+    if (!frame) throw new Error('no frame')
+    fireEvent.load(frame)
+    expect(onUnavailable).toHaveBeenCalledWith(false)
+  })
+
   it('passes a save inside the page on to the Inbox', () => {
     const onChanged = vi.fn()
     const view = render(
