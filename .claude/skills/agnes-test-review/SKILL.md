@@ -1,6 +1,6 @@
 ---
 name: agnes-test-review
-description: Review the tests of one area of the repo and cut them down to what protects the area's use cases. Measure the area (tests, CPU seconds, mutation score), map tests to use cases, delete what protects nothing with evidence, merge copies into parametrize tables, replace sleeps, processes and per-test apps, and land it as one PR with a before/after report. Use only when a person explicitly asks to review, prune or speed up the tests of an area, or for the scheduled periodic test review.
+description: Review the tests of one area of the repo and cut them down to what protects the area's use cases. Measure the area (tests, CPU seconds, which features have a test, mutation score as an overview), map tests to features and use cases, delete what protects nothing with evidence, merge copies into parametrize tables, replace sleeps, processes and per-test apps, and land it as one PR with a before/after report. Use only when a person explicitly asks to review, prune or speed up the tests of an area, or for the scheduled periodic test review.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
 ---
@@ -35,11 +35,12 @@ In the 2026-10 audit, 118 files held half of the suite's CPU time.
 
 ## 2. Measure before you touch anything
 
-Record these three numbers. They go into the PR description as the "before" column.
+Record these numbers. They go into the PR description as the "before" column.
 
 1. **Tests**: `pytest <area test files> --collect-only -q | tail -1`.
 2. **CPU seconds**: the sum of the area's `.test_durations` entries.
-3. **Mutation score**: `python3 scripts/dev/mutation_probe.py --paths <area product files> --tests <area test files> --max-mutants 80 --json /tmp/area-before.json`.
+3. **Features with a test**: which of the area's features (routes, CLI commands, pages, connectors, job kinds) at least one test exercises.
+4. **Mutation score**, as an overview, never a target: `python3 scripts/dev/mutation_probe.py --paths <area product files> --tests <area test files> --max-mutants 80 --json /tmp/area-before.json`.
 
 ## 3. Map tests to use cases
 
@@ -50,8 +51,8 @@ protects. Three things fall out:
 
 - **Tests mapped to no use case**: candidates for deletion.
 - **Several tests on one use case**: candidates for one table.
-- **Use cases with no test**: gaps. The mutation probe's surviving mutants and uncovered lines point
-  at the same gaps from the code side.
+- **Features with no test**: gaps that get basic coverage. Surviving mutants are information for the
+  report, not a reason to add tests.
 
 ## 4. Decide per test
 
@@ -62,7 +63,7 @@ protects. Three things fall out:
 | **Delete** | no use case, cannot fail, duplicate, never runs | `agnes-test-pruning`, with its evidence |
 | **Speed up** | `time.sleep`, `subprocess`, an own `create_app()`, a fresh Postgres schema per test | the replacements in `agnes-test-writing` section 3 |
 | **Rewrite** | it reads source text, mocks the unit under test, or asserts nothing observable | drive the behaviour through its surface and assert the outcome |
-| **Gap** | a use case with no test, or a surviving mutant on a line that matters | add a row to the owner when it is cheap; otherwise list it in the report |
+| **Gap** | a feature with no test | basic coverage per `agnes-test-writing` (a handful of tests); a surviving mutant alone is not a gap, list it in the report |
 
 Do not change production code. If a test turns out to hide a real bug, stop, report it, and keep the
 test.
@@ -71,13 +72,14 @@ test.
 
 1. Work file by file, one commit per file or per merge, so a reviewer can follow each decision.
 2. Run the area's test files after each step.
-3. Re-run the three measurements at the end. The mutation score must not drop; if it drops, a
-   deletion removed protection, so restore it or replace it with a better row.
+3. Re-run the measurements at the end. No feature may lose its last test, and a deletion must not
+   let a mutant survive that a deleted test used to kill; either means the deletion removed
+   protection, so restore it or replace it with a better row. Do not add tests to raise the score.
 4. Then `verify-agnes-change`.
 
 ## 6. Report in the PR description
 
-- **Before and after**: tests, CPU seconds, mutation score.
+- **Before and after**: tests, CPU seconds, features with a test, mutation score.
 - **Deleted**: each test with its reason and its evidence line.
 - **Merged**: which tests became which table.
 - **Sped up**: what was replaced and the measured gain.

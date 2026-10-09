@@ -168,29 +168,35 @@ this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
 
 ## 6. Tests are the exception, not the default
 
-**Rule.** A change is verified by running it. A new test is allowed only for a
-regression of a bug actually found (one test), a security or adversarial
-property, non-obvious logic running the product does not exercise, a contract
-case for an existing frozen DuckDB↔PG pair, or a whole-surface sweep that
-replaces many tests — and the PR description names the exception.
+**Rule.** A change is verified by running it. A new test is allowed as basic
+coverage of a new or uncovered feature (its main use case, one refusal, one
+boundary — a handful of tests), or for a bug actually found (one test), a
+security or adversarial property, non-obvious logic running the product does
+not exercise, a contract case for an existing frozen DuckDB↔PG pair, or a
+whole-surface sweep that replaces many tests — and the PR description names
+which.
 Full text: [`CLAUDE.md` → "Tests are the exception, not the default"](CLAUDE.md#tests-are-the-exception-not-the-default).
 
 **Flag:**
 
-- a new test function or file whose PR description names no exception, or
-  one the test does not fit;
+- a new test function or file whose PR description names no case, or one the
+  test does not fit;
+- more than a handful of new tests for one feature, or a test per line, field
+  or variant;
 - a new test of a banned kind, whatever it claims: an assertion on copy,
   markup, `id`/`class` or CSS; a read of template or JS source text; JS run
   under `node` from a source slice; a wall-clock timing assertion; a test of a
   hardcoded list or count; an existence-only test; a mock of the
   repository's own code; one test per field or variant; a docstring
   narrating the test's history;
-- an unprotected test rewritten to follow an intended change that is not a
-  bug fix — it should have been deleted.
+- an unprotected test rewritten to pin a new incidental detail (copy, markup,
+  a list, the shape of the implementation) — it should have been deleted;
+- a second test added beside an existing one for the same use case.
 
 **Do not flag:** a missing test — never a finding, for any change, except the
 contract case an existing frozen DuckDB-PG pair needs for a new method
 (`CONTRIBUTING.md` sync-map); a deleted
-test; a new case in an existing contract or parametrized test that fits an
-exception; a `tests/remote` test for a confirmed RC finding; a detector test
+test; a test updated because the expected outcome of its use case changed on
+purpose; basic coverage of a new feature; a new case in an existing contract
+or parametrized test that fits an exception; a `tests/remote` test for a confirmed RC finding; a detector test
 for `scripts/verify_syncmap.py`.

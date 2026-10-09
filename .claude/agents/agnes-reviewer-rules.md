@@ -329,9 +329,14 @@ never a finding.
   read, JS under `node`, timing, hardcoded list, existence-only, mock of our
   own code, one test per field or variant, a docstring narrating the test's
   history); an unprotected test rewritten for a non-bug change.
-- **Done:** no new tests, or each fits a named exception.
+- **Recommend:** more than a handful of new tests for one feature, or a test
+  per line, field or variant; a second test beside an existing one for the
+  same use case.
+- **Done:** no new tests, or each is basic coverage of a new or uncovered
+  feature or fits a named exception.
 
-Not a finding: a missing test, a deleted test, a new case in an existing
+Not a finding: a missing test, a deleted test, a test updated because its use
+case's expected outcome changed on purpose, a new case in an existing
 contract or parametrized test that fits an exception, a `tests/remote` test for
 a confirmed RC finding, a detector test for `scripts/verify_syncmap.py`.
 

@@ -13,13 +13,15 @@ PR descriptions and CHANGELOG stay English.
 ## Non-negotiable rules (check before every change)
 
 1. **Tests are the exception.** Verify by running the change, not by writing
-   tests. Write one only under an exception in `CLAUDE.md` → *Tests are the
-   exception, not the default* (a found bug's regression, a security property,
-   non-obvious logic running the product does not exercise, a frozen-pair
-   contract case, a whole-surface sweep), prefer extending an existing test,
-   and name the exception in the PR description. Never a banned kind listed
-   there. A test broken by an intended non-bug change is deleted, not
-   rewritten, unless protected. Before claiming done, run the impacted lane — NOT a broad
+   tests. Write one only where `CLAUDE.md` → *Tests are the exception, not the
+   default* allows it: basic coverage of a new or uncovered feature (a handful
+   of tests), or an exception (a found bug, a security property, non-obvious
+   logic running the product does not exercise, a frozen-pair contract case, a
+   whole-surface sweep). Extend the owning test where one exists, use TDD for
+   the test you are allowed to write, and name the case in the PR description
+   (`agnes-test-writing`). Never a banned kind listed there. A test broken by
+   an intended change is updated when its use case still holds and deleted
+   when it pinned a detail, unless protected. Before claiming done, run the impacted lane — NOT a broad
    suite, which is CI's job on the PR and in the merge queue:
    `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`,
    or the test files you changed by path. A broad local run (the fast lane, the
@@ -111,7 +113,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
 sides for an existing pair) · migration (Alembic-only new / both ladders for
-an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · test exception used (or none) · next step.
+an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · test case used (new feature, uncovered feature, an exception, or none) · suite time the PR adds · next step. If the PR adds a minute or more of suite time, say so to the user before pushing.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3
 freeze; go PG-only instead. If you could not keep an EXISTING pair in sync,

@@ -116,6 +116,12 @@ that lists issues. What follows from that, for an agent or a person:
 
 ## Testing conventions
 
+Whether a change needs a test, and how to write the few that do, is in
+`CLAUDE.md` → *Tests are the exception, not the default* and the
+`agnes-test-writing` skill; deleting with evidence is `agnes-test-pruning`;
+cutting an area's tests down is `agnes-test-review`. The conventions below are
+the ones reviewers check by reading a test that is allowed.
+
 **A visibility/filtering assertion needs a non-admin caller as its proof.**
 `Admin` is a god-mode short-circuit on every authorization check (see
 `app/auth/access.py`'s module docstring) — a test that asserts what a caller

@@ -1,6 +1,6 @@
 ---
 name: agnes-test-pruning
-description: How to delete or merge tests in this repo with evidence, never by name. Covers the four reasons a test goes (it tests code or a contract that no longer exists, it cannot fail, it duplicates a kept test, it never runs), the evidence each needs, the mutation probe that supplies it, and the bookkeeping (parametrize merges, unused helpers, references). Use when your change makes a test meaningless, when a test you are about to extend turns out to be redundant, and as the deletion step of agnes-test-review.
+description: How to delete or merge tests in this repo with evidence, never by name. Covers the five reasons a test goes (it tests code or a contract that no longer exists, it pins an incidental detail, it cannot fail, it duplicates a kept test, it never runs), what stays protected, the evidence each needs, the mutation probe that supplies it, and the bookkeeping (parametrize merges, unused helpers, references). Use when your change makes a test meaningless, when a test you are about to extend turns out to be redundant, and as the deletion step of agnes-test-review.
 ---
 
 # agnes-test-pruning
@@ -15,6 +15,7 @@ produce.
 | Reason | Example | Evidence it needs |
 |---|---|---|
 | **It tests what no longer exists.** Your change removed the code, the route, the flag, or changed the contract the test pins. | a test of a removed `--legacy` flag; a test asserting the old error code after the change made it 409 | `git grep` shows no production caller of what it tests outside `tests/`, or the test fails for the reason your change intends |
+| **It pins an incidental detail.** Copy, markup, an `id`/`class`, CSS, the order of a hardcoded list, the shape of the implementation, JS evaluated from a source slice, a mock of this repository's own code. These are the kinds `CLAUDE.md` says are never written. | a test that a label reads "Save"; a CLI test against a mocked API | the kind is on the never-written list in `CLAUDE.md` → *Tests are the exception, not the default*, and the test is not protected |
 | **It cannot fail.** No assertion, a tautology, a grep of source text that a rename breaks and a real bug does not. | `assert True`; `"foo()" in Path("app/x.js").read_text()` | a mutation of the line it claims to guard leaves it green (the probe lists it as covering the line, the mutant survives) |
 | **It duplicates a kept test.** Every bug it catches, a named kept test catches too. | the same request asserted for status in one test and for status plus body in another | every mutant the candidate kills on its lines is also killed by a named survivor |
 | **It never runs.** A skip or env gate no CI lane opts into. | `@pytest.mark.skipif(not os.environ.get("RUN_SLOW"))` with no workflow setting it | the CI config that never enables it |

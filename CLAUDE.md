@@ -25,10 +25,11 @@ recommend, never a merge block.
   call. No new environment variable, Terraform variable, Secret Manager entry
   or `.env` line. → [New configuration values and secrets](#new-configuration-values-and-secrets--runtime-resolved-no-restart)
 - **Tests are the exception, not the default.** A change is verified by
-  running it. A new test is written only under one of five named exceptions,
-  and the PR description names it; a test broken by an intended change that is
-  not a bug fix is deleted, not rewritten. This overrides TDD wherever a skill
-  or plan asks for it. → [Tests are the exception, not the default](#tests-are-the-exception-not-the-default)
+  running it. A new test is written only as basic coverage of a new or
+  uncovered feature or under one of five named exceptions, and the PR
+  description names which; a test broken by an intended change is updated when
+  the use case it protects still holds and deleted when it pinned an incidental
+  detail. TDD applies only to a test this rule allows. → [Tests are the exception, not the default](#tests-are-the-exception-not-the-default)
 
 Two habits keep those rules holding. **Existing code is not precedent:** a
 neighbour that breaks a rule is the thing to migrate, not the pattern to copy,
@@ -663,6 +664,9 @@ the right tool:
 |---|---|---|
 | Chart a large, foggy effort — destination known, too many decisions open to write a plan | `agnes-wayfinder` | a map + numbered decision tickets as markdown under `docs/superpowers/maps/<effort>/`; resolve one per session (`research` excepted) until the route is clear, then hand off to `superpowers:writing-plans` → `/agnes-build`. Explicit invocation only; if you can already state the steps, skip it. |
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `/agnes-review`. Broader suites are CI's job: the impacted lane on the PR, the full suite in the merge queue. Fix and re-run each gate until it passes. |
+| Decide whether a change needs a test, write the few that do, or fix a bug | `agnes-test-writing` | is the feature covered, is the change a named exception; basic coverage for a new feature (a handful of tests); extend the owning test; the kinds never written and the speed rules (`wait_until`, `shared_app`). |
+| Delete or merge a test, or clean up after a change that made one meaningless | `agnes-test-pruning` | the reasons a test goes, the evidence each needs, what stays protected. |
+| Cut down the tests of one area | `agnes-test-review` | measure the area, map tests to features, delete, merge and speed up, then one PR with a before/after report. Explicit invocation only. |
 | Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
@@ -683,7 +687,10 @@ the right tool:
 **Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
 `agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
-verification — `verify-agnes-change` (the pre-merge loop); planning —
+verification — `verify-agnes-change` (the pre-merge loop); testing —
+`agnes-test-writing` (whether a change needs a test, and the few that do),
+`agnes-test-pruning` (deleting with evidence) and `agnes-test-review` (cutting
+an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything) and
@@ -828,9 +835,14 @@ defects came from whole-surface checks. Evidence and the cleanup:
 **Default: no new test.** A change is verified by running it: the existing
 tests the impacted lane selects, the app, the CLI, the smoke run.
 
-**A new test is allowed only for:**
+**A new or uncovered feature gets basic coverage:** its main use case, one
+refusal and one boundary — a handful of tests at whatever level is cheapest
+to make real (an end-to-end call through the API, the CLI or the page counts),
+never one per line, field or variant.
 
-1. a regression of a bug that was actually found, as one test;
+**Beyond that, a new test is allowed only for:**
+
+1. a bug that was actually found, as one test that replays it;
 2. a security or adversarial property;
 3. non-obvious logic that running the product does not exercise — a parser,
    SQL validation or rewriting, a connector's data transform, a migration,
@@ -853,22 +865,26 @@ description names the exception each new test uses.
 - one test per field or variant;
 - docstrings narrating a test's history.
 
-**A test that fails because of an intended change that is not a bug fix is
-deleted, not rewritten.** Protected tests are the exception: security and
-invariant tests, the guards named in `CONTRIBUTING.md`, this file and
-`REVIEW.md`, the `tests/db_pg` contract, migration and schema tests,
-`tests/remote`, `tests/e2e`, and the whole-surface sweeps. For those, the
-code or the test is fixed.
+**A test that fails because of an intended change** is updated when the use
+case it protects still holds and only its expected outcome changed, and
+deleted when it pinned an incidental detail (copy, markup, a list, the shape of
+the implementation); never add a second test beside it. Protected tests are
+never deleted: security and invariant tests, the guards named in
+`CONTRIBUTING.md`, this file and `REVIEW.md`, the `tests/db_pg` contract,
+migration and schema tests, `tests/remote`, `tests/e2e`, and the whole-surface
+sweeps. For those, the code or the test is fixed.
 
 **Review recommends; nothing enforces.** No CI check counts test lines.
 Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
 new test outside the exceptions or of a banned kind as a recommendation, and
 the PR description names the exception each new test uses.
 
-**This overrides** the superpowers `test-driven-development` skill and the
+**TDD applies only to a test this rule allows:** write it first and watch it
+fail. This overrides the superpowers `test-driven-development` skill and the
 TDD steps in `writing-plans`, `executing-plans` and
-`subagent-driven-development`. A plan contains no test task outside the
-exceptions above.
+`subagent-driven-development`; a plan contains no test task outside the cases
+above. How to apply the rule: `agnes-test-writing`; how to delete a test with
+evidence: `agnes-test-pruning`.
 
 ### Existing code is not precedent
 
