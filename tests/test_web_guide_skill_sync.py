@@ -103,6 +103,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the memory mining review reached from the account area"
     ),
+    "/marketplace/format-guide": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; the Curated Marketplace format guide linked from /admin/marketplaces"
+    ),
     "/mcp-connect": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the token fallback for editors that cannot finish a browser sign-in"

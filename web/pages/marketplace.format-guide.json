@@ -1,7 +1,14 @@
 {
   "path": "/marketplace/format-guide",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Marketplace Format Guide",
+    "chrome": "app",
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
