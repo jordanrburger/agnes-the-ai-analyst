@@ -411,6 +411,27 @@ def test_agent_that_speaks_the_hangup_tool_name_still_hangs_up(env, fake_provide
     assert [c["text"] for c in _chunks(t["call_id"])] == ["Nemáš zač. Ahoj!"]
 
 
+def test_agent_mentioning_end_call_mid_answer_keeps_the_call(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("You can end call recording or keep the end_call option for later, what do you prefer?"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        time.sleep(0.5)
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert call["end_reason"] == "hangup"
+    assert [c["text"] for c in _chunks(t["call_id"])] == [
+        "You can end call recording or keep the end_call option for later, what do you prefer?"
+    ]
+
+
 def test_failed_post_end_withholds_the_transcript_link_until_the_sweeper_writes_it(env, fake_provider, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

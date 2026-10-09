@@ -83,7 +83,7 @@ def make_provider() -> VoiceProvider:
     return GeminiLiveProvider(connect_timeout_s=timeout)
 
 
-SPOKEN_HANGUP = re.compile(r"\s*\bend[_ ]?call\b[.!]?", re.IGNORECASE)
+SPOKEN_HANGUP = re.compile(r"\s*\bend_call\b[.!]?\s*$", re.IGNORECASE)
 
 
 @dataclass
@@ -92,12 +92,13 @@ class _Turn:
     marks: set[int] = field(default_factory=set)
 
     def strip_spoken_hangup(self) -> bool:
-        found = False
-        for segment in self.segments:
-            if segment[0] == "agent" and SPOKEN_HANGUP.search(segment[1]):
-                segment[1] = SPOKEN_HANGUP.sub("", segment[1]).strip()
-                found = True
-        return found
+        if not self.segments or self.segments[-1][0] != "agent":
+            return False
+        last = self.segments[-1]
+        if not SPOKEN_HANGUP.search(last[1]):
+            return False
+        last[1] = SPOKEN_HANGUP.sub("", last[1]).strip()
+        return True
 
     def add(self, speaker: str, text: str) -> None:
         if self.segments and self.segments[-1][0] == speaker:
