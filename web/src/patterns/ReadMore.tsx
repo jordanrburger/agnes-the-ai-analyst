@@ -35,9 +35,15 @@ export function ReadMore({ lines = 4, children }: ReadMoreProps) {
         data-clamped={clamped ? 'true' : 'false'}
         style={{ '--read-more-lines': lines } as CSSProperties}
         onFocus={(event) => {
-          if (!clamped || !body.current) return
-          const target = event.target.getBoundingClientRect()
-          if (target.bottom > body.current.getBoundingClientRect().bottom) setOpen(true)
+          const el = body.current
+          if (!clamped || !el) return
+          const bottom =
+            event.target.getBoundingClientRect().bottom -
+            el.getBoundingClientRect().top +
+            el.scrollTop
+          if (bottom <= el.clientHeight) return
+          el.scrollTop = 0
+          setOpen(true)
         }}
       >
         {children}

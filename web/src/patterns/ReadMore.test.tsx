@@ -59,4 +59,20 @@ describe('ReadMore', () => {
     fireEvent.focus(link)
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
   })
+
+  it('opens for a clipped link even after the browser scrolled it into the clamp', () => {
+    fakeHeights(200, 48)
+    render(
+      <ReadMore lines={2}>
+        <a href="#later">A link below the cut</a>
+      </ReadMore>,
+    )
+    const link = screen.getByRole('link')
+    const clampBox = link.parentElement as HTMLElement
+    Object.defineProperty(clampBox, 'scrollTop', { configurable: true, writable: true, value: 80 })
+    vi.spyOn(link, 'getBoundingClientRect').mockReturnValue({ bottom: 40 } as DOMRect)
+    fireEvent.focus(link)
+    expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true')
+    expect(clampBox.scrollTop).toBe(0)
+  })
 })
