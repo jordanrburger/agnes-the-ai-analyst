@@ -129,7 +129,7 @@ describe('messaging connections', () => {
       params: { path: { name: 'SLACK_BOT_TOKEN' } },
       body: { value: 'xoxb-1' },
     })
-    await userEvent.click(screen.getByRole('button', { name: 'Remove the bot token…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Bot token…' }))
     const dialog = await waitFor(() => {
       const open = document.querySelector('.is-open') as HTMLElement | null
       expect(open).not.toBeNull()

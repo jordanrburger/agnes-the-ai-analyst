@@ -41,6 +41,10 @@ function AiKeyConnection({ data, client }: { data: SettingsResponse; client: Ser
               label: 'AI key',
               stored,
               placeholder: stored ? 'Paste a new key to replace it' : 'sk-ant-…',
+              validate: (v) =>
+                provider !== 'anthropic' || v.startsWith('sk-ant-')
+                  ? undefined
+                  : "That isn't an Anthropic key. Anthropic keys start with sk-ant-.",
               lockedReason: fromServer
                 ? 'Set on the server. Ask whoever runs it to change it.'
                 : undefined,

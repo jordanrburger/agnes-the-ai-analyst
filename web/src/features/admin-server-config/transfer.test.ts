@@ -122,6 +122,26 @@ describe('save request', () => {
   })
 })
 
+describe('clearing a field', () => {
+  it('removes the override when what it falls back to is empty too', () => {
+    const at = () => ({ section: 'auth', path: ['allowed_domain'] })
+    const cleared = (resetValue: SettingItem['resetValue']) =>
+      patchFor(
+        [
+          {
+            item: item({ key: 'auth.allowed_domain', kind: 'list', resetValue }),
+            before: ['example.com'],
+            after: [],
+            reset: false,
+          },
+        ],
+        at,
+      )
+    expect(cleared('')).toEqual({ auth: { allowed_domain: null } })
+    expect(cleared(['acme.com'])).toEqual({ auth: { allowed_domain: [] } })
+  })
+})
+
 describe('server refusals', () => {
   it('reads the codes the server really sends for the two confirmations', async () => {
     const { codeOf, messageOf } = await import('./api')

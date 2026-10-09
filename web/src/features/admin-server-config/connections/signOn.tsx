@@ -12,7 +12,7 @@ type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
 type OktaTest = components['schemas']['OktaTestResult']
 
-const PG_ONLY_NOTE = 'Available on servers that use the Postgres database.'
+const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
 const CLASSIC = '/admin/server-config/classic'
 const NO_VAULT =
   "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
@@ -53,14 +53,7 @@ function CalmCard({ id, title, about }: { id: string; title: string; about: stri
       about={about}
       status={{ tone: 'off', text: 'Not available on this server' }}
       defaultOpen
-      note={
-        <>
-          <p>{PG_ONLY_NOTE}</p>
-          <p className="settings__hint">
-            Needs the full server setup (a Postgres database). Ask whoever runs Agnes.
-          </p>
-        </>
-      }
+      note={<p>{POSTGRES_ONLY}</p>}
     />
   )
 }

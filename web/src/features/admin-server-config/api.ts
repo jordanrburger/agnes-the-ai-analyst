@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { isEmptyValue } from '../../patterns/settings'
 import {
   SettingsConfirmationRequired,
   type SettingsChange,
@@ -76,7 +77,8 @@ export function patchFor(
   for (const change of changes) {
     const at = sectionOf(change.item.key)
     if (!at) continue
-    const value = change.reset ? null : leafPatch(change.before, change.after)
+    const fallsBack = isEmptyValue(change.after) && isEmptyValue(change.item.resetValue)
+    const value = change.reset || fallsBack ? null : leafPatch(change.before, change.after)
     let node = (sections[at.section] ??= {})
     at.path.forEach((part, i) => {
       if (i === at.path.length - 1) node[part] = value

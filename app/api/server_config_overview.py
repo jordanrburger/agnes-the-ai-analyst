@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -477,11 +478,19 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target="email.from_address",
             )
         )
-    for connection, result in check("connection tests", lambda: build_connection_tests_response().results, {}).items():
-        place = _CONNECTION_PLACES.get(connection)
-        if result.ok or place is None:
+    failed = {
+        connection: result
+        for connection, result in check(
+            "connection tests", lambda: build_connection_tests_response().results, {}
+        ).items()
+        if not result.ok and connection in _CONNECTION_PLACES
+    }
+    changes = check("changes since failed tests", lambda: _changes_since(failed.values()), [])
+    for connection, result in failed.items():
+        area, label = _CONNECTION_PLACES[connection]
+        tested_at = _aware(result.at)
+        if any(changed_area == area and tested_at and at > tested_at for at, changed_area in changes):
             continue
-        area, label = place
         attention.append(
             AttentionItem(
                 id=f"test_failed:{connection}",
@@ -725,6 +734,16 @@ def _row_items(row: dict[str, Any]) -> list[tuple[str, str]]:
                 sentence = f"Restart requested: {target}"
         return [(area, sentence)]
     return []
+
+
+def _changes_since(results: Iterable[ConnectionTestResult]) -> list[tuple[datetime, str]]:
+    from src.repositories import audit_repo
+
+    times = [at for r in results if (at := _aware(r.at)) is not None]
+    if not times:
+        return []
+    rows, _ = audit_repo().query(action_in=HISTORY_ACTIONS, since=min(times), limit=_HISTORY_SCAN_CAP)
+    return [(at, area) for row in rows if (at := _aware(row.get("timestamp"))) for area, _ in _row_items(row)]
 
 
 def build_history_response(area: str | None = None, limit: int = 50) -> ServerConfigHistoryResponse:

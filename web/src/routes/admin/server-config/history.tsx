@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { HISTORY_QUERY_KEY } from '../../../features/admin-server-config/api'
-import { historyEntries, navFor } from '../../../features/admin-server-config/model'
+import { HISTORY_HREF, historyEntries, navFor } from '../../../features/admin-server-config/model'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
 import { StateView } from '../../../patterns'
 import { SettingsOverview } from '../../../patterns/SettingsOverview'
@@ -15,6 +15,7 @@ export const Route = createFileRoute('/admin/server-config/history')({
 function ServerConfigHistoryRoute() {
   const { api } = Route.useRouteContext()
   const { area } = Route.useSearch()
+  const router = useRouter()
   const { client, settings, overview, restart } = useServerConfig(api)
   const history = useQuery({
     queryKey: HISTORY_QUERY_KEY,
@@ -36,6 +37,9 @@ function ServerConfigHistoryRoute() {
       restart={restart}
       history={(data) => historyEntries(data, history.data)}
       initialArea={area}
+      onAreaChange={(next) =>
+        router.history.replace(next === 'all' ? HISTORY_HREF : `${HISTORY_HREF}?area=${next}`)
+      }
       loadState={{
         checks: overview.isPending ? 'loading' : overview.isError ? 'failed' : 'ready',
         history: history.isPending ? 'loading' : history.isError ? 'failed' : 'ready',

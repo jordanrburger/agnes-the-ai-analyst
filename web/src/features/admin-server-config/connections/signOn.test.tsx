@@ -154,7 +154,9 @@ describe('signOn connections', () => {
     renderIn(apiWith({ [`GET ${SSO}`]: PG, [`GET ${OKTA}`]: PG }))
     await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(2))
     expect(
-      screen.getAllByText('Available on servers that use the Postgres database.'),
+      screen.getAllByText(
+        'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.',
+      ),
     ).toHaveLength(2)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText('Still on the classic settings page for now')).toBeNull()

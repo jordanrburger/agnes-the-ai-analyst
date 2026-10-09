@@ -528,3 +528,15 @@ def test_recorded_results_never_keep_anything_key_like(seeded_app):
     }
     r = seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
     assert r.json()["text"] == "Rejected [hidden] for this account."
+
+
+def test_a_failed_test_stops_needing_attention_once_its_area_changes(seeded_app, quiet):
+    from src.repositories import audit_repo
+
+    body = {"connection": "card-chat-section", "ok": False, "text": "The key was turned down."}
+    seeded_app["client"].post(TESTS_URL, json=body, headers=_auth(seeded_app))
+    assert "test_failed:card-chat-section" in _attention(_overview(seeded_app))
+    audit_repo().log(
+        user_id="admin1", action="chat.secrets.update", resource="chat", params={"removed": ["anthropic_api_key"]}
+    )
+    assert "test_failed:card-chat-section" not in _attention(_overview(seeded_app))

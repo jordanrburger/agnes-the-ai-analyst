@@ -1470,8 +1470,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A short line about this instance. Stored, but no page shows it today, so "
-        "changing it has no visible effect.",
+        "help": 'A short line about this instance, shown as "Operated by …" in the instructions '
+        "each analyst's workspace gets. No page shows it.",
     },
     "instance.copyright": {
         "label": "Operated by",
@@ -1793,9 +1793,9 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Sign-in",
         "tier": "basic",
-        "help": "Only people with an email address at these domains can join. This covers Google, "
-        "Microsoft and email-link sign-in. Password sign-in isn't limited, so turn it off below if "
-        "only these domains should get in.",
+        "help": "Only people with an email address at these domains can join through Google or "
+        "Microsoft, and email links create accounts only for them. Password sign-in isn't limited, "
+        "so turn it off above if only these domains should get in.",
         "control": "chips",
         "essential": 2,
     },
@@ -2798,6 +2798,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("ai.base_url", "ai.structured_output"), {"key": "ai.provider", "values": ["openai_compat"]}),
     (("ai.vertex.",), {"key": "ai.provider", "values": ["vertex"]}),
     (("voice.",), {"key": "voice.enabled", "values": [True]}),
+    (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

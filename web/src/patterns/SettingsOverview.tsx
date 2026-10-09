@@ -51,6 +51,8 @@ export interface SettingsOverviewProps<T> {
   historyHref?: string
   /** The area the history filter starts on, e.g. from `?area=chat`. */
   initialArea?: string
+  /** Told when the area filter changes, e.g. to keep `?area=` in the address. */
+  onAreaChange?: (area: string) => void
   /** Whether the health checks and history have loaded; never shows an all-clear before they have. */
   loadState?: { checks: LoadState; history?: LoadState }
   search?: SettingsSearch<T>
@@ -72,13 +74,18 @@ function OverviewBody<T>({
   history,
   historyHref,
   initialArea,
+  onAreaChange,
   loadState = { checks: 'ready', history: 'ready' },
   search,
   actions,
 }: BodyProps<T>) {
   const [query, setQuery] = useState('')
   const openTop = useOpenTopResult(data, query, search)
-  const [area, setArea] = useState(initialArea ?? 'all')
+  const [area, setAreaState] = useState(initialArea ?? 'all')
+  const setArea = (next: string) => {
+    setAreaState(next)
+    onAreaChange?.(next)
+  }
   const [person, setPerson] = useState('all')
   const [period, setPeriod] = useState('all')
   const restartState = restart?.(data)

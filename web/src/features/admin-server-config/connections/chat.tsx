@@ -57,7 +57,11 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
       tone: failure.status === 'AI service problem' ? 'warn' : 'bad',
       text: failure.status,
     }
-  else if (keyPending) status = { tone: 'warn', text: 'Saved, applies after restart' }
+  else if (keyPending)
+    status = {
+      tone: 'warn',
+      text: key.set ? 'Saved, applies after restart' : 'Removed, applies after restart',
+    }
   else if (keyless) status = { tone: r.enabled ? 'ok' : 'off', text: 'No key needed' }
   else if (key.set) status = { tone: 'off', text: 'Key saved, not tested' }
   else status = { tone: 'off', text: 'Not set up' }
@@ -69,7 +73,9 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
     otherNeeds.length > 0 &&
       `Chat also needs ${otherNeeds.join(', ')}. That is set on the server; ask whoever runs it.`,
     keyPending &&
-      'The new key is saved. Chat starts using it after Agnes restarts: use the banner at the top of the page.',
+      (key.set
+        ? 'The new key is saved. Chat starts using it after Agnes restarts: use the banner at the top of the page.'
+        : 'The key is removed. Chat stops using it after Agnes restarts: use the banner at the top of the page.'),
     key.set &&
       !r.enabled &&
       'Next: turn on Web chat in Essentials above and save. Chat starts after Agnes restarts.',
@@ -93,6 +99,10 @@ function ChatKeyConnection({ client }: { client: ServerConfigApi }) {
               stored: key.set,
               placeholder: key.set ? 'Paste a new key to replace it' : 'sk-ant-…',
               hint: 'Chat starts using a new key after Agnes restarts.',
+              validate: (v) =>
+                v.startsWith('sk-ant-')
+                  ? undefined
+                  : "That isn't an Anthropic key. Anthropic keys start with sk-ant-.",
               lockedReason:
                 r.anthropic_api_key_source === 'server'
                   ? 'Set on the server (ANTHROPIC_API_KEY). Ask whoever runs it to change it.'

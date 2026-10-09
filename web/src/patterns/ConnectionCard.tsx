@@ -381,9 +381,7 @@ export function ConnectionCard({
                     <Button
                       variant="inline"
                       size="small"
-                      aria-label={
-                        keys.length > 1 ? `Remove the ${key.label.toLowerCase()}…` : undefined
-                      }
+                      aria-label={keys.length > 1 ? `Remove ${key.label}…` : undefined}
                       onClick={() => setAsking(index)}
                     >
                       Remove key…
@@ -426,7 +424,7 @@ export function ConnectionCard({
       {keys.some((k) => k.onRemove) && (
         <ConfirmAction
           open={asking !== null}
-          title={`Remove the ${removing?.label.toLowerCase() ?? 'key'}?`}
+          title={`Remove ${removing?.label ?? 'the key'}?`}
           body={removing?.removeNote ?? `${title} stops working until a new key is added.`}
           confirmLabel="Remove key"
           busyLabel="Removing…"

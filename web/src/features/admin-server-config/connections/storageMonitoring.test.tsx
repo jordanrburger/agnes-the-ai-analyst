@@ -171,17 +171,12 @@ describe('storage and monitoring connections', () => {
     const storeCard = document.getElementById(
       'card-artifacts-store-credentials-section',
     ) as HTMLElement
-    await userEvent.click(
-      within(storeCard).getByRole('button', { name: 'Remove the access key id…' }),
-    )
+    await userEvent.click(within(storeCard).getByRole('button', { name: 'Remove Access key ID…' }))
     expect(api.DELETE).not.toHaveBeenCalled()
     await userEvent.click(
-      within(screen.getByRole('dialog', { name: 'Remove the access key id?' })).getByRole(
-        'button',
-        {
-          name: 'Remove key',
-        },
-      ),
+      within(screen.getByRole('dialog', { name: 'Remove Access key ID?' })).getByRole('button', {
+        name: 'Remove key',
+      }),
     )
     expect(api.DELETE).toHaveBeenCalledWith('/api/admin/artifacts/store-credentials')
   })

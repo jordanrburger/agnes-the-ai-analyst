@@ -306,7 +306,9 @@ function SettingsAreaBody<T>({
             <>
               {essentials.length > 0 && (
                 <SectionCard id="essentials" title="Essentials" meta="What most instances change">
-                  {essentials.map((i) => rowFor(i))}
+                  {essentials
+                    .filter((i) => !folded(i) || unfolded[foldId(i)])
+                    .map((i) => rowFor(i))}
                   {preview?.(data, view)}
                 </SectionCard>
               )}

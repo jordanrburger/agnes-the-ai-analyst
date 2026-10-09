@@ -239,7 +239,8 @@ export const SHOWS_IN: Record<string, string> = {
   'instance.brand': 'Shows in: home page welcome, footer, side menu, setup and connect pages',
   'instance.brand_short':
     'Shows in: mid-sentence copy, like “How Agnes works” in the help menu and “Call me …” on the home page',
-  'instance.subtitle': 'Shows in: not shown anywhere in the product today',
+  'instance.subtitle':
+    "Shows in: the instructions in each analyst's workspace (“Operated by …”), not on any page",
   'instance.copyright': 'Shows in: footer (“Deployed by …”) and sign-in page (“Operated by …”)',
   'instance.logo_svg': 'Shows in: side menu, sign-in card, chat welcome',
   'instance.logo_mark_svg':
@@ -261,8 +262,8 @@ export function consequence(change: SettingsChange): string | undefined {
           : undefined
     case 'auth.allowed_domain':
       return empty(v)
-        ? 'With Google sign-in on, anyone with a Google account can sign in and get an account.'
-        : "People signing in with Google or Microsoft whose email domain isn't listed are turned away, including people who already have an account. Password sign-in isn't affected."
+        ? 'Where Google or Microsoft sign-in is on, anyone with such an account can sign in and gets an account. Email links stop creating accounts for new people.'
+        : "People signing in with Google or Microsoft whose email domain isn't listed are turned away, including people who already have an account. Email links create accounts only for listed domains. Password sign-in isn't affected."
     case 'auth.providers':
       return "Sign-in methods left off the list disappear from the sign-in page. If none of the listed methods is set up, new people can't get in at all."
     case 'auth.keboola.project_id':

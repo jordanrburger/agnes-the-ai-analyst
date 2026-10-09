@@ -185,6 +185,19 @@ describe('SettingsArea', () => {
     expect(screen.queryByText(/only applies when/)).toBeNull()
   })
 
+  it('hides an essential its switch makes irrelevant until the switch changes', async () => {
+    const items = WORKSPACE_ITEMS.map((i) =>
+      i.key === 'look.spend'
+        ? { ...i, onlyWhen: { key: 'look.nav', values: ['top'], text: 'Menu style is Top bar' } }
+        : i,
+    )
+    renderArea(props('look', { query: { isPending: false, isError: false, data: { items } } }))
+    await screen.findByText('Menu style')
+    expect(screen.queryByText('Daily spend per person')).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: 'Top bar' }))
+    expect(screen.getByText('Daily spend per person')).toBeInTheDocument()
+  })
+
   it('says a shared lock once per group and states a locked switch instead of greying it', async () => {
     const reason = 'Set in the server configuration.'
     const locked = (key: string, label: string, value: boolean) => ({
