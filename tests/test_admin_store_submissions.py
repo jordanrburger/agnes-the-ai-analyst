@@ -4428,7 +4428,7 @@ class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
 
 class TestSubmissionActionsForCli:
     def test_non_admin_cannot_override_or_retry(self, web_client):
-        from src.repositories.store_submissions import StoreSubmissionsRepository
+        from src.repositories import store_submissions_repo
 
         user_id, cookies = _create_user(web_client, "victim@x.com")
         _, sid = _seed_quarantined_entity(user_id, "victim@x.com", "guarded")
@@ -4440,12 +4440,10 @@ class TestSubmissionActionsForCli:
         retry = web_client.post(f"/api/admin/store/submissions/{sid}/retry", cookies=cookies)
         listing = web_client.get("/api/admin/store/submissions", cookies=cookies)
         assert (override.status_code, retry.status_code, listing.status_code) == (403, 403, 403)
-        conn = get_system_db()
-        assert StoreSubmissionsRepository(conn).get(sid)["status"] == "blocked_llm"
-        conn.close()
+        assert store_submissions_repo().get(sid)["status"] == "blocked_llm"
 
     def test_override_audit_row_is_attributed_to_the_admin_with_the_exact_reason(self, web_client):
-        from src.repositories.audit import AuditRepository
+        from src.repositories import audit_repo
 
         user_id, _ = _create_user(web_client, "owner-aud@x.com")
         _, sid = _seed_quarantined_entity(user_id, "owner-aud@x.com", "audited")
@@ -4457,13 +4455,11 @@ class TestSubmissionActionsForCli:
             cookies=admin_cookies,
         )
         assert r.status_code == 200, r.text
-        conn = get_system_db()
-        rows, _cursor = AuditRepository(conn).query(
+        rows, _cursor = audit_repo().query(
             user_id=admin_id,
             action="store.submission.overridden",
             limit=10,
         )
-        conn.close()
         assert len(rows) == 1
         params = rows[0].get("params") or {}
         if isinstance(params, str):

@@ -153,6 +153,17 @@ def _owner_name_conflict(existing: dict) -> HTTPException:
     entity_id = existing["id"]
     status = existing.get("visibility_status") or "approved"
     entity_type = existing.get("type") or "item"
+    owner_can_delete = not (
+        status not in ("approved", "archived")
+        and entity_has_adverse_verdict(entity_id)
+        and not is_own_unflagged_private(existing, existing.get("owner_user_id") or "")
+    )
+    way_forward = (
+        f"`agnes store status {entity_id}` shows its review state; deleting it frees the name."
+        if owner_can_delete
+        else f"`agnes store status {entity_id}` shows its review state; you cannot delete it, "
+        "so update it or ask an admin to remove it."
+    )
     return HTTPException(
         status_code=409,
         detail={
@@ -162,10 +173,7 @@ def _owner_name_conflict(existing: dict) -> HTTPException:
             "name": name,
             "type": entity_type,
             "status": status,
-            "hint": (
-                f"Pick a different name, or work on the existing {entity_type} ({entity_id}) instead. "
-                f"`agnes store status {entity_id}` shows its review state; deleting it frees the name."
-            ),
+            "hint": f"Pick a different name, or work on the existing {entity_type} ({entity_id}) instead. {way_forward}",
         },
     )
 
@@ -2134,9 +2142,6 @@ _STATUS_HINTS: dict = {
 }
 
 
-_STATUS_MAX_FINDINGS = 50
-
-
 def _status_text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
@@ -2145,7 +2150,7 @@ def _status_findings(raw: Any) -> list[dict[str, str]]:
     if not isinstance(raw, list):
         return []
     findings: list[dict[str, str]] = []
-    for item in raw[:_STATUS_MAX_FINDINGS]:
+    for item in raw:
         if not isinstance(item, dict):
             continue
         findings.append(
@@ -2165,7 +2170,7 @@ def _status_content_quality(raw: Any) -> dict[str, Any] | None:
         return None
     issues: list[dict[str, str]] = []
     raw_issues = raw.get("issues")
-    for item in (raw_issues if isinstance(raw_issues, list) else [])[:_STATUS_MAX_FINDINGS]:
+    for item in raw_issues if isinstance(raw_issues, list) else []:
         if not isinstance(item, dict):
             continue
         issues.append(
@@ -2176,7 +2181,8 @@ def _status_content_quality(raw: Any) -> dict[str, Any] | None:
                 "hint": _status_text(item.get("hint")),
             }
         )
-    verdict = raw.get("verdict") if raw.get("verdict") in {"pass", "fail"} else "pass"
+    raw_verdict = raw.get("verdict")
+    verdict = raw_verdict if isinstance(raw_verdict, str) and raw_verdict in {"pass", "fail"} else "pass"
     return {"verdict": verdict, "issues": issues}
 
 

@@ -1,11 +1,3 @@
-"""`agnes admin store submissions {list,retry,override}`.
-
-Network calls are mocked: these assert the CLI sends the right path and
-payload and renders the response. The server behaviour (admin-only access,
-audit attribution, 409 review_in_flight) is covered in
-test_admin_store_submissions.py.
-"""
-
 from __future__ import annotations
 
 import json

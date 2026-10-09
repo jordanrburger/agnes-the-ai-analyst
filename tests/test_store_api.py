@@ -3021,6 +3021,31 @@ class TestSubmissionStatusFindings:
         assert sub["content_quality"] is None or sub["content_quality"]["issues"] == []
 
 
+class TestStatusFindingsEdgeCases:
+    @pytest.mark.parametrize("verdict", [["fail"], {"x": 1}, 7, None])
+    def test_malformed_verdict_does_not_500(self, web_client, verdict):
+        eid, cookies = TestSubmissionStatusFindings()._blocked(
+            web_client,
+            f"mv{abs(hash(str(verdict)))}@x.com",
+            "mv-skill",
+            {"content_quality": {"verdict": verdict, "issues": []}},
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        assert r.json()["submission"]["content_quality"]["verdict"] == "pass"
+
+    def test_a_critical_finding_after_fifty_low_ones_is_returned(self, web_client):
+        findings = [{"severity": "low", "category": "c", "file": f"f{i}", "explanation": "m"} for i in range(50)]
+        findings.append({"severity": "critical", "category": "c", "file": "last", "explanation": "boom"})
+        eid, cookies = TestSubmissionStatusFindings()._blocked(
+            web_client, "fifty@x.com", "fifty-skill", {"findings": findings}
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        got = r.json()["submission"]["findings"]
+        assert len(got) == 51
+        assert got[-1]["severity"] == "critical" and got[-1]["message"] == "boom"
+
+
 class TestOwnerNameConflictDetail:
     def _create(self, client, cookies, name):
         return client.post(
@@ -3055,6 +3080,20 @@ class TestOwnerNameConflictDetail:
         assert detail["code"] == "conflict_owner_name"
         assert detail["entity_id"] == a.json()["id"]
         assert detail["name"] == "ren-a"
+
+    def test_hint_does_not_offer_deletion_for_a_quarantined_entity(self, web_client, monkeypatch):
+        _, cookies = _create_user(web_client, "cquar@x.com")
+        first = self._create(web_client, cookies, "quar-thing")
+        assert first.status_code == 201, first.text
+        monkeypatch.setattr("app.api.store.entity_has_adverse_verdict", lambda entity_id: True)
+        monkeypatch.setattr("app.api.store._entity_review_blocked", lambda entity_id: True)
+        from src.repositories import store_entities_repo
+
+        store_entities_repo().set_visibility(first.json()["id"], "hidden")
+        second = self._create(web_client, cookies, "quar-thing")
+        hint = second.json()["detail"]["hint"]
+        assert "deleting it frees the name" not in hint
+        assert "ask an admin" in hint
 
     def test_other_owners_entity_is_never_disclosed(self, web_client):
         _, owner = _create_user(web_client, "ciso-a@x.com")

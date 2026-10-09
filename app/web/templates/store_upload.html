@@ -897,6 +897,13 @@ function humanizeError(detail) {
         + '(' + (detail.blocked_in_last_24h || '?') + '/' + (detail.limit || '?') + '). '
         + (detail.hint || 'Wait for the window to reset.');
     }
+    if (code === 'conflict_owner_name') {
+      return [
+        ERROR_MESSAGES[code],
+        'Existing item: ' + String(detail.name || '') + ' (id ' + String(detail.entity_id || '') + ', status ' + String(detail.status || '') + ')',
+        String(detail.hint || '')
+      ].filter(Boolean).join('\n');
+    }
     if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
     if (code) return 'Upload failed: ' + code;
     // Unknown object shape — last resort, JSON-stringify so the user
