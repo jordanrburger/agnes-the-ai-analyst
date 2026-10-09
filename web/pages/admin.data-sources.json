@@ -1,0 +1,10 @@
+{
+  "path": "/admin/data-sources",
+  "status": {
+    "state": "jinja"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -102,7 +102,7 @@ group "Wallet and voice" {
 }
 
 group "Web UI" {
-    apiWeb = component "Web pages" "Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages listed in web/spa-routes.json and keeps the Jinja twin at /_legacy<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses." "Jinja2, FastAPI"
+    apiWeb = component "Web pages" "Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages marked spa: true in web/pages and keeps the Jinja twin at /_legacy<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses." "Jinja2, FastAPI"
     apiChatClient = component "Chat browser client" "chat.js and its satellites render the chat page, history, onboarding, citations, session transcripts and voice calls in the browser. One chat WebSocket per open conversation resumes with ?last_seq, so the gateway replays exactly the missing frames. Markdown is rendered only through AgnesMarkdown.render." "JavaScript"
     apiWebAssets = component "Web UI static assets" "Static assets served from /static with no CDN: design-system tokens and components, page scripts (rail, admin console, artifacts pages, library, tour), the one markdown sanitizer (components/markdown_safe.js), MCP source icons and vendored libraries. New styles take colours from --ds-* tokens; some older stylesheets still hard-code hex values and legacy variables." "JavaScript, CSS"
 }

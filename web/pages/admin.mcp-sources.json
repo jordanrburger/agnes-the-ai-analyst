@@ -1,0 +1,21 @@
+{
+  "path": "/admin/mcp-sources",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "MCP sources",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "stylesheets": [
+      "css/icon_btn.css",
+      "css/admin_mcp_sources.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

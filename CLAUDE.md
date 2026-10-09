@@ -98,8 +98,13 @@ runtime settings an admin changes in `/admin/server-config` stay on the
 instance. A change here to `infra/modules/customer-instance/`, the VM startup
 script or the release channels reaches every fleet instance once the fleet
 adopts the release or infra tag carrying it. See
-[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
-fleet repository: stop and ask, do not guess how an instance is deployed.
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. Not every
+Keboola-operated instance is in the fleet: Keboola's own internal dev and
+production instances live in a separate private infra repository, described in
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Keboola's own instances*,
+together with how an instance's worker lanes are switched on and how to check
+them. No access to the repository that defines an instance: ask its operator,
+do not guess how the instance is deployed.
 
 ## Architecture: extract.duckdb Contract
 
@@ -571,7 +576,7 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 ### Web pages
 HTML dashboard pages use the design-system **page shell** (#367/#482): `{% extends "base_page.html" %}` (gradient hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (everything else; body in `{% block content %}`). **Never `base.html`** — it is legacy. The base auto-imports the `ds.*` macros (no `{% import "_components.html" %}`), sets theme/favicon/nav/global-JS, and provides the canonical `.container`; page CSS goes in `{% block head_extra %}`, never inline in the body. Contract guards in `tests/test_design_system_contract.py` reject `.container:has()` opt-outs, bare `:root{}`, raw `#hex`, and `var(--primary)` (use `var(--ds-primary)`). Full step-by-step recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*.
 
-**SPA pages (React, `web/`).** A page whose `web/spa-routes.json` entry says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). A flipped page keeps two heads until its template is deleted, and a page whose React head is built behind `spa: false` has two already: `web/mirrors.json` lists both kinds (`mirrors`, `staged`) with the files they share, and editing one head hands the agent the other. New pages are React with `"legacy": false` and no twin; a feature on a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
+**SPA pages (React, `web/`).** A page whose `route` record in `web/pages/<page>.json` says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). A flipped page keeps two heads until its template is deleted, and a page whose React head is built behind `spa: false` has two already: the `mirror` and `staged` records in `web/pages/` lists both kinds (`mirrors`, `staged`) with the files they share, and editing one head hands the agent the other. New pages are React with `"legacy": false` and no twin; a feature on a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
 
 **Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
 
@@ -660,7 +665,7 @@ the right tool:
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
-| Decide whether to wait, act or escalate on your own PR (CI, Devin, approval, queue) | `pr-next-step` | `python3 scripts/dev/pr_next_step.py <N>` reads the PR's signals and prints WAIT (with a deadline), ACT or ESCALATE and the exact next step; run it after every push and before any wait. |
+| Decide whether to wait, act or escalate on your own PR (CI, Devin, approval, queue) | `pr-next-step` | `python3 scripts/dev/pr_next_step.py <N>` reads the PR's signals and prints WAIT (with a deadline), ACT or ESCALATE and the exact next step. A `PostToolUse` hook runs it after `git push` and `gh pr create|ready|merge`; on WAIT, run it with `--watch` in the background. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
 | Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |

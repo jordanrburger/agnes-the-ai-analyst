@@ -47,7 +47,7 @@ async function readBodyLevelMenu(page: Page, theme: string): Promise<Read> {
 
 test.describe('a design-system layer portalled into <body> wears the page theme', () => {
   test('light and dark tokens reach a menu outside #agnes-spa', async ({ page }) => {
-    expect(entry, `${PATH} is missing from gates/pages.json`).toBeDefined()
+    expect(entry, `${PATH} has no gate record in web/pages`).toBeDefined()
     await gotoSettled(page, PATH, entry!)
     const lightTheme =
       (await page.evaluate(() => document.documentElement.dataset.theme)) ?? 'paper'

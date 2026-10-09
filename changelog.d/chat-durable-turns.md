@@ -5,5 +5,5 @@
 - **With `chat_durable_turns` on, a deploy ends a running answer instead of pausing it.** The sandbox's process memory and any call in flight are lost, files already saved are kept, and nothing is replayed. Conversations with no unfinished answer are paused as before.
 
 ### Internal
-- Migration `0244_chat_durable_turns` (Postgres only) adds `chat_owner` and `chat_turns`. The kai-agent provider declares `isolates_turns_on_new_handle`.
+- Migration `0250_chat_durable_turns` (Postgres only) adds `chat_owner` and `chat_turns`. The kai-agent provider declares `isolates_turns_on_new_handle`.
 - Two settings for durable chat turns, `chat.durable_turn_lease_seconds` (default 120) and `chat.durable_turn_retention_days` (default 30), are editable in server config and read on every call. Finished turn records older than the retention are deleted by an hourly sweep.
