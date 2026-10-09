@@ -44,7 +44,7 @@ def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
 def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None = None) -> bool:
     if item.get("status") != ITEM_ACTIVE:
         return False
-    if not _audience_matches(audience, str(item.get("audience") or AUDIENCE_ALL)):
+    if not _audience_matches(audience, str(item.get("audience") or "")):
         return False
     domains = {str(d) for d in item.get("domain_ids") or []}
     if domain_id is not None:
@@ -139,7 +139,7 @@ def audience_for(subject: Any) -> DeliveryAudience:
     from app.auth.access import is_user_admin
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
-    from src.repositories import resource_grants_repo, user_group_members_repo
+    from src.repositories import resource_grants_repo, user_group_members_repo, users_repo
 
     members = user_group_members_repo()
     if isinstance(subject, PRINCIPAL_TYPES):
@@ -152,8 +152,8 @@ def audience_for(subject: Any) -> DeliveryAudience:
             domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
             restricted=True,
         )
-    user_id = (subject or {}).get("id")
-    if not user_id:
+    user_id = subject.get("id") if isinstance(subject, dict) else None
+    if not user_id or not users_repo().get_by_id(user_id):
         return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True)
     groups = frozenset(members.list_group_names_for_user(user_id))
     if is_user_admin(user_id):

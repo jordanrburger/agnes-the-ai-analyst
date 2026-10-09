@@ -43,6 +43,7 @@ def _item(item_id="mem_a", *, audience="all", domains=("md_finance",), status="a
         (FINANCE_USER, _item(audience="group:Sales"), False),
         (FINANCE_USER, _item(audience="group:"), False),
         (FINANCE_USER, _item(audience="everyone"), False),
+        (FINANCE_USER, _item(audience=""), False),
         (FINANCE_USER, _item(domains=()), True),
         (ADMIN, _item(domains=("md_sales",)), True),
         (ADMIN, _item(audience="group:Sales"), False),

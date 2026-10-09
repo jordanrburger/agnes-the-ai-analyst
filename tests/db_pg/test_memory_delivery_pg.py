@@ -81,6 +81,7 @@ def test_an_unknown_caller_receives_nothing(world):
     from src.corporate_memory.delivery import audience_for, select_items
 
     world("Payroll closes on day three.", domains=["md_finance"])
+    world("Company holidays follow the national calendar.", domains=[])
     assert select_items(audience_for({})) == []
     assert select_items(audience_for({"id": "nobody"})) == []
 
@@ -128,3 +129,41 @@ def test_the_domain_bundle_renders_the_selection(world):
     body, items = domain_bundle(audience_for({"id": "fin1"}), memory_domains_repo().get("md_finance"))
     assert _ids(items) == [item_id]
     assert f"_Memory item {item_id}, revision 1_" in body
+
+
+def test_a_shared_agent_carries_its_owners_domain_scope(world):
+    from app.auth.session_principal import AgentPrincipal
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+    users_repo().create(id="sales2", email="sales2@example.com", name="Sales Two")
+    sales = user_groups_repo().get_by_name("Sales")
+    user_group_members_repo().add_member("sales2", sales["id"], "admin", "test")
+    open_item = world("Payroll closes on day three.", domains=["md_finance"])
+    world("Finance close calendar is restricted.", domains=["md_finance"], audience="group:Finance")
+    agent = AgentPrincipal(
+        session_id="s2",
+        agent_id="a2",
+        owner_user_id="both1",
+        owner_email="both1@example.com",
+        intersection={"memory_domain": frozenset({"md_finance"})},
+        caller_user_id="sales2",
+        caller_email="sales2@example.com",
+    )
+    audience = audience_for(agent)
+    assert audience.groups == frozenset({"Sales"})
+    assert audience.domain_ids == frozenset({"md_finance"})
+    assert _ids(select_items(audience)) == [open_item]
+
+
+def test_an_admin_gets_every_domain_but_only_their_groups(world):
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    admin_group = user_groups_repo().get_by_name("Admin")
+    user_group_members_repo().add_member("fin1", admin_group["id"], "admin", "test")
+    open_item = world("Discounts above eighteen percent need approval.", domains=["md_sales"])
+    world("Sales targets are set quarterly.", domains=["md_sales"], audience="group:Sales")
+    audience = audience_for({"id": "fin1", "email": "fin1@example.com"})
+    assert audience.domain_ids is None
+    assert _ids(select_items(audience)) == [open_item]
