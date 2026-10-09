@@ -367,3 +367,44 @@ def test_hidden_terms_cannot_crowd_a_visible_term_out_of_unified_search(seeded_a
     )
 
     assert [h["id"] for h in hits if h["type"] == "glossary"] == ["visible-zebra"]
+
+
+def test_a_shared_upstream_key_stamps_the_model_the_projection_actually_used(seeded_app):
+    from src.repositories import glossary_repo
+    from src.semantic.importer import import_documents
+
+    import_documents(
+        {"source": "git", "source_ref": "repo1"},
+        [
+            _upstream_keyed_document("Retail", "uuid-shared", "Churn retail"),
+            _upstream_keyed_document("People", "uuid-shared", "Churn people"),
+        ],
+    )
+    import_documents(
+        {"source": "git", "source_ref": "repo2"},
+        [
+            _upstream_keyed_document("People", "uuid-shared", "Churn people"),
+            _upstream_keyed_document("Retail", "uuid-shared", "Churn retail"),
+        ],
+    )
+
+    by_ref = {}
+    for term in glossary_repo().list(limit=100):
+        by_ref.setdefault(term["source_ref"], {})[term["term"]] = term["model_uuid"]
+    assert by_ref["repo1"] == {"Churn retail": "git/repo1/Retail"}
+    assert by_ref["repo2"] == {"Churn people": "git/repo2/People"}
+
+
+def test_page_visible_rows_keeps_paging_past_any_number_of_hidden_pages():
+    from src.search.unified import GLOSSARY_PAGE_SIZE, page_visible_rows
+
+    hidden_pages = 80
+    total = hidden_pages * GLOSSARY_PAGE_SIZE
+    rows = [{"id": f"h{i}", "hidden": True} for i in range(total)] + [{"id": "visible", "hidden": False}]
+
+    def fetch(limit, offset):
+        return rows[offset : offset + limit]
+
+    found = page_visible_rows(fetch, lambda row: not row["hidden"], 5)
+
+    assert [row["id"] for row in found] == ["visible"]

@@ -49,7 +49,6 @@ def _knowledge_search(query: str, **kw: Any) -> List[Dict[str, Any]]:
 
 
 GLOSSARY_PAGE_SIZE = 200
-GLOSSARY_MAX_PAGES = 50
 
 
 def page_visible_rows(
@@ -59,7 +58,7 @@ def page_visible_rows(
 ) -> List[Dict[str, Any]]:
     kept: List[Dict[str, Any]] = []
     offset = 0
-    for _ in range(GLOSSARY_MAX_PAGES):
+    while True:
         page = fetch(GLOSSARY_PAGE_SIZE, offset)
         for row in page:
             if visible(row):

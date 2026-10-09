@@ -748,8 +748,7 @@ def refused_note(names: list[str]) -> str:
         f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation, and it expands to far more data than a normal document "
         "of its size, so Agnes did not open it. Do not claim to have read it. "
-        "Tell the user a new conversation loads the original file into the workspace, "
-        "or that a smaller copy would work here.]"
+        "Tell the user a smaller copy would work here.]"
     )
 
 
