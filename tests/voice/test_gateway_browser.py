@@ -476,6 +476,29 @@ def test_greeting_turn_and_long_answers_never_count_as_farewell(env, fake_provid
     assert _call(t["call_id"])["end_reason"] == "hangup"
 
 
+def test_greeting_mid_conversation_is_not_a_farewell(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Dobrý den, tady CEO."),
+        TurnComplete(),
+        InputTranscript("Ahoj, mám nápad na zmrzlinu."),
+        OutputTranscript("Ahoj, pověz mi o něm víc."),
+        TurnComplete(),
+        InputTranscript("Tak ahoj"),
+        OutputTranscript("Ahoj, ještě něco?"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        time.sleep(0.5)
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    assert _call(t["call_id"])["end_reason"] == "hangup"
+
+
 def test_agent_mentioning_end_call_mid_answer_keeps_the_call(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),

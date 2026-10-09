@@ -84,11 +84,11 @@ def make_provider() -> VoiceProvider:
 
 
 CALLER_FAREWELL = re.compile(
-    r"\b(ahoj|čau|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)\b",
+    r"\b(ahoj|čau|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)[\s.!]*$",
     re.IGNORECASE,
 )
 AGENT_FAREWELL = re.compile(
-    r"\b(ahoj|čau|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)\b", re.IGNORECASE
+    r"\b(ahoj|čau|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)[\s.!]*$", re.IGNORECASE
 )
 FAREWELL_REPLY_MAX_WORDS = 20
 SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
@@ -100,9 +100,9 @@ class _Turn:
     marks: set[int] = field(default_factory=set)
 
     def is_farewell_exchange(self) -> bool:
-        caller = " ".join(text for speaker, text in self.segments if speaker == "caller")
-        agent = " ".join(text for speaker, text in self.segments if speaker == "agent")
-        if not caller or not agent or len(agent.split()) > FAREWELL_REPLY_MAX_WORDS:
+        caller = " ".join(text for speaker, text in self.segments if speaker == "caller").strip()
+        agent = " ".join(text for speaker, text in self.segments if speaker == "agent").strip()
+        if not caller or not agent or "?" in agent or len(agent.split()) > FAREWELL_REPLY_MAX_WORDS:
             return False
         return bool(CALLER_FAREWELL.search(caller) and AGENT_FAREWELL.search(agent))
 
