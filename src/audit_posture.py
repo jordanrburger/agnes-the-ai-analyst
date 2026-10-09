@@ -392,6 +392,7 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/sessions/{session_id}/memories": "agent.memory.write",
     # -- app.api.agent_runtime -------------------------------------------------
     "POST /api/v1/agents/{slug}/responses": "agent.invoke",
+    "POST /api/v1/sessions/{session_id}/files/link": "agent.session_file_link",
     # Landed on `integration` in parallel with this wave.
     "POST /api/v1/agents/{slug}/delegate": "chat.delegation",
     "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge": "agent_run.acknowledge",
@@ -1431,6 +1432,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}/transcript": "agent_run.transcript_view",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
+    "GET /api/v1/agents/{slug}/tools": "exempt:self",
     # Not noise like the admin worker-queue read below: a completed read
     # here hands back `result` -- the agent's actual answer, the owner's own
     # content, not an ops status blip -- so it is a real, cataloged read
@@ -1452,6 +1454,9 @@ READ_POSTURE: dict[str, str] = {
     # {job_id}` above.
     "GET /api/v1/jobs/{job_id}/files": "exempt:self",
     "GET /api/v1/jobs/{job_id}/files/download": "agent.job_file_download",
+    "GET /api/v1/sessions/{session_id}/files": "exempt:self",
+    "GET /api/v1/sessions/{session_id}/files/download": "agent.session_file_download",
+    "GET /api/v1/files/shared/{token}": "agent.session_file_shared_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_triggers --
@@ -1793,6 +1798,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/ontology/drafts": "exempt:ui_support",
     "GET /api/admin/ontology/drafts/{draft_id}": "exempt:ui_support",
     "GET /api/admin/agents": "admin.agents_browse",
+    "GET /api/admin/agents/{agent_id}/tools": "admin.agent_tools_inspect",
     # -- app.api.prompts --
     "GET /api/admin/agents/{agent_id}/prompt-binding": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}/instruction-artifact": "exempt:ui_support",
@@ -2313,6 +2319,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/source-credentials/callback",
         "GET /api/admin/activity",
+        "GET /api/admin/agents/{agent_id}/tools",
         "GET /api/admin/activity/health",
         "GET /api/admin/activity/sync",
         "GET /api/admin/adoption/kpis",
@@ -2776,7 +2783,10 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # download`, which writes the same cataloged action itself.
     "agent_job_files": "exempt:self",
     "agent_job_file_download": "agent.job_file_download",
+    "agent_session_files": "exempt:self",
+    "agent_session_file_download": "agent.session_file_download",
     "agent_usage": "exempt:self",
+    "agent_tools": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the
     # app.api.agent_runtime block in READ_POSTURE above). There is

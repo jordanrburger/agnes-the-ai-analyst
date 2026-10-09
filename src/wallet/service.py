@@ -77,7 +77,11 @@ class InvalidPurchaseRequest(ValueError):
 class Spender:
     agent_id: str
     session_id: str | None
-    funding_user_id: str
+    spender_user_id: str
+
+    @property
+    def payer_user_id(self) -> str:
+        return self.spender_user_id
 
 
 @dataclass(frozen=True)
@@ -521,7 +525,7 @@ class WalletService:
             prepared = replace(prepared, sha256=req.access_fingerprint)
         repo = self._repo()
         if not req.quote_only:
-            existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.funding_user_id, req.idempotency_key)
+            existing = await asyncio.to_thread(repo.get_purchase_by_key, spender.spender_user_id, req.idempotency_key)
             if existing is not None:
                 return await self._replay(repo, spender, existing, prepared, req.kind, access)
         if not self._spending_enabled():
@@ -534,7 +538,7 @@ class WalletService:
         if wallet["scan_halted_reason"]:
             raise WalletRefused(Refusal.wallet_halted)
         mandate = await asyncio.to_thread(
-            repo.find_active_mandate, spender.agent_id, spender.session_id, spender.funding_user_id, started
+            repo.find_active_mandate, spender.agent_id, spender.session_id, spender.payer_user_id, started
         )
         if mandate is None:
             raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
@@ -585,7 +589,7 @@ class WalletService:
                 prepared.url,
                 context={
                     "agent_id": spender.agent_id,
-                    "user_id": spender.funding_user_id,
+                    "user_id": spender.spender_user_id,
                     "session_id": spender.session_id,
                     "turn_id": turn_id,
                 },
@@ -600,7 +604,8 @@ class WalletService:
                 wallet_id=wallet["id"],
                 mandate_id=mandate["id"],
                 merchant_id=merchant["id"],
-                funding_user_id=spender.funding_user_id,
+                funding_user_id=spender.payer_user_id,
+                spent_by_user_id=spender.spender_user_id,
                 idempotency_key=req.idempotency_key,
                 amount=requirement.amount,
                 fields={
@@ -1049,7 +1054,7 @@ class WalletService:
         repo = self._repo()
         now = self._clock()
         network = _status_network(repo.get_active_wallet())
-        mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, now)
+        mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.payer_user_id, now)
         ceiling = authorization_ceiling_view()
         if mandate is None:
             return {

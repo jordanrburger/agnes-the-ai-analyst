@@ -44,7 +44,7 @@ def env(tmp_path, monkeypatch, pg_engine):
         return {
             "user_id": caller.user_id,
             "agent_id": caller.agent_id,
-            "funding_user_id": caller.funding_user_id,
+            "funding_user_id": caller.spender_user_id,
             "human": caller.human,
             "session_id": caller.session_id,
             "turn_id": caller.turn_id,
@@ -59,7 +59,7 @@ def env(tmp_path, monkeypatch, pg_engine):
         return {
             "agent_id": spender.agent_id,
             "session_id": spender.session_id,
-            "funding_user_id": spender.funding_user_id,
+            "funding_user_id": spender.spender_user_id,
             "user_id": user_id,
         }
 

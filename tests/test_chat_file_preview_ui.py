@@ -516,9 +516,12 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
     start = js.index("  function mentionPattern(")
     fn += js[start : js.index("\n  }\n", start) + 4]
     script = (
-        "const bubbles = [{textContent: 'Here is the plan, like old-q3.pptx last year.'},"
-        " {textContent: 'Saved as outputs/q3.pptx and outputs/notes.md.'},"
-        " {textContent: 'I updated q3.pptx again.'}];\n"
+        "const none = () => null;\n"
+        "const bubbles = [{textContent: 'Here is the plan, like old-q3.pptx last year.', querySelector: none},"
+        " {textContent: 'Saved as outputs/q3.pptx and outputs/notes.md, built by outputs/build.py.', querySelector: none},"
+        " {textContent: 'I updated q3.pptx again.', querySelector: none},"
+        " {textContent: 'Already chipped: q3.pptx.', querySelector: () => ({})}];\n"
+        "const HELPER_SCRIPT_RE = /\\.(py|sh|bash|js|mjs|ts|rb|pl|ps1|bat)$/i;\n"
         "const document = { querySelectorAll: () => bubbles };\n"
         "function isDeliverable(f) { return f.path.startsWith('outputs/'); }\n"
         "const attached = [];\n"
@@ -527,6 +530,7 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
         "{path: 'outputs/q3.pptx', name: 'q3.pptx'},"
         "{path: 'outputs/notes.md', name: 'notes.md'},"
         "{path: 'outputs/never-named.csv', name: 'never-named.csv'},"
+        "{path: 'outputs/build.py', name: 'build.py'},"
         "{path: 'scratch/tmp.pptx', name: 'tmp.pptx'}]);\n"
         "console.log(JSON.stringify(attached));"
     )

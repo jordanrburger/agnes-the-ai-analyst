@@ -96,7 +96,7 @@ async def _audit(caller: WalletCaller, action: str, resource: str, params: dict[
         resource=resource,
         params={
             "agent_id": caller.agent_id,
-            "funding_user_id": caller.funding_user_id,
+            "spender_user_id": caller.spender_user_id,
             "session_id": caller.session_id,
             "credential_kind": caller.credential_kind,
             **params,
@@ -154,7 +154,7 @@ async def create_access(
     paying. A refusal is a `402` whose `error` names the reason. Only an agent can buy; gated by the
     `wallet` switch. Reached by `wallet_buy_access` and `agnes wallet access buy`."""
     wallet_access_repo()
-    if not caller.agent_id or not caller.funding_user_id:
+    if not caller.agent_id or not caller.spender_user_id:
         raise wallet_purchases._refuse("wallet_requires_agent")
     request = BuyAccessRequest(
         adapter=body.adapter,

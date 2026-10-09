@@ -2,7 +2,7 @@
 
 The server-hosted MCP transports (``app/api/mcp_http.py`` SSE and
 ``app/api/mcp_streamable.py`` Streamable-HTTP) register passthrough tool
-closures via ``app/api/mcp/tools_generator.register_passthrough_tools``. Those
+closures via ``app/api/mcp/tools_generator.install_passthrough``. Those
 closures used to call ``call_tool_async`` directly, bypassing the RBAC + policy
 gates the REST endpoint (``invoke_passthrough_tool``) enforces: per-group grant
 visibility, the mutating gate, and the per-(tool,user) rate limit.
@@ -72,12 +72,20 @@ def _seed_tool(
 
 
 def _closure(exposed_name: str, caller_id_fn):
-    """Register passthrough tools on a fresh FastMCP and return the closure fn."""
-    from app.api.mcp.tools_generator import register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough
+    from mcp.server.mcpserver.exceptions import ToolError
 
     mcp = MCPServer("Test", instructions="t")
-    register_passthrough_tools(mcp, caller_id_fn=caller_id_fn)
-    return mcp._tool_manager.get_tool(exposed_name).fn
+    install_passthrough(mcp, caller_id_fn=caller_id_fn)
+
+    async def call(arguments=None):
+        try:
+            result = await mcp.call_tool(exposed_name, arguments or {})
+        except ToolError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return result.content[0].text
+
+    return call
 
 
 def _patch_upstream(text="ok", data=None, is_error=False):
@@ -308,9 +316,8 @@ def test_per_user_source_without_credential_fails_closed(seeded_app):
 
 
 def test_source_disabled_after_registration_fails_closed(seeded_app):
-    """The closure re-fetches the source row per call, so disabling the source
-    after registration is reflected immediately (no restart) — the upstream is
-    never called, matching the REST endpoint's per-call source fetch."""
+    """Disabling the source is reflected on the next call (no restart) — the
+    upstream is never called, matching the REST endpoint's per-call source fetch."""
     _seed_tool(tool_id="up.fresh", exposed_name="freshtool", grant_to_analyst=True)
     fn = _closure("freshtool", caller_id_fn=lambda: "analyst1")
 
@@ -322,7 +329,7 @@ def test_source_disabled_after_registration_fails_closed(seeded_app):
     conn.close()
 
     with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="is disabled or was removed"):
+        with pytest.raises(RuntimeError, match="Unknown tool"):
             asyncio.run(fn())
     mock.assert_not_called()
 

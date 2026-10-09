@@ -283,6 +283,8 @@ def _publish_for(call: dict | None) -> None:
         return
     if user is None:
         return
+    if call.get("post_end_done_at") is None and call.get("chat_session_id"):
+        call = {**call, "chat_session_id": None}
     publish_presence(user, call, agent or {"id": call["agent_id"]})
 
 
@@ -304,12 +306,20 @@ def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
         },
         result=terminal_state,
     )
-    _publish_for(row)
     try:
         complete_post_end(call_id)
     except Exception:
         logger.exception("voice call %s: post-end steps failed; the sweeper retries them", call_id)
+    _publish_for(_reloaded(call_id, row))
     return True
+
+
+def _reloaded(call_id: str, row: dict) -> dict:
+    try:
+        return _calls().get(call_id) or row
+    except Exception:
+        logger.warning("voice call %s: could not reload the ended call", call_id, exc_info=True)
+        return row
 
 
 def _defang(text: str) -> str:
@@ -477,6 +487,9 @@ def sweep(now: datetime | None = None) -> SweepResult:
             post_end += 1
         except Exception:
             logger.exception("voice sweep: post-end steps of call %s failed", call.get("id"))
+            continue
+        if call.get("chat_session_id"):
+            _publish_for(_reloaded(str(call["id"]), call))
     return SweepResult(expired=expired, hung_up=hung_up, post_end=post_end)
 
 

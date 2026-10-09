@@ -78,6 +78,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/access": ("wallet access list", "wallet_access_list"),
     "/api/v1/wallet/access/{access_id}/sharing": ("wallet access share", "wallet_access_share"),
     "/api/v1/wallet/access/{access_id}/usage": ("wallet access usage", "wallet_access_usage"),
+    "/api/v1/sessions/{session_id}/files": ("agent files", "agent_session_files"),
+    "/api/v1/sessions/{session_id}/files/download": ("agent file", "agent_session_file_download"),
+    "/api/v1/sessions/{session_id}/files/link": ("agent file", "agent_session_file_download"),
     "/api/graph/type-map": ("facts type-map", "graph_type_map"),
     # Entity facets for the Library's filter menu (TCRD-250 piece 4). Same
     # three surfaces as its type-map sibling above.
@@ -328,6 +331,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Agent-as-API monthly usage (agent-api V1b, Task 8). CLI
     # `agnes agent usage` + MCP `agent_usage` both map to this GET.
     "/api/v1/agents/{slug}/usage": ("agent usage", "agent_usage"),
+    "/api/v1/agents/{slug}/tools": ("agent tools", "agent_tools"),
     # Agent run history (agent-operations-surface design, wave 1).
     "/api/v1/agents/{slug}/runs": ("agent runs", "agent_runs"),
     # `agnes agent run` became a group (show | outcome) with §G; the bare
@@ -867,6 +871,13 @@ _AGENT_JOB_FILES_REASON = (
     "inlined base64 under a small size cap, else a `download_url` + "
     "metadata pointing back at it) — a JSON-shaped tool result, never the "
     "raw byte-stream the REST route itself serves."
+)
+_AGENT_SHARED_FILE_REASON = (
+    "unauthenticated signed-link download of an agent-produced file — the URL "
+    "is minted by `POST /api/v1/sessions/{session_id}/files/link` (CLI: `agnes "
+    "agent file --link`, MCP: the signed `download_url` of "
+    "`agent_session_file_download`) and is meant to be opened in a browser, so "
+    "it has no CLI verb or tool of its own"
 )
 _AGENT_SESSION_REASON = (
     "agent-as-API multi-turn sessions (agent-api V1b Task 4) — session "
@@ -1414,6 +1425,11 @@ _EXEMPT: dict[str, str] = {
         "incident-response click taken while looking at who owned what, not a "
         "scriptable analyst task, so no CLI verb; and an agent must not hold a "
         "lever that deletes other people's agents, so no MCP tool"
+    ),
+    "/api/admin/agents/{agent_id}/tools": (
+        "admin diagnostic of another person's effective tools on an agent, read-only "
+        "with no execution path (CLI: `agnes admin mcp effective-tools`). An agent must "
+        "not inspect other people's access, same posture as /api/admin/agents, so no MCP tool"
     ),
     "/api/admin/agents/{agent_id}/revoke-tokens": (
         "admin-console governance write behind /admin/agents: revoking every "
@@ -2225,6 +2241,7 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/jobs/{job_id}": _AGENT_JOBS_REASON,
     "/api/v1/jobs/{job_id}/files": _AGENT_JOB_FILES_REASON,
     "/api/v1/jobs/{job_id}/files/download": _AGENT_JOB_FILES_REASON,
+    "/api/v1/files/shared/{token}": _AGENT_SHARED_FILE_REASON,
     "/api/v1/agents/{slug}/sessions": _AGENT_SESSION_REASON,
     "/api/v1/agents/{slug}/webhooks": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,

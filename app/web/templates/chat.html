@@ -32,6 +32,10 @@
      uses, reused by the session-files drawer so a deck the agent just built
      can be read without downloading it first. #}
   <link rel="stylesheet" href="{{ static_url('css/file_preview.css') }}" />
+  {% if voice_presence is defined and voice_presence %}
+  <link rel="stylesheet" href="{{ static_url('css/voice_call.css') }}" />
+  <script src="{{ static_url('js/voice_call.js') }}"></script>
+  {% endif %}
   <script src="{{ static_url('vendor/marked.min.js') }}"></script>
   {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
      before chat.js, which is a module and so runs after every classic script. #}
@@ -1225,5 +1229,8 @@
      script, before chat.js, which reads window.suggestedQuestionChips. #}
   <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
+  {% if voice_presence is defined and voice_presence %}
+  <script>window.AgnesVoiceCall.restore();</script>
+  {% endif %}
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

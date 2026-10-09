@@ -3352,6 +3352,16 @@ async def agents_page(
     return templates.TemplateResponse(request, "agents.html", ctx)
 
 
+def _voice_enabled() -> bool:
+    from src.voice.config import voice_config
+
+    try:
+        return bool(voice_config().enabled)
+    except Exception:
+        logger.warning("chat page: voice configuration read failed", exc_info=True)
+        return False
+
+
 def _voice_page_state() -> dict[str, bool]:
     from src.voice.config import VoiceNotConfigured, require_voice_ready, voice_config
 
@@ -11641,6 +11651,7 @@ async def chat_page(
     # exist in a test environment.
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
+    ctx["voice_presence"] = _voice_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 

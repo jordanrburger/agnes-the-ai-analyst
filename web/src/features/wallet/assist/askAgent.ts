@@ -13,6 +13,7 @@ const LIVE_KINDS = [
   'reconciliation_stale',
   'unexplained_outflow',
   'overdue_settlement',
+  'balance_shortfall',
 ] as const
 
 const ENTITY_TYPES = ['wallet', 'user', 'mandate', 'merchant', 'purchase'] as const
