@@ -28,6 +28,7 @@ from conftest import (
     load_recorded_durations,
     partition_fast_lane,
 )
+from scripts.dev import impacted_tests
 from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
     MERGE_MAGNETS,
@@ -223,6 +224,18 @@ class TestImpactedSelection:
     def test_a_source_module_finds_the_tests_that_name_it(self):
         paths, _ = select_for_paths(REPO_ROOT, ["scripts/dev/impacted_tests.py"])
         assert "tests/test_test_lanes.py" in paths
+
+    def test_a_diff_no_test_names_runs_the_repo_wide_gates(self, monkeypatch):
+        monkeypatch.setattr(impacted_tests, "changed_paths", lambda repo, base: ["src/x.py"])
+        monkeypatch.setattr(impacted_tests, "select_for_paths", lambda repo, changed: ([], "nothing named"))
+        paths, reason = impacted_tests.select(REPO_ROOT, "origin/main")
+        assert paths and paths == impacted_tests.repo_wide_gates(REPO_ROOT)
+        assert reason.endswith("running the repo-wide gates instead")
+
+    def test_a_diff_too_broad_to_target_is_not_narrowed_to_the_gates(self, monkeypatch):
+        monkeypatch.setattr(impacted_tests, "changed_paths", lambda repo, base: ["src/db.py"])
+        paths, _ = impacted_tests.select(REPO_ROOT, "origin/main")
+        assert paths is impacted_tests.TOO_BROAD
 
     def test_tokens_cover_both_the_dotted_module_and_the_file_path(self):
         tokens = search_tokens("src/remote_engines.py")

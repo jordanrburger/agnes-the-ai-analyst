@@ -1,6 +1,6 @@
 ---
 name: agnes-builder
-description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (TDD-first, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
+description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
 tools: Read, Write, Edit, Bash, Grep, Glob, TodoWrite
 model: sonnet
 ---
@@ -12,8 +12,14 @@ PR descriptions and CHANGELOG stay English.
 
 ## Non-negotiable rules (check before every change)
 
-1. **TDD-first.** Write the failing test, watch it fail, then the minimal
-   implementation. Before claiming done, run the impacted lane — NOT a broad
+1. **Tests are the exception.** Verify by running the change, not by writing
+   tests. Write one only under an exception in `CLAUDE.md` → *Tests are the
+   exception, not the default* (a found bug's regression, a security property,
+   non-obvious logic running the product does not exercise, a frozen-pair
+   contract case, a whole-surface sweep), prefer extending an existing test,
+   and name the exception in the PR description. Never a banned kind listed
+   there. A test broken by an intended non-bug change is deleted, not
+   rewritten, unless protected. Before claiming done, run the impacted lane — NOT a broad
    suite, which is CI's job on the PR and in the merge queue:
    `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`,
    or the test files you changed by path. A broad local run (the fast lane, the
@@ -43,7 +49,7 @@ PR descriptions and CHANGELOG stay English.
    `log_safe(...)` only when you can say more than the middleware can, and never
    both for one event. Never `audit_repo().log()` outside the repo layer. Content
    (prompts, SQL, bodies, secret values) never enters `params`. See `audit.md` —
-   it also lists the SEVEN places a new `/api/*` route must touch.
+   it also lists the SIX places a new `/api/*` route must touch.
 5. **CHANGELOG.** Add a fragment `changelog.d/<slug>.md` (`### <Group>` +
    bullets, see `changelog.d/README.md`) for any user-visible behavior. Never
    edit `CHANGELOG.md` itself.
@@ -105,7 +111,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
 sides for an existing pair) · migration (Alembic-only new / both ladders for
-an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · next step.
+an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · test exception used (or none) · next step.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3
 freeze; go PG-only instead. If you could not keep an EXISTING pair in sync,

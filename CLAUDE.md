@@ -6,10 +6,11 @@ Full documentation index: [`docs/README.md`](docs/README.md).
 
 ## Rules every code change follows
 
-Three rules apply to every change in every subsystem. Each links to its full
+Four rules apply to every change in every subsystem. Each links to its full
 section — read it before writing code the rule touches. Reviewers (the
 `/agnes-review` team and Devin, via [`REVIEW.md`](REVIEW.md)) treat a
-violation as blocking.
+violation of the first three as blocking; the fourth is advice they
+recommend, never a merge block.
 
 - **On-prem parity.** The same code runs on the managed cloud fleet and on
   a customer's own infrastructure. A new dependency on a cloud provider's own
@@ -23,6 +24,11 @@ violation as blocking.
   vault row set through a write-only admin endpoint; both are read on every
   call. No new environment variable, Terraform variable, Secret Manager entry
   or `.env` line. → [New configuration values and secrets](#new-configuration-values-and-secrets--runtime-resolved-no-restart)
+- **Tests are the exception, not the default.** A change is verified by
+  running it. A new test is written only under one of five named exceptions,
+  and the PR description names it; a test broken by an intended change that is
+  not a bug fix is deleted, not rewritten. This overrides TDD wherever a skill
+  or plan asks for it. → [Tests are the exception, not the default](#tests-are-the-exception-not-the-default)
 
 Two habits keep those rules holding. **Existing code is not precedent:** a
 neighbour that breaks a rule is the thing to migrate, not the pattern to copy,
@@ -264,12 +270,13 @@ uvicorn app.main:app --reload
 # What CI runs for a code change depends on the event:
 # - pull request (draft or ready): the IMPACTED lane — the test files
 #   `scripts/dev/impacted_tests.py` selects for the diff plus a few repo-wide
-#   gates (OpenAPI snapshot, API design rules, the typed core), sharded by
+#   gates (OpenAPI snapshot, API design rules, the typed core, route parity sweeps), sharded by
 #   recorded runtime; `Web` only when `web/` or the OpenAPI snapshot changed;
 #   `docker-build`, `cli-wheel-clean-install` and `lock-check` always. It falls
 #   back to the FULL suite when the selector refuses (a merge magnet such as
-#   `src/db.py`, `tests/conftest.py` or `app/main.py`, a selection over 25% of
-#   the recorded runtime, or code no test names), when a path sits outside
+#   `src/db.py`, `tests/conftest.py` or `app/main.py`, or a selection over 25%
+#   of the recorded runtime; code no test names runs only the gates), when a
+#   path sits outside
 #   `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the
 #   C4 figures `docs/diagrams/agnes-c4-*` (workflows,
 #   `migrations/`, `config/`, `pyproject.toml`, ...), or when the PR carries
@@ -313,7 +320,8 @@ docker compose up
 
 ### Writing tests: never build the app per test
 
-A function-scoped fixture must NOT call `create_app()` — it measures ~430 ms,
+When a test is allowed at all ([Tests are the exception, not the default](#tests-are-the-exception-not-the-default)),
+a function-scoped fixture must NOT call `create_app()` — it measures ~430 ms,
 which for most API tests dwarfs the test itself. Request the session-shared
 **`shared_app`** fixture instead, or **`seeded_app`** when you also want the
 four seeded role users and their tokens:
@@ -657,7 +665,7 @@ the right tool:
 | Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `/agnes-review`. Broader suites are CI's job: the impacted lane on the PR, the full suite in the merge queue. Fix and re-run each gate until it passes. |
 | Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
-| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
+| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
@@ -810,6 +818,58 @@ Not comments in this sense, and still allowed:
   `# pragma: no cover`, `# nosec`, `// eslint-disable-next-line <rule>`,
   `@ts-expect-error`, a shebang, an SPDX licence header.
 
+### Tests are the exception, not the default
+
+Most tests agents wrote here broke for reasons that were not bugs — copy,
+markup, a refactor, a hardcoded list — while the failures that caught real
+defects came from whole-surface checks. Evidence and the cleanup:
+[`docs/superpowers/specs/2026-10-08-test-diet-design.md`](docs/superpowers/specs/2026-10-08-test-diet-design.md).
+
+**Default: no new test.** A change is verified by running it: the existing
+tests the impacted lane selects, the app, the CLI, the smoke run.
+
+**A new test is allowed only for:**
+
+1. a regression of a bug that was actually found, as one test;
+2. a security or adversarial property;
+3. non-obvious logic that running the product does not exercise — a parser,
+   SQL validation or rewriting, a connector's data transform, a migration,
+   concurrency or atomicity;
+4. a contract case for an existing frozen DuckDB↔PG pair;
+5. a whole-surface sweep or guard that replaces many tests.
+
+Extending an existing test is preferred over adding a file. The PR
+description names the exception each new test uses.
+
+**Never written, whatever the exception:**
+
+- assertions on copy, markup, `id`/`class` or CSS;
+- tests that read template or JS source text;
+- JS run under `node` from a source slice;
+- wall-clock timing assertions;
+- tests of hardcoded lists or counts;
+- existence-only tests;
+- mocks of the repository's own code;
+- one test per field or variant;
+- docstrings narrating a test's history.
+
+**A test that fails because of an intended change that is not a bug fix is
+deleted, not rewritten.** Protected tests are the exception: security and
+invariant tests, the guards named in `CONTRIBUTING.md`, this file and
+`REVIEW.md`, the `tests/db_pg` contract, migration and schema tests,
+`tests/remote`, `tests/e2e`, and the whole-surface sweeps. For those, the
+code or the test is fixed.
+
+**Review recommends; nothing enforces.** No CI check counts test lines.
+Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
+new test outside the exceptions or of a banned kind as a recommendation, and
+the PR description names the exception each new test uses.
+
+**This overrides** the superpowers `test-driven-development` skill and the
+TDD steps in `writing-plans`, `executing-plans` and
+`subagent-driven-development`. A plan contains no test task outside the
+exceptions above.
+
 ### Existing code is not precedent
 
 Agents extend what they see, so one workaround in the codebase becomes the
@@ -834,8 +894,10 @@ order of preference:
 1. **Make it impossible.** A type, a single entry point, a module boundary:
    the `*_repo()` factory, the typed `RequiresPostgresBackend`, the one
    markdown sanitizer. Code that cannot express the mistake needs no rule.
-2. **Make CI fail on it.** A contract test, a static guard, or a check in
-   `scripts/verify_syncmap.py` over the diff's added lines. When existing code
+2. **Make CI fail on it.** Preferably a check in `scripts/verify_syncmap.py`
+   over the diff's added lines, or a whole-surface sweep over the running app
+   or a registry — not a pytest guard that reads template, JS or Python source
+   text, which proves only that a string is present. When existing code
    already violates it, a ratchet freezes the existing cases and refuses new
    ones (`tests/test_repository_registry_pg_first_ratchet.py`,
    `scripts/list_untyped_api_routes.py`).
@@ -961,7 +1023,7 @@ takes effect without restarting the container, pod or VM.**
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
 | Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`; default in the resolver, in code | `get_value("section", "key", default=...)` from `app/instance_config.py`, **inside the function that uses it**, on every call | `/admin/server-config`, wired in `app/api/admin.py`: declare the key in `_KNOWN_FIELDS` (the panel renders only declared keys and keys the overlay already holds, and the declared kind keeps a numeric or boolean key whose name contains `token`/`secret`/`key` from being masked as a credential); for a new section, add it to `_STATIC_EDITABLE_SECTIONS` **and** classify it in `_SECTION_BASELINE_EFFECT` (an unclassified editable section fails the module import). An on/off/mode knob is a `Switch` in `app/switches.py` instead (`docs/feature-flags.md`) |
-| Secret (password, token, shared signing secret, API key) | the vault: a `system_secrets` row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT`/`DELETE` plus a presence-only `GET`, `require_admin`, the value never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule), and meet every new-endpoint row of the sync-map in `CONTRIBUTING.md`: audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed — "API coverage"), the API reference, and smoke coverage on both backends |
+| Secret (password, token, shared signing secret, API key) | the vault: a `system_secrets` row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT`/`DELETE` plus a presence-only `GET`, `require_admin`, the value never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule), and meet every new-endpoint row of the sync-map in `CONTRIBUTING.md`: audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed — "API coverage"), and the API reference |
 
 Both paths are already live: an overlay save is picked up by every process
 that shares the state disk within seconds (`_overlay_fingerprint`), and a vault row is read from the
