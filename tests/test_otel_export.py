@@ -116,7 +116,9 @@ def runtime_otel(monkeypatch):
     yield settings, factory
     settings["endpoint"] = ""
     otel.shutdown_otel()
-    otel._retired_providers.append(otel._shared_provider)
+    fixture_provider = otel._shared_provider
+    fixture_provider.shutdown()
+    otel._retired_providers.append(fixture_provider)
     otel._shared_provider = previous_shared
 
 
