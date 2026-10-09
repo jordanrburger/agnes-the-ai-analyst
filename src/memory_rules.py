@@ -86,9 +86,8 @@ _PROVENANCE_LEAD_APPROVED = (
     "this instance's memory"
 )
 _PROVENANCE_LEAD_ITEMS = (
-    "_Source: this instance's corporate memory. Each note below is a memory item that a reviewer "
-    "approved from evidence in colleagues' conversations; the line under each heading names the "
-    "item and its revision"
+    "_Source: this instance's corporate memory. Each note below is an active memory item in this "
+    "instance's corporate memory; the line under each heading names the item and its revision"
 )
 #: The rollup states how many notes it carries. In-band framing cannot be made
 #: forgery-proof — a note's body is delivered verbatim, so it can contain a
@@ -151,7 +150,7 @@ def attribution(item: dict) -> str:
 
 
 def item_identity(item: dict) -> str:
-    return f"_Memory item {one_line(item.get('id'), limit=80)}, revision {one_line(item.get('revision'), limit=12)}_"
+    return f"_Memory item {one_line(item.get('id'), limit=128)}, revision {one_line(item.get('revision'), limit=12)}_"
 
 
 def _are_memory_items(items: list) -> bool:

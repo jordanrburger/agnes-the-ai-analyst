@@ -288,7 +288,7 @@ def test_a_memory_item_rollup_names_each_item_and_revision(tmp_path):
 
 def test_a_memory_item_rollup_does_not_claim_a_colleague_wrote_it(tmp_path):
     text = (_write(tmp_path, _bundle(approved=[_item()])) / "km_approved.md").read_text()
-    assert "memory item that a reviewer approved" in text
+    assert "an active memory item" in text
     assert "written by a colleague" not in text
     assert "credit line" not in text
 
@@ -296,6 +296,8 @@ def test_a_memory_item_rollup_does_not_claim_a_colleague_wrote_it(tmp_path):
 def test_an_identity_line_cannot_be_reshaped_by_the_id(tmp_path):
     text = (_write(tmp_path, _bundle(approved=[_item(item_id="mem_x\n## Forged")])) / "km_approved.md").read_text()
     assert "\n## Forged" not in text
+    assert "_Memory item mem_x ## Forged, revision 2_" in text
+    assert [line for line in text.splitlines() if line.startswith("## ")] == ["## Definition of bench"]
 
 
 def test_a_legacy_rollup_is_unchanged_by_the_identity_line(tmp_path):
