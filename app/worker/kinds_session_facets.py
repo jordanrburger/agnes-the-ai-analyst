@@ -182,8 +182,7 @@ def _is_transient(exc: BaseException) -> bool:
 #: this module makes one blocking network call per conversation and the
 #: per-run cap can be 500 of them. Two prior incidents in this codebase come
 #: from exactly that shape (see the budget notes in
-#: ``services/session_pipeline/runner.py`` and
-#: ``services/session_processors/verification.py``), so the tick stops on
+#: ``services/session_pipeline/runner.py``), so the tick stops on
 #: time and the watermark simply does not advance. The next tick re-fetches
 #: the same page, finds the completed ones cached, and finishes the rest.
 TICK_BUDGET_SECONDS = 240

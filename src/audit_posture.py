@@ -89,7 +89,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/upgrade-freeze": "upgrade_freeze.set",
     "DELETE /api/admin/upgrade-freeze": "upgrade_freeze.lift",
     "POST /api/admin/run-blocked-purge": "run_blocked_purge",
-    "POST /api/admin/run-corporate-memory": "run_corporate_memory",
     "POST /api/admin/run-jira-consistency-check": "run_jira_consistency_check",
     "POST /api/admin/run-jira-sla-poll": "run_jira_sla_poll",
     "POST /api/admin/run-knowledge-digests": "run_knowledge_digests",
@@ -681,13 +680,6 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/admin/bulk-update": "corporate_memory.dynamic",
     "POST /api/memory/admin/contradictions": "corporate_memory.contradiction_create",
     "POST /api/memory/admin/contradictions/{contradiction_id}/resolve": "corporate_memory.dynamic",
-    # A dry-run diagnostic that writes nothing to knowledge_items by design
-    # (issue #1971 Part 4) — the canonical "noise" exemption example in this
-    # module's own docstring above. It DOES try to record an observability
-    # row (memory_detection_runs, dry_run=True), but that write goes through
-    # src.memory_detection_logging.record_detection_run, which is best-effort
-    # and never the reason this call succeeds or fails.
-    "POST /api/memory/admin/detection-dry-run": "exempt:noise",
     "POST /api/memory/admin/duplicate-candidates/resolve": "corporate_memory.dynamic",
     "POST /api/memory/admin/edit": "corporate_memory.dynamic",
     "POST /api/memory/admin/mandate": "memory_item.set_required",
@@ -2496,7 +2488,6 @@ JOB_POSTURE: dict[str, str] = {
     "data-refresh": "job.run",
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
-    "corporate-memory": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",

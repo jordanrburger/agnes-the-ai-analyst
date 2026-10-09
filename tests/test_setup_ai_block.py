@@ -1,8 +1,7 @@
 """Tests for /api/admin/configure writing a default ai: block.
 
 First-time setup must seed an ai: section in the instance.yaml overlay so
-LLM-driven services (corporate_memory, verification_detector) can boot
-without a manual edit. Closes one of five defects in #176.
+LLM-driven services can boot without a manual edit. Closes one of five defects in #176.
 """
 
 from __future__ import annotations

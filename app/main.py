@@ -1683,17 +1683,6 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed engagement-scoped memory domain: %s", e)
 
-        # Seed the memory-curator agent profile (issue #1971) — config +
-        # identity for the corporate-memory detectors' editable detection
-        # policy. Insert-if-absent (see ensure_memory_curator_agent_profile),
-        # so an admin's edited policy text is never reset on reboot.
-        try:
-            from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-            ensure_memory_curator_agent_profile()
-        except Exception as e:
-            logger.warning("Could not seed memory-curator agent profile: %s", e)
-
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
         # becoming an ordinary required grant. Alembic runs on Postgres only
@@ -3200,18 +3189,6 @@ def create_app() -> FastAPI:
         warn_retired_bigquery_enforcement_mode()
     except Exception as e:  # a warning must never be able to stop a boot
         logger.debug(f"Could not warm retired-knob resolvers: {e}")
-
-    # Configure confidence scoring from instance config (corporate_memory.confidence section)
-    try:
-        from app.instance_config import get_corporate_memory_config
-        from services.corporate_memory.confidence import configure as configure_confidence
-
-        cm_config = get_corporate_memory_config()
-        if cm_config and "confidence" in cm_config:
-            configure_confidence(cm_config["confidence"])
-            logger.info("Corporate memory confidence config applied")
-    except Exception as e:
-        logger.warning(f"Could not configure corporate memory confidence: {e}")
 
     # Startup banner
     from src.db import SCHEMA_VERSION

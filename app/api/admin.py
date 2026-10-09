@@ -2653,7 +2653,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
-    "ai": "live",  # every consumer (app/api/memory.py, services/corporate_memory/collector.py, services/session_processors/verification.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
+    "ai": "live",  # every consumer (app/api/memory.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
     "marketplace": "live",
     "connectors": "live",  # GET /api/connectors/params reads the overlay fresh per request (its own docstring: "editable at runtime")
@@ -14703,8 +14703,7 @@ def configure_instance(
             overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
         # Seed an ai: block on first-time setup so LLM-driven services
-        # (corporate_memory, verification_detector) can boot without manual
-        # YAML editing. Only inserts when the overlay has no ai: yet AND an
+        # can boot without manual YAML editing. Only inserts when the overlay has no ai: yet AND an
         # appropriate env var is present — never overwrites operator config,
         # never writes a placeholder block (#176).
         if "ai" not in overlay:
@@ -15252,8 +15251,7 @@ def run_session_collector(
     try:
         rc, stats = collector.run(dry_run=False, verbose=False)
     except Exception as e:
-        # Mirror run_verification_detector / run_corporate_memory
-        # (#179 review): capture any unhandled error so audit_log +
+        # Capture any unhandled error so audit_log +
         # /admin/scheduler-runs reflect the failure. Re-raised below
         # after audit. Filesystem permission, OSError on /home walking,
         # etc. are realistic failure modes worth surfacing.
@@ -15418,65 +15416,6 @@ def run_session_processor(
     return {"ok": stats.get("errors", 0) == 0, "details": stats}
 
 
-@router.post("/run-corporate-memory")
-def run_corporate_memory(
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Trigger the corporate-memory catalog refresh from the scheduler.
-
-    Reads all CLAUDE.local.md files, sends them through the LLM with the
-    existing catalog, and writes an updated catalog to knowledge.json.
-    """
-    from services.corporate_memory.collector import collect_all
-
-    # Fail-fast (#176): collect_all raises ValueError when no ai: block AND
-    # no env keys are present. Surface the actionable factory message in a
-    # 500 instead of letting it crash the request anonymously.
-    stats: dict = {}
-    job_error: Exception | None = None
-    try:
-        stats = collect_all(dry_run=False)
-    except ValueError as e:
-        # Already-translated misconfiguration → 500 with actionable message
-        # but no audit row (the request never reached the LLM stage).
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        # Mirror run_verification_detector (#179 review): capture any other
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
-        job_error = e
-
-    audit_params: dict = {
-        "items_new": stats.get("items_new", 0),
-        "items_filtered": stats.get("items_filtered", 0),
-        "items_duplicate_skipped": stats.get("items_duplicate_skipped", 0),
-        "items_db_inserted": stats.get("items_db_inserted", 0),
-        "items_db_updated": stats.get("items_db_updated", 0),
-        "items_db_errors": stats.get("items_db_errors", 0),
-        "errors": len(stats.get("errors", [])),
-        "skipped": stats.get("skipped", False),
-    }
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_corporate_memory",
-        resource="job:corporate-memory",
-        params=audit_params,
-    )
-
-    if job_error is not None:
-        raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
-
-    return {
-        "ok": not stats.get("errors") and stats.get("items_db_errors", 0) == 0,
-        "details": stats,
-    }
-
-
 @router.post("/run-knowledge-packaging", status_code=202)
 def run_knowledge_packaging(
     user: dict = Depends(require_admin),
@@ -15638,7 +15577,7 @@ def run_knowledge_digests(
     try:
         summary = run_digest_pass()
     except Exception as e:
-        # Mirror run_knowledge_packaging / run_corporate_memory: capture any
+        # Mirror run_knowledge_packaging: capture any
         # unhandled error so audit_log + /admin/scheduler-runs reflect the
         # failure. Re-raised below after audit.
         job_error = e
@@ -15787,7 +15726,7 @@ def run_jira_sla_poll(
         )
         return {"status": "skipped", "reason": "jira_not_configured", "detail": str(e)}
     except Exception as e:
-        # Mirror run_corporate_memory: capture any other unhandled error so
+        # Capture any other unhandled error so
         # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
         # below after the audit row is written. Without this branch, a
         # network timeout / DuckDB lock / JSON-parse failure here would
@@ -15864,7 +15803,7 @@ def run_jira_consistency_check(
             dry_run=False,
         )
     except Exception as e:
-        # Mirror run_corporate_memory: capture any unhandled error so
+        # Capture any unhandled error so
         # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
         # below after the audit row is written. Without this branch a Jira
         # API outage or DuckDB lock during the parquet compare would 500

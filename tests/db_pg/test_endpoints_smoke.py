@@ -5424,7 +5424,6 @@ KNOWN_UNTESTED = {
     # audit row) covered single-backend in tests/test_audit_retention.py.
     "POST /api/admin/run-retention-prune",
     "POST /api/admin/run-bq-metadata-refresh",
-    "POST /api/admin/run-corporate-memory",
     "POST /api/admin/run-jira-consistency-check",
     "POST /api/admin/run-jira-sla-poll",
     # (The per-connector Keboola/Databricks semantic-refresh triggers that
@@ -6073,13 +6072,8 @@ KNOWN_UNTESTED = {
     # shape on PG, typed 501 on DuckDB, 403 for a non-admin) by
     # tests/test_memory_detection_runs_api.py (DuckDB) and
     # tests/db_pg/test_memory_detection_runs_api_pg.py (PG); not duplicated
-    # in this generic smoke sweep. The dry-run trigger writes nothing to
-    # knowledge_items and answers identically on both backends by
-    # construction (its optional run-log write degrades to a warning on
-    # DuckDB rather than changing the response), covered by
-    # tests/test_memory_detection_dry_run.py.
+    # in this generic smoke sweep.
     "GET /api/memory/admin/detection-runs",
-    "POST /api/memory/admin/detection-dry-run",
     # The config read-out touches no run rows at all (it reads instance
     # config + the switch registry + the connection's own scopes), so it
     # answers identically on both backends by construction; covered by

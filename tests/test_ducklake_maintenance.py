@@ -139,7 +139,6 @@ class TestRegistration:
             "artifact-mention-deliver",
             "marketplaces-sync",
             "session-collector",
-            "corporate-memory",
             "jira-refresh",
             "jira-org-refresh",
             "ducklake-maintenance",

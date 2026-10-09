@@ -1,14 +1,13 @@
 """Admin run-* endpoints that wire the LLM pipeline into scheduler-v2.
 
-The scheduler container must drive corporate-memory, the session-pipeline
-processors, and session-collector through HTTP — see services/scheduler/__main__.py
+The scheduler container must drive the session-pipeline processors and
+session-collector through HTTP — see services/scheduler/__main__.py
 docstring for why in-process invocation is not safe (DuckDB single-writer
 contention with the long-lived app handle).
 
 Endpoints:
 - POST /api/admin/run-session-collector
 - POST /api/admin/run-session-processor?processor=<name>
-- POST /api/admin/run-corporate-memory
 
 All admin-gated. Request body is empty. Response is the underlying job
 stats dict.
@@ -49,8 +48,7 @@ class TestRunSessionCollector:
         assert resp.status_code == 401
 
     def test_unhandled_exception_still_audits(self, seeded_app):
-        """Devin Review on 9ebe991b: run_session_collector must mirror
-        run_verification_detector / run_corporate_memory — record the
+        """Devin Review on 9ebe991b: run_session_collector must record the
         failure in audit_log even when collector.run() raises (e.g.
         permission error walking /home/), so /admin/scheduler-runs sees
         the failure instead of only docker logs."""
@@ -82,43 +80,6 @@ class TestRunSessionProcessor:
     """Parametrized session-processor endpoint replaces the per-processor
     /run-* endpoints. The scheduler invokes it once per registered processor
     on its own cadence."""
-
-    def test_admin_can_trigger_verification(self, seeded_app, monkeypatch):
-        # Need an LLM key in env so build_verification_processor() doesn't
-        # raise during registry construction.
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-        # Reset the lazily-built registry so the new env is picked up.
-        from services.session_processors import _build_registry
-
-        _build_registry.cache_clear()
-
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        fake_stats = {
-            "processor": "verification",
-            "scanned": 3,
-            "processed": 2,
-            "skipped": 1,
-            "errors": 0,
-            "items_extracted": 4,
-            "errors_detail": [],
-        }
-        with (
-            patch(
-                "services.session_pipeline.runner.run_processor",
-                return_value=fake_stats,
-            ) as m,
-            patch("connectors.llm.factory.AnthropicExtractor"),
-        ):
-            resp = c.post(
-                "/api/admin/run-session-processor?processor=verification",
-                headers=_auth(token),
-            )
-        assert resp.status_code == 200, resp.text
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["details"]["items_extracted"] == 4
-        m.assert_called_once()
 
     def test_admin_can_trigger_usage_skeleton(self, seeded_app):
         """The usage processor is registered as a no-op skeleton — endpoint
@@ -190,42 +151,9 @@ class TestRunSessionProcessor:
 
     def test_passes_configured_cap_to_run_processor(self, seeded_app, monkeypatch):
         """The endpoint must thread SESSION_PROCESSOR_MAX_PER_RUN through to
-        run_processor(max_sessions_per_run=...) for the LLM-driven verification
-        processor, so a burst of session closures can't run unboundedly in one
-        request."""
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-        from services.session_processors import _build_registry
-
-        _build_registry.cache_clear()
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "7")
-
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        fake_stats = {
-            "processor": "verification",
-            "scanned": 0,
-            "processed": 0,
-            "skipped": 0,
-            "capped": 0,
-            "errors": 0,
-            "items_extracted": 0,
-            "errors_detail": [],
-        }
-        with (
-            patch(
-                "services.session_pipeline.runner.run_processor",
-                return_value=fake_stats,
-            ) as m,
-            patch("connectors.llm.factory.AnthropicExtractor"),
-        ):
-            resp = c.post(
-                "/api/admin/run-session-processor?processor=verification",
-                headers=_auth(token),
-            )
-        assert resp.status_code == 200, resp.text
-        m.assert_called_once()
-        _, kwargs = m.call_args
-        assert kwargs["max_sessions_per_run"] == 7
+        run_processor(max_sessions_per_run=...), so a burst of session
+        closures can't run unboundedly in one request."""
+        assert self._run_with_declared_cap(seeded_app, monkeypatch, declared=None, env_cap=7) == 7
 
     def _run_with_declared_cap(self, seeded_app, monkeypatch, declared, env_cap):
         """Drive the endpoint with a stub processor declaring its own
@@ -344,7 +272,7 @@ class TestRunSessionProcessor:
     def test_concurrent_invocation_returns_409(self, seeded_app):
         """Per-processor advisory lock rejects overlapping calls so
         scheduler tick + manual admin POST don't double up on the same
-        sessions and pile up duplicate verification_evidence rows
+        sessions
         (PR #232 review)."""
         from app.api.admin import _get_processor_run_lock
         from services.session_processors import _build_registry
@@ -399,32 +327,25 @@ class TestRunSessionProcessor:
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
         resp = c.post(
-            "/api/admin/run-session-processor?processor=verification",
+            "/api/admin/run-session-processor?processor=usage",
             headers=_auth(token),
         )
         assert resp.status_code == 403
 
     def test_unhandled_exception_still_audits(self, seeded_app, monkeypatch):
-        """Mirror the run_session_collector / run_corporate_memory pattern —
+        """Mirror the run_session_collector pattern —
         record the failure in audit_log even when the runner raises so
         /admin/scheduler-runs sees the failure instead of only docker logs."""
         from src.db import get_system_db
-        from services.session_processors import _build_registry
-
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
-        _build_registry.cache_clear()
 
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
-        with (
-            patch(
-                "services.session_pipeline.runner.run_processor",
-                side_effect=RuntimeError("simulated DuckDB lock"),
-            ),
-            patch("connectors.llm.factory.AnthropicExtractor"),
+        with patch(
+            "services.session_pipeline.runner.run_processor",
+            side_effect=RuntimeError("simulated DuckDB lock"),
         ):
             resp = c.post(
-                "/api/admin/run-session-processor?processor=verification",
+                "/api/admin/run-session-processor?processor=usage",
                 headers=_auth(token),
             )
         assert resp.status_code == 500
@@ -434,103 +355,8 @@ class TestRunSessionProcessor:
         try:
             rows = conn.execute(
                 "SELECT params FROM audit_log "
-                "WHERE action = 'run_session_processor:verification' "
+                "WHERE action = 'run_session_processor:usage' "
                 "ORDER BY timestamp DESC LIMIT 1"
-            ).fetchall()
-        finally:
-            conn.close()
-        assert rows, "audit row missing on unhandled exception"
-        params_json = rows[0][0]
-        assert "unhandled_error" in params_json
-        assert "RuntimeError" in params_json
-
-
-class TestRunCorporateMemory:
-    def test_admin_can_trigger_corporate_memory(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        fake_stats = {
-            "users_scanned": 2,
-            "files_found": 2,
-            "items_extracted": 3,
-            "items_filtered": 0,
-            "items_preserved": 1,
-            "items_new": 2,
-            "items_pending": 2,
-            "skipped": False,
-            "errors": [],
-            "items_db_inserted": 2,
-            "items_db_updated": 0,
-            "items_db_errors": 0,
-        }
-        with patch(
-            "services.corporate_memory.collector.collect_all",
-            return_value=fake_stats,
-        ) as m:
-            resp = c.post("/api/admin/run-corporate-memory", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["details"]["items_new"] == 2
-        assert body["details"]["items_db_inserted"] == 2
-        assert body["details"]["items_db_errors"] == 0
-        m.assert_called_once()
-
-    def test_db_errors_set_ok_false(self, seeded_app):
-        """items_db_errors > 0 must flip ok to False even when LLM errors list is empty."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        fake_stats = {
-            "users_scanned": 1,
-            "files_found": 1,
-            "items_extracted": 1,
-            "items_filtered": 0,
-            "items_preserved": 0,
-            "items_new": 1,
-            "items_pending": 0,
-            "skipped": False,
-            "errors": [],
-            "items_db_inserted": 0,
-            "items_db_updated": 0,
-            "items_db_errors": 1,
-        }
-        with patch(
-            "services.corporate_memory.collector.collect_all",
-            return_value=fake_stats,
-        ):
-            resp = c.post("/api/admin/run-corporate-memory", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is False
-
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-corporate-memory", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unhandled_exception_still_audits(self, seeded_app):
-        """Devin Review on 4c4dfee8: run_corporate_memory must mirror
-        run_verification_detector — record the failure in audit_log even
-        when collect_all() raises something other than ValueError, so
-        the operator sees the failure on /admin/scheduler-runs instead
-        of only in docker logs."""
-        from src.db import get_system_db
-
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        with patch(
-            "services.corporate_memory.collector.collect_all",
-            side_effect=RuntimeError("simulated DuckDB lock"),
-        ):
-            resp = c.post("/api/admin/run-corporate-memory", headers=_auth(token))
-        assert resp.status_code == 500
-        assert "RuntimeError" in resp.json()["detail"]
-        # The audit row must exist regardless of the 500.
-        conn = get_system_db()
-        try:
-            rows = conn.execute(
-                "SELECT params FROM audit_log WHERE action = 'run_corporate_memory' ORDER BY timestamp DESC LIMIT 1"
             ).fetchall()
         finally:
             conn.close()
@@ -830,7 +656,7 @@ class TestRunKnowledgeMigration:
 
 
 class TestSchedulerJobsWireUp:
-    """The scheduler must drive all three new endpoints on a sensible cadence."""
+    """The scheduler must drive the run endpoints on a sensible cadence."""
 
     def test_scheduler_includes_session_collector(self, monkeypatch):
         for v in (
@@ -846,8 +672,8 @@ class TestSchedulerJobsWireUp:
         assert "session-collector" in names
 
     def test_scheduler_includes_session_processors(self, monkeypatch):
-        """Post-refactor: the verification-detector + usage processors are
-        wired through the parametrized run-session-processor endpoint."""
+        """The usage processor is wired through the parametrized
+        run-session-processor endpoint."""
         for v in (
             "SCHEDULER_DATA_REFRESH_INTERVAL",
             "SCHEDULER_HEALTH_CHECK_INTERVAL",
@@ -858,21 +684,7 @@ class TestSchedulerJobsWireUp:
         from services.scheduler.__main__ import build_jobs
 
         names = {n for n, *_ in build_jobs()}
-        assert "session-processor:verification" in names
         assert "session-processor:usage" in names
-
-    def test_scheduler_includes_corporate_memory(self, monkeypatch):
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "corporate-memory" in names
 
     def test_session_collector_endpoint_is_registered(self, monkeypatch):
         """Wave-2B (Task 6): session-collector now enqueues via /api/jobs
@@ -903,32 +715,10 @@ class TestSchedulerJobsWireUp:
         from services.scheduler.__main__ import build_jobs
 
         jobs = {n: (endpoint, method) for n, _, endpoint, method, *_ in build_jobs()}
-        assert jobs["session-processor:verification"] == (
-            "/api/admin/run-session-processor?processor=verification",
-            "POST",
-        )
         assert jobs["session-processor:usage"] == (
             "/api/admin/run-session-processor?processor=usage",
             "POST",
         )
-
-    def test_corporate_memory_endpoint_is_registered(self, monkeypatch):
-        """Wave-2B (Task 6): corporate-memory now enqueues via /api/jobs
-        instead of calling the run-corporate-memory endpoint synchronously."""
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        target = next(j for j in build_jobs() if j[0] == "corporate-memory")
-        _, _, endpoint, method, _t, json_body = target
-        assert endpoint == "/api/jobs"
-        assert method == "POST"
-        assert json_body == {"kind": "corporate-memory", "idempotency_key": "corporate-memory"}
 
     def test_knowledge_packaging_endpoint_is_registered(self, monkeypatch):
         """TCRD-296 synthesis C.15: the endpoint is now a thin enqueue, so
@@ -967,35 +757,6 @@ class TestSchedulerJobsWireUp:
         assert endpoint == "/api/admin/run-knowledge-digests"
         assert method == "POST"
         assert timeout == 900
-
-    def test_new_jobs_have_offset_cadences(self, monkeypatch):
-        """Three jobs in the same family must NOT all fire on the same tick.
-
-        Otherwise the LLM API and DuckDB writer all spike together every time
-        the cadence aligns. Different schedule strings ensure offset.
-        """
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        targets = {
-            n: schedule
-            for n, schedule, *_ in build_jobs()
-            if n
-            in (
-                "session-collector",
-                "session-processor:verification",
-                "corporate-memory",
-            )
-        }
-        # All three present.
-        assert len(targets) == 3
-
 
 class TestRunJiraSlaPoll:
     """POST /api/admin/run-jira-sla-poll — scheduler-driven SLA refresh.

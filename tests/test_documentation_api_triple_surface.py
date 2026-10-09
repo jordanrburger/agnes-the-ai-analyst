@@ -2915,11 +2915,6 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/admin/detection-runs": (
         "run history for the memory-curator detection panel — admin display primitive, no analyst CLI/MCP analogue"
     ),
-    "/api/memory/admin/detection-dry-run": (
-        "admin-triggered dry run of the detection pipeline that writes nothing to "
-        "knowledge_items — admin maintenance/diagnostic op, mirrors the "
-        "run-corporate-memory exemption; no analyst CLI/MCP analogue"
-    ),
     "/api/memory/signals": (
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
         "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
