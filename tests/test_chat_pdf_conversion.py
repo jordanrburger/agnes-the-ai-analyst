@@ -129,6 +129,48 @@ def _docx(directory: Path, name: str = "report.docx", markup: bytes = b"<w:docum
     return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
 
 
+def _pdf_bytes(text: str) -> bytes:
+    """A minimal, real, pypdf-extractable one-page PDF carrying ``text``.
+
+    Same hand-written, computed-xref construction as
+    ``test_ingest_text_extract.py``'s ``test_pypdf_is_a_core_dependency`` —
+    kept local rather than imported so this file stays independent of that
+    one's internals.
+    """
+    stream_content = f"BT /F1 12 Tf 100 700 Td ({text}) Tj ET\n".encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>\n",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>\n",
+        f"<< /Length {len(stream_content)} >>\nstream\n".encode("ascii") + stream_content + b"endstream\n",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(len(buf))
+        buf += f"{i} 0 obj\n".encode("ascii")
+        buf += body
+        buf += b"endobj\n"
+    startxref = len(buf)
+    buf += b"xref\n"
+    buf += f"0 {len(objects) + 1}\n".encode("ascii")
+    buf += b"0000000000 65535 f \n"
+    for off in offsets:
+        buf += f"{off:010d} 00000 n \n".encode("ascii")
+    buf += b"trailer\n"
+    buf += f"<< /Size {len(objects) + 1} /Root 1 0 R >>\n".encode("ascii")
+    buf += b"startxref\n"
+    buf += f"{startxref}\n".encode("ascii")
+    buf += b"%%EOF\n"
+    return bytes(buf)
+
+
+def _pdf(directory: Path, name: str, text: str) -> UploadEntry:
+    return _entry(directory, name, payload=_pdf_bytes(text))
+
+
 @pytest.fixture(autouse=True)
 def _network_isolation_present(monkeypatch):
     monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: True)
@@ -261,19 +303,12 @@ class TestTriggerClassification:
         assert plan.sidecars == []
         assert plan.failed == [entry]
 
-    def test_a_converted_sidecar_never_takes_the_name_of_another_sidecar_from_this_same_call(
-        self, objects_dir, monkeypatch
-    ):
+    def test_a_converted_sidecar_never_takes_the_name_of_another_sidecar_from_this_same_call(self, objects_dir):
         other_dir = objects_dir.parent / "other_upload"
         other_dir.mkdir()
         converting_entry = _entry(objects_dir, "old.doc")
-        derived = _entry(objects_dir, "old.doc.pdf")
-        direct_entry = _entry(other_dir, "old.doc.pdf", payload=b"y" * 2048)
-        monkeypatch.setattr(
-            sandbox_uploads,
-            "_document_text",
-            lambda path: "converted text" if path == derived.path else "direct text",
-        )
+        derived = _pdf(objects_dir, "old.doc.pdf", "converted text")
+        direct_entry = _pdf(other_dir, "old.doc.pdf", "direct text")
 
         plan = text_sidecars(
             [converting_entry, direct_entry],
