@@ -273,7 +273,7 @@ apiArtifacts -> apiAccess "Owner and admin checks under the Reader, Commenter an
 
 apiArtifactsReader -> apiArtifactsService "Audience, secrets and the design kit" "in-process"
 apiArtifactsReader -> apiArtifactsLiveData "Serves live data and queues a refresh" "in-process"
-apiArtifactsReader -> apiPatResolver "Bearer and PAT resolution for API callers" "in-process"
+apiArtifactsReader -> apiPatResolver "Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation" "in-process"
 apiArtifactsReader -> objectStore "Streams head documents" "S3"
 apiArtifactsReader -> coordination "Reader-session end markers and view-as epochs" "Redis"
 apiArtifactsReader -> appState "Artifacts, comments, shares and reader sessions" "SQL"

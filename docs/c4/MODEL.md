@@ -403,7 +403,7 @@ Turns the caller's credential into an identity: cookie or bearer JWT or PAT by h
   - ← `apiAuthProviders` Sign-in providers — Mints the session JWT and signs connect state [in-process]
   - ← `apiAccess` Access gates — Resolves the caller [in-process]
   - ← `apiMcp` MCP server — PAT authentication [in-process]
-  - ← `apiArtifactsReader` Artifacts reader host — Bearer and PAT resolution for API callers [in-process]
+  - ← `apiArtifactsReader` Artifacts reader host — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
   - ← `apiMarketplaceServer` Aggregated marketplace server — PAT from HTTP Basic [in-process]
   - ← `apiWeb` Web pages — Resolves the cookie session [in-process]
 
@@ -1024,7 +1024,7 @@ The artifacts.host side, reached only through ArtifactsHostMiddleware: renders /
 - Uses:
   - → `apiArtifactsService` Artifacts service — Audience, secrets and the design kit [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — Serves live data and queues a refresh [in-process]
-  - → `apiPatResolver` Caller resolution — Bearer and PAT resolution for API callers [in-process]
+  - → `apiPatResolver` Caller resolution — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
   - → `objectStore` Object store — Streams head documents [S3]
   - → `coordination` Coordination backend — Reader-session end markers and view-as epochs [Redis]
   - → `appState` App state — Artifacts, comments, shares and reader sessions [SQL]

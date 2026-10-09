@@ -837,7 +837,7 @@ flowchart LR
   e_apiMcp -->|"OAuth 2.1 access tokens [in-process]"| e_apiAuthProviders
   e_apiMcp -->|"PAT authentication [in-process]"| e_apiPatResolver
   e_apiArtifacts -->|"Owner and admin checks under the Reader, Commenter and Editor role model…"| e_apiAccess
-  e_apiArtifactsReader -->|"Bearer and PAT resolution for API callers [in-process]"| e_apiPatResolver
+  e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
   e_apiArtifactsLiveData -->|"Re-checks the viewer's table access on every serve [in-process]"| e_apiGrants
   e_apiContentSystems -->|"Checks a Store content system is visible to the viewer [in-process]"| e_apiAccess
   e_apiLibraryModels -->|"Classifies the caller and checks grants [in-process]"| e_apiAccess
@@ -1471,7 +1471,7 @@ flowchart LR
   e_apiArtifacts -->|"Owner and admin checks under the Reader, Commenter and Editor role model…"| e_apiAccess
   e_apiArtifactsReader -->|"Audience, secrets and the design kit [in-process]"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
-  e_apiArtifactsReader -->|"Bearer and PAT resolution for API callers [in-process]"| e_apiPatResolver
+  e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
   e_apiArtifactsReader -->|"Streams head documents [S3]"| e_objectStore
   e_apiArtifactsReader -->|"Reader-session end markers and view-as epochs [Redis]"| e_coordination
   e_apiArtifactsReader -->|"Artifacts, comments, shares and reader sessions [SQL]"| e_appState
