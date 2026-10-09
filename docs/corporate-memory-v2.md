@@ -174,7 +174,10 @@ descriptions say is passed to the model as data between delimiters, never as
 instructions. Any id the model returns that it was not shown is not trusted:
 the agent falls back to a reviewable `create` built from the signal's own
 statement; a `resolve_conflict` that names any conflicting item it was not
-shown falls back the same way rather than being narrowed. Title, statement and
+shown falls back the same way rather than being narrowed. Domain ids are the
+exception: one the model names that is not a listed memory domain is dropped,
+and an `update`, `retire` or `resolve_conflict` left with none keeps its
+target item's domains. Title, statement and
 reason the model writes, and the entities copied from the signal, have contact
 details masked.
 
