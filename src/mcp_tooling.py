@@ -923,6 +923,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "wallet_access_overview": "List Purchased Access And Its Usage",
     "wallet_paid_fetch": "Buy With Company Wallet",
     "wallet_status": "Check My Spending Budget",
+    "wallet_funding": "Check Whose Budget Pays For My Runs",
     "wallet_my_purchases": "List What I Have Bought",
     "wallet_discover": "Search Paid Services (x402 Catalog)",
     "wallet_catalog_status": "Check The x402 Catalog Freshness",

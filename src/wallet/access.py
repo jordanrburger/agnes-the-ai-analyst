@@ -25,8 +25,17 @@ from src.wallet.access_provision import (
     resume,
     sync_projection,
 )
+from src.wallet.funding import FundingDecision, resolve_funding
 from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
-from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
+from src.wallet.service import (
+    SWITCHED_NOTICE,
+    PurchaseQuote,
+    PurchaseRequest,
+    Spender,
+    access_fingerprint,
+    funding_view,
+    stored_funding_view,
+)
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 if TYPE_CHECKING:
@@ -84,9 +93,9 @@ def _sharing(values: list[str], renewal: bool) -> SharingSpec:
     return spec
 
 
-def _check_spending(spender: Spender, key: str, enabled: bool) -> None:
+def _check_spending(spender: Spender, key: str, enabled: bool) -> FundingDecision | None:
     if wallet_access_repo().credential_by_key(spender.spender_user_id, key) is not None:
-        return
+        return None
     if not enabled:
         raise WalletRefused(Refusal.wallet_disabled)
     repo = wallet_repo()
@@ -95,11 +104,12 @@ def _check_spending(spender: Spender, key: str, enabled: bool) -> None:
         raise WalletRefused(Refusal.wallet_frozen)
     if wallet["scan_halted_reason"]:
         raise WalletRefused(Refusal.wallet_halted)
-    mandate = repo.find_active_mandate(
-        spender.agent_id, spender.session_id, spender.payer_user_id, datetime.now(UTC)
+    decision = resolve_funding(
+        repo, spender.agent_id, spender.session_id, spender.spender_user_id, datetime.now(UTC)
     )
-    if mandate is None:
+    if decision.mandate is None:
         raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
+    return decision
 
 
 def _check_renewal(access_id: str, adapter: AccessAdapter, caller: WalletCaller) -> None:
@@ -134,13 +144,16 @@ def _open(
     spec: SharingSpec,
     amount_atomic: int,
     fingerprint: str,
+    payer_user_id: str,
+    mandate_id: str | None,
 ) -> tuple[dict[str, Any], bool]:
     try:
         return wallet_access_repo().open_operation(
             adapter=adapter.key,
             buying_agent_id=spender.agent_id,
             manager_user_id=spender.spender_user_id,
-            payer_user_id=spender.payer_user_id,
+            payer_user_id=payer_user_id,
+            mandate_id=mandate_id,
             spent_by_user_id=spender.spender_user_id,
             idempotency_key=req.idempotency_key,
             fingerprint=fingerprint,
@@ -231,6 +244,7 @@ def _build_view(
         tools=[tool.exposed_name for tool in adapter.tools],
         mutating_tools=[tool.exposed_name for tool in adapter.tools if tool.mutating],
         is_manager=is_manager(access, caller),
+        funding=None,
     )
 
 
@@ -258,7 +272,17 @@ async def _replay(credential: dict[str, Any], caller: WalletCaller, service: Any
     await asyncio.to_thread(_check_replay_owner, credential, caller)
     if credential["status"] == "pending" or late_delivery(credential):
         await resume(credential["id"], inner=inner, service=service)
-    return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    view = await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    stored = await asyncio.to_thread(_replayed_funding, credential["id"])
+    return view.model_copy(update={"funding": stored}) if stored is not None else view
+
+
+def _replayed_funding(credential_id: str) -> Any:
+    from app.api.wallet_refs import FundingView
+
+    repo = wallet_repo()
+    purchase = repo.purchase_for_credential(credential_id)
+    return FundingView(**stored_funding_view(purchase, repo)) if purchase is not None else None
 
 
 async def _sync(access_id: str) -> None:
@@ -282,7 +306,7 @@ async def buy_access(
         return await service.purchase(spender, replace(purchase_req, quote_only=True))
     if req.renew_access_id is not None:
         await asyncio.to_thread(_check_renewal, req.renew_access_id, adapter, caller)
-    await asyncio.to_thread(_check_spending, spender, req.idempotency_key, service.spending_enabled())
+    decision = await asyncio.to_thread(_check_spending, spender, req.idempotency_key, service.spending_enabled())
     fingerprint = access_fingerprint(
         adapter=adapter.key,
         amount_atomic=amount_atomic,
@@ -290,7 +314,13 @@ async def buy_access(
         share_everyone=spec.everyone,
         group_ids=spec.group_ids,
     )
-    credential, created = await asyncio.to_thread(_open, adapter, spender, req, spec, amount_atomic, fingerprint)
+    payer_user_id = decision.payer_user_id if decision is not None else spender.spender_user_id
+    mandate_id = decision.mandate["id"] if decision is not None and decision.mandate else None
+    credential, created = await asyncio.to_thread(
+        _open, adapter, spender, req, spec, amount_atomic, fingerprint, str(payer_user_id), mandate_id
+    )
+    if decision is not None:
+        spender = replace(spender, funding=decision)
     if not created:
         return await _replay(credential, caller, service, inner), False
     token = credential["operation_token"]
@@ -312,7 +342,25 @@ async def buy_access(
         raise
     await provision(credential["id"], token, inner=inner)
     await _sync(credential["access_id"])
-    return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller), True
+    view = await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    if decision is not None:
+        from app.api.wallet_refs import FundingView
+
+        stored = await asyncio.to_thread(_stored_funding, credential["id"], decision)
+        view = view.model_copy(update={"funding": FundingView(**stored)})
+    return view, True
+
+
+def _stored_funding(credential_id: str, decision: FundingDecision) -> dict[str, Any]:
+    repo = wallet_repo()
+    purchase = repo.purchase_for_credential(credential_id)
+    if purchase is None:
+        return funding_view(decision, repo)
+    view = stored_funding_view(purchase, repo)
+    if view["source"] == "shared" and decision.switched_from is not None:
+        view["switched_from"] = decision.switched_from
+        view["notice"] = SWITCHED_NOTICE.format(payer=view.get("payer_name") or "the agent owner")
+    return view
 
 
 def _copy_usable(credential: dict[str, Any], now: datetime) -> bool:

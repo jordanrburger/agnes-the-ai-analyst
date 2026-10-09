@@ -1,7 +1,7 @@
 """Inbox: resolve access-request rows left open before their notices were closed automatically.
 
-Revision ID: 0246_resolve_stuck_requests
-Revises: 0245_rewrite_inbox_row_wording
+Revision ID: 0248_resolve_stuck_requests
+Revises: 0247_rewrite_inbox_row_wording
 Create Date: 2026-10-08
 """
 
@@ -11,8 +11,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "0246_resolve_stuck_requests"
-down_revision: str | Sequence[str] | None = "0245_rewrite_inbox_row_wording"
+revision: str = "0248_resolve_stuck_requests"
+down_revision: str | Sequence[str] | None = "0247_rewrite_inbox_row_wording"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

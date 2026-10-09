@@ -440,6 +440,31 @@ def test_mcp_source_exists_is_scoped_to_the_caller(monkeypatch: pytest.MonkeyPat
     assert spa._mcp_source_exists("src_hidden", user) is False
 
 
+def test_admin_mcp_source_route_finds_a_source_hidden_from_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+
+    from app.api import mcp_passthrough
+    from src import repositories
+
+    routes = json.loads((Path(__file__).resolve().parents[1] / "web" / "spa-routes.json").read_text())
+    route = next(r for r in routes["routes"] if r["path"] == "/admin/mcp-sources/{source_id}")
+    assert route["entity"] == "admin_mcp_source"
+
+    admin = {"id": "admin1", "email": "admin1@example.com"}
+    monkeypatch.setattr(mcp_passthrough, "source_detail_payload", lambda source_id, u: None)
+
+    class _Repo:
+        def get(self, source_id: str) -> dict[str, str] | None:
+            return {"id": source_id} if source_id == "src_no_tools" else None
+
+    monkeypatch.setattr(repositories, "mcp_sources_repo", lambda: _Repo())
+    lookup = ENTITIES[route["entity"]]
+    assert spa._mcp_source_exists("src_no_tools", admin) is False
+    assert lookup.exists("src_no_tools", admin) is True
+    assert lookup.exists("src_missing", admin) is False
+    assert lookup.not_found == "mcp_source_not_found"
+
+
 def test_wallet_purchase_entity_404(monkeypatch: pytest.MonkeyPatch) -> None:
     from src import repositories
     from src.repositories import RequiresPostgresBackend
