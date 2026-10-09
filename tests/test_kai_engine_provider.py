@@ -6240,15 +6240,16 @@ def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tm
     monkeypatch.setattr(sandbox_uploads, "_ENGINE_REQUEST_LIMIT_BYTES", 2000)
     monkeypatch.setattr(sandbox_uploads, "_ENGINE_REQUEST_RESERVE_BYTES", 100)
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 100_000)
-    seed = "transcript " * 150
+    seeds = ["transcript " * 150, None]
 
     async def _run():
         engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}, {"pre": [{"type": "finish"}]}]
         provider = KaiEngineProvider(
             base_url="http://engine:3000",
             mint=_mint_factory([]),
             transport=engine,
-            history_seed=lambda chat_id: seed,
+            history_seed=lambda chat_id: seeds.pop(0),
         )
         session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
         (uploads / "file.txt").write_bytes(b"x" * 1000)
@@ -6260,14 +6261,19 @@ def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tm
         )
         await _send(handle, {"type": "user_msg", "text": "hi"})
         await _drain_until_done(handle)
+        await _send(handle, {"type": "user_msg", "text": "still there?"})
+        await _drain_until_done(handle)
         await handle.kill()
-        return engine.chat_requests[0]["body"]
+        return [r["body"] for r in engine.chat_requests]
 
-    body = asyncio.run(_run())
-    serialized = json.dumps(body).encode("utf-8")
+    first, second = asyncio.run(_run())
+    serialized = json.dumps(first).encode("utf-8")
     assert len(serialized) <= sandbox_uploads._ENGINE_REQUEST_LIMIT_BYTES, (
         "a long history-seed transcript plus an attachment serialized past the engine's request limit — "
         "the attachment budget must be computed from the full seeded message, not the raw one"
+    )
+    assert [p["filename"] for p in _file_parts(second)] == ["file.txt"], (
+        "a file that did not fit the seeded turn's budget must still ride the next one, not vanish"
     )
 
 
