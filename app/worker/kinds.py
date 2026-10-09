@@ -1352,24 +1352,23 @@ def _run_agent_response(payload: dict) -> dict:
     completion = run_result.get("completion")
     if status == "failed":
         raise agent_outcome.AgentRunFailed(str(error), answer=run_result.get("answer"), completion=completion)
-    unavailable = _tools_unavailable_for_run(payload)
-    if unavailable:
-        result["tools_unavailable"] = unavailable
-    return agent_outcome.AgentRunResult(result or {}, completion=completion)
+    toolset = _toolset_for_run(payload, run_result["chat_id"])
+    return agent_outcome.AgentRunResult({**(result or {}), **toolset}, completion=completion)
 
 
-def _tools_unavailable_for_run(payload: dict) -> list[dict]:
-    from src.agent_tool_preflight import tools_unavailable_to_caller
+def _toolset_for_run(payload: dict, chat_id: str) -> dict:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
     from src.repositories import agents_repo
 
     try:
         agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
-        return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
+        return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
-            "could not resolve the tools withheld from the caller of agent %s", payload.get("agent_id"), exc_info=True
+            "could not read the tool snapshot of the run of agent %s", payload.get("agent_id"), exc_info=True
         )
-        return []
+        return failed_snapshot("api")
 
 
 def _flush_usage_accumulator() -> None:

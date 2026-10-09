@@ -297,4 +297,8 @@
 0229_agent_run_end_facts
 0230_ingest_runs_corpus_gin
 0231_drop_legacy_memory_items
-0232_share_requests_owner_seen
+0232_wallet_spender_identity
+0237_voice_phone_user_fk
+0238_agent_switchboard
+0239_wallet_scan_failure_detail
+0240_share_requests_owner_seen

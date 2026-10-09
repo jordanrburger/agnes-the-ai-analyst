@@ -129,6 +129,17 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
             "Unexplained Agent Wallet outflow",
             f"{_usd(payload, 'amount_atomic')} USD left the Agent Wallet without a matching Wallet Purchase.",
         )
+    if kind == "wallet.balance_shortfall":
+        return (
+            "Balance Shortfall",
+            (
+                f"{_usd(payload, 'shortfall_atomic')} USDC below the amount Agnes can account for."
+                f" Ledger {_usd(payload, 'ledger_atomic')} USDC, signed Wallet Purchases"
+                f" {_usd(payload, 'signed_atomic')} USDC, observed chain balance"
+                f" {_usd(payload, 'chain_balance_atomic')} USDC at block {payload.get('block_number', '?')}."
+                " This is a lower bound, not a proven loss: review the unexplained outflows and the key holders."
+            ),
+        )
     if kind == "wallet.low_balance":
         return (
             "Agent Wallet balance is low",

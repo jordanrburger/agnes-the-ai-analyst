@@ -76,7 +76,7 @@
       appr: { data: null, err: null, working: null, busy: false, msg: '', query: '', openAreas: {}, pageByArea: {} },
       cred: { rows: null, err: null, form: blankCredForm(), replace: null },
       exec: { data: null, err: null, form: null, busy: false, msg: '' },
-      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {} }
+      runs: { rows: null, err: null, hasMore: false, cursor: null, loadingMore: false, moreErr: null, epoch: 0, detail: {}, cancel: {} }
     };
   }
 
@@ -90,6 +90,7 @@
     this.status = status;
     this.code = (typeof d === 'object' && (d.code || d.kind)) || (body && body.error) || '';
     this.message = (typeof d === 'object' && (d.message || d.hint)) || (typeof d === 'string' ? d : '') || '';
+    this.detail = typeof d === 'object' ? d : {};
   }
 
   function api(url, opts) {
@@ -1128,6 +1129,9 @@
        there. The same rule gives the Dismiss below. */
     var attn = r.asks_owner
       ? ' ' + statusChip('needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
+    var stop = r.cancel_status === 'stopped' ? ' ' + statusChip('stopped', 'muted', 'A stop was requested and confirmed.')
+      : r.cancel_status === 'requested' ? ' ' + statusChip('stop requested', 'warn', CANCEL_PENDING_NOTE) : '';
+    var cancel = S.runs.cancel[r.id] || {};
     var cleared = !r.asks_owner && r.cleared_by === 'later_success'
       ? '<span class="aa-muted" title="A later run of this schedule succeeded, so this one stopped asking for attention.">Cleared by a later run</span>' : '';
     return '<div class="ag-row aa-row-col">' +
@@ -1135,7 +1139,7 @@
         '<div class="ag-row-body">' +
           // The status in the words every run surface uses ("Needs input",
           // not "needs_input") — components/run_status.js, when loaded.
-          '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + '</div>' +
+          '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + stop + '</div>' +
           (r.summary ? '<div class="ag-row-desc" title="' + esc(r.summary) + '">' + esc(r.summary) + '</div>' : '') +
           (r.error_message ? '<div class="ag-row-desc aa-err-text">' + esc(r.error_code ? r.error_code + ': ' : '') + esc(r.error_message) + '</div>' : '') +
           (!r.summary && !r.error_message && r.attention_reason ? '<div class="ag-row-desc">' + esc(r.attention_reason) + '</div>' : '') +
@@ -1144,12 +1148,87 @@
         '<span class="ag-sch-acts">' +
           cleared +
           (r.asks_owner ? '<button type="button" class="cc-btn aa-sm" data-aa-run-dismiss="' + esc(r.id) + '" title="Stop this run asking for attention. It keeps its status.">Dismiss</button>' : '') +
+          (r.can_cancel ? '<button type="button" class="cc-btn aa-sm" data-aa-run-cancel="' + esc(r.id) + '"' +
+            (cancel.busy ? ' disabled' : '') + ' title="' + esc(CANCEL_BUTTON_NOTE) + '">' + (cancel.busy ? 'Stopping…' : 'Cancel run') + '</button>' : '') +
           (r.session_id ? '<a class="cc-btn aa-sm" href="/chat?session=' + encodeURIComponent(r.session_id) + '">Transcript</a>' : '') +
           '<button type="button" class="cc-btn aa-sm" data-aa-run-detail="' + esc(r.id) + '" aria-expanded="' + !!open + '">' + (open ? 'Hide' : 'Details') + '</button>' +
         '</span>' +
       '</div>' +
+      (cancel.err ? '<div class="ag-note ag-note--err" role="alert">' + esc(cancel.err) + '</div>' : '') +
+      (cancel.result ? cancelResultHtml(cancel.result) : '') +
       (open ? runDetailHtml(open) : '') +
     '</div>';
+  }
+
+  var CANCEL_BUTTON_NOTE = 'Requests a stop. A run that has already started counts as stopped only once the stop is confirmed; its further purchases are refused straight away.';
+  var CANCEL_PENDING_NOTE = 'The stop was sent and is not confirmed yet. Its further purchases are refused.';
+  var CANCEL_TERMINAL = { succeeded: 1, failed: 1, needs_attention: 1, expired: 1 };
+
+  function cancelHeadline(res) {
+    var run = res.run || {};
+    if (res.state === 'stopped') return 'Stopped — it had not started, so nothing ran.';
+    if (res.state === 'already_cancelled') return 'Already stopped.';
+    if (res.state === 'finished') return 'Already finished — it ended on its own before the stop.';
+    if (CANCEL_TERMINAL[run.status] && run.completion_verified === false) {
+      return 'Finished without confirmed completion — stop requested. Its further purchases are refused.';
+    }
+    return 'Stop requested — it was already running, so it counts as stopped only once that is confirmed. Its further purchases are refused.';
+  }
+
+  function paymentPart(label, b) {
+    if (!b || !b.count) return '';
+    return label + ' ' + b.count + (b.amount_usd != null ? ' ($' + b.amount_usd + ')' : '');
+  }
+
+  function cancelResultHtml(res) {
+    var p = res.payments || {};
+    var parts = [
+      paymentPart('paid', p.paid),
+      paymentPart('signed, not yet settled', p.remaining_exposure),
+      paymentPart('reserved', p.reserved),
+      p.refused ? 'refused ' + p.refused : ''
+    ].filter(Boolean);
+    return '<div class="ag-note" data-aa-cancel-result="' + esc(res.state || '') + '">' + esc(cancelHeadline(res)) +
+      (parts.length ? '<div class="aa-muted" data-aa-cancel-payments>Purchases: ' + esc(parts.join(' · ')) + '</div>' : '') +
+    '</div>';
+  }
+
+  function cancelRun(id) {
+    var g = gen;
+    confirmDanger({
+      title: 'Request a stop of this run?',
+      message: CANCEL_BUTTON_NOTE,
+      confirmText: 'Request stop'
+    }).then(function (ok) {
+      if (!ok || !live(g)) return;
+      S.runs.cancel[id] = { busy: true };
+      refresh('runs');
+      return api('/api/v1/agent-runs/' + encodeURIComponent(id) + '/cancel', { method: 'POST' }).then(function (body) {
+        if (!live(g)) return;
+        S.runs.cancel[id] = { result: body };
+        markCancelled(id, body.state === 'requested' ? 'requested' : 'stopped', body.run && body.run.status);
+        refresh('runs');
+      }).catch(function (e) {
+        if (!live(g)) return;
+        if (e instanceof ApiError && e.status === 409 && e.code === 'run_already_finished') {
+          S.runs.cancel[id] = { result: { state: 'finished' } };
+          markCancelled(id, null, e.detail.run && e.detail.run.status);
+        } else {
+          S.runs.cancel[id] = { err: errMsg(e, 'Could not request the stop — try again.') };
+        }
+        refresh('runs');
+      });
+    });
+  }
+
+  function markCancelled(id, cancelStatus, status) {
+    S.runs.rows = (S.runs.rows || []).map(function (r) {
+      if (r.id !== id) return r;
+      var next = Object.assign({}, r, { can_cancel: false });
+      if (cancelStatus) next.cancel_status = cancelStatus;
+      if (status) next.status = status;
+      return next;
+    });
   }
 
   /* Dismiss one run from the builder's history — the same acknowledgement the
@@ -1470,7 +1549,7 @@
     '[data-aa-chip-rm],[data-aa-appr],[data-aa-appr-save],[data-aa-appr-revert],[data-aa-appr-clear-stale],' +
     '[data-aa-appr-area],[data-aa-appr-more],' +
     '[data-aa-cred-save],[data-aa-cred-replace],[data-aa-cred-del],[data-aa-rep-save],' +
-    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss]';
+    '[data-aa-exec-save],[data-aa-exec-clear],[data-aa-runs-refresh],[data-aa-runs-more],[data-aa-run-detail],[data-aa-run-dismiss],[data-aa-run-cancel]';
 
   document.addEventListener('click', function (ev) {
     if (!S || !ev.target.closest) return;
@@ -1508,10 +1587,11 @@
     else if (t.hasAttribute('data-aa-rep-save')) saveReplace();
     else if (t.hasAttribute('data-aa-exec-save')) saveExecution(false);
     else if (t.hasAttribute('data-aa-exec-clear')) saveExecution(true);
-    else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; refresh('runs'); loadRuns(gen); }
+    else if (t.hasAttribute('data-aa-runs-refresh')) { S.runs.rows = null; S.runs.cursor = null; S.runs.moreErr = null; S.runs.detail = {}; S.runs.cancel = {}; refresh('runs'); loadRuns(gen); }
     else if (t.hasAttribute('data-aa-runs-more')) { if (!S.runs.loadingMore) loadRuns(gen, true); }
     else if (t.hasAttribute('data-aa-run-detail')) toggleRunDetail(at('data-aa-run-detail'));
     else if (t.hasAttribute('data-aa-run-dismiss')) dismissRun(at('data-aa-run-dismiss'), t);
+    else if (t.hasAttribute('data-aa-run-cancel')) cancelRun(at('data-aa-run-cancel'));
   });
 
   /* Typing only updates state — no re-render, so the caret never moves. */
@@ -1572,7 +1652,8 @@
       loadErr: loadErr,
       gen: function () { return gen; },
       loadSources: loadSources,
-      loadApprovals: loadApprovals
+      loadApprovals: loadApprovals,
+      cancelRun: cancelRun
     }
   };
 })(window, document);

@@ -167,9 +167,9 @@ def require_wallet_spender(request: Request, user=Depends(get_current_user)) -> 
         caller = resolve(request, user)
     except CallerNotResolved as exc:
         raise _refuse(exc.code) from None
-    if not caller.agent_id or not caller.funding_user_id:
+    if not caller.agent_id or not caller.spender_user_id:
         raise _refuse("wallet_requires_agent")
-    spender = Spender(agent_id=caller.agent_id, session_id=caller.session_id, funding_user_id=caller.funding_user_id)
+    spender = Spender(agent_id=caller.agent_id, session_id=caller.session_id, spender_user_id=caller.spender_user_id)
     return spender, caller.user_id
 
 

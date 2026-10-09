@@ -478,6 +478,14 @@
           </div>
         </div>
         <div id="pf-phone-err" class="pf-notif-err" role="alert"></div>
+        <p class="pf-phone-sub">Phone PIN</p>
+        <p class="pf-notif-note" id="pf-pin-state"></p>
+        <div class="pf-phone-add">
+          <input type="password" id="pf-pin-input" inputmode="numeric" maxlength="6" autocomplete="new-password" placeholder="4 to 6 digits" aria-label="Phone PIN">
+          <button type="button" class="cc-btn cc-btn--primary" id="pf-pin-save">Set PIN</button>
+          <button type="button" class="cc-btn" id="pf-pin-remove" hidden>Remove PIN</button>
+        </div>
+        <div id="pf-pin-err" class="pf-notif-err" role="alert"></div>
         <p class="pf-phone-sub">Recent phone calls</p>
         <ul class="pf-notif-list" role="list" id="pf-phone-calls"></ul>
       </div>
@@ -965,8 +973,52 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("pf-phone-code").value = "";
     loadNumbers();
   });
+  const pinState = document.getElementById("pf-pin-state");
+  const pinInput = document.getElementById("pf-pin-input");
+  const pinSave = document.getElementById("pf-pin-save");
+  const pinRemove = document.getElementById("pf-pin-remove");
+  const pinErr = document.getElementById("pf-pin-err");
+  function showPin(pin) {
+    if (!pin.is_set) {
+      pinState.textContent = "No PIN set. Agents their owners protect with a PIN refuse your phone calls until you set one.";
+    } else if (pin.locked) {
+      pinState.textContent = "Locked after too many wrong PINs. Set a new PIN to call PIN-protected agents again.";
+    } else {
+      pinState.textContent = "PIN set. Type it, then #, when a PIN-protected agent asks for it.";
+    }
+    pinSave.textContent = pin.is_set ? "Change PIN" : "Set PIN";
+    pinRemove.hidden = !pin.is_set;
+  }
+  function pinError(text) {
+    pinErr.textContent = text;
+    pinErr.style.display = "block";
+  }
+  async function loadPin() {
+    const resp = await fetch("/api/me/phone-pin", { credentials: "include" });
+    if (resp.ok) showPin(await resp.json());
+  }
+  pinSave.addEventListener("click", async function () {
+    pinErr.style.display = "none";
+    const pin = pinInput.value.trim();
+    if (!/^[0-9]{4,6}$/.test(pin)) { pinError("A PIN is 4 to 6 digits."); return; }
+    const resp = await fetch("/api/me/phone-pin", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pin: pin }),
+    });
+    if (!resp.ok) { pinError("The PIN could not be saved. Please try again."); return; }
+    pinInput.value = "";
+    showPin(await resp.json());
+  });
+  pinRemove.addEventListener("click", async function () {
+    pinErr.style.display = "none";
+    if (!(await confirmModal("Remove your phone PIN? PIN-protected agents will refuse your phone calls."))) return;
+    const resp = await fetch("/api/me/phone-pin", { method: "DELETE" });
+    if (resp.ok || resp.status === 404) loadPin(); else pinError("The PIN could not be removed. Please try again.");
+  });
   loadNumbers();
   loadCalls();
+  loadPin();
 })();
 
 async function unlinkChannel(channel) {

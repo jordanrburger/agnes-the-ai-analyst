@@ -55,9 +55,9 @@ def _server_url(request: Request) -> str:
     the user cannot open. An operator-pinned origin wins, then
     ``server.public_url``; the request's own host is the last resort."""
     from app.auth.public_url import pinned_public_base_url
-    from app.instance_config import get_public_url
+    from app.instance_config import absolute_http_origin, get_public_url
 
-    return pinned_public_base_url() or get_public_url() or str(request.base_url).rstrip("/")
+    return absolute_http_origin(pinned_public_base_url()) or get_public_url() or str(request.base_url).rstrip("/")
 
 
 def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
