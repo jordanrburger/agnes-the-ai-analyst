@@ -395,16 +395,16 @@ FIELDS: dict[str, _Field] = {
     },
     "support.intake_url": {
         "label": "Support tracker intake URL",
-        "area": "server",
-        "group": "Integrations",
+        "area": "integrations",
+        "group": "Support",
         "tier": "advanced",
         "help": "The secure address where this instance sends support reports and replies to "
         "the support tracker. Leave empty to send nothing.",
     },
     "support.cutover_at": {
         "label": "Mirror reports filed after",
-        "area": "server",
-        "group": "Integrations",
+        "area": "integrations",
+        "group": "Support",
         "tier": "advanced",
         "help": "Only reports filed after this date and time are sent to the support "
         "tracker. Leave empty and no reports are sent. Times without a zone count as "
@@ -1809,16 +1809,16 @@ FIELDS: dict[str, _Field] = {
     },
     "auth.keboola.stack_url": {
         "label": "Keboola address for sign-in",
-        "area": "server",
-        "group": "Sign-in & access",
+        "area": "access",
+        "group": "Keboola sign-in",
         "tier": "advanced",
         "help": "The Keboola stack that sign-in tokens are checked against. Must be "
         "https. Empty uses the data source's Keboola stack.",
     },
     "auth.keboola.oauth_host": {
         "label": "Keboola OAuth host",
-        "area": "server",
-        "group": "Sign-in & access",
+        "area": "access",
+        "group": "Keboola sign-in",
         "tier": "advanced",
         "help": "The address that handles Keboola sign-in. Must be https. Empty uses the Keboola stack address.",
     },
@@ -1842,8 +1842,8 @@ FIELDS: dict[str, _Field] = {
     },
     "auth.keboola.client_secret": {
         "label": "Keboola OAuth client secret",
-        "area": "server",
-        "group": "Sign-in & access",
+        "area": "access",
+        "group": "Keboola sign-in",
         "tier": "advanced",
         "help": "The OAuth client secret that goes with the client ID, issued by "
         "Keboola. Reference it as a server variable instead of pasting it "
