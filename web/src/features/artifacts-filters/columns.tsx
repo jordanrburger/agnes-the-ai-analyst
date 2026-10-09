@@ -295,12 +295,6 @@ export function publicLinksOn(row: Pick<ArtifactRowData, 'capabilities'>): boole
   return row.capabilities?.public_links !== false
 }
 
-export function effectiveAccessLabel(
-  row: Pick<ArtifactRowData, 'access_label' | 'capabilities'>,
-): ArtifactRowData['access_label'] {
-  return row.access_label === 'public' && !publicLinksOn(row) ? 'selected' : row.access_label
-}
-
 export const ACCESS_ICON = {
   only_owner: Lock,
   selected: Users,
@@ -316,8 +310,8 @@ const ACCESS_SHORT = {
 } as const
 
 export function accessHint(row: ArtifactRowData, me: string | null): string {
-  const label = effectiveAccessLabel(row)
-  if (row.access_label === 'public' && label !== 'public')
+  const label = row.access_label
+  if (row.visibility === 'public' && !publicLinksOn(row))
     return 'Public links are turned off on this instance, so only the people and groups it is shared with can open it'
   if (label === 'only_owner')
     return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
@@ -327,16 +321,13 @@ export function accessHint(row: ArtifactRowData, me: string | null): string {
   return 'Who can open it is not known'
 }
 
-export function accessShort(
-  row: Pick<ArtifactRowData, 'access_label' | 'capabilities'>,
-): string | undefined {
-  const label = effectiveAccessLabel(row)
-  return label ? ACCESS_SHORT[label] : undefined
+export function accessShort(row: Pick<ArtifactRowData, 'access_label'>): string | undefined {
+  return row.access_label ? ACCESS_SHORT[row.access_label] : undefined
 }
 
 function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   const label = accessHint(row, me)
-  const effective = effectiveAccessLabel(row)
+  const effective = row.access_label
   const Icon = effective ? ACCESS_ICON[effective] : undefined
   const short = accessShort(row) ?? '—'
   const isPublic = effective === 'public'

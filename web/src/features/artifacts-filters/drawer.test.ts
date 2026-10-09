@@ -288,11 +288,14 @@ describe('stored settings', () => {
 
 describe('public links turned off on the instance', () => {
   const off = { edit: true, share: true, ask_agnes: false, public_links: false }
-  const publicRow = row({ visibility: 'public', access_label: 'public', capabilities: off })
+  const publicRow = row({ visibility: 'public', access_label: 'only_owner', capabilities: off })
 
-  it('reads a stored public artifact as shared with selected people', () => {
+  it('labels a stored public row by its grants and explains why', () => {
     expect(publicLinksOn(publicRow)).toBe(false)
-    expect(accessShort(publicRow)).toBe('Selected')
+    expect(accessShort(publicRow)).toBe('Private')
+    expect(
+      accessShort(row({ visibility: 'public', access_label: 'selected', capabilities: off })),
+    ).toBe('Selected')
     expect(accessHint(publicRow, 'u-me')).toContain('Public links are turned off')
   })
 

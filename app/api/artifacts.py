@@ -556,6 +556,9 @@ def list_artifacts(
     ask_agnes = artifact_chat_enabled()
     public_links = artifacts_config().get("external_access") != "deny"
     for row in rows:
+        signed_in_label = row.pop("signed_in_access_label", None)
+        if not public_links and row.get("access_label") == "public" and signed_in_label:
+            row["access_label"] = signed_in_label
         row.update(covers.cover_fields(row))
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)

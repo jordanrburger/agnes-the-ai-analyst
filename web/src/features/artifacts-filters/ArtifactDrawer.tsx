@@ -33,7 +33,6 @@ import { ArtifactSharing, readerAccessText } from './ArtifactSharing'
 import {
   ACCESS_ICON,
   accessHint,
-  effectiveAccessLabel,
   agentOwner,
   dateText,
   ownerName,
@@ -128,7 +127,7 @@ function Plain({ children, title }: { children: ReactNode; title?: string }) {
 }
 
 function accessText(row: ArtifactRowData, me: string | null): string {
-  switch (effectiveAccessLabel(row)) {
+  switch (row.access_label) {
     case 'only_owner':
       return ownerName(row, me) === 'You' ? 'Only you' : 'Only the owner'
     case 'selected':
@@ -529,8 +528,7 @@ export function ArtifactDrawer({
   const fullPageLabel = canEdit ? 'Open details and settings page' : 'Open details page'
   const agent = row.created_by_agent_name
   const edited = dateText(row.updated_at)
-  const effectiveAccess = effectiveAccessLabel(row)
-  const AccessIcon = effectiveAccess ? ACCESS_ICON[effectiveAccess] : undefined
+  const AccessIcon = row.access_label ? ACCESS_ICON[row.access_label] : undefined
   const [shareFor, setShareFor] = useState<string | null>(null)
   const shareOpen = shareFor === row.id
   const setShareOpen = (open: boolean) => setShareFor(open ? row.id : null)
