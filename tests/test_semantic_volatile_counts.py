@@ -1,0 +1,61 @@
+import json
+
+import pytest
+
+from src.semantic.volatile_counts import find_volatile_counts, nouns_from_document
+
+NOUNS = ["instance", "opportunity", "glossary term", "orders"]
+
+
+@pytest.mark.parametrize(
+    "text, number",
+    [
+        ("There are 7 instances in CRM.", "7"),
+        ("The pipeline holds 62 current opportunities.", "62"),
+        ("We track 16 glossary terms.", "16"),
+        ("About 1,250 orders a day.", "1,250"),
+    ],
+)
+def test_counts_next_to_a_known_noun_are_found(text, number):
+    found = find_volatile_counts(text, NOUNS)
+    assert [f.number for f in found] == [number]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Orders before 2019 instances were migrated.",
+        "Use the 3rd instance.",
+        "Placeholder rows dated 1900-01-01 inflate sums.",
+        "One instance per tenant.",
+        "1 instance is the sentinel.",
+        "The value '7 instances' is a label, not a count.",
+        "Duration is 5 hours per opportunity.",
+        "Version v2 instances are retired.",
+        "Rows with status 0 are placeholders.",
+    ],
+)
+def test_allowed_numbers_pass(text):
+    assert find_volatile_counts(text, NOUNS) == []
+
+
+def test_no_nouns_means_no_findings():
+    assert find_volatile_counts("There are 7 instances.", []) == []
+
+
+def test_nouns_come_from_datasets_and_glossary():
+    doc = {
+        "semantic_model": [
+            {
+                "name": "crm",
+                "datasets": [{"name": "crm_opportunity", "source": "in.c-crm.opportunity"}],
+                "custom_extensions": [
+                    {"vendor_name": "AGNES", "data": json.dumps({"glossary": [{"term": "Instance", "definition": "x"}]})}
+                ],
+            }
+        ]
+    }
+    nouns = nouns_from_document(doc)
+    assert "crm opportunity" in nouns
+    assert "opportunity" in nouns
+    assert "instance" in nouns
