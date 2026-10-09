@@ -28,8 +28,8 @@ Answer in this order and stop at the first that fits:
 Name the case you used (new feature, uncovered feature, or which exception) in the PR description.
 
 To see whether a feature is covered, run
-`python3 scripts/dev/feature_coverage.py --feature <path or name>`. It reads the latest merge-queue
-measurement and, without one, says it fell back to a static proxy; it names the tests that cover the
+`python3 scripts/dev/feature_coverage.py --feature <path or name>`. It reads the latest measurement
+of `main` and, without one, says it fell back to a static proxy; it names the tests that cover the
 feature and which case applies. `--uncovered` lists every feature with no test.
 
 ## 2. When an existing test fails after your change

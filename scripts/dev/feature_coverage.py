@@ -26,6 +26,8 @@ CLI_MAIN = "cli/main.py"
 CLI_ROOT = "agnes"
 CONNECTORS_DIR = "connectors"
 SPA_ROUTES_FILE = "web/spa-routes.json"
+SPA_ROUTES_DIR = "web/src/routes"
+SPA_ROUTE_SUFFIXES = (".tsx", ".ts")
 WEB_ROUTER_FILE = "app/web/router.py"
 WORKER_DIR = "app/worker"
 WORKER_GLOB = "kinds*.py"
@@ -44,6 +46,7 @@ MCP_MARKER = "mcp"
 ARTIFACT_NAME = "feature-coverage"
 ARTIFACT_FILE = "feature-coverage.json"
 ARTIFACT_PAGE_SIZE = 100
+ARTIFACT_BRANCH = "main"
 SCHEMA_VERSION = 1
 EVIDENCE_SHOWN = 3
 PROXY_SWEEP_LIMIT = 25
@@ -65,6 +68,7 @@ STRING_LITERALS = (
 INVOKE_HEAD = re.compile(r"\[\s*[\"']([a-z][\w-]*)[\"'](?:\s*,\s*[\"']([a-z][\w-]*)[\"'])?")
 URL_HOST = re.compile(r"^https?://[^/]+(?=/)")
 PATH_PARAM = re.compile(r"\$?\{[^}]*\}")
+SPA_SPLAT = re.compile(r"(?<=/)\$(?=/|$)")
 
 
 STATEMENT_NODES = (ast.stmt, ast.excepthandler, ast.match_case)
@@ -391,6 +395,31 @@ def mcp_features(root: Path) -> list[Feature]:
     return sorted(features, key=lambda f: f.name)
 
 
+def spa_route_path(rel: str) -> str | None:
+    if not rel.endswith(SPA_ROUTE_SUFFIXES) or rel.endswith(WEB_TEST_SUFFIXES) or Path(rel).name.startswith("__"):
+        return None
+    stem = rel.rsplit(".", 1)[0]
+    parts = []
+    for segment in re.split(r"[/.]", stem):
+        if segment == "index" or segment.startswith(("_", "(", "-")):
+            continue
+        segment = segment.rstrip("_")
+        parts.append("{}" if segment.startswith("$") else segment)
+    return "/" + "/".join(parts)
+
+
+def spa_route_files(root: Path) -> dict[str, list[str]]:
+    base = root / SPA_ROUTES_DIR
+    files: dict[str, list[str]] = {}
+    if not base.is_dir():
+        return files
+    for path in sorted(base.rglob("*")):
+        route = spa_route_path(path.relative_to(base).as_posix()) if path.is_file() else None
+        if route is not None:
+            files.setdefault(route, []).append(path.relative_to(root).as_posix())
+    return files
+
+
 def page_features(root: Path) -> list[Feature]:
     features: dict[str, Feature] = {}
     tree = parse(root, WEB_ROUTER_FILE)
@@ -421,6 +450,10 @@ def page_features(root: Path) -> list[Feature]:
         features[path] = Feature(
             name=f"page: {path}", area="page", files=[SPA_ROUTES_FILE], functions=[], paths=[path], traceable=False
         )
+    route_files = spa_route_files(root)
+    for path, feature in features.items():
+        key = SPA_SPLAT.sub("{}", PATH_PARAM.sub("{}", path)).rstrip("/") or "/"
+        feature.files.extend(route_files.get(key, []))
     return sorted(features.values(), key=lambda f: f.name)
 
 
@@ -672,14 +705,20 @@ def precise_result(feature: Feature, traced: set[str]) -> dict[str, Any]:
 
 
 def evaluate(
-    root: Path, features: list[Feature], traced: set[str] | None, universe: list[Feature] | None = None
+    root: Path,
+    features: list[Feature],
+    traced: set[str] | None,
+    universe: list[Feature] | None = None,
+    with_tests: bool = False,
 ) -> list[dict[str, Any]]:
-    needs_proxy = any(traced is None or not f.traceable for f in features)
+    needs_proxy = with_tests or any(traced is None or not f.traceable for f in features)
     evidence = proxy_evidence(root, universe or features) if needs_proxy else {}
     results = []
     for feature in features:
         if traced is not None and feature.traceable:
             result = precise_result(feature, traced)
+            if with_tests:
+                result["tests"] = evidence[feature.name]
         else:
             tests = evidence[feature.name]
             result = {"covered": bool(tests), "method": "proxy", "tests": tests}
@@ -799,12 +838,13 @@ def list_artifacts(root: Path) -> list[dict[str, Any]]:
         "api",
         f"repos/{{owner}}/{{repo}}/actions/artifacts?name={ARTIFACT_NAME}&per_page={ARTIFACT_PAGE_SIZE}",
         "--jq",
-        ".artifacts[] | select(.expired | not) | [.id, .workflow_run.id, .created_at] | @tsv",
+        ".artifacts[] | select(.expired | not) | [.id, .workflow_run.id, .created_at, .workflow_run.head_branch] | @tsv",
     )
     rows = []
     for line in out.splitlines():
-        artifact_id, run_id, created_at = line.split("\t")
-        rows.append({"id": int(artifact_id), "run_id": int(run_id), "created_at": created_at})
+        artifact_id, run_id, created_at, branch = line.split("\t")
+        if branch == ARTIFACT_BRANCH:
+            rows.append({"id": int(artifact_id), "run_id": int(run_id), "created_at": created_at})
     return sorted(rows, key=lambda r: r["created_at"], reverse=True)
 
 
@@ -852,7 +892,7 @@ def resolve_query(features: list[Feature], query: str, root: Path) -> list[Featu
 def source_line(report: dict[str, Any] | None, note: str | None) -> str:
     if report is not None:
         commit = (report.get("commit") or "")[:10] or "unknown commit"
-        return f"source: merge-queue run {report.get('run_id')} on {commit} ({report.get('created_at')})"
+        return f"source: {ARTIFACT_BRANCH} run {report.get('run_id')} on {commit} ({report.get('created_at')})"
     return f"source: static proxy ({PROXY_RULE}); no merge-queue artifact: {note}"
 
 
@@ -864,6 +904,10 @@ def describe(row: dict[str, Any]) -> str:
             detail += f", {row['routes_ran']} of {row['routes_total']} routes"
         elif "entries_total" in row:
             detail += f", {row['entries_ran']} of {row['entries_total']} commands"
+        tests = row.get("tests") or []
+        if tests:
+            detail += f"; tests naming it (proxy): {', '.join(tests[:EVIDENCE_SHOWN])}"
+            detail += f" +{len(tests) - EVIDENCE_SHOWN} more" if len(tests) > EVIDENCE_SHOWN else ""
         return f"{state} (precise: {detail})"
     tests = row["tests"]
     if not tests:
@@ -893,7 +937,7 @@ def answer(
             if not matched:
                 lines.append(f"{query}: no feature matches; try a path under app/, cli/ or connectors/, or a name")
             selected.extend(f for f in matched if f not in selected)
-        results = evaluate(root, selected, traced, features)
+        results = evaluate(root, selected, traced, features, with_tests=True)
         for row in results:
             lines += [row["name"], f"  {describe(row)}", f"  {ADVICE_COVERED if row['covered'] else ADVICE_UNCOVERED}"]
         return lines, results
@@ -916,8 +960,8 @@ def main(argv: list[str] | None = None) -> int:
         description=(
             "Feature coverage: features are derived from the code (API router modules, CLI command groups, "
             "connector packages, MCP foundation tools, pages, worker job kinds). A feature is covered when the "
-            "full suite ran at least one of its product functions (precise, from the latest merge-queue "
-            f"`{ARTIFACT_NAME}` artifact via gh) or, without that artifact, when {PROXY_RULE} (proxy)."
+            "full suite ran at least one of its product functions (precise, from the latest "
+            f"`{ARTIFACT_NAME}` artifact of a run on {ARTIFACT_BRANCH}, via gh) or, without that artifact, when {PROXY_RULE} (proxy)."
         )
     )
     parser.add_argument("--feature", action="append", default=[], help="a feature name, part of one, or a path")

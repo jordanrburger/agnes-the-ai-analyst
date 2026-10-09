@@ -69,8 +69,9 @@ def healthz():
     return {}
 """,
     "web/spa-routes.json": json.dumps(
-        {"routes": [{"path": "/admin/widgets", "spa": True}, {"path": "/widgets", "spa": False}]}
+        {"routes": [{"path": "/admin/widgets/{widget_id}", "spa": True}, {"path": "/widgets", "spa": False}]}
     ),
+    "web/src/routes/admin/widgets_.$widget_id.tsx": "export const Route = null\n",
     "app/worker/kinds.py": """
 def _run_sync(payload):
     from app.worker.kinds_sync import run_sync
@@ -115,7 +116,7 @@ def format_row():
     "tests/test_cli_ping.py": 'def test_ping(runner, app):\n    runner.invoke(app, ["ping"])\n',
     "tests/test_mcp_widgets.py": 'def test_search(mcp):\n    mcp.call("widget_search")\n',
     "tests/test_jobs.py": 'def test_sync(queue):\n    queue.enqueue("widget-sync")\n',
-    "tests/test_sweep.py": 'NAMES = ["/api/widgets", "/widgets", "/admin/widgets", "/api/widgets/{id}/archive", "widget-sync"]\n',
+    "tests/test_sweep.py": 'NAMES = ["/api/widgets", "/widgets", "/admin/widgets/{widget_id}", "/api/widgets/{id}/archive", "widget-sync"]\n',
 }
 
 NAMES = [
@@ -125,7 +126,7 @@ NAMES = [
     "connector: acme",
     "mcp: widget_get",
     "mcp: widget_search",
-    "page: /admin/widgets",
+    "page: /admin/widgets/{widget_id}",
     "page: /widgets",
     "job: widget-sync",
 ]
@@ -169,7 +170,12 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             ["app/api/mcp/foundation_tools.py::register_foundation_tools.<locals>.get_widget"],
         ),
         ("page: /widgets", ["app/web/router.py"], [], ["app/web/router.py::widgets_page"]),
-        ("page: /admin/widgets", ["web/spa-routes.json"], [], []),
+        (
+            "page: /admin/widgets/{widget_id}",
+            ["web/spa-routes.json", "web/src/routes/admin/widgets_.$widget_id.tsx"],
+            [],
+            [],
+        ),
         (
             "job: widget-sync",
             ["app/worker/kinds.py", "app/worker/kinds_sync.py"],
@@ -208,7 +214,7 @@ def _trace(repo: Path, *functions: str) -> set[str]:
                 "connector: acme": (True, "proxy"),
                 "mcp: widget_get": (False, "proxy"),
                 "mcp: widget_search": (True, "proxy"),
-                "page: /admin/widgets": (False, "proxy"),
+                "page: /admin/widgets/{widget_id}": (False, "proxy"),
                 "page: /widgets": (False, "proxy"),
                 "job: widget-sync": (True, "proxy"),
             },
@@ -228,7 +234,7 @@ def _trace(repo: Path, *functions: str) -> set[str]:
                 "connector: acme": (True, "precise"),
                 "mcp: widget_get": (True, "precise"),
                 "mcp: widget_search": (False, "precise"),
-                "page: /admin/widgets": (False, "proxy"),
+                "page: /admin/widgets/{widget_id}": (False, "proxy"),
                 "page: /widgets": (False, "precise"),
                 "job: widget-sync": (True, "precise"),
             },
@@ -256,7 +262,12 @@ def test_route_counts_and_partial_traces(repo: Path) -> None:
 
 
 def test_feature_answer_by_path(repo: Path) -> None:
-    lines, _ = fc.answer(repo, ["app/api/widgets.py", "cli/commands/widget.py"], False, False)
+    lines, _ = fc.answer(
+        repo,
+        ["app/api/widgets.py", "cli/commands/widget.py", "web/src/routes/admin/widgets_.$widget_id.tsx"],
+        False,
+        False,
+    )
 
     assert lines == [
         f"source: static proxy ({fc.PROXY_RULE}); no merge-queue artifact: --proxy was given",

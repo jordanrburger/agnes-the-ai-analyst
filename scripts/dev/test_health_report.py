@@ -614,7 +614,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--with-coverage",
         action="store_true",
-        help="add feature coverage from the latest merge-queue feature-coverage artifact and the one before the window",
+        help="add feature coverage from the latest feature-coverage artifact of main and the one before the window",
     )
     parser.add_argument(
         "--with-mutation",
