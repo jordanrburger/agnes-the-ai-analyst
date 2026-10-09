@@ -32,6 +32,7 @@ import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/d
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
+import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace/format-guide'
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
@@ -58,6 +59,7 @@ import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_
 import { Route as CliAuthStartRouteImport } from './routes/cli/auth/start'
 import { Route as MarketplaceGuideCuratedRouteImport } from './routes/marketplace/guide/curated'
 import { Route as MarketplaceGuideFleaRouteImport } from './routes/marketplace/guide/flea'
+import { Route as SemanticLayerSlugIndexRouteImport } from './routes/semantic-layer/$slug/index'
 import { Route as SemanticLayerSlugSplatRouteImport } from './routes/semantic-layer/$slug/$'
 import { Route as WalletAllowancesIndexRouteImport } from './routes/wallet/allowances/index'
 import { Route as WalletAllowancesUser_idRouteImport } from './routes/wallet/allowances/$user_id'
@@ -185,6 +187,11 @@ const DocumentationIndexRoute = DocumentationIndexRouteImport.update({
 const DocumentationSlugRoute = DocumentationSlugRouteImport.update({
   id: '/documentation/$slug',
   path: '/documentation/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketplaceFormatGuideRoute = MarketplaceFormatGuideRouteImport.update({
+  id: '/marketplace/format-guide',
+  path: '/marketplace/format-guide',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeConnectionsRoute = MeConnectionsRouteImport.update({
@@ -319,6 +326,11 @@ const MarketplaceGuideFleaRoute = MarketplaceGuideFleaRouteImport.update({
   path: '/marketplace/guide/flea',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SemanticLayerSlugIndexRoute = SemanticLayerSlugIndexRouteImport.update({
+  id: '/semantic-layer/$slug/',
+  path: '/semantic-layer/$slug/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SemanticLayerSlugSplatRoute = SemanticLayerSlugSplatRouteImport.update({
   id: '/semantic-layer/$slug/$',
   path: '/semantic-layer/$slug/$',
@@ -408,6 +420,7 @@ export interface FileRoutesByFullPath {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -441,6 +454,7 @@ export interface FileRoutesByFullPath {
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/studio/': typeof AdminStudioIndexRoute
+  '/semantic-layer/$slug/': typeof SemanticLayerSlugIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
   '/wallet/mandates/': typeof WalletMandatesIndexRoute
   '/wallet/merchants/': typeof WalletMerchantsIndexRoute
@@ -471,6 +485,7 @@ export interface FileRoutesByTo {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -504,6 +519,7 @@ export interface FileRoutesByTo {
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
   '/admin/store': typeof AdminStoreIndexRoute
   '/admin/studio': typeof AdminStudioIndexRoute
+  '/semantic-layer/$slug': typeof SemanticLayerSlugIndexRoute
   '/wallet/allowances': typeof WalletAllowancesIndexRoute
   '/wallet/mandates': typeof WalletMandatesIndexRoute
   '/wallet/merchants': typeof WalletMerchantsIndexRoute
@@ -535,6 +551,7 @@ export interface FileRoutesById {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -568,6 +585,7 @@ export interface FileRoutesById {
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
   '/admin/store/': typeof AdminStoreIndexRoute
   '/admin/studio/': typeof AdminStudioIndexRoute
+  '/semantic-layer/$slug/': typeof SemanticLayerSlugIndexRoute
   '/wallet/allowances/': typeof WalletAllowancesIndexRoute
   '/wallet/mandates/': typeof WalletMandatesIndexRoute
   '/wallet/merchants/': typeof WalletMerchantsIndexRoute
@@ -600,6 +618,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -633,6 +652,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/'
     | '/admin/store/'
     | '/admin/studio/'
+    | '/semantic-layer/$slug/'
     | '/wallet/allowances/'
     | '/wallet/mandates/'
     | '/wallet/merchants/'
@@ -663,6 +683,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -696,6 +717,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages'
     | '/admin/store'
     | '/admin/studio'
+    | '/semantic-layer/$slug'
     | '/wallet/allowances'
     | '/wallet/mandates'
     | '/wallet/merchants'
@@ -726,6 +748,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -759,6 +782,7 @@ export interface FileRouteTypes {
     | '/admin/data-packages/'
     | '/admin/store/'
     | '/admin/studio/'
+    | '/semantic-layer/$slug/'
     | '/wallet/allowances/'
     | '/wallet/mandates/'
     | '/wallet/merchants/'
@@ -790,6 +814,7 @@ export interface RootRouteChildren {
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
+  MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
@@ -823,6 +848,7 @@ export interface RootRouteChildren {
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
   AdminStoreIndexRoute: typeof AdminStoreIndexRoute
   AdminStudioIndexRoute: typeof AdminStudioIndexRoute
+  SemanticLayerSlugIndexRoute: typeof SemanticLayerSlugIndexRoute
   WalletAllowancesIndexRoute: typeof WalletAllowancesIndexRoute
   WalletMandatesIndexRoute: typeof WalletMandatesIndexRoute
   WalletMerchantsIndexRoute: typeof WalletMerchantsIndexRoute
@@ -993,6 +1019,13 @@ declare module '@tanstack/react-router' {
       path: '/documentation/$slug'
       fullPath: '/documentation/$slug'
       preLoaderRoute: typeof DocumentationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketplace/format-guide': {
+      id: '/marketplace/format-guide'
+      path: '/marketplace/format-guide'
+      fullPath: '/marketplace/format-guide'
+      preLoaderRoute: typeof MarketplaceFormatGuideRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/connections': {
@@ -1177,6 +1210,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MarketplaceGuideFleaRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/semantic-layer/$slug/': {
+      id: '/semantic-layer/$slug/'
+      path: '/semantic-layer/$slug'
+      fullPath: '/semantic-layer/$slug/'
+      preLoaderRoute: typeof SemanticLayerSlugIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/semantic-layer/$slug/$': {
       id: '/semantic-layer/$slug/$'
       path: '/semantic-layer/$slug/$'
@@ -1286,6 +1326,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
+  MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
@@ -1319,6 +1360,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
   AdminStoreIndexRoute: AdminStoreIndexRoute,
   AdminStudioIndexRoute: AdminStudioIndexRoute,
+  SemanticLayerSlugIndexRoute: SemanticLayerSlugIndexRoute,
   WalletAllowancesIndexRoute: WalletAllowancesIndexRoute,
   WalletMandatesIndexRoute: WalletMandatesIndexRoute,
   WalletMerchantsIndexRoute: WalletMerchantsIndexRoute,

@@ -155,7 +155,7 @@ console.log(JSON.stringify(parts));
         assert "who + ' could not answer: ' + detail" in preview_js, (
             "the unrecognised case must put the engine's own words on screen"
         )
-        assert "errorCopy(frame.message, frame.kind, opts.noun, frame)" in preview_js, (
+        assert "errorCopy(frame.message, frame.kind, opts.noun, frame, isReadOnly())" in preview_js, (
             "several error frames carry the useful half in `kind` and an empty "
             "`message`, so both have to reach errorCopy"
         )

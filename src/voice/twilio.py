@@ -31,8 +31,18 @@ def validate_signature(url: str, params: Mapping[str, str], signature: str, auth
     return hmac.compare_digest(expected.encode("ascii"), signature.encode("utf-8", "replace"))
 
 
+SAY_VOICES = {"cs-CZ": "Google.cs-CZ-Wavenet-B", "en-US": "Polly.Joanna-Neural"}
+SAY_RATE = "90%"
+
+
 def _say(text: str, language: str) -> str:
-    return f"<Say language={quoteattr(language)}>{escape(text)}</Say>"
+    voice = SAY_VOICES.get(language)
+    if voice is None:
+        return f"<Say language={quoteattr(language)}>{escape(text)}</Say>"
+    return (
+        f"<Say voice={quoteattr(voice)} language={quoteattr(language)}>"
+        f"<prosody rate={quoteattr(SAY_RATE)}>{escape(text)}</prosody></Say>"
+    )
 
 
 def twiml_say_hangup(text: str, language: str) -> str:

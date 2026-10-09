@@ -288,3 +288,10 @@ def test_reopen_updates_in_place_and_brings_back_only_handled_work(monkeypatch):
     monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: _Rolling())
     notif.record_in_inbox("u1", _ENVELOPE, reopen=True)
     assert len(calls) == 1 and calls[0]["user_id"] == "u1" and calls[0]["rearm"] is False
+
+
+def test_a_repeat_event_key_is_not_published_live_again(wired, monkeypatch):
+    repo, coord = wired
+    monkeypatch.setattr(repo, "add", lambda **kw: False)  # inbox already holds this event_key
+    notif.publish_notification("u1", dict(_ENVELOPE))
+    assert coord.published == []

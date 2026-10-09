@@ -194,6 +194,14 @@
       "section_tabs": true
     },
     {
+      "path": "/marketplace/format-guide",
+      "spa": true,
+      "title": "Marketplace Format Guide",
+      "chrome": "app",
+      "admin": false,
+      "legacy": false
+    },
+    {
       "path": "/admin/marketplaces",
       "spa": true,
       "legacy": false,
@@ -530,6 +538,16 @@
       "access": "wallet_settings",
       "admin": false,
       "legacy": false
+    },
+    {
+      "path": "/semantic-layer/{slug}",
+      "spa": true,
+      "legacy": false,
+      "title": "Semantic model — Definitions",
+      "chrome": "app",
+      "admin": false,
+      "entity": "semantic_model",
+      "sheet": true
     },
     {
       "path": "/semantic-layer/{slug}/$",
