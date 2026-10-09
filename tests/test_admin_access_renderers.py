@@ -93,6 +93,9 @@ _EXPORTS = (
     "waitingForGroup",
     "waitingForAgent",
     "waitingTag",
+    "waitingChip",
+    "agoWords",
+    "askedLine",
     "requestHref",
     "reviewLink",
 )
@@ -861,6 +864,32 @@ class TestAWaitingShareIsSaidButNotCounted:
         # The words carry the meaning; there is no tooltip to depend on.
         assert ">1 share waiting<" in got["one"]
         assert ">2 shares waiting<" in got["two"]
+
+    def test_the_group_chip_is_a_button_that_says_n_waiting(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + " }) })"
+        got = self._run_async(
+            "await api.loadPendingShares(); OUT = { two: api.waitingChip('g-sales'), none: api.waitingChip('g-x') };",
+            ok,
+        )
+        assert got["none"] == ""
+        assert got["two"].lstrip().startswith("<button")
+        assert 'data-wait-jump="g-sales"' in got["two"]
+        assert ">2 waiting<" in got["two"]
+
+    def test_the_asked_line_names_the_person_and_says_how_long_ago(self):
+        got = _run(
+            "const ago = (m) => new Date(Date.now() - m * 60000).toISOString();"
+            "OUT = { a: api.agoWords(ago(25)), b: api.agoWords(ago(60 * 5)), c: api.agoWords(ago(60 * 24 * 3)),"
+            " line: api.askedLine({ requested_by_name: 'Dana Novak', requested_by_email: 'dana@example.com',"
+            " created_at: ago(25) }),"
+            " fallback: api.askedLine({ requested_by_email: 'dana@example.com' }) };"
+        )
+        assert got["a"] == "25 min ago"
+        assert got["b"] == "5 hours ago"
+        assert got["c"] == "3 days ago"
+        assert got["line"].startswith("Asked by Dana Novak · <span title=")
+        assert "25 min ago" in got["line"]
+        assert got["fallback"] == "Asked by dana@example.com"
 
     def test_review_opens_that_request_not_the_whole_list(self):
         got = _run("OUT = api.requestHref({ id: 'r 1' });")

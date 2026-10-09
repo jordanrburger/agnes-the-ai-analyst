@@ -3,6 +3,8 @@
 - **Access shows agent shares waiting for approval.** In By group, a group row says "2 shares waiting" next to its counts, and the opened group lists each waiting agent in a "Waiting for approval" section with who asked and when. In By resource, an agent says how many shares are waiting and lists the groups it was asked for; the "Granted to nobody" line counts agents with a waiting share and lists them first. Nothing shows on DuckDB, where share requests aren't available. Part of TEAG-369.
 - **Review a waiting share without leaving Access.** Review opens the same review panel as Content → Agents → Requests in a drawer, with what the group would get, the risk flags, and Approve or Decline. After a decision the drawer closes (it doesn't move on to the agent's request for another group, as the Requests tab does) and Access updates in place. A request decided elsewhere in the meantime says who approved or declined it, or that the owner withdrew it, instead of opening. Each Review link names the agent and group for screen readers. If the drawer can't load, Review still links to the request on the Requests tab.
 
+- **In an opened group on Access, "Waiting for approval" comes first.** Rows name the person who asked, not their address, and say how long ago ("25 min ago", exact time on hover). The "2 shares waiting" chip on a group row is now a button that reads "2 waiting": it opens the group and scrolls to that block. The dashed "Add to this group" button is now "Grant access".
+
 ### Fixed
 
 - **A grant from an approved agent share links to Agents**, not to Store submissions, which never held agent shares.

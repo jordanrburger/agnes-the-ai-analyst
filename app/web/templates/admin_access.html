@@ -1736,6 +1736,10 @@
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
   }
   .ax-nobody .ax-gs__wait { margin: 0 6px; }
+  /* On a group row it is a button: same pill, plus the reset and a cue. */
+  button.ax-gs__wait { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
+  button.ax-gs__wait:hover { filter: brightness(.96); text-decoration: underline; }
+  button.ax-gs__wait:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
   /* The Waiting chip beside a request's name, where a grant's tier would
      be: a request has no tier, so the tier column stays empty. */
   .ax-chip--inline { font-size: 11px; padding: 1px 8px; vertical-align: 1px; }
@@ -2317,7 +2321,7 @@
   .ax-table .ax-add { padding-left: 16px; padding-right: 16px; }
 
   /* ── The three ways to add, one look ─────────────────────────────────
-     "New group", "Add to this group" and "Share with another group" are the
+     "New group", "Grant access" and "Share with another group" are the
      same gesture at three levels of the tree, so they get one treatment with
      three labels rather than three near-misses of each other.
 

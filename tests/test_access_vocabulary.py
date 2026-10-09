@@ -649,7 +649,7 @@ class TestTheGrantListSplitsOnWhatCanBeActedOn:
 
         "Change here" sat BELOW the column header — a section heading inside
         the table it was meant to head — and named the section that the
-        "+ Add to this group" row already heads: that row is directly above
+        "+ Grant access" row already heads: that row is directly above
         the header, is the only control on the page that writes a grant, and
         says what this section is by being there. "Set elsewhere" stays,
         because a row a revoke here cannot remove is not otherwise announced.
@@ -658,7 +658,7 @@ class TestTheGrantListSplitsOnWhatCanBeActedOn:
         assert 'sectionLabel("Change here")' not in src
         assert 'sectionLabel("Set elsewhere",' in src
         # The add row still opens the section, above the header.
-        assert "${addRow}${colhd}${sections}" in src
+        assert "${waitingBlock}${addRow}${colhd}${sections}" in src
 
     def test_an_inherited_row_is_set_elsewhere(self):
         """The one case the server's `section` field cannot describe.
@@ -837,7 +837,7 @@ class TestEveryoneIsNotInTheGroupList:
         """
         src = self._source()
         assert "const scopeSelected = !!selectedGroup && selectedGroup === everyoneGroupId();" in src
-        assert '${scopeSelected ? "Add for everyone" : "Add to this group"}' in src
+        assert '${scopeSelected ? "Add for everyone" : "Grant access"}' in src
         assert '${scopeSelected ? "What every account gets" : "What the group gets"}' in src
 
 
@@ -1231,7 +1231,7 @@ class TestInheritedRowsCollapseToOneLine:
         with all four columns too, so they join the same argument.
         """
         src = self._source()
-        assert "const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows + waitingRows) ?" in src
+        assert "const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows) ?" in src
         assert "holdingHeadsRows(changeHere, setElsewhere)" not in src
 
     def test_the_everyone_entry_never_shows_it(self):

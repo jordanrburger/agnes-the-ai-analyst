@@ -893,9 +893,41 @@
       data-review-agent="${esc(req.resource_id)}"
       aria-label="${esc(`Review sharing ${req.resource_name} with ${target}`)}">Review →</a>`;
   };
-  //: Who asked and when, said the same way in both lenses.
-  const askedLine = (req) => `Asked by ${esc(req.requested_by_email)}${
-    req.created_at ? ` · ${esc(fmtDate(req.created_at))}` : ""}`;
+  //: The group-row chip: a button, so it can take an admin to the block it
+  //: counts. "N waiting" because the row already says these are shares.
+  const waitingChip = (gid) => {
+    const n = waitingForGroup(gid).length;
+    return n
+      ? `<button type="button" class="ax-gs__wait" data-wait-jump="${esc(gid)}"
+          aria-label="${esc(sharesWaiting(n))}, show them">${n} waiting</button>`
+      : "";
+  };
+  //: "25 min ago". Plain words; the absolute time rides in the `title`.
+  const agoWords = (iso) => {
+    if (!iso) return "";
+    // The server prints "2026-10-08 12:00:00+00:00"; a missing offset is UTC.
+    let str = String(iso).replace(" ", "T");
+    if (/T\d{2}:\d{2}/.test(str) && !/(Z|[+\-]\d{2}:?\d{2})$/.test(str)) str += "Z";
+    const t = new Date(str).getTime();
+    if (isNaN(t)) return "";
+    const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (min < 1) return "just now";
+    if (min < 60) return `${min} min ago`;
+    const hr = Math.round(min / 60);
+    if (hr < 24) return `${hr} ${hr === 1 ? "hour" : "hours"} ago`;
+    const day = Math.round(hr / 24);
+    if (day < 30) return `${day} ${day === 1 ? "day" : "days"} ago`;
+    return fmtDate(iso);
+  };
+  //: Who asked and when, said the same way in both lenses. A name when the
+  //: server has one, the address otherwise; the time is relative, with the
+  //: exact one in the tooltip.
+  const askedLine = (req) => {
+    const who = esc(req.requested_by_name || req.requested_by_email);
+    const ago = agoWords(req.created_at);
+    return `Asked by ${who}${ago
+      ? ` · <span title="${esc(fmtDate(req.created_at))}">${esc(ago)}</span>` : ""}`;
+  };
   // Never throws: share requests live only on the Postgres backend (DuckDB
   // answers 501), and a page about grants must not fail over a hint.
   async function loadPendingShares() {
@@ -1086,7 +1118,7 @@
               <span class="ax-g__name">${esc(label)}</span>
               ${origin !== "custom" ? `<span class="ax-orig ax-orig--${esc(origin)}">${esc(origin.replace("_", " "))}</span>` : ""}
               <span class="ax-gs__reach">${esc(meta)}</span>
-              ${waitingTag(waitingForGroup(g.id).length)}
+              ${waitingChip(g.id)}
               ${q && !nameHit(g) ? `<span class="ax-gs__why">${
                 memberHit(g)
                   ? `matched ${esc(peopleFor(g).slice(0, 2).map((u) => u.name || u.email).join(", "))}`
@@ -1170,7 +1202,7 @@
               <span class="ax-g__name">Everyone</span>
               <span class="ax-orig ax-orig--system">audience</span>
               <span class="ax-gs__reach">every account · ${grants} granted</span>
-              ${waitingTag(waitingForGroup(cid).length)}
+              ${waitingChip(cid)}
             </span>
             <span class="ax-gs__desc">Not a group — a scope. Anything here reaches every
               account, including anyone who joins later. Service accounts and Agnes's own
@@ -1635,12 +1667,12 @@
        `holdingHeadsRows`). */
     const setElsewhereRows = inSection("set_elsewhere");
     const setElsewhere = setElsewhereRows + inheritedLine;
-    const sectionLabel = (t, hint) =>
-      `<div class="ax-glist__label ax-gsect">${esc(t)}${
+    const sectionLabel = (t, hint, attrs = "") =>
+      `<div class="ax-glist__label ax-gsect"${attrs}>${esc(t)}${
         hint ? `<span class="ax-gsect__hint">${esc(hint)}</span>` : ""}</div>`;
     /* "Change here" is gone as a band. It sat BELOW the column header,
        which put a section heading inside the table it was meant to head,
-       and it named the section the "+ Add to this group" row already heads
+       and it named the section the "+ Grant access" row already heads
        — that row sits directly above the header, is the only thing on the
        page that writes a grant, and says what this section is by being
        there. "Set elsewhere" stays: it marks rows a revoke here cannot
@@ -1701,6 +1733,15 @@
         <span class="ax-r__rd ax-r__manage">${reviewLink(r)}</span>
       </div>`).join("");
 
+    // First in the opened group: it is the one thing here waiting on an admin.
+    const waitingBlock = waitingRows
+      ? sectionLabel("Waiting for approval", scopeSelected
+          ? "Not granted yet. Each agent's owner asked to share it with every account."
+          : "Not granted yet. Each agent's owner asked to share it with this group.",
+          " data-waiting-block")
+        + waitingRows
+      : "";
+
     const sections = changeHere
       + (setElsewhere
         ? sectionLabel("Set elsewhere",
@@ -1712,13 +1753,7 @@
             "The package these were granted on is deleted or never existed. Revoke, or leave the " +
             "deleted ones for the undo.")
         : "")
-      + danglingRows
-      + (waitingRows
-        ? sectionLabel("Waiting for approval", scopeSelected
-            ? "Not granted yet. Each agent's owner asked to share it with every account."
-            : "Not granted yet. Each agent's owner asked to share it with this group.")
-        : "")
-      + waitingRows;
+      + danglingRows;
 
     /* Above the list, not after it. At the foot it cost a scroll through
        everything the group already has to reach the thing that adds one
@@ -1728,7 +1763,7 @@
       <button type="button" class="ax-add" data-add-grant>
         <span class="ax-add__plus" aria-hidden="true">+</span>
         <span class="ax-add__body">
-          <span class="ax-add__label">${scopeSelected ? "Add for everyone" : "Add to this group"}</span>
+          <span class="ax-add__label">${scopeSelected ? "Add for everyone" : "Grant access"}</span>
         </span>
       </button>`;
 
@@ -1746,7 +1781,7 @@
        surface that owns this grant when it is not this page (a Required
        plugin, or an inherited Everyone grant). Those were previously crowded
        into the same cell as the tier pair. */
-    const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows + waitingRows) ? `
+    const colhd = holdingHeadsRows(changeHere, setElsewhereRows + danglingRows) ? `
       <div class="ax-colhd">
         <span>Kind</span><span>${scopeSelected ? "What every account gets" : "What the group gets"}</span>
         <span>Access tier <span class="ax-tip ax-colhd__key"><span class="ax-tip__btn" tabindex="0" role="img" aria-label="What Automatic and Optional mean" aria-describedby="ax-tierkey-body">i</span></span></span><span class="ax-colhd__u">Manage</span>
@@ -1773,7 +1808,8 @@
        longer exists, and the "show everything" link beside it cleared a
        filter that was not set, which made it a no-op. Both are gone; the
        empty state now carries the action it is asking for. */
-    const table = sections ? `<div class="ax-table">${addRow}${colhd}${sections}</div>` : "";
+    const table = (sections || waitingBlock)
+      ? `<div class="ax-table">${waitingBlock}${addRow}${colhd}${sections}</div>` : "";
     const painted = table || (fq
       ? `<div class="ax-empty">Nothing matches “${esc(resourceFilter)}”.
          <button type="button" class="ax-linkbtn" data-clear-rfind>Show everything</button></div>`
@@ -4199,6 +4235,23 @@
       return;
     }
 
+    // "N waiting" on a group row: open that group and bring its waiting block
+    // into view. Not a toggle, so a second press does not shut it again.
+    const waitJump = e.target.closest("[data-wait-jump]");
+    if (waitJump) {
+      e.preventDefault();
+      const gid = waitJump.dataset.waitJump;
+      if (selectedGroup !== gid) {
+        selectedGroup = gid;
+        rememberSelection(selectedGroup);
+        syncUrl({ push: true });
+        await repaint();
+      }
+      const block = document.querySelector(`[data-gsbody="${cssEsc(gid)}"] [data-waiting-block]`);
+      if (block && block.scrollIntoView) block.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+
     const nobodySum = e.target.closest("[data-nobody] > summary");
     if (nobodySum) {
       // Let <details> toggle natively; record which way, so the repaint after
@@ -4480,7 +4533,7 @@
       '<div class="ds-drawer__panel" role="dialog" aria-modal="true" aria-labelledby="pk-title">' +
       '  <div class="ds-drawer__head">' +
       '    <div class="ds-drawer__head-main">' +
-      '      <h2 class="ds-drawer__title" id="pk-title">Add to this group</h2>' +
+      '      <h2 class="ds-drawer__title" id="pk-title">Grant access</h2>' +
       '      <p class="ds-drawer__sub" data-pk="sub"></p>' +
       '    </div>' +
       '    <button type="button" class="ds-drawer__x" data-pk-close aria-label="Close">&times;</button>' +
@@ -5204,7 +5257,7 @@
     els.q.value = "";
     els.q.placeholder = "Search everything grantable…";
     els.root.querySelector("#pk-title").textContent =
-      scope === "everyone" ? "Add for everyone" : "Add to this group";
+      scope === "everyone" ? "Add for everyone" : "Grant access";
     // This picker offers every kind at once — tiered and untiered — so it
     // cannot promise the tier either. The row that lands says which it got.
     els.sub.textContent = scope === "everyone"
