@@ -60,15 +60,17 @@ class MemoryItemUsagePgRepository:
             )
             return len(inserted.fetchall())
 
-    def recent_use_counts(self, item_ids: Sequence[str], *, since: datetime) -> dict[str, int]:
+    def recent_use_counts(
+        self, item_ids: Sequence[str], *, since: datetime, kinds: Sequence[str] = (RETRIEVED,)
+    ) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
-        if not wanted:
+        if not wanted or not kinds:
             return {}
         usage = self._usage
         conversations = sa.func.count(sa.distinct(sa.func.concat(usage.c.source, ":", usage.c.thread_id)))
         stmt = (
             sa.select(usage.c.item_id, conversations)
-            .where(usage.c.item_id.in_(wanted), usage.c.first_seen_at >= since)
+            .where(usage.c.item_id.in_(wanted), usage.c.first_seen_at >= since, usage.c.kind.in_(list(kinds)))
             .group_by(usage.c.item_id)
         )
         with self._engine.connect() as conn:

@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 
 from src.corporate_memory.delivery import DeliveryAudience, select_items
+from src.corporate_memory.retrieval import MIN_LEXICAL_SCORE, tokens
 
 SNIPPET_CHARS = 280
-_TOKEN = re.compile(r"[a-z0-9]+")
-
-
-def _terms(text: str) -> set[str]:
-    return set(_TOKEN.findall((text or "").lower()))
 
 
 def _hit(item: Mapping, score: float) -> dict:
@@ -27,14 +22,15 @@ def _hit(item: Mapping, score: float) -> dict:
 
 
 def rank_items(items: Sequence[Mapping], query: str, *, k: int) -> list[dict]:
-    wanted = _terms(query)
+    wanted = tokens(query or "")
     if not wanted:
         return []
     scored = []
     for item in items:
-        overlap = len(wanted & _terms(f"{item.get('title') or ''} {item.get('statement') or ''}"))
-        if overlap:
-            scored.append((overlap / len(wanted), item))
+        overlap = len(wanted & tokens(f"{item.get('title') or ''} {item.get('statement') or ''}"))
+        score = overlap / len(wanted)
+        if overlap and score >= MIN_LEXICAL_SCORE:
+            scored.append((score, item))
     scored.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
     return [_hit(item, score) for score, item in scored[:k]]
 

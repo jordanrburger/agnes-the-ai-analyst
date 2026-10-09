@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from src.repositories.memory_item_usage_pg import DELIVERED, RETRIEVED
+
 pytestmark = pytest.mark.pg
 
 
@@ -20,7 +22,7 @@ def repos(pg_engine_with_schema, monkeypatch, tmp_path):
 
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
     items = memory_items_repo()
-    for item_id in ("mem_a", "mem_b"):
+    for item_id in ("mem_a", "mem_b", "mem_c"):
         items.create_item(
             item_id=item_id,
             title=item_id,
@@ -77,6 +79,11 @@ def test_recent_use_counts_distinct_conversations_inside_the_window(repos):
             sa.text("UPDATE memory_item_usage SET first_seen_at = :old WHERE item_id = 'mem_b'"),
             {"old": datetime.now(UTC) - timedelta(days=90)},
         )
-    counts = usage.recent_use_counts(["mem_a", "mem_b"], since=datetime.now(UTC) - timedelta(days=30))
-    assert counts == {"mem_a": 3}
+    usage.record(source="chat", thread_id="t4", kind="delivered", refs=[("mem_c", 1)])
+    since = datetime.now(UTC) - timedelta(days=30)
+    counts = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since, kinds=(DELIVERED, RETRIEVED))
+    assert counts == {"mem_a": 3, "mem_c": 1}
+    default = usage.recent_use_counts(["mem_a", "mem_b", "mem_c"], since=since)
+    assert default == {"mem_a": 1}
+    assert "mem_c" not in default
     assert usage.recent_use_counts([], since=datetime.now(UTC)) == {}

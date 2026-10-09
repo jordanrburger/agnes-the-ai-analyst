@@ -266,8 +266,8 @@ delivered.
 
 **The core set.** The core set is chosen within the existing 6,000-token
 bundle budget, estimated over each item's title and statement. Items are ranked by the number of distinct people whose
-conversations support them, then by how many conversations used them in the
-last 30 days, then by recency; anything that does not fit stays reachable
+conversations support them, then by how many conversations retrieved them
+through `knowledge_search` in the last 30 days, then by recency; anything that does not fit stays reachable
 through `knowledge_search`. Personal Memory Notes (`agnes_memory.md`) keep
 their own budget; one allocator across both is separate work (spec §8.3).
 
