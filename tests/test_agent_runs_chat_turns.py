@@ -1014,7 +1014,7 @@ class TestATornDownSessionEndsItsRunGently:
             live = _attach_live(manager, session.id, "u@x")
             await manager._deliver_local_user_message(live, "q")
             assert live.turn_run is not None
-            manager._partial_save(live, reason="idle_reap")
+            await manager._partial_save(live, reason="idle_reap")
             assert live.turn_run is None
 
         asyncio.run(_run())

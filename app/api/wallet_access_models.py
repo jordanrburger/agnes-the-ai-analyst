@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.api.wallet_refs import FundingView
+
 AccessStatus = Literal["provisioning", "active", "provisioning_failed", "failed", "expired", "revoked"]
 
 
@@ -32,6 +34,9 @@ class AccessView(BaseModel):
     tools: list[str]
     mutating_tools: list[str]
     is_manager: bool
+    funding: FundingView | None = Field(
+        None, description="Whose budget paid this purchase; set on the purchase response only."
+    )
 
 
 class BuyAccessBody(BaseModel):

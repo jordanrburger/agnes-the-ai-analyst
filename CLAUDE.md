@@ -6,10 +6,11 @@ Full documentation index: [`docs/README.md`](docs/README.md).
 
 ## Rules every code change follows
 
-Three rules apply to every change in every subsystem. Each links to its full
+Four rules apply to every change in every subsystem. Each links to its full
 section — read it before writing code the rule touches. Reviewers (the
 `/agnes-review` team and Devin, via [`REVIEW.md`](REVIEW.md)) treat a
-violation as blocking.
+violation of the first three as blocking; the fourth is advice they
+recommend, never a merge block.
 
 - **On-prem parity.** The same code runs on the managed cloud fleet and on
   a customer's own infrastructure. A new dependency on a cloud provider's own
@@ -23,6 +24,12 @@ violation as blocking.
   vault row set through a write-only admin endpoint; both are read on every
   call. No new environment variable, Terraform variable, Secret Manager entry
   or `.env` line. → [New configuration values and secrets](#new-configuration-values-and-secrets--runtime-resolved-no-restart)
+- **Tests are the exception, not the default.** A change is verified by
+  running it. A new test is written only as basic coverage of a new or
+  uncovered feature or under one of five named exceptions, and the PR
+  description names which; a test broken by an intended change is updated when
+  the use case it protects still holds and deleted when it pinned an incidental
+  detail. TDD applies only to a test this rule allows. → [Tests are the exception, not the default](#tests-are-the-exception-not-the-default)
 
 Two habits keep those rules holding. **Existing code is not precedent:** a
 neighbour that breaks a rule is the thing to migrate, not the pattern to copy,
@@ -79,6 +86,15 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 └── tests/                  # Test suite
 ```
 
+**Architecture map: the C4 model.** [`docs/c4/`](docs/c4/) is a C4 model of
+Agnes: containers, their components and the relationships between them.
+[`docs/c4/MODEL.md`](docs/c4/MODEL.md) lists every container and component with
+what it does, what it uses and what uses it, and `python3 scripts/c4.py show
+<id>` prints one element — read it before changing a component. A change that
+adds a component, a relationship, a process, a datastore or an outside system
+updates the model in the same PR and runs `python3 scripts/c4.py generate`.
+Rules: [`docs/c4/README.md`](docs/c4/README.md).
+
 **Where instances run.** This repo builds the image and the reusable
 Terraform module; it does not deploy anything. The Keboola-operated instances
 are defined in the private fleet repository `keboola/agnes-fleet` (one file per
@@ -89,8 +105,13 @@ runtime settings an admin changes in `/admin/server-config` stay on the
 instance. A change here to `infra/modules/customer-instance/`, the VM startup
 script or the release channels reaches every fleet instance once the fleet
 adopts the release or infra tag carrying it. See
-[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
-fleet repository: stop and ask, do not guess how an instance is deployed.
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. Not every
+Keboola-operated instance is in the fleet: Keboola's own internal dev and
+production instances live in a separate private infra repository, described in
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Keboola's own instances*,
+together with how an instance's worker lanes are switched on and how to check
+them. No access to the repository that defines an instance: ask its operator,
+do not guess how the instance is deployed.
 
 ## Architecture: extract.duckdb Contract
 
@@ -253,17 +274,20 @@ uvicorn app.main:app --reload
 # an image.
 #
 # What CI runs for a code change depends on the event:
-# - pull request (draft or ready): the IMPACTED lane — the test files
-#   `scripts/dev/impacted_tests.py` selects for the diff plus a few repo-wide
-#   gates (OpenAPI snapshot, API design rules, the typed core), sharded by
-#   recorded runtime; `Web` only when `web/` or the OpenAPI snapshot changed;
-#   `docker-build`, `cli-wheel-clean-install` and `lock-check` always. It falls
-#   back to the FULL suite when the selector refuses (a merge magnet such as
-#   `src/db.py`, `tests/conftest.py` or `app/main.py`, a selection over 25% of
-#   the recorded runtime, or code no test names), when a path sits outside
-#   `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/` (workflows,
-#   `migrations/`, `config/`, `pyproject.toml`, ...), or when the PR carries
-#   the `full-ci` label (adding it re-runs CI).
+# - pull request (draft or ready): the SMOKE set plus the IMPACTED lane — the
+#   test files `scripts/dev/impacted_tests.py` selects for the diff, sharded by
+#   recorded runtime; code no test names runs the smoke set alone; `Web` only
+#   when `web/` or the OpenAPI snapshot changed; `docker-build`,
+#   `cli-wheel-clean-install` and `lock-check` always. Never the full suite:
+#   when the selector refuses (a merge magnet such as `src/db.py`,
+#   `tests/conftest.py` or `app/main.py`, a selection over 25% of the recorded
+#   runtime, a path outside `src/ app/ cli/ connectors/ services/ scripts/
+#   tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` —
+#   workflows, `migrations/`, `config/`, `pyproject.toml`, ...) it runs a
+#   SAMPLE: the smoke set, the changed test files, and ~30% of the recorded
+#   runtime of every area the diff touches (all areas for a merge magnet),
+#   chosen deterministically per head SHA. The `full-ci` label is the explicit
+#   human opt-in to the full suite on a PR (adding it re-runs CI).
 # - merge queue, push to `main`/`integration`/`feature/**`, nightly schedule,
 #   manual dispatch: the FULL suite (12 `test-shard` + 22 `test-pg` jobs). The
 #   merge queue is the gate that tests everything before anything lands.
@@ -279,14 +303,15 @@ uvicorn app.main:app --reload
 # is the system python, which has none, and tests/test_startup_chat_egress_
 # profile.py then fails locally while CI (python3-yaml preinstalled) is green.
 source .venv/bin/activate
-.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # the local gate: what your diff touches
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q          # the local gate: the smoke set, one to two minutes
+.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # optional: what your diff touches
 .venv/bin/pytest tests/test_<what_you_changed>.py -q                         # or the files themselves, by path
 
 # That is the whole local gate. A broad run — the fast lane, the whole suite,
 # or an impacted lane whose diff is too broad to target (a merge magnet) —
-# stops before collection with a pointer back here: CI runs the impacted lane
-# on every PR, falls back to the full suite on its own when the selector
-# refuses, and runs the full suite in the merge queue. Push and read CI.
+# stops before collection with a pointer back here: CI runs the smoke set and
+# the impacted lane (or a stratified sample) on every PR and the full suite in
+# the merge queue. Push and read CI.
 # `--broad-local` overrides the stop, for reproducing a CI failure only:
 .venv/bin/pytest tests/ connectors/ --broad-local --tb=short -n 4 -q
 
@@ -303,7 +328,8 @@ docker compose up
 
 ### Writing tests: never build the app per test
 
-A function-scoped fixture must NOT call `create_app()` — it measures ~430 ms,
+When a test is allowed at all ([Tests are the exception, not the default](#tests-are-the-exception-not-the-default)),
+a function-scoped fixture must NOT call `create_app()` — it measures ~430 ms,
 which for most API tests dwarfs the test itself. Request the session-shared
 **`shared_app`** fixture instead, or **`seeded_app`** when you also want the
 four seeded role users and their tokens:
@@ -561,7 +587,7 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 ### Web pages
 HTML dashboard pages use the design-system **page shell** (#367/#482): `{% extends "base_page.html" %}` (gradient hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (everything else; body in `{% block content %}`). **Never `base.html`** — it is legacy. The base auto-imports the `ds.*` macros (no `{% import "_components.html" %}`), sets theme/favicon/nav/global-JS, and provides the canonical `.container`; page CSS goes in `{% block head_extra %}`, never inline in the body. Contract guards in `tests/test_design_system_contract.py` reject `.container:has()` opt-outs, bare `:root{}`, raw `#hex`, and `var(--primary)` (use `var(--ds-primary)`). Full step-by-step recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*.
 
-**SPA pages (React, `web/`).** A page whose `web/spa-routes.json` entry says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). A flipped page keeps two heads until its template is deleted, and a page whose React head is built behind `spa: false` has two already: `web/mirrors.json` lists both kinds (`mirrors`, `staged`) with the files they share, and editing one head hands the agent the other. New pages are React with `"legacy": false` and no twin; a feature on a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
+**SPA pages (React, `web/`).** A page whose `route` record in `web/pages/<page>.json` says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). A flipped page keeps two heads until its template is deleted, and a page whose React head is built behind `spa: false` has two already: the `mirror` and `staged` records in `web/pages/` lists both kinds (`mirrors`, `staged`) with the files they share, and editing one head hands the agent the other. New pages are React with `"legacy": false` and no twin; a feature on a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
 
 **Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
 
@@ -633,7 +659,7 @@ Full recipe, deploy workflows, manual rollback runbook, weekly tag-housekeeping,
 - **Changelog discipline.** Every PR that changes user-visible behavior MUST add a CHANGELOG **fragment** in the same PR: one file `changelog.d/<slug>.md` holding `### Added|Changed|Fixed|Removed|Internal` headings and bullets, `**BREAKING**` prefix for breaking changes (format: `changelog.d/README.md`). No follow-ups. Never write the bullet into `CHANGELOG.md` itself — its `## [Unreleased]` is assembled by the daily cut, which folds every fragment in, renames the section and deletes the files; every PR used to edit that one section and it conflicted on every `main` sync (#2295). `tests/test_changelog_integrity.py` validates each fragment and rejects an inline bullet with the fix. **Released `## [X.Y.Z]` blocks are frozen** — they are the record of what shipped, and a merge that lands your `[Unreleased]` bullet inside one (the common failure mode when a long-lived branch merges `main`) is a defect, not a formatting nit. `pyproject.toml`'s `[tool.agnes] released_changelog_sha256` pins a SHA-256 of the whole released region and `tests/test_changelog_integrity.py` fails on a mismatch. Fix `CHANGELOG.md`, not the checksum — `scripts/release_cut.py --rebaseline` re-stamps it and is for a deliberate, reviewed edit to shipped notes, never for clearing a red guard.
 - **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` — this is what killed the old CHANGELOG-rename race between competing feature PRs. It cuts one at a time but not forever: an open cut older than three days is closed by the next run and re-cut on current `main`, because a bot-authored PR can never clear `main`'s approval rule on its own and one unnoticed cut used to freeze every following one (#2330). The cut PR is queued by a person rather than by armed auto-merge (a standing merge instruction a force-push would inherit), and `tag-release.yml` now fires itself when a version bump lands on `main` (its `detect` job proves the version actually changed, so an unrelated `pyproject.toml` edit is a no-op) — tagging `vX.Y.Z`, creating the GitHub Release and publishing `server.json` to the MCP registry without a dispatch. The approval is automated too, by `release-cut-approve.yml`: it approves only a PR whose CONTENT `scripts/ci/verify_release_cut.py` confirms is a cut (the version moves up and nothing else differs), pins the approval to that commit and withdraws it if the head moves, and starts the cut's `pull_request` CI run, which GitHub parks unstarted for a bot-opened PR — using the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`, since GitHub refuses to let an account approve its own PR. Queueing the cut is always a person's step (`gh pr merge <N> --merge`); **without that secret the workflow does nothing and the person also approves the cut and starts its CI** — the setup is four steps in the doc below. Manual `gh workflow run tag-release.yml -f tag=vX.Y.Z` remains the repair path. See [`docs/RELEASING.md`](docs/RELEASING.md) → *What is automatic, and the one step that is not*.
 - **The CLI version is stamped by the build, not by the cut.** `release.yml` appends the CalVer build id it already claims to `pyproject.toml`'s version as a PEP 440 local segment before `uv build` (`scripts/ci/stamp_build_version.py` → Dockerfile `AGNES_BUILD_ID`), so the wheel at `/cli/latest` is `0.101.0+2026.09.124` and is strictly newer on every push to `main`. This matters because `agnes self-upgrade` is a silent no-op unless the server's version is strictly newer: while the version waited on an unapproved cut, every analyst's `agnes update` did nothing for nine days. A late cut is now only a documentation delay. Every workflow that publishes an image stamps, and all of them derive `N` from ONE source, the Actions run id — a channel-dependent magnitude would make a CLI installed from one channel outrank every later build of another and stop upgrading, and the commit timestamp (the first attempt) is author-controlled and provably non-monotonic in this repo's own history. `AGNES_BUILD_ID` stays empty by default so a plain local `docker build` does not stamp. Ordering guarantees are asserted in `tests/test_stamp_build_version.py`; full rationale in [`docs/RELEASING.md`](docs/RELEASING.md) → *The build stamps its own version*.
-- **Before a push, run only what your diff touches** — `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`, or the test files you changed by path. CI runs the impacted lane on the PR, falls back to the full suite there when the diff is too broad to target, and runs the full suite in the merge queue (add the `full-ci` label to get the full suite on the PR); running a broad suite locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. The root `conftest.py` enforces this: outside CI, the fast lane, the whole suite, or an impacted lane that cannot target the diff stops before collection unless `--broad-local` is passed, which is for reproducing a CI failure a narrower run will not show. `connectors/` is not optional in the impacted lane: every connector keeps its tests beside the code, so `tests/` alone skips them. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm they reproduce on a clean branch (a detached worktree at `origin/main` — never a bare `git stash`, the stash stack is shared across worktrees), note them in the PR body, don't block on them. Before blaming the diff at all, check the venv is activated: a lane run with `.venv/bin/pytest` but no venv on `PATH` fails a whole file for environment reasons alone. A merge-magnet change (`src/db.py`, `tests/conftest.py`, `app/main.py`) gets the full suite from CI on the PR without asking; locally run the tests that name what you changed.
+- **Before a push, run the smoke lane** — `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q` (one to two minutes), plus `--lane impacted` or the test files you changed by path when you want the tests your diff touches. CI runs the smoke set and the impacted lane on the PR, a stratified ~30% sample of the touched areas there when the diff is too broad to target (never the full suite; the `full-ci` label is the explicit opt-in to it), and the full suite in the merge queue; running a broad suite locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. The root `conftest.py` enforces this: outside CI, the fast lane, the whole suite, or an impacted lane that cannot target the diff stops before collection unless `--broad-local` is passed, which is for reproducing a CI failure a narrower run will not show. `connectors/` is not optional in the smoke or impacted lane: every connector keeps its tests beside the code, so `tests/` alone skips them. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm they reproduce on a clean branch (a detached worktree at `origin/main` — never a bare `git stash`, the stash stack is shared across worktrees), note them in the PR body, don't block on them. Before blaming the diff at all, check the venv is activated: a lane run with `.venv/bin/pytest` but no venv on `PATH` fails a whole file for environment reasons alone. A merge-magnet change (`src/db.py`, `tests/conftest.py`, `app/main.py`) gets a sample of every area from CI on the PR without asking; locally run the smoke lane and the tests that name what you changed.
 - **Watch the post-merge `release.yml` run.** On `main` pushes a `smoke-test` job pulls the just-built `:stable` image and runs a docker-compose stack; if it fails, the `rollback-on-smoke-fail` job calls the reusable `rollback.yml` workflow which re-points `:stable` and `:rapid` (the rapid delivery channel; `:daily` is promoted separately by `promote-daily.yml`) to the previous known-good build and opens a tracking issue labeled `bug`. Success signal after merge = `smoke-test` green + `rollback-on-smoke-fail` skipped. If the rollback fires, the merge shipped a broken image to GHCR — investigate the tracking issue before any further push (the issue body has the failing image, commit SHA, deprecated tag, and rollback target). Manual rollback / forced target / weekly tag-pruning operator commands are in [`docs/RELEASING.md`](docs/RELEASING.md).
 
 ## Specialized agents, skills & commands
@@ -644,12 +670,16 @@ the right tool:
 | Need | Use | How |
 |---|---|---|
 | Chart a large, foggy effort — destination known, too many decisions open to write a plan | `agnes-wayfinder` | a map + numbered decision tickets as markdown under `docs/superpowers/maps/<effort>/`; resolve one per session (`research` excepted) until the route is clear, then hand off to `superpowers:writing-plans` → `/agnes-build`. Explicit invocation only; if you can already state the steps, skip it. |
-| Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `/agnes-review`. Broader suites are CI's job: the impacted lane on the PR, the full suite in the merge queue. Fix and re-run each gate until it passes. |
+| Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane smoke` → `/agnes-review`. Broader suites are CI's job: the smoke set and the impacted lane (or a stratified sample) on the PR, the full suite in the merge queue. Fix and re-run each gate until it passes. |
+| Decide whether a change needs a test, write the few that do, or fix a bug | `agnes-test-writing` | is the feature covered, is the change a named exception; basic coverage for a new feature (a handful of tests); extend the owning test; the kinds never written and the speed rules (`wait_until`, `shared_app`). |
+| Delete or merge a test, or clean up after a change that made one meaningless | `agnes-test-pruning` | the reasons a test goes, the evidence each needs, what stays protected. |
+| Cut down the tests of one area | `agnes-test-review` | measure the area, map tests to features, delete, merge and speed up, then one PR with a before/after report. Explicit invocation only. |
 | Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
-| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
+| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
+| Decide whether to wait, act or escalate on your own PR (CI, Devin, approval, queue) | `pr-next-step` | `python3 scripts/dev/pr_next_step.py <N>` reads the PR's signals and prints WAIT (with a deadline), ACT or ESCALATE and the exact next step. A `PostToolUse` hook runs it after `git push` and `gh pr create|ready|merge`; on WAIT, run it with `--watch` in the background. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
 | Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
 | Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
@@ -665,7 +695,10 @@ the right tool:
 **Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
 `agnes-connectors`, `agnes-release-process`; implementation playbooks —
 `agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
-verification — `verify-agnes-change` (the pre-merge loop); planning —
+verification — `verify-agnes-change` (the pre-merge loop); testing —
+`agnes-test-writing` (whether a change needs a test, and the few that do),
+`agnes-test-pruning` (deleting with evidence) and `agnes-test-review` (cutting
+an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything) and
@@ -800,6 +833,67 @@ Not comments in this sense, and still allowed:
   `# pragma: no cover`, `# nosec`, `// eslint-disable-next-line <rule>`,
   `@ts-expect-error`, a shebang, an SPDX licence header.
 
+### Tests are the exception, not the default
+
+Most tests agents wrote here broke for reasons that were not bugs — copy,
+markup, a refactor, a hardcoded list — while the failures that caught real
+defects came from whole-surface checks. Evidence and the cleanup:
+[`docs/superpowers/specs/2026-10-08-test-diet-design.md`](docs/superpowers/specs/2026-10-08-test-diet-design.md).
+
+**Default: no new test.** A change is verified by running it: the existing
+tests the impacted lane selects, the app, the CLI, the smoke run.
+
+**A new or uncovered feature gets basic coverage:** its main use case, one
+refusal and one boundary — a handful of tests at whatever level is cheapest
+to make real (an end-to-end call through the API, the CLI or the page counts),
+never one per line, field or variant.
+
+**Beyond that, a new test is allowed only for:**
+
+1. a bug that was actually found, as one test that replays it;
+2. a security or adversarial property;
+3. non-obvious logic that running the product does not exercise — a parser,
+   SQL validation or rewriting, a connector's data transform, a migration,
+   concurrency or atomicity;
+4. a contract case for an existing frozen DuckDB↔PG pair;
+5. a whole-surface sweep or guard that replaces many tests.
+
+Extending an existing test is preferred over adding a file. The PR
+description names the exception each new test uses.
+
+**Never written, whatever the exception:**
+
+- assertions on copy, markup, `id`/`class` or CSS;
+- tests that read template or JS source text;
+- JS run under `node` from a source slice;
+- wall-clock timing assertions;
+- tests of hardcoded lists or counts;
+- existence-only tests;
+- mocks of the repository's own code;
+- one test per field or variant;
+- docstrings narrating a test's history.
+
+**A test that fails because of an intended change** is updated when the use
+case it protects still holds and only its expected outcome changed, and
+deleted when it pinned an incidental detail (copy, markup, a list, the shape of
+the implementation); never add a second test beside it. Protected tests are
+never deleted: security and invariant tests, the guards named in
+`CONTRIBUTING.md`, this file and `REVIEW.md`, the `tests/db_pg` contract,
+migration and schema tests, `tests/remote`, `tests/e2e`, and the whole-surface
+sweeps. For those, the code or the test is fixed.
+
+**Review recommends; nothing enforces.** No CI check counts test lines.
+Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
+new test outside the exceptions or of a banned kind as a recommendation, and
+the PR description names the exception each new test uses.
+
+**TDD applies only to a test this rule allows:** write it first and watch it
+fail. This overrides the superpowers `test-driven-development` skill and the
+TDD steps in `writing-plans`, `executing-plans` and
+`subagent-driven-development`; a plan contains no test task outside the cases
+above. How to apply the rule: `agnes-test-writing`; how to delete a test with
+evidence: `agnes-test-pruning`.
+
 ### Existing code is not precedent
 
 Agents extend what they see, so one workaround in the codebase becomes the
@@ -824,8 +918,10 @@ order of preference:
 1. **Make it impossible.** A type, a single entry point, a module boundary:
    the `*_repo()` factory, the typed `RequiresPostgresBackend`, the one
    markdown sanitizer. Code that cannot express the mistake needs no rule.
-2. **Make CI fail on it.** A contract test, a static guard, or a check in
-   `scripts/verify_syncmap.py` over the diff's added lines. When existing code
+2. **Make CI fail on it.** Preferably a check in `scripts/verify_syncmap.py`
+   over the diff's added lines, or a whole-surface sweep over the running app
+   or a registry — not a pytest guard that reads template, JS or Python source
+   text, which proves only that a string is present. When existing code
    already violates it, a ratchet freezes the existing cases and refuses new
    ones (`tests/test_repository_registry_pg_first_ratchet.py`,
    `scripts/list_untyped_api_routes.py`).
@@ -951,7 +1047,7 @@ takes effect without restarting the container, pod or VM.**
 | What you are adding | Where it lives | How code reads it | How it is set |
 |---|---|---|---|
 | Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`; default in the resolver, in code | `get_value("section", "key", default=...)` from `app/instance_config.py`, **inside the function that uses it**, on every call | `/admin/server-config`, wired in `app/api/admin.py`: declare the key in `_KNOWN_FIELDS` (the panel renders only declared keys and keys the overlay already holds, and the declared kind keeps a numeric or boolean key whose name contains `token`/`secret`/`key` from being masked as a credential); for a new section, add it to `_STATIC_EDITABLE_SECTIONS` **and** classify it in `_SECTION_BASELINE_EFFECT` (an unclassified editable section fails the module import). An on/off/mode knob is a `Switch` in `app/switches.py` instead (`docs/feature-flags.md`) |
-| Secret (password, token, shared signing secret, API key) | the vault: a `system_secrets` row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT`/`DELETE` plus a presence-only `GET`, `require_admin`, the value never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule), and meet every new-endpoint row of the sync-map in `CONTRIBUTING.md`: audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed — "API coverage"), the API reference, and smoke coverage on both backends |
+| Secret (password, token, shared signing secret, API key) | the vault: a `system_secrets` row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT`/`DELETE` plus a presence-only `GET`, `require_admin`, the value never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule), and meet every new-endpoint row of the sync-map in `CONTRIBUTING.md`: audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed — "API coverage"), and the API reference |
 
 Both paths are already live: an overlay save is picked up by every process
 that shares the state disk within seconds (`_overlay_fingerprint`), and a vault row is read from the
@@ -1002,9 +1098,9 @@ exactly the sources it has.
 ### Git commits & pull requests
 - Keep commit messages clean and concise.
 - **AI attribution:** the `Co-Authored-By: Claude …` commit trailer and the standard `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer are accepted — the agent tooling appends them and `main` already carries them. Nothing else advertises AI authorship: not commit subjects or bodies beyond that trailer, not PR titles, not code comments or docs.
-- **A finished PR is ready, not draft — un-drafting is what starts the review.** `gh pr ready <N>` (or opening the PR non-draft) is the trigger for the whole automated pipeline: Devin reviews ready PRs and ignores drafts, so a finished PR parked in draft sits waiting for a verdict that never arrives, and with no verdict there is no approval and no queue entry. It is also a commitment — ready means "this lands as-is once the gates are green", not "someone please glance at this while I keep working", and nobody will come back to ask whether you meant it. Flip it when the change is complete, the `changelog.d/` CHANGELOG fragment is in, and the test lane you owe is green; what the review then finds, you fix on the ready PR.
+- **A finished PR is ready, not draft — un-drafting is what starts the review.** `gh pr ready <N>` (or opening the PR non-draft) is the trigger for the whole automated pipeline: Devin reviews ready PRs and ignores drafts, so a finished PR parked in draft sits waiting for a verdict that never arrives, and with no verdict there is no approval and no queue entry. It is also a commitment — ready means "this lands as-is once the gates are green", not "someone please glance at this while I keep working", and nobody will come back to ask whether you meant it. Flip it when the change is complete, the `changelog.d/` CHANGELOG fragment is in, the test lane you owe is green, and the person you work for has shown they want the change shipped (their intent, not a particular phrase); an agent that cannot tell from what they asked for leaves the PR in draft and asks. What the review then finds, you fix on the ready PR.
 - **Draft is for what is actually unfinished, or what you deliberately do not want merged** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Those are the only reasons. A draft gets no Devin review, no bridge approval and no queue entry, so a PR you want reviewed leaves draft first.
-- **Arm the two switches when you make it ready.** *Autofix* — Claude Code desktop's CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`, which are one switch on this machine) — wakes the session on CI failures, merge conflicts and review comments, so Devin's findings get addressed instead of polled for; outside the desktop app, watch `pulls/<N>/reviews` yourself, since Devin posts as a review and not always as a check. *Auto-merge* — `gh pr merge <N> --merge --auto` — hands the PR to the merge queue the moment the gates are satisfied. One caveat on a PR that already carries an approval from an earlier head (it went back to draft, or took commits after the bridge approved it): the ruleset does not dismiss an approval on push (`dismiss_stale_reviews_on_push: false`) and the bridge withdraws one only when a *later* verdict lists issues, so arming auto-merge there can queue the PR before Devin has analysed what you just pushed. On such a PR, arm it once Devin's status is on the current head.
+- **Arm the two switches when you make it ready.** *Autofix* — Claude Code desktop's CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`, which are one switch on this machine) — wakes the session on CI failures, merge conflicts and review comments, so Devin's findings get addressed instead of polled for; outside the desktop app, run `python3 scripts/dev/pr_next_step.py <N>` (skill `pr-next-step`) after every push, since Devin posts a review only when it has findings and its `Devin Review` commit status is what says it is done. *Auto-merge* — `gh pr merge <N> --merge --auto` — hands the PR to the merge queue the moment the gates are satisfied. The bridge's approval holds only for a head Devin has analysed: a push dismisses it, and it comes back once Devin's `Devin Review` status on the new head is `success` and two minutes old (#3619), so an armed PR cannot reach the queue with a head Devin has not seen.
 - **The chain, end to end:** ready → Devin reviews (typically ~15 min after the PR goes ready) → autofix wakes the session on its comments and you address them → a clean Devin verdict auto-approves an organization member's PR (`.github/workflows/devin-clean-approves.yml`) → armed auto-merge puts the PR in the merge queue, which tests `main` + the PR and merges it. Every link is automatic except addressing the findings: you make it ready, arm the two switches, and answer the review.
 - **A PR answering a client-reported problem carries its tracker ID.** Client reports are tracked outside this repo (Linear, `TEAG-…`); the GitHub issue and the PR are where the engineering lives. Put the identifier in the PR title or body — `Fixes TEAG-123` — in the slot that would otherwise hold `Closes #123`, or in the branch name. Without it the PR never links back, so the client-side issue stays open while the work is merged and nobody can tell what shipped for whom: checked on 2026-09-15, **none of the 50 most recent PRs on this repo was linked to an issue**, because no branch or body had ever carried an identifier. Engineering work nobody outside asked for needs none of this — a GitHub issue is the whole record. The triage rules are in `.claude/skills/agnes-feedback-triage/SKILL.md`.
 - **What lands a ready PR is the merge queue, not a review badge and not a human train.** Since 2026-09-07 `main` has a GitHub merge queue (ruleset *Merge queue on main*: merge-commit method, every entry in a group must be green) and the "require branch up to date" rule is off. To land a ready PR: `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main` + your PR (+ whatever else is queued), runs the required checks — `test` and `docker-build`, which `ci.yml` runs on the `merge_group` event — on that merged result once, and merges. **Never merge `main` into a PR because `main` moved**; the queue does that, and a PR sitting BEHIND is normal. Entry to the queue needs one approving review, evaluated by the queue itself, so ruleset bypass does not help there; for an organization member's PR a clean Devin verdict supplies it automatically (`.github/workflows/devin-clean-approves.yml`, dismissed again by a later Devin review that lists issues), so the gate is CI green + Devin clean, while an outside collaborator's PR needs a human approval and the daily cut PR is approved by `release-cut-approve.yml` (by a person only while its token is missing) — what an agent waits on is Devin's verdict or that named approver, never the badge ([`docs/RELEASING.md`](docs/RELEASING.md) → *Landing PRs through the merge queue*). The hand-driven `Train N: #…` merges are retired: CHANGELOG fragments removed the collisions that made the train's resolution role necessary.

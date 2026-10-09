@@ -14,7 +14,6 @@ increment).
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -326,9 +325,9 @@ class TestModelList:
         r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert r.text.count('href="/semantic-layer/dup"') == 1  # exactly one card for the slug
-        d = c.get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
-        assert d.status_code == 200  # and it is reachable
-        assert "beta_ds" in d.text  # opens the newer row, matching the single card
+        d = _overview(seeded_app, "dup/overview")
+        assert d.status_code == 200
+        assert _names(d.json(), "datasets") == ["beta_ds"]
 
 
 class TestSourceRefFilter:
@@ -540,17 +539,16 @@ class TestSourceRefFilter:
         assert "Defined directly" not in r.text
 
 
+def _overview(seeded_app, path: str, token_key: str = "admin_token"):
+    return seeded_app["client"].get(f"/api/semantic-models/{path}", headers=_auth(seeded_app[token_key]))
+
+
+def _names(body: dict, tab: str) -> list[str]:
+    key = "term" if tab == "glossary" else "name"
+    return [row[key] for row in body[tab]]
+
+
 class TestAModelIdPinsWhichSameSlugRowOpens:
-    """Devin on #2467: a link that names ONE row cannot be built from its slug
-    alone. `_readable_model_by_slug` resolves to the newest same-slug row the
-    caller can read, which is right for a card in a list they were just shown
-    and wrong for the Health tab's orphaned/invalid findings — those name a
-    specific model and carry its `model_id` on the wire for that reason.
-
-    `?model_id=` pins the row. Unlike the class above, these assert on where
-    the request actually LANDS, not on the shell's JavaScript.
-    """
-
     def _two_same_slug_rows(self):
         doc_a = {"semantic_model": [{"name": "older", "datasets": [{"name": "alpha_ds", "fields": []}]}]}
         doc_b = {"semantic_model": [{"name": "newer", "datasets": [{"name": "beta_ds", "fields": []}]}]}
@@ -559,292 +557,134 @@ class TestAModelIdPinsWhichSameSlugRowOpens:
         return older, newer
 
     def test_the_older_row_is_reachable_by_its_id(self, seeded_app):
-        """Without the pin this URL serves `beta_ds` — the other model."""
         older, _ = self._two_same_slug_rows()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
-        )
+        r = _overview(seeded_app, f"dup/overview?model_id={quote(older['id'])}")
         assert r.status_code == 200
-        assert "alpha_ds" in r.text
-        assert "beta_ds" not in r.text
+        assert _names(r.json(), "datasets") == ["alpha_ds"]
+        assert r.json()["model_id"] == older["id"]
 
     def test_no_model_id_keeps_the_newest_row(self, seeded_app):
-        """The browse behaviour every other link on the page relies on is
-        unchanged — the pin is additive, not a new default."""
-        self._two_same_slug_rows()
-        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
+        _, newer = self._two_same_slug_rows()
+        r = _overview(seeded_app, "dup/overview")
         assert r.status_code == 200
-        assert "beta_ds" in r.text
+        assert _names(r.json(), "datasets") == ["beta_ds"]
+        assert r.json()["model_id"] == newer["id"]
 
-    def test_the_tab_strip_carries_the_pin(self, seeded_app):
-        """A pinned page whose own tabs drop the pin loses the row on the
-        first click."""
+    def test_the_page_serves_the_shell_for_a_pinned_row(self, seeded_app):
         older, _ = self._two_same_slug_rows()
         r = seeded_app["client"].get(
-            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
+            f"/semantic-layer/dup?model_id={quote(older['id'])}", headers=_auth(seeded_app["admin_token"])
         )
-        assert f"model_id={quote(older['id'])}" in r.text
+        assert r.status_code == 200
+        assert 'id="agnes-spa"' in r.text
 
     def test_an_id_whose_slug_does_not_match_the_path_is_not_served(self, seeded_app):
-        """The id may only ever pin a row the URL already names — never reach
-        sideways into a different model."""
         self._two_same_slug_rows()
         other = _seed_document("elsewhere", {"semantic_model": [{"name": "x", "datasets": []}]}, source="manual")
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup?model_id={other['id']}", headers=_auth(seeded_app["admin_token"])
-        )
+        path = f"dup?model_id={quote(other['id'])}"
+        assert _overview(seeded_app, f"dup/overview?model_id={quote(other['id'])}").status_code == 404
+        r = seeded_app["client"].get(f"/semantic-layer/{path}", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 404
 
     def test_an_unknown_id_is_a_404_not_a_fall_back_to_the_slug(self, seeded_app):
-        """A finding's row deleted since the report was rendered must say so.
-        Falling back would serve a DIFFERENT model under the name of the one
-        that was asked for — the defect this pin exists to close."""
         self._two_same_slug_rows()
+        assert _overview(seeded_app, "dup/overview?model_id=manual/_/no-such-row").status_code == 404
         r = seeded_app["client"].get(
             "/semantic-layer/dup?model_id=manual/_/no-such-row", headers=_auth(seeded_app["admin_token"])
         )
         assert r.status_code == 404
 
     def test_the_pin_does_not_bypass_read_access(self, seeded_app):
-        """`_can_read_model` still decides. A caller with no grant gets the
-        same 404 the slug path gives them, id or no id."""
         older, _ = self._two_same_slug_rows()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["analyst_token"])
-        )
+        qs = f"model_id={quote(older['id'])}"
+        assert _overview(seeded_app, f"dup/overview?{qs}", "analyst_token").status_code == 404
+        r = seeded_app["client"].get(f"/semantic-layer/dup?{qs}", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 404
 
-    def test_the_detach_toolbar_targets_the_pinned_row_not_the_newest(self, seeded_app):
-        """Devin follow-up on #2467: the detach/re-attach buttons POST
-        `/api/admin/semantic-models/{model_ref}/detach|reattach`, and
-        `_resolve_model` accepts either an id or a slug. Before this, the
-        toolbar always built that URL from the bare slug — on a pinned,
-        duplicate-slug page the confirmation and toolbar state described
-        the OLDER row on screen while the POST would have resolved (via
-        slug) to the NEWER row instead, detaching a model the admin never
-        looked at. The page must instead carry the exact resolved row's id
-        into the toolbar's data attribute, so the client-side JS can target
-        it directly."""
-        older, _ = self._two_same_slug_rows()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 200
-        assert f'data-model-id="{older["id"]}"' in r.text
 
-    def test_the_unpinned_toolbar_still_targets_the_row_actually_shown(self, seeded_app):
-        """No `?model_id=` on the URL — `_readable_model_by_slug` resolves
-        the newest same-slug row and the page renders IT. The toolbar's id
-        must match that row (`newer`), not be left blank: a mutation always
-        targets whatever the page is actually displaying, pinned or not."""
-        _, newer = self._two_same_slug_rows()
-        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert f'data-model-id="{newer["id"]}"' in r.text
-
-    def test_the_detail_pages_object_links_carry_the_pin(self, seeded_app):
-        """Devin review, #2534 follow-on: pinning the model detail page to
-        the OLDER row is not enough on its own — every object link ON that
-        page was still built from the bare slug, so clicking through to a
-        dataset/metric/etc. fell back to `_readable_model_by_slug` (the
-        NEWEST row) regardless of which row the page pinned and rendered."""
-        older, _ = self._two_same_slug_rows()
-        r = seeded_app["client"].get(
-            f"/semantic-layer/dup?model_id={older['id']}", headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 200
-        assert f"/semantic-layer/dup/dataset:alpha_ds?model_id={quote(older['id'])}" in r.text
-
-    def test_the_unpinned_detail_pages_object_links_carry_no_pin(self, seeded_app):
-        """The pin is additive, not invented: a page reached with no
-        `model_id` builds plain object links, same as before this fix —
-        only a caller-supplied pin is threaded forward, never conjured from
-        the row `_readable_model_by_slug` happened to resolve."""
-        self._two_same_slug_rows()
-        r = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert 'href="/semantic-layer/dup/dataset:beta_ds"' in r.text
-
-
-class TestModelDetail:
-    def test_each_tab_renders(self, seeded_app):
+class TestModelPageServesTheSpa:
+    def test_the_page_is_the_spa_shell_with_no_legacy_twin(self, seeded_app):
         _seed_model()
         c = seeded_app["client"]
-        for tab, needle in [
+        headers = _auth(seeded_app["admin_token"])
+        spa = c.get(f"/semantic-layer/{_SLUG}", headers=headers)
+        legacy = c.get(f"/_legacy/semantic-layer/{_SLUG}", headers=headers)
+        assert spa.status_code == 200
+        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
+        assert legacy.status_code == 404
+
+    def test_the_page_paints_the_detail_sheet(self, seeded_app):
+        _seed_model()
+        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["admin_token"]))
+        assert 'class="page-sheet"' in r.text
+
+    def test_unknown_slug_is_404(self, seeded_app):
+        r = seeded_app["client"].get("/semantic-layer/does-not-exist", headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 404
+
+    def test_non_admin_without_a_grant_gets_404(self, seeded_app):
+        _seed_model()
+        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 404
+
+    def test_non_admin_with_a_grant_gets_the_shell(self, seeded_app):
+        row = _seed_model()
+        _grant_model(row["id"])
+        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["analyst_token"]))
+        assert r.status_code == 200
+        assert 'id="agnes-spa"' in r.text
+
+    def test_an_anonymous_visitor_is_sent_to_sign_in(self, seeded_app):
+        _seed_model()
+        r = seeded_app["client"].get(f"/semantic-layer/{_SLUG}", follow_redirects=False)
+        assert r.status_code in (302, 303, 307)
+        assert "/login" in r.headers["location"]
+
+
+class TestModelOverviewTabs:
+    @pytest.mark.parametrize(
+        "tab,needle",
+        [
             ("datasets", "orders"),
             ("metrics", "revenue"),
             ("constraints", "region_filter_required"),
             ("relationships", "orders_to_customers"),
             ("glossary", "ARR"),
-        ]:
-            r = c.get(f"/semantic-layer/{_SLUG}?tab={tab}", headers=_auth(seeded_app["admin_token"]))
-            assert r.status_code == 200, tab
-            assert needle in r.text, f"tab={tab} did not render {needle!r}"
-
-    def test_constraints_severity_header_uses_fast_tooltip_not_title(self, seeded_app):
-        """A7 (issue #1707): the 257-char severity explanation lived in a
-        native `title=` on `<th>Severity</th>` — a 600ms+ OS-controlled show
-        delay, no styling, and prone to clipping in a scrollable ancestor.
-        Converted to the shared `[data-tip]` fast-tooltip (components.css)
-        with `aria-label` carrying the same text (the repo convention —
-        `title` is never used alongside `data-tip`) and a short one-sentence
-        summary; the fuller nuance moved to a note under the table. No
-        `role="note"` on the `<th>` — that would override its implicit
-        `columnheader` role and break screen-reader table navigation."""
+        ],
+    )
+    def test_each_tab_lists_its_objects(self, seeded_app, tab, needle):
         _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=constraints", headers=_auth(seeded_app["admin_token"]))
+        r = _overview(seeded_app, f"{_SLUG}/overview?tab={tab}")
         assert r.status_code == 200
-        body = r.text
-        th_match = re.search(r"<th[^>]*>Severity</th>", body)
-        assert th_match, "Severity <th> not found"
-        th_tag = th_match.group(0)
-        assert "title=" not in th_tag
-        assert 'role="note"' not in th_tag, "role=note would override the <th>'s implicit columnheader role"
-        tip_match = re.search(r'data-tip="([^"]+)"', th_tag)
-        assert tip_match, "Severity <th> is missing data-tip"
-        tip_text = tip_match.group(1)
-        assert len(tip_text) < 160
-        # Soft-enforce: an error never blocks a query, only flips the
-        # validate-query verdict — the copy must not claim otherwise.
-        assert "enforcement is soft" in tip_text
-        aria_match = re.search(r'aria-label="([^"]+)"', th_tag)
-        assert aria_match, "Severity <th> is missing aria-label"
-        assert aria_match.group(1) == tip_text
-        # The fuller nuance (which constraint types are checkable today) now
-        # lives in a short note under the table, not squeezed into the tooltip.
-        assert "statically checkable today" in body
+        assert r.json()["active_tab"] == tab
+        assert needle in _names(r.json(), tab)
 
     def test_default_tab_is_datasets(self, seeded_app):
         _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "orders" in r.text
-
-    def test_unknown_slug_is_404(self, seeded_app):
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/does-not-exist", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-
-    def test_non_admin_without_a_grant_gets_404(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 404
-
-    def test_cross_link_from_dataset_row_to_metrics_tab(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=datasets", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "tab=metrics&amp;q=orders" in r.text
+        assert _overview(seeded_app, f"{_SLUG}/overview").json()["active_tab"] == "datasets"
 
     def test_q_prefilters_the_active_tab(self, seeded_app):
         _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=datasets&q=customers", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "customers" in r.text
-        assert ">orders<" not in r.text
-
-    @staticmethod
-    def _chip_html(body: str) -> str:
-        """Slice out just the filter-chip element, so assertions on its
-        href/classes can't be satisfied by an unrelated `?tab=` link
-        elsewhere on the page (the tab nav, cross-links, ...)."""
-        start = body.index('data-testid="slb-filter-chip"')
-        # back up to the start of the enclosing <div ...>
-        start = body.rindex("<div", 0, start)
-        end = body.index("</div>", start) + len("</div>")
-        return body[start:end]
-
-    def test_active_filter_renders_a_removable_chip(self, seeded_app):
-        """A8 (issue #1707): tabs drop `q` on click with no indication it was
-        ever applied. A removable chip above the table makes the active
-        filter visible; its "x" links to the same tab without `q`. It is now
-        the page's only removable-filter control — the old `Clear`
-        link/search-box combo was redundant with it and was removed."""
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=metrics&q=Orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert 'data-testid="slb-filter-chip"' in r.text
-        chip_html = self._chip_html(r.text)
-        assert "Orders" in chip_html
-        # The remove link must drop `q`, not merely restate it — scoped to
-        # the chip element, not the page (the tab nav also links `?tab=metrics`).
-        assert f'href="/semantic-layer/{_SLUG}?tab=metrics"' in chip_html
-        assert "q=Orders" not in chip_html
-        # The redundant `Clear` control next to the search box is gone.
-        assert ">Clear<" not in r.text
-
-    def test_no_filter_chip_when_q_is_absent(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=metrics", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert 'data-testid="slb-filter-chip"' not in r.text
-
-    def test_filter_chip_escapes_special_characters_in_q(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get(
-            f"/semantic-layer/{_SLUG}?tab=metrics&q=%3Cscript%3Ealert(1)%3C/script%3E",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        assert "<script>alert(1)</script>" not in r.text
-        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r.text
-
-    def test_filter_chip_caps_width_and_ellipsizes_a_long_value(self, seeded_app):
-        """A long `q` must not overflow the chip's fixed-height pill — the
-        value span carries the same max-width + ellipsis guard as the
-        library page's `.fbar-chip__vals` (filter_toolbar.css)."""
-        _seed_model()
-        c = seeded_app["client"]
-        long_q = "x" * 400
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=metrics&q={long_q}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        chip_html = self._chip_html(r.text)
-        assert long_q in chip_html
-        assert "slb-filter-chip__value" in chip_html
-        style_block = r.text[: r.text.index("</style>")]
-        assert "max-width: 22rem" in style_block
-        assert "text-overflow: ellipsis" in style_block
-        assert "white-space: nowrap" in style_block
+        r = _overview(seeded_app, f"{_SLUG}/overview?tab=datasets&q=customers")
+        assert _names(r.json(), "datasets") == ["customers"]
+        assert r.json()["q"] == "customers"
 
     def test_constraints_filter_matches_the_constraints_own_name(self, seeded_app):
-        """Devin #1398: the constraint's own name (the linked first column) must
-        be searchable, not only the metric names it applies to."""
         _seed_model()
-        c = seeded_app["client"]
-        # `region` appears in the constraint name (region_filter_required) but
-        # not in its metrics (["revenue"]); before the fix this returned nothing.
-        r = c.get(f"/semantic-layer/{_SLUG}?tab=constraints&q=region", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "region_filter_required" in r.text
+        r = _overview(seeded_app, f"{_SLUG}/overview?tab=constraints&q=region")
+        assert "region_filter_required" in _names(r.json(), "constraints")
 
     def test_relationships_filter_matches_the_relationships_own_name(self, seeded_app):
-        """Devin #1398: the relationship's own name must be searchable too."""
         _seed_model()
-        c = seeded_app["client"]
-        r = c.get(
-            f"/semantic-layer/{_SLUG}?tab=relationships&q=orders_to_customers",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        assert "orders_to_customers" in r.text
+        r = _overview(seeded_app, f"{_SLUG}/overview?tab=relationships&q=orders_to_customers")
+        assert _names(r.json(), "relationships") == ["orders_to_customers"]
 
     def test_relationship_tab_does_not_link_an_undeclared_dataset(self, seeded_app):
-        """Devin #1398: a relationship side naming a dataset not declared in the
-        document renders as plain text, not a link that 404s — the same guard
-        the object-detail page already applies."""
         doc = {
             "semantic_model": [
                 {
                     "name": "rel",
-                    "datasets": [{"name": "orders", "fields": []}],  # 'ghost' is NOT declared
+                    "datasets": [{"name": "orders", "fields": []}],
                     "relationships": [
                         {"name": "o2g", "from": "orders", "to": "ghost", "from_columns": ["id"], "to_columns": ["id"]}
                     ],
@@ -852,23 +692,13 @@ class TestModelDetail:
             ]
         }
         _seed_document("rel", doc)
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/rel?tab=relationships", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "/semantic-layer/rel/dataset:orders" in r.text  # declared side links
-        assert "dataset:ghost" not in r.text  # undeclared side is plain text, not a link
-        assert "ghost" in r.text  # but is still shown
-        # the dangling target would 404 if it had been linked and clicked
-        assert c.get("/semantic-layer/rel/dataset:ghost", headers=_auth(seeded_app["admin_token"])).status_code == 404
+        rel = _overview(seeded_app, "rel/overview?tab=relationships").json()["relationships"][0]
+        assert rel["from_linkable"] is True
+        assert rel["to_linkable"] is False
+        assert rel["to_name"] == "ghost"
+        assert _overview(seeded_app, "rel/objects/dataset:ghost").status_code == 404
 
     def test_metrics_cross_link_resolves_dataset_name_to_its_source_id(self, seeded_app):
-        """Devin #1398: an imported model binds a metric to a dataset by that
-        dataset's source id, not its friendly name. The per-dataset cross-link
-        (`?tab=metrics&q=<dataset name>`) must resolve name → source so the
-        metric still shows — and the vendor tag is read case-insensitively, so
-        BOTH the canonical `AGNES` and the lower-case `agnes` the skill docs
-        show resolve (the filter reads via the casefolding
-        `agnes_extension_payload`, not the projector's case-sensitive helper)."""
         doc = {
             "semantic_model": [
                 {
@@ -878,7 +708,6 @@ class TestModelDetail:
                         {
                             "name": "gross_revenue",
                             "expression": {"dialects": [{"dialect": "duckdb", "expression": "SUM(amount)"}]},
-                            # canonical upper-case tag the Keboola adapter emits
                             "custom_extensions": [
                                 {"vendor_name": "AGNES", "data": json.dumps({"dataset": "in.c-main.orders"})}
                             ],
@@ -886,7 +715,6 @@ class TestModelDetail:
                         {
                             "name": "net_revenue",
                             "expression": {"dialects": [{"dialect": "duckdb", "expression": "SUM(net)"}]},
-                            # lower-case tag, exactly as the skill docs show it
                             "custom_extensions": [
                                 {"vendor_name": "agnes", "data": json.dumps({"dataset": "in.c-main.orders"})}
                             ],
@@ -896,16 +724,10 @@ class TestModelDetail:
             ]
         }
         _seed_document("imported", doc, source="keboola_metastore")
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/imported?tab=metrics&q=Orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "gross_revenue" in r.text  # AGNES-tagged binding resolves
-        assert "net_revenue" in r.text  # agnes-tagged binding resolves too
+        r = _overview(seeded_app, "imported/overview?tab=metrics&q=Orders")
+        assert sorted(_names(r.json(), "metrics")) == ["gross_revenue", "net_revenue"]
 
     def test_multi_model_document_shows_every_models_objects(self, seeded_app):
-        """Devin #1398: a row declaring more than one semantic_model must show
-        all of their objects (like the read tools flatten), not only the first
-        — including constraints riding a later model's custom_extensions."""
         doc = {
             "semantic_model": [
                 {
@@ -931,137 +753,69 @@ class TestModelDetail:
             ]
         }
         _seed_document("multi", doc)
-        c = seeded_app["client"]
-        ds = c.get("/semantic-layer/multi?tab=datasets", headers=_auth(seeded_app["admin_token"]))
-        assert "alpha" in ds.text and "beta" in ds.text
-        mx = c.get("/semantic-layer/multi?tab=metrics", headers=_auth(seeded_app["admin_token"]))
-        assert "m_alpha" in mx.text and "m_beta" in mx.text
-        # The constraint rides the SECOND model's custom_extensions — proves
-        # model_constraints aggregates across every model, not just the first.
-        cx = c.get("/semantic-layer/multi?tab=constraints", headers=_auth(seeded_app["admin_token"]))
-        assert "c_beta" in cx.text
+        assert _names(_overview(seeded_app, "multi/overview?tab=datasets").json(), "datasets") == ["alpha", "beta"]
+        assert _names(_overview(seeded_app, "multi/overview?tab=metrics").json(), "metrics") == ["m_alpha", "m_beta"]
+        assert _names(_overview(seeded_app, "multi/overview?tab=constraints").json(), "constraints") == ["c_beta"]
 
     def test_shared_slug_drills_into_the_row_the_caller_can_read(self, seeded_app):
-        """Devin #1398: two models can share a slug (unique only per source).
-        The drill-down resolves to the newest row THIS caller can read — not
-        the newest overall — so a card the analyst can see never 404s or opens
-        a row they lack a grant on."""
         doc_a = {"semantic_model": [{"name": "A", "datasets": [{"name": "alpha_ds", "fields": []}]}]}
         doc_b = {"semantic_model": [{"name": "B", "datasets": [{"name": "beta_ds", "fields": []}]}]}
         a = _seed_document("dup", doc_a, source="manual")
-        _seed_document("dup", doc_b, source="ossie_git")  # coexists (different source), newer, no grant
-        _grant_model(a["id"])  # the analyst can read only A
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer/dup", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 200  # would 404 if it resolved B (the newest overall) instead
-        assert "alpha_ds" in r.text
-        assert "beta_ds" not in r.text
+        _seed_document("dup", doc_b, source="ossie_git")
+        _grant_model(a["id"])
+        r = _overview(seeded_app, "dup/overview", "analyst_token")
+        assert r.status_code == 200
+        assert _names(r.json(), "datasets") == ["alpha_ds"]
+        page = seeded_app["client"].get("/semantic-layer/dup", headers=_auth(seeded_app["analyst_token"]))
+        assert page.status_code == 200
 
     @pytest.mark.parametrize("tab", ["datasets", "metrics", "constraints", "relationships", "glossary"])
-    def test_filtered_no_match_renders_nothing_found_not_empty(self, seeded_app, tab):
-        """A3 (issue #1707): a `q` that matches nothing IN A NON-EMPTY
-        collection is a filter collapse, not a genuinely empty collection —
-        the exact distinction the shared `state.panel` vocabulary exists to
-        keep visible. Must render `nothing_found`, never `empty`, with the
-        filter value itself part of the copy (the removable chip above the
-        table also carries it). `_seed_model()` carries one row of every
-        object type, so every tab's universe is non-empty here."""
+    def test_a_filter_that_matches_nothing_leaves_the_tab_count_standing(self, seeded_app, tab):
         _seed_model()
-        c = seeded_app["client"]
-        r = c.get(
-            f"/semantic-layer/{_SLUG}?tab={tab}&q=no_such_thing_at_all",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        assert 'data-state-kind="nothing_found"' in r.text
-        assert 'data-state-kind="empty"' not in r.text
-        assert "no_such_thing_at_all" in r.text
+        body = _overview(seeded_app, f"{_SLUG}/overview?tab={tab}&q=no_such_thing_at_all").json()
+        assert body[tab] == []
+        assert body["counts"][tab] > 0
 
     @pytest.mark.parametrize("tab", ["datasets", "metrics", "constraints", "relationships", "glossary"])
-    def test_unfiltered_empty_collection_renders_empty_not_nothing_found(self, seeded_app, tab):
-        """A3 (issue #1707): a tab with no `q` and zero rows is the collection
-        itself being empty, never a filter collapse. Must render `empty`."""
+    def test_an_empty_collection_counts_zero(self, seeded_app, tab):
         _seed_document(
             "blank", {"semantic_model": [{"name": "blank", "datasets": [], "metrics": [], "relationships": []}]}
         )
-        c = seeded_app["client"]
-        r = c.get(f"/semantic-layer/blank?tab={tab}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert 'data-state-kind="empty"' in r.text
-        assert 'data-state-kind="nothing_found"' not in r.text
+        body = _overview(seeded_app, f"blank/overview?tab={tab}&q=anything").json()
+        assert body[tab] == []
+        assert body["counts"][tab] == 0
 
-    def test_empty_collection_with_a_nonblank_filter_still_renders_empty(self, seeded_app):
-        """A3 follow-up (issue #1707): NOTHING_FOUND is defined as zero matches
-        out of a NON-EMPTY universe. A `q` present against an ALREADY-empty
-        collection (zero datasets regardless of any filter) must still render
-        `empty`, not `nothing_found` — the filter isn't what's to blame here,
-        the collection is. Guards the `counts.<type>` half of the predicate."""
-        _seed_document(
-            "blank", {"semantic_model": [{"name": "blank", "datasets": [], "metrics": [], "relationships": []}]}
-        )
-        c = seeded_app["client"]
-        r = c.get(
-            "/semantic-layer/blank?tab=datasets&q=anything",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        assert 'data-state-kind="empty"' in r.text
-        assert 'data-state-kind="nothing_found"' not in r.text
-
-    def test_whitespace_only_filter_on_empty_collection_still_renders_empty(self, seeded_app):
-        """A3 follow-up (issue #1707): the router only filters on `q.strip()`
-        (a whitespace-only `q` filters nothing), but the template used to
-        branch on the raw, unstripped `q` — so a whitespace `q` against an
-        empty collection rendered `nothing_found` naming a "filter" that
-        never actually ran. Guards the `q.strip()` half of the predicate."""
-        _seed_document(
-            "blank", {"semantic_model": [{"name": "blank", "datasets": [], "metrics": [], "relationships": []}]}
-        )
-        c = seeded_app["client"]
-        r = c.get(
-            "/semantic-layer/blank?tab=datasets&q=%20%20%20",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200
-        assert 'data-state-kind="empty"' in r.text
-        assert 'data-state-kind="nothing_found"' not in r.text
-
-    def test_detach_button_hidden_with_explanatory_note_on_duckdb_backend(self, seeded_app, monkeypatch):
-        """On a DuckDB-backed instance, `detach_semantic_model` raises
-        `RequiresPostgresBackend` (a 501) -- the toolbar must not offer a
-        control that dead-ends there. `seeded_app` runs on DuckDB by
-        default (no monkeypatch needed to prove the DuckDB-backend case)."""
+    def test_detach_is_unavailable_on_the_duckdb_backend(self, seeded_app, monkeypatch):
         import src.repositories as repos
 
         monkeypatch.setattr(repos, "use_pg", lambda: False)
         _seed_model(id="manual/_/imp", slug="imp_retail", source="keboola_metastore")
-        r = seeded_app["client"].get("/semantic-layer/imp_retail", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200, r.text
-        assert 'id="slb-detach-btn"' not in r.text
-        assert "requires the Postgres app-state backend" in r.text
+        body = _overview(seeded_app, "imp_retail/overview").json()
+        assert body["is_imported"] is True
+        assert body["detach_available"] is False
 
-    def test_detach_button_shown_on_pg_backend(self, seeded_app, monkeypatch):
-        """Simulate the PG-backend render without a live Postgres: seed and
-        resolve the row on the (default, DuckDB) test backend, then swap in
-        a lookup that returns that row untouched while `use_pg()` reports
-        True -- isolating the template decision from the actual repo
-        backend selection (which forcing `use_pg()` globally would otherwise
-        route through a real Postgres connection for auth too, per
-        `app.auth.pat_resolver.resolve_token_to_user` -> `users_repo()`)."""
-        import app.web.router as web_router
+    def test_detach_is_available_on_the_pg_backend(self, seeded_app, monkeypatch):
         import src.repositories as repos
-        from app.auth.dependencies import get_current_user
+        from app.services.semantic_model_overview import build_semantic_model_overview
+
+        import app.web.router as web_router
 
         row = _seed_model(id="manual/_/imp2", slug="imp_retail2", source="keboola_metastore")
-        admin_user = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
-        client = seeded_app["client"]
-        client.app.dependency_overrides[get_current_user] = lambda: admin_user
-        monkeypatch.setattr(web_router, "_readable_model_by_slug", lambda slug, user, conn: row)
+        conn = get_system_db()
+        monkeypatch.setattr(web_router, "_readable_model_for_link", lambda slug, model_id, user, conn: row)
         monkeypatch.setattr(repos, "use_pg", lambda: True)
-        r = client.get("/semantic-layer/imp_retail2")
-        assert r.status_code == 200, r.text
-        assert 'id="slb-detach-btn"' in r.text
-        assert "requires the Postgres app-state backend" not in r.text
+        try:
+            overview = build_semantic_model_overview(
+                "imp_retail2",
+                tab="datasets",
+                q="",
+                model_id="",
+                user={"id": "admin1", "email": "admin@test.com", "is_admin": True},
+                conn=conn,
+            )
+        finally:
+            conn.close()
+        assert overview.detach_available is True
 
 
 class TestLibraryEntryPoint:
@@ -1487,46 +1241,6 @@ class TestLibrarySemanticSection:
         body = seeded_app["client"].get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Hand-edited row description." in body
         assert "Retail domain: orders and customers." not in body
-
-
-class TestTheModelFilterAnswersAsYouType:
-    """It was the only search in the app that needed a button press.
-
-    The form is server-side, so the answer cost a page load — while every
-    other search on the platform (the Library, /chats, the Definitions page)
-    filters on input. The rows are all rendered already, so the answer is on
-    the page before the button is pressed.
-    """
-
-    def _get(self, seeded_app, path: str, token: str = "admin_token", **kw):
-        return seeded_app["client"].get(path, headers=_auth(seeded_app[token]), **kw)
-
-    def test_the_form_still_submits_without_js(self, seeded_app):
-        """Progressive enhancement, not a replacement: the GET form and the
-        server's `?q=` stay, so a deep link, a bookmark and a no-JS client
-        behave exactly as before. The button is HIDDEN by the script, not
-        removed from the markup — without JS it is the only way to submit."""
-        _seed_model()
-        body = self._get(seeded_app, f"/semantic-layer/{_SLUG}?tab=metrics").text
-        assert '<form class="slb-filter" method="get"' in body
-        assert 'id="slb-filter-submit"' in body, "the no-JS submit stays in the markup"
-        assert "if (submit) submit.hidden = true;" in body, "…and the script hides it"
-
-    def test_typing_filters_and_keeps_the_url_truthful(self, seeded_app):
-        _seed_model()
-        body = self._get(seeded_app, f"/semantic-layer/{_SLUG}?tab=metrics").text
-        js = body.split("function apply()", 1)[1].split("\n    }", 1)[0]
-        assert "r.hidden = !hit" in js
-        assert "history.replaceState" in js, "typing must not fill history"
-        assert "chip.hidden = !q" in js, (
-            "the chip states the ACTIVE filter — left alone it shows whatever the last page load filtered on"
-        )
-
-    def test_enter_does_not_reload_the_page(self, seeded_app):
-        """Submitting would fetch a state already on screen."""
-        _seed_model()
-        body = self._get(seeded_app, f"/semantic-layer/{_SLUG}?tab=metrics").text
-        assert "form.addEventListener('submit', function (e) { e.preventDefault(); apply(); });" in body
 
 
 def _seed_model_declaring(slug: str, term: str) -> None:

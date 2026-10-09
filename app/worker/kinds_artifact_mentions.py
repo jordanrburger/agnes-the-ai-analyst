@@ -4,6 +4,8 @@ import html
 import logging
 from typing import Any
 
+from src.notification_wording import person_name, row_body
+
 logger = logging.getLogger(__name__)
 
 NO_ACCESS = "no_access"
@@ -66,15 +68,14 @@ def run_mention_delivery(payload: dict) -> None:
         return
 
     recipient = users_repo().get_by_id(recipient_id)
-    sender = _name_of(
-        users_repo().get_by_id(mention["mentioned_by_user_id"]) if mention["mentioned_by_user_id"] else None
-    )
+    sender_user = users_repo().get_by_id(mention["mentioned_by_user_id"]) if mention["mentioned_by_user_id"] else None
+    sender = _name_of(sender_user)
     title = artifact.get("title") or "Untitled"
     body_text, reply_id = _content(mention, thread)
     short = excerpt(body_text)
     link = service().comment_url(artifact, thread["id"], reply_id)
 
-    hint = _hint(sender, title, short, link, artifact["id"], mention["id"])
+    hint = _hint(person_name(sender_user), title, short, link, artifact["id"], mention["id"])
     record_in_inbox(recipient_id, hint)
 
     if mention.get("email_sent_at") is None and smtp_configured() and (recipient or {}).get("email"):
@@ -102,7 +103,8 @@ def _sweep_stale() -> None:
 def _hint(sender: str, title: str, short: str, link: str | None, artifact_id: str, mention_id: str) -> dict:
     return {
         "kind": "artifact_mention",
-        "title": f"{_one_line(sender)} mentioned you in “{_one_line(title)}”",
+        "title": _one_line(title) or "Untitled",
+        "body": row_body("Mentioned you", sender),
         "excerpt": short,
         "url": link,
         "artifact_id": artifact_id,

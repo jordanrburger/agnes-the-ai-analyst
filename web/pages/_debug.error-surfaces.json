@@ -1,0 +1,8 @@
+{
+  "path": "/_debug/error-surfaces",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Only mounted when DEBUG=1, the same as the throw routes beside it; 404 under the gate server's default env."
+  }
+}

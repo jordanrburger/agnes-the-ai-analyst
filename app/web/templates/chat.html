@@ -23,6 +23,8 @@
      rules of equal specificity are meant to win. #}
   <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}" />
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
+  {# The readable body of an approval card (shared with the agent builder). #}
+  <link rel="stylesheet" href="{{ static_url('css/approval_preview.css') }}" />
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
      task starters). #}
   <link rel="stylesheet" href="{{ static_url('css/chat_dashboard.css') }}" />
@@ -35,6 +37,7 @@
   {% if voice_presence is defined and voice_presence %}
   <link rel="stylesheet" href="{{ static_url('css/voice_call.css') }}" />
   <script src="{{ static_url('js/voice_call.js') }}"></script>
+  <script type="application/json" id="ag-voice-config">{{ {'available': voice_state.available if voice_state is defined and voice_state else false, 'ready': voice_state.ready if voice_state is defined and voice_state else false, 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
   {% endif %}
   <script src="{{ static_url('vendor/marked.min.js') }}"></script>
   {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
@@ -100,6 +103,10 @@
          Populated by chat.js (_syncAgentIdentity) from the agent bound at
          session creation; textContent, because the name is user-authored. #}
       <span id="chat-thread-agent" class="cloud-chat-thread-agent" hidden></span>
+      {# Second line for an agent someone else built: whose it is, which of the
+         reader's groups gave access, and a way to see how it is set up. Filled
+         by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
+      <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
@@ -581,6 +588,9 @@
          reader to take an infrastructure claim on faith at the exact moment
          they have no way to check it. A self-hosted product demonstrates that
          by being self-hosted. #}
+      {# Shared agent only (chat.js): whose access the answer uses. Replaces the
+         generic line above for someone else's agent. #}
+      <p class="cld-lede cld-trust" id="chat-trust" hidden></p>
       {% if not home_returning %}
       <p class="cld-lede" id="chat-lede" hidden>
         Ask in plain language. {{ instance_brand_short or 'Agnes' }} reads only what you can
@@ -764,6 +774,9 @@
          thread badge is withheld for the default agent: that is the plain
          chat, and badging the ordinary case is how a badge stops being read. #}
       <div class="cloud-chat-form-actions">
+        {% if voice_presence is defined and voice_presence %}
+        <button type="button" id="chat-call-btn" class="cloud-chat-call-btn" aria-label="Call" hidden>{{ ico.icon('phone', 18) }}</button>
+        {% endif %}
         <button type="button" id="cancel-btn"
                 class="btn btn-danger cloud-chat-stop-btn" hidden>Stop</button>
         {# Circular send button matching the /ask composer (paper pill +
@@ -1222,7 +1235,7 @@
      TEAG-215 follow-up). Runs before chat.js's module import graph, which is
      what matters: a module script always defers to after parsing, same as
      `defer`, so document order here is enough. #}
-  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
+  <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }}; window.AGNES_ARTIFACT_PUBLIC_LINKS = {{ (artifact_public_links is not false) | tojson }};</script>
   {# window.GroundedSelection — a user row copied from an artifact companion
      carries the server's grounded selection block; chat.js shows it as the
      quote chip + the question. Classic script, defined before the module. #}

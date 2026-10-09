@@ -29,8 +29,9 @@ whether that agent takes calls.
 
 ## Calling from the browser
 
-1. Open [Agents](/agents) and choose **Call** on the agent's card. The button
-   appears only on agents that take calls.
+1. Open [Agents](/agents) and choose **Call** on the agent's card, or open a
+   chat with the agent in [Chat](/chat) and choose the phone button beside
+   **Send**. The button appears only on agents that take calls.
 2. The first time, your browser asks for the microphone. Allow it.
 3. You hear it ring, then the agent picks up and greets you.
 4. Talk normally. You can interrupt the agent while it speaks; it stops and
@@ -55,8 +56,9 @@ When the call ends, choose **Open transcript** there to go straight to it.
 
 Your admin may set up one switchboard number that reaches every agent taking
 calls. Every such agent has a four-digit **agent extension** that never
-changes. Dial the switchboard, wait until the line is answered, and type the
-extension on the keypad. If you type nothing, you are asked for the code once;
+changes. Dial the switchboard; as soon as the line is answered it asks for the
+code, and you can type the extension on the keypad right away, even while the
+request is still being spoken. If you type nothing, you are asked once more;
 if you still type nothing, the call ends.
 
 A code that does not lead to an agent you may call is answered "not found",

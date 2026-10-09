@@ -1,0 +1,10 @@
+{
+  "path": "/how-it-works",
+  "status": {
+    "state": "jinja"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

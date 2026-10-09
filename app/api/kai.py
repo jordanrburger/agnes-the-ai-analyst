@@ -1474,6 +1474,10 @@ def _memory_rule_members(
         conn=conn,
         now=getattr(session, "started_at", None),
     )
+    if files:
+        from app.chat.memory_rules import record_session_memory_delivery
+
+        record_session_memory_delivery(session, owner=owner)
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1730,6 +1734,18 @@ _SETTINGS_ARCNAME = ".claude/settings.json"
 
 #: Project-scope MCP config inside the shipped tree.
 _MCP_ARCNAME = ".mcp.json"
+
+_TURN_REQUEST_HOOK_SOURCE = Path(__file__).resolve().parents[1] / "chat" / "turn_request_hook.py"
+_TURN_REQUEST_HOOK_ARCNAME = ".claude/hooks/agnes_turn_request.py"
+_ENGINE_RAIL_ENV = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+
+
+def _engine_rail_hooks() -> dict[str, list[dict[str, Any]]]:
+    command = {"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'}
+    return {
+        "UserPromptSubmit": [{"hooks": [command]}],
+        "SessionStart": [{"matcher": "compact", "hooks": [command]}],
+    }
 
 
 def _marketplace_identity(session: Any, owner: dict[str, Any] | None) -> Any:
@@ -2148,6 +2164,10 @@ def _build_workspace_archive_once(
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    for event, groups in _engine_rail_hooks().items():
+        existing = settings_additions.get(event)
+        settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
+    synthesized[_TURN_REQUEST_HOOK_ARCNAME] = _TURN_REQUEST_HOOK_SOURCE.read_bytes()
     executable_members: frozenset[str] = frozenset()
     if plugin_roots is not None and plugin_roots.members:
         from app.chat.marketplace_payload import plugin_path_hooks
@@ -2172,6 +2192,10 @@ def _build_workspace_archive_once(
         merged = _merged_json_member(template_file.read_bytes() if template_file is not None else None, key, additions)
         if merged is not None:
             synthesized[arcname] = merged
+    if (settings_with_hooks := synthesized.get(_SETTINGS_ARCNAME)) is not None:
+        with_env = _merged_json_member(settings_with_hooks, "env", _ENGINE_RAIL_ENV)
+        if with_env is not None:
+            synthesized[_SETTINGS_ARCNAME] = with_env
     if mcp_servers:
         # A project `.mcp.json` server is untrusted-by-default: the CLI parks it
         # at "Pending approval (run `claude` to approve)" until a human says yes,

@@ -46,6 +46,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
     "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
+    "/api/notifications/{notification_id}/unread": ("notifications unread", "notification_mark_unread"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -72,6 +73,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/v1/wallet/finance/access/usage": ("admin wallet access usage", "wallet_access_overview"),
     "/api/v1/wallet/purchases": ("wallet buy", "wallet_paid_fetch"),
     "/api/v1/wallet/status": ("wallet status", "wallet_status"),
+    "/api/v1/wallet/funding": ("wallet funding", "wallet_funding"),
     "/api/v1/wallet/my/purchases": ("wallet purchases", "wallet_my_purchases"),
     "/api/v1/wallet/services": ("wallet discover", "wallet_discover"),
     "/api/admin/wallet/catalog": ("admin wallet catalog status", "wallet_catalog_status"),
@@ -1205,6 +1207,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/notifications/seen": (
+        "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
+        "so there is no CLI command or MCP tool"
+    ),
+    "/api/notifications/{notification_id}": (
+        "deleting one of your own notifications is a person's inbox housekeeping, reached by "
+        "`agnes notifications delete`; an agent marks an item read instead, so there is no MCP tool"
+    ),
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
         "an agent starts the reindex and does not poll it; the person who asked gets an inbox notification when it ends"
@@ -2148,6 +2158,17 @@ _EXEMPT: dict[str, str] = {
         "one-call reconnaissance in a prompt-injected agent session, not an "
         "agent affordance"
     ),
+    "/api/admin/mcp-tools/{tool_id}": (
+        "read, partial update and delete of one registered MCP tool. CLI-reachable: "
+        "`agnes admin mcp tool list|update|delete`. Deliberately never MCP-exposed: "
+        "`mutating` is the flag that sends a tool through the approval gate, and the "
+        "description and input schema are what the model reads, so a tool an agent "
+        "can call that edits them lets a prompt-injected session switch off its own "
+        "approval card or rewrite what it is told about a tool - the same "
+        "privilege-escalation seam as the standing exemption for admin "
+        "credential-provisioning writes in CONTRIBUTING.md and the source-grant "
+        "exemption above"
+    ),
     "/api/admin/mcp-tools/{tool_id}/projection-map": (
         "names which of a lister tool's columns carry an app's id, URL and "
         "name. The decision is only makeable against the column list a fetch "
@@ -2218,6 +2239,38 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/admin/share-requests": _SHARE_REQUESTS_ADMIN_REASON,
     "/api/admin/share-requests/{request_id}": _SHARE_REQUESTS_ADMIN_REASON,
+    "/api/admin/agents/{agent_id}/share-preview": (
+        "read model for the approval panel on /admin/agents — what one group "
+        "would reach through this agent (owner access intersected with the "
+        "agent's scope), resolved from grants, packages and connections that "
+        "other already-classified endpoints serve individually. It exists so "
+        "the approver sees the whole picture in one call; nothing here is "
+        "reachable only through this route"
+    ),
+    "/api/v1/agents/{agent_id}/reach": (
+        "read model for the About page of an agent someone shared with you on "
+        "/agents — what the agent can reach, phrased for the caller (named items "
+        "the caller could see themselves, a count for the rest). It is resolved "
+        "from grants, packages and connections that other already-classified "
+        "endpoints serve individually, and an agent running a task never needs "
+        "it: the runtime already enforces the same scope. Nothing here is "
+        "reachable only through this route"
+    ),
+    "/api/admin/agents/{agent_id}/sharing-history": (
+        "read model for the agent panel on /admin/agents — the same share "
+        "requests GET /api/admin/share-requests already lists (filterable by "
+        "resource_id), joined with the `agent.share_added` / `agent.share_removed` audit rows the "
+        "activity log already serves. Nothing here is reachable only through "
+        "this route; it exists so the panel can draw one timeline in one call"
+    ),
+    "/api/sharing/{resource_type}/{resource_id}/declines/seen": (
+        "web-only receipt that an agent's owner has seen why an admin declined "
+        "sharing it with a group: the share dialog sends it when it shows the "
+        "decline. It changes nothing about who can use the agent — it only "
+        "clears the declined marker on the owner's own card — so there is no "
+        "scripted use for it, and the decision itself stays readable through "
+        "GET /api/admin/share-requests"
+    ),
     "/api/admin/store/verification-requests": (
         "admin-only read model for the /admin/store moderation hub web "
         "page's 'Verification requests' queue — the grandfathered GET "

@@ -241,6 +241,10 @@ _Avoid_: Publication, page, report (as the name of the thing); artifact (for an 
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
 
+**Artifact audience**:
+Who can open an Artifact beyond its owner, read from the Artifact's own settings and reported next to its sharing state. `everyone` means every signed-in person (instance-wide access) and makes the sharing visibility `workspace` whether or not groups are also granted. `public_link` means anyone holding the link, behind its password and external-access gates; it is never workspace-wide access. With neither, the visibility comes from grants alone: `private` (none) or `shared` (groups or people). A trashed Artifact claims no audience, because only its owner and Admins can open it.
+_Avoid_: Visibility (for the audience; visibility is the grant-derived private/shared/workspace answer)
+
 **Cover image**:
 The picture that stands for an Artifact in link previews on other services and in Library tiles. It is an author cover an Editor uploaded, else one extracted from the head version's own document, else a card Agnes generates from the title and summary, and it is shown at 1200 by 630 pixels. Only a public link without a password shows a preview.
 _Avoid_: Thumbnail (that is the live preview of the page, not an image), preview image (alone), banner
@@ -325,6 +329,10 @@ _Avoid_: Suggestion, candidate, pending item
 Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
 _Avoid_: Moderator, knowledge admin
 
+**Improvement Agent**:
+The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
+_Avoid_: Curator (a person), memory bot, extractor
+
 **Memory Notebook**:
 An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
@@ -380,11 +388,15 @@ The amount, task, expiry and optional per-purchase cap a user gives an agent or 
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:
-The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. Today that is the person whose session the purchase runs in. On a Purchased Access the API reports the Funding User of its current generation.
+The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. It is the person whose session the purchase runs in, or the agent owner when the person runs the agent as an Allowed Spender. On a Purchased Access the API reports the Funding User of its current generation.
 _Avoid_: Payer (that is the wallet address on chain)
 
+**Allowed Spender**:
+A person, or a group of people, the agent owner lets spend from the owner's standing Spending Mandate for that agent. The Allowed Spender's own Spending Mandate is used first; the owner's applies only when they have no active one. The Wallet Purchase and any Purchased Access it buys belong to the spender, the Funding User stays the owner, and the spender sees their own purchases and no balance.
+_Avoid_: Delegate, sub-user, beneficiary
+
 **Access Manager**:
-The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User.
+The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User, and when the access was bought as an Allowed Spender it is the spender.
 _Avoid_: Owner (alone)
 
 **Wallet Purchase**:
@@ -519,12 +531,12 @@ What Agnes tells a person about events that concern them.
 A short note telling one person that something concerning them happened, why they got it, and where to act. It describes the event and never quotes the content behind it; reading it resolves nothing.
 _Avoid_: Alert, message, inbox item
 
-**Notification inbox**:
-A person's own list of Notifications, newest first, with what they have not read yet. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
-_Avoid_: Activity feed, notification center, notification backlog
+**Inbox**:
+A person's own list of Notifications in two tabs, Needs you and Updates, with what they have not read yet. Selecting a Notification opens the page where its work is handled beside the list, so the person acts without leaving the Inbox. Only that person sees it, an agent acting for them cannot, and it keeps Notifications for a limited time; the page where the work lives stays the record.
+_Avoid_: Notification inbox, notifications page, activity feed, notification center, notification backlog
 
 **Needs you**:
-The part of the Notification inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
+The tab of the Inbox holding Notifications whose work still waits on their recipient: an access request to decide, a scheduled agent that failed or asks something, an expiring artifact, live data held for review, an item waiting in an admin queue. A Notification stays there until it is a Handled notification, whether or not it was read, and the bell's number counts these.
 _Avoid_: To-do, action items, tasks, inbox (for this part alone)
 
 **Update**:
@@ -532,16 +544,20 @@ A Notification that asks nothing of its recipient, such as a mention, a share or
 _Avoid_: FYI, activity, feed item
 
 **Handled notification**:
-A Notification whose work is already done, by its recipient or by someone else, such as an access request another admin decided. It stays in the Notification inbox for the record but no longer counts as unread. Handling comes from the work being done, never from reading the Notification.
+A Notification whose work is already done, by its recipient or by someone else, such as an access request another admin decided. It stays in the Inbox for the record but no longer counts as unread. Handling comes from the work being done, never from reading the Notification.
 _Avoid_: Resolved notification, dismissed notification, closed notification
 
 **Admin queue notification**:
-The one Notification each admin keeps for an admin queue with work waiting, such as store submissions to review; an admin queue is one of the decisions waiting on the admin overview. It carries the queue's current count, becomes unread again when the queue grows rather than when it shrinks, and is a Handled notification once the queue is empty.
-_Avoid_: Admin alert, digest, admin task
+The Notification each admin gets for one item waiting in an admin queue, such as a blocked store submission or an open issue report; an admin queue is one of the decisions waiting on the admin overview. It opens that one item, counts once on the bell, and becomes a Handled notification for every admin as soon as any admin handles the item, saying how it ended. It comes back as unread if the item re-enters the queue. Items already waiting when a queue first switched to this behaviour are not announced one by one but summarised in a single backlog Notification per queue, which shrinks as the backlog is worked through and is Handled once none remain.
+_Avoid_: Admin alert, digest, admin task, queue notification
 
 ## Access
 
 Who may reach what in Agnes, and where the groups that decide it come from.
+
+**Grant**:
+Giving a Group access to one resource, such as an agent, a table or a skill. The Access page's action for it is *Grant access*. A share an owner asked for stays a waiting share until an admin grants it.
+_Avoid_: Permission, entitlement, allow-list entry
 
 **Membership Mode**:
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
@@ -610,6 +626,10 @@ _Avoid_: Summarization, truncation, context reset
 **Paused Turn**:
 A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
 _Avoid_: Spend limit, budget exhausted, cancelled turn
+
+**Interrupted Answer**:
+A chat answer that stopped because the server running it restarted or was lost, kept with the part that had been written and marked as interrupted. It is not a failure of the question and it is never sent again by itself; the person asks again. Only an instance that turned on durable chat turns records it this way.
+_Avoid_: Lost answer, crashed turn, failed turn
 
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.

@@ -253,3 +253,41 @@ def test_artifact_chat_enabled_reads_the_nested_switch_per_call(monkeypatch):
     assert ic.artifact_chat_enabled() is False
     monkeypatch.setattr(ic, "load_instance_config", lambda **kw: {"artifacts": {"chat": {"enabled": True}}})
     assert ic.artifact_chat_enabled() is True
+
+
+def _yaml_block(monkeypatch, block):
+    monkeypatch.setattr(ic, "get_value", lambda *k, default=None: block if k == ("artifacts",) else default)
+
+
+def test_deny_forces_the_default_visibility_to_instance(monkeypatch):
+    _yaml_block(monkeypatch, {"external_access": "deny", "default_visibility": "public"})
+    cfg = ic.artifacts_config()
+    assert cfg["external_access"] == "deny"
+    assert cfg["default_visibility"] == "instance"
+
+
+def test_allow_keeps_a_public_default_visibility(monkeypatch):
+    _yaml_block(monkeypatch, {"external_access": "allow", "default_visibility": "public"})
+    assert ic.artifacts_config()["default_visibility"] == "public"
+
+
+def test_the_env_pin_to_deny_also_forces_the_default_visibility(monkeypatch):
+    _yaml_block(monkeypatch, {"external_access": "allow", "default_visibility": "public"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    cfg = ic.artifacts_config()
+    assert cfg["external_access"] == "deny"
+    assert cfg["default_visibility"] == "instance"
+
+
+@pytest.mark.parametrize(
+    "value, pinned", [("allow", "allow"), ("deny", "deny"), ("Deny", None), ("", None), ("x", None)]
+)
+def test_the_env_pin_is_in_force_only_for_exactly_allow_or_deny(monkeypatch, value, pinned):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", value)
+    assert ic.artifacts_external_access_pin() == pinned
+
+
+def test_an_invalid_env_value_does_not_override_the_yaml(monkeypatch):
+    _yaml_block(monkeypatch, {"external_access": "deny"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "maybe")
+    assert ic.artifacts_config()["external_access"] == "deny"

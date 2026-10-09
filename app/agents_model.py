@@ -9,6 +9,7 @@ to derive all of it. One server projection is what stops three answers to
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from app.auth_context import CREDENTIAL_SESSION, AuthContext
@@ -18,6 +19,8 @@ from app.auth_context import CREDENTIAL_SESSION, AuthContext
 # "this credential cannot use a mutating route regardless of ownership" — so
 # one literal, not two that could drift on a rename.
 from app.library_model import REASON_INTERACTIVE_SESSION_REQUIRED
+
+logger = logging.getLogger(__name__)
 
 #: Why a control is unavailable. `default_agent_undeletable` is the 400
 #: `DELETE /api/v1/agents/{id}` answers for the seeded agent.
@@ -99,7 +102,39 @@ def may_manage_agent(row: dict[str, Any], *, uid: str, is_admin: bool) -> bool:
     return is_admin_manageable_system_agent(row)
 
 
-def _ownership(row: dict[str, Any]) -> dict[str, Any]:
+def shared_via_by_agent(uid: str) -> dict[str, dict[str, Any]]:
+    """``{agent_id: {"via_groups": [{id, name}], "via_everyone": bool}}`` for
+    every AGENT grant that reaches ``uid``, in ONE read.
+
+    Built on ``grants_reaching_user`` (the resolver behind
+    ``GET /api/me/effective-access``), so the card and the Profile page name
+    the same groups. ``via_groups`` holds the caller's own groups only, never
+    the Everyone carrier (that audience is ``via_everyone``), sorted by name.
+    Display data: nothing here decides who may run an agent.
+    """
+    from app.resource_types import ResourceType
+    from src.grant_scopes import AUDIENCE_KIND_SCOPE, grants_reaching_user
+
+    out: dict[str, dict[str, Any]] = {}
+    try:
+        rows = grants_reaching_user(uid)
+    except Exception:
+        logger.warning("agents: could not resolve which groups share agents with %s", uid, exc_info=True)
+        return out
+    for g in rows:
+        if g.get("resource_type") != ResourceType.AGENT.value:
+            continue
+        entry = out.setdefault(str(g["resource_id"]), {"via_groups": [], "via_everyone": False})
+        if g.get("audience_kind") == AUDIENCE_KIND_SCOPE:
+            entry["via_everyone"] = True
+        elif not any(v["id"] == g["audience"] for v in entry["via_groups"]):
+            entry["via_groups"].append({"id": g["audience"], "name": g["audience_name"]})
+    for entry in out.values():
+        entry["via_groups"].sort(key=lambda v: (str(v["name"]).lower(), v["id"]))
+    return out
+
+
+def _ownership(row: dict[str, Any], shared: dict[str, Any] | None = None) -> dict[str, Any]:
     """Precedence MUST match the web card's own trailing control
     (`agents.html::agentCard`/`headActionsHtml`, both now driven by this
     field): a row the caller does not own is "shared" REGARDLESS of
@@ -112,7 +147,14 @@ def _ownership(row: dict[str, Any]) -> dict[str, Any]:
     default agent.
     """
     if row.get("mine") is False:
-        return {"kind": "shared", "owner_name": row.get("owner_name")}
+        shared = shared or {}
+        return {
+            "kind": "shared",
+            "owner_name": row.get("owner_name"),
+            "owner_active": row.get("owner_active") is not False,
+            "via_groups": list(shared.get("via_groups") or []),
+            "via_everyone": bool(shared.get("via_everyone")),
+        }
     if row.get("is_default"):
         return {"kind": "default", "owner_name": None}
     return {"kind": "mine", "owner_name": None}
@@ -129,7 +171,7 @@ def _control(*, allowed: bool, reason: str | None, agent_id: str, interactive: b
     }
 
 
-def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
+def build_agent_card(row: dict[str, Any], auth: AuthContext, shared: dict[str, Any] | None = None) -> dict[str, Any]:
     """The card fields for one agent row, for THIS caller's credential."""
     interactive = auth.credential == CREDENTIAL_SESSION
     agent_id = str(row.get("id") or "")
@@ -143,7 +185,7 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
         "role": row.get("role") or "",
         "counts": _counts(row),
         "slug": row.get("slug") or None,
-        "ownership": _ownership(row),
+        "ownership": _ownership(row, shared),
         "management": {
             "edit": _control(
                 allowed=owns,
@@ -161,3 +203,47 @@ def build_agent_card(row: dict[str, Any], auth: AuthContext) -> dict[str, Any]:
             ),
         },
     }
+
+
+def sharing_summaries(
+    agent_ids: list[str], *, actor_is_admin: bool = False, owner_id: str | None = None
+) -> dict[str, dict[str, Any]]:
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import (
+        pending_share_group_ids_by_resource,
+        recently_rejected_group_ids_by_resource,
+        share_approval_required,
+        share_group_ids_by_resource,
+        visibility_from_group_ids,
+    )
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_groups_repo
+
+    if not agent_ids:
+        return {}
+    agent_type = ResourceType.AGENT.value
+    granted = share_group_ids_by_resource(agent_type)
+    pending = pending_share_group_ids_by_resource(agent_type, agent_ids)
+    rejected = recently_rejected_group_ids_by_resource(agent_type, agent_ids, requested_by=owner_id)
+    try:
+        names = {g["id"]: g.get("name") or g["id"] for g in user_groups_repo().list_all() or []}
+    except Exception:
+        logger.warning("agents: group names unreadable; sharing summaries omitted", exc_info=True)
+        return {}
+    names[EVERYONE_TARGET_ID] = "Everyone"
+
+    def labels(ids: set[str]) -> list[str]:
+        return sorted((names.get(g, g) for g in ids), key=lambda n: (n != names[EVERYONE_TARGET_ID], n.lower()))
+
+    approval_required = share_approval_required(agent_type) and not actor_is_admin
+    out: dict[str, dict[str, Any]] = {}
+    for agent_id in agent_ids:
+        got = granted.get(agent_id, set())
+        out[agent_id] = {
+            "visibility": visibility_from_group_ids(got),
+            "groups": labels(got),
+            "pending": labels(pending.get(agent_id, set()) - got),
+            "rejected": labels(rejected.get(agent_id, set()) - got - pending.get(agent_id, set())),
+            "approval_required": approval_required,
+        }
+    return out

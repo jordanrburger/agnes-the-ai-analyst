@@ -752,6 +752,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "wallet_access_overview",
     "wallet_paid_fetch",
     "wallet_status",
+    "wallet_funding",
     "wallet_my_purchases",
     "wallet_discover",
     "wallet_catalog_status",
@@ -1035,6 +1036,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "agent_attention",
     "notifications_list",
     "notification_mark_read",
+    "notification_mark_unread",
     # Owner-wide schedule listing — triple-surface with
     # GET /api/v1/agent-schedules + `agnes agent schedule list`.
     "agent_schedules",
@@ -1488,6 +1490,7 @@ _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ..
                 "wallet_notice",
                 "wallet_paid_fetch",
                 "wallet_status",
+                "wallet_funding",
                 "wallet_my_purchases",
                 "wallet_discover",
                 "wallet_catalog_status",
@@ -1612,6 +1615,7 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
     group_ids = state.get("group_ids") or []
     return {
         "visibility": state.get("visibility"),
+        "audience": state.get("audience"),
         "group_ids": group_ids,
         "groups": [{"id": gid, "name": names_by_id.get(gid, gid)} for gid in group_ids],
         "pending_group_ids": state.get("pending_group_ids") or [],
@@ -2794,6 +2798,21 @@ def register_foundation_tools(
         from app.chat import runner as chat_runner
 
         status, data = await _wallet_call("GET", "/api/v1/wallet/status")
+        return data if status == 200 else chat_runner.wallet_error(status, data)
+
+    @tool(read_only=True)
+    async def wallet_funding(agent_id: str) -> dict:
+        """Show whose Spending Mandate pays for the caller's runs of an agent: `own` (the caller's mandate, with its id), `shared` (the agent owner's budget, with the owner's name and no balance) or `none`. `switched_from` names the caller's own mandate when it lapsed and the shared budget took over. An unknown agent and an agent the caller cannot run both answer `agent_not_found`. Free and read-only.
+
+        Args:
+            agent_id: The agent's id.
+
+        Mirrors ``GET /api/v1/wallet/funding`` and ``agnes wallet funding``. Allowed spenders are set by the agent
+        owner with ``agnes wallet mandate update --spender``; there is no MCP write.
+        """
+        from app.chat import runner as chat_runner
+
+        status, data = await _wallet_call("GET", "/api/v1/wallet/funding", params={"agent_id": agent_id.strip()})
         return data if status == 200 else chat_runner.wallet_error(status, data)
 
     @tool(read_only=True)
@@ -7876,6 +7895,25 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
+    @tool(read_only=False, idempotent=True, title="Update Notification As Unread")
+    async def notification_mark_unread(notification_id: str) -> dict:
+        """Mark one of your notifications as unread again.
+
+        Args:
+            notification_id: The item's ``id`` from ``notifications_list``.
+
+        Returns ``{"id", "read": false}``. Mirrors
+        ``POST /api/notifications/{id}/unread`` and ``agnes notifications unread``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/notifications/{_path_segment(notification_id)}/unread",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
     @tool(read_only=True)
     async def data_apps_list(kind: Literal["", "hosted", "linked"] = "") -> dict:
         """List data apps you can see (RBAC-filtered).
@@ -10651,13 +10689,16 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
 
-        Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+        Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
         "available_groups", "users": [{"user_id", "email", "name",
         "level"}]}`` — ``contribute`` is the Commenter role, ``manage``
         the Editor role; a group or person absent from ``levels``/``users``
-        is a Reader. Mirrors ``GET /api/sharing/artifact/{id}`` and
-        ``agnes artifact share`` (no flags).
+        is a Reader. ``audience`` is ``"everyone"`` when every signed-in
+        account can open it, ``"public_link"`` when anyone with the link can
+        (not workspace access), else null. Mirrors
+        ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
+        (no flags).
         """
         artifact_id = await _artifact_id(artifact_id)
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
