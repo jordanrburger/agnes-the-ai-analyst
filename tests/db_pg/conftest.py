@@ -502,23 +502,7 @@ def _seed_both(state_backend, tmp_path, monkeypatch) -> dict:
     if state_backend == "duckdb":
         from src.db import get_system_db
 
-        admin_row = get_system_db().execute("SELECT id FROM user_groups WHERE name = 'Admin'").fetchone()
-        if admin_row is None:
-            import os as _os
-
-            import src.db as _db
-            import src.db_state_machine as _dsm
-            from src.repositories import use_pg as _use_pg
-
-            raise AssertionError(
-                "DIAG "
-                f"use_pg={_use_pg()} state={_dsm.read_backend_state()} declared={_dsm.is_backend_explicitly_declared()} "
-                f"overlay={_dsm._OVERLAY_PATH} exists={_dsm._OVERLAY_PATH.exists()} "
-                f"env_db={_os.environ.get('DATABASE_URL')!r}/{_os.environ.get('AGNES_DB_URL')!r} "
-                f"data_dir={_os.environ.get('DATA_DIR')!r} schema_version={_db.get_schema_version(_db.get_system_db())} "
-                f"SCHEMA_VERSION={_db.SCHEMA_VERSION} groups={_db.get_system_db().execute('SELECT name FROM user_groups').fetchall()}"
-            )
-        admin_gid = admin_row[0]
+        admin_gid = get_system_db().execute("SELECT id FROM user_groups WHERE name = 'Admin'").fetchone()[0]
     else:
         import sqlalchemy as sa
         from src.db_pg import get_engine
