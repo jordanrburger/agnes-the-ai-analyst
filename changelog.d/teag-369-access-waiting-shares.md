@@ -7,6 +7,7 @@
 
 ### Fixed
 
+- **The "Waiting for approval" block in an opened group always lists every waiting share**, even with a kind, tier or origin filter on, so the "N waiting" chip never scrolls to an empty spot.
 - **A grant from an approved agent share links to Agents**, not to Store submissions, which never held agent shares.
 - **On a phone, the Manage column on Access no longer starts with "They will see:"**, a label left over from a column that was replaced.
 - **On a phone, Access group rows keep the icon, name and ⋯ menu on one line.** A long name used to drop the whole name block under the icon.

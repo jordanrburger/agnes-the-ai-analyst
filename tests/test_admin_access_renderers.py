@@ -876,6 +876,15 @@ class TestAWaitingShareIsSaidButNotCounted:
         assert 'data-wait-jump="g-sales"' in got["two"]
         assert ">2 waiting<" in got["two"]
 
+    def test_the_waiting_block_ignores_the_page_facets(self):
+        """The chip counts every waiting request of the group, so the block it
+        scrolls to must list them all, whatever kind/tier/origin filter is on."""
+        src = access_js()
+        start = src.index("const waitingRows = waitingForGroup(selectedGroup)")
+        end = src.index("// First in the opened group", start)
+        block = src[start:end]
+        assert "facetOn" not in block and "facetHas" not in block and "hits(" not in block
+
     def test_the_asked_line_names_the_person_and_says_how_long_ago(self):
         got = _run(
             "const ago = (m) => new Date(Date.now() - m * 60000).toISOString();"
