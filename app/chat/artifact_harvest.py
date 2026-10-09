@@ -212,9 +212,12 @@ def _touched_since(entry_mtime: float, harvested_at: datetime | None) -> bool:
 _HELPER_SCRIPT_SUFFIXES = frozenset({".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".rb", ".pl", ".ps1", ".bat"})
 
 
+def is_helper_script_name(name: str) -> bool:
+    return os.path.splitext(name.lower())[1] in _HELPER_SCRIPT_SUFFIXES
+
+
 def _is_helper_script(entry: Any) -> bool:
-    name = (getattr(entry, "name", "") or "").lower()
-    return os.path.splitext(name)[1] in _HELPER_SCRIPT_SUFFIXES
+    return is_helper_script_name(getattr(entry, "name", "") or "")
 
 
 def _entry_type(entry: Any) -> str:

@@ -1,0 +1,5 @@
+### Fixed
+- Agent Wallet reconciliation no longer stalls when the blockchain data provider rate-limits `eth_getLogs`. Agnes now tells a rate limit apart from an outage (`provider_rate_limited`), reads the chain block by block through block receipts for the rest of that run (at most 60 blocks and about 35 seconds per run, cursor advanced only over fully verified blocks), and goes back to `eth_getLogs` on the next run. Events found either way are identical, so nothing is posted twice.
+
+### Changed
+- A failed wallet reconciliation scan now keeps the provider's sanitized answer (HTTP status, RPC code and a short message, with URLs, keys and tokens removed) next to the failure code. It appears on the Reconciliation page, the wallet status line, the Needs action item, `GET /api/v1/wallet/overview` (`reconciliation.failure_detail`), `GET /api/v1/wallet/finance/reconciliation` (`current.scan_failure_detail`), the MCP wallet tools and `agnes admin wallet overview|reconciliation`. A rate-limited provider no longer asks an administrator to restore checking.

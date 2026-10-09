@@ -756,6 +756,19 @@ def get_public_url() -> str:
     return _pinned_public_origin()
 
 
+def absolute_http_origin(raw: str | None) -> str:
+    from urllib.parse import urlsplit
+
+    value = (raw or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return value
+    return ""
+
+
 def _pinned_public_origin() -> str:
     """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
 
@@ -765,18 +778,9 @@ def _pinned_public_origin() -> str:
     scheme could hand them a transport the host does not serve. Unset is what
     they already handle, loudly where it matters (``HandoffUnavailable``).
     """
-    from urllib.parse import urlsplit
-
     from app.auth.public_url import pinned_public_base_url
 
-    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
-    try:
-        parts = urlsplit(pinned)
-    except ValueError:
-        return ""
-    if parts.scheme in ("http", "https") and parts.netloc:
-        return pinned
-    return ""
+    return absolute_http_origin(pinned_public_base_url())
 
 
 def get_gws_oauth_credentials() -> dict:
