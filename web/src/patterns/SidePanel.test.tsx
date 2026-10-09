@@ -9,7 +9,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PaneHostContext } from './PaneHost'
+import { InlineSidePanelContext, PaneHostContext } from './PaneHost'
 import { SidePanel } from './SidePanel'
 
 function Harness({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
@@ -290,5 +290,28 @@ describe('SidePanel hosted in a pane', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Record alpha' })
     expect(dialog.style.width).toBe('100%')
     expect(screen.getByTestId('host').querySelector('[data-pane-scrim]')).toBeNull()
+  })
+})
+
+describe('SidePanel inside an inline host', () => {
+  it('renders the subtitle, body and footer in place, with no dialog or second title', () => {
+    render(
+      <InlineSidePanelContext.Provider value>
+        <SidePanel
+          open
+          onOpenChange={() => undefined}
+          title="Agent title"
+          subtitle="Who wants what"
+          footer={<button>Approve</button>}
+        >
+          <p>Body</p>
+        </SidePanel>
+      </InlineSidePanelContext.Provider>,
+    )
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText('Agent title')).toBeNull()
+    expect(screen.getByText('Who wants what')).toBeInTheDocument()
+    expect(screen.getByText('Body')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
   })
 })

@@ -2,7 +2,10 @@ import type { ApiClient } from '../../../api/client'
 import type { NotificationItem } from '../api'
 import { MentionPanel } from './MentionPanel'
 import type { PanelSpec } from './panelFor'
+import { ScheduleAttentionPanel } from './ScheduleAttentionPanel'
 import { SharePanel } from './SharePanel'
+import { ShareRequestPanel } from './ShareRequestPanel'
+import { SharingDecisionPanel } from './SharingDecisionPanel'
 
 export interface KindPanelProps {
   api: ApiClient
@@ -11,9 +14,20 @@ export interface KindPanelProps {
   now: Date
   onMarkRead: (item: NotificationItem) => void
   onViewDetails: (artifactId: string) => void
+  onOpenPage: (item: NotificationItem, href: string) => void
+  onLeave: (href: string) => void
 }
 
-export function KindPanel({ api, item, panel, now, onMarkRead, onViewDetails }: KindPanelProps) {
+export function KindPanel({
+  api,
+  item,
+  panel,
+  now,
+  onMarkRead,
+  onViewDetails,
+  onOpenPage,
+  onLeave,
+}: KindPanelProps) {
   if (panel.name === 'mention') {
     return (
       <MentionPanel
@@ -24,6 +38,42 @@ export function KindPanel({ api, item, panel, now, onMarkRead, onViewDetails }: 
         threadId={panel.threadId}
         openUrl={panel.openUrl}
         now={now}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'share_request') {
+    return (
+      <ShareRequestPanel
+        key={item.id}
+        api={api}
+        item={item}
+        requestId={panel.requestId}
+        onLeave={onLeave}
+      />
+    )
+  }
+  if (panel.name === 'schedule') {
+    return (
+      <ScheduleAttentionPanel
+        key={item.id}
+        api={api}
+        item={item}
+        scheduleId={panel.scheduleId}
+        onOpenPage={onOpenPage}
+        onMarkRead={onMarkRead}
+      />
+    )
+  }
+  if (panel.name === 'sharing') {
+    return (
+      <SharingDecisionPanel
+        key={item.id}
+        api={api}
+        item={item}
+        agentId={panel.agentId}
+        kind={panel.kind}
+        onOpenPage={onOpenPage}
         onMarkRead={onMarkRead}
       />
     )

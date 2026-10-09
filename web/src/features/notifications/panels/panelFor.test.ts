@@ -15,6 +15,29 @@ describe('threadIdFromUrl', () => {
   })
 })
 
+describe('panelFor kinds', () => {
+  it('opens the review for an agent share request in the admin queue only', () => {
+    const base = { kind: 'admin_queue', url: '/x', target_id: 'r1' }
+    expect(panelFor({ ...base, target_type: 'agent_share_requests' })).toEqual({
+      name: 'share_request',
+      requestId: 'r1',
+    })
+    expect(panelFor({ ...base, target_type: 'store_submissions' })).toBeNull()
+  })
+
+  it('opens native panels for scheduled attention and the owner sharing notices', () => {
+    expect(panelFor({ kind: 'agent_schedule_attention', url: '/x', target_id: 's1' })).toEqual({
+      name: 'schedule',
+      scheduleId: 's1',
+    })
+    expect(panelFor({ kind: 'agent_share_changed', url: '/x', target_id: 'a1' })).toEqual({
+      name: 'sharing',
+      agentId: 'a1',
+      kind: 'agent_share_changed',
+    })
+  })
+})
+
 describe('panelFor', () => {
   it('opens a mention panel only when the artifact and the thread are known', () => {
     const url = 'https://reader.example.com/p/s/review#rv-thread-th_1'
