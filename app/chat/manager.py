@@ -2151,7 +2151,7 @@ class ChatManager:
     async def _terminate_within_deadline(self, sandbox_id: str | None) -> bool | None:
         try:
             return await asyncio.wait_for(
-                self._terminate_sandbox_verified(sandbox_id), timeout=agent_run_cancel.TEARDOWN_DEADLINE_S
+                self._terminate_sandbox_verified(sandbox_id), timeout=agent_run_cancel.teardown_deadline_seconds()
             )
         except TimeoutError:
             logger.warning("cancel teardown: terminating sandbox %s exceeded its deadline", sandbox_id)

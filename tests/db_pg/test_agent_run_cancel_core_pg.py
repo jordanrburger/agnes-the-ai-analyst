@@ -808,7 +808,7 @@ def test_a_confirmation_that_cannot_get_the_row_in_time_fails_and_the_run_stays_
     env.runs.request_cancel("run_1", "u_owner")
     claim = env.runs.hold_unresolved_cancel("run_1", "chat_1", "turn_1")
     assert claim is not None
-    monkeypatch.setattr(agent_runs_pg, "CANCEL_LOCK_TIMEOUT_MS", 200)
+    monkeypatch.setattr(agent_runs_pg, "cancel_lock_timeout_ms", lambda: 200)
     with pytest.raises(sa.exc.OperationalError):
         env.runs.confirm_cancel("run_1")
     claim.release()

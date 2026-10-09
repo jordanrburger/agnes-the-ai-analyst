@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 SWEEP_BATCH = 50
 TARGETED_SIGNAL_ATTEMPTS = 3
 SIGNAL_TIMEOUT_S = 30
-TEARDOWN_DEADLINE_S = 20
+DEFAULT_TEARDOWN_DEADLINE_SECONDS = 20
 
 SIGNAL_DELIVERED = "delivered"
 SIGNAL_FORWARDED = "forwarded"
@@ -32,6 +32,19 @@ CONTROL_CANCEL = "cancel"
 CONTROL_CANCEL_TEARDOWN = "cancel_teardown"
 
 _WORKER_STATUS = {"done": "completed", "failed": "failed"}
+
+
+def teardown_deadline_seconds() -> float:
+    from app.instance_config import get_value
+
+    raw = get_value("agents", "agent_run_cancel_teardown_deadline_seconds", default=DEFAULT_TEARDOWN_DEADLINE_SECONDS)
+    if raw is None or isinstance(raw, bool):
+        return float(DEFAULT_TEARDOWN_DEADLINE_SECONDS)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return float(DEFAULT_TEARDOWN_DEADLINE_SECONDS)
+    return value if value > 0 else float(DEFAULT_TEARDOWN_DEADLINE_SECONDS)
 
 
 def _runs() -> Any:

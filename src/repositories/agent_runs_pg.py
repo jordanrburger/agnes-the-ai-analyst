@@ -84,7 +84,7 @@ LEGACY_AGENT_JOB_KIND = "agent_response"
 CHAT_TRIGGER_KIND = "chat"
 
 CANCEL_RETRY_BASE_S = 30
-CANCEL_LOCK_TIMEOUT_MS = 5000
+DEFAULT_CANCEL_LOCK_TIMEOUT_MS = 5000
 CANCEL_RETRY_MAX_S = 600
 _CANCEL_LOCK_ATTEMPTS = 3
 _CANCELLED_RUN_FIELDS = (
@@ -625,6 +625,23 @@ def _close_reaped_run(
     run_status, fields = terms
     closed = close_run_with_fallback_on(conn, run["id"], run_status, {**fields, "finished_at": now})
     row["run_status"] = closed.status if closed is not None else None
+
+
+def cancel_lock_timeout_ms() -> int:
+    from app.instance_config import get_value
+
+    raw = get_value("agents", "agent_run_cancel_lock_timeout_ms", default=DEFAULT_CANCEL_LOCK_TIMEOUT_MS)
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+    return value if value > 0 else DEFAULT_CANCEL_LOCK_TIMEOUT_MS
+
+
+def set_cancel_lock_timeout(conn: Any) -> None:
+    conn.execute(sa.text(f"SET LOCAL lock_timeout = {cancel_lock_timeout_ms()}"))
 
 
 class CancelClaim:
@@ -1199,14 +1216,14 @@ class AgentRunsPgRepository:
 
     def confirm_cancel(self, run_id: str) -> bool:
         with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(CANCEL_LOCK_TIMEOUT_MS)}"))
+            set_cancel_lock_timeout(conn)
             return confirm_cancel_on(conn, run_id, datetime.now(UTC))
 
     def confirm_cancels_for_session(self, session_id: str) -> int:
         if not session_id:
             return 0
         with self._engine.begin() as conn:
-            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(CANCEL_LOCK_TIMEOUT_MS)}"))
+            set_cancel_lock_timeout(conn)
             res = conn.execute(
                 sa.text(
                     "UPDATE agent_runs SET cancel_confirmed_at = :now WHERE session_id = :s "
@@ -1220,7 +1237,7 @@ class AgentRunsPgRepository:
         conn = self._engine.connect()
         try:
             trans = conn.begin()
-            conn.execute(sa.text(f"SET LOCAL lock_timeout = {int(CANCEL_LOCK_TIMEOUT_MS)}"))
+            set_cancel_lock_timeout(conn)
             found = conn.execute(
                 sa.text(
                     "SELECT 1 FROM agent_runs WHERE id = :id AND session_id = :s AND turn_id = :t "

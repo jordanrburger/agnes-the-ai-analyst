@@ -1040,7 +1040,7 @@ def test_a_destroy_hanging_past_the_deadline_releases_the_claim_and_leaves_the_r
             released.append(True)
 
     monkeypatch.setattr(agent_run_cancel, "hold_unresolved_cancel", lambda run_id, session_id, turn_id: _Held())
-    monkeypatch.setattr(agent_run_cancel, "TEARDOWN_DEADLINE_S", 0.05)
+    monkeypatch.setattr(agent_run_cancel, "teardown_deadline_seconds", lambda: 0.05)
 
     class HangingProvider(VerifyingProvider):
         async def destroy(self, *, sandbox_id) -> None:
@@ -1056,3 +1056,20 @@ def test_a_destroy_hanging_past_the_deadline_releases_the_claim_and_leaves_the_r
     assert released == [True]
     assert sessions == []
     assert mgr._repo.get_session(session.id).sandbox_id == "sbx-hang"
+
+
+def test_a_changed_deadline_and_lock_timeout_take_effect_without_a_restart(monkeypatch):
+    from app import instance_config
+    from src.repositories import agent_runs_pg
+
+    values = {"agent_run_cancel_teardown_deadline_seconds": 7, "agent_run_cancel_lock_timeout_ms": 1234}
+    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: values.get(keys[-1], default))
+    assert agent_run_cancel.teardown_deadline_seconds() == 7
+    assert agent_runs_pg.cancel_lock_timeout_ms() == 1234
+    values["agent_run_cancel_teardown_deadline_seconds"] = 9
+    values["agent_run_cancel_lock_timeout_ms"] = 99
+    assert agent_run_cancel.teardown_deadline_seconds() == 9
+    assert agent_runs_pg.cancel_lock_timeout_ms() == 99
+    values.clear()
+    assert agent_run_cancel.teardown_deadline_seconds() == 20
+    assert agent_runs_pg.cancel_lock_timeout_ms() == 5000
