@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import re
 import subprocess
@@ -45,6 +46,7 @@ class Verdict(StrEnum):
 class State(StrEnum):
     MERGED = "merged"
     CLOSED = "closed"
+    DRAFT_TO_SHIP = "draft-to-ship"
     DRAFT = "draft"
     CONFLICTS = "conflicts"
     CI_FAILED = "ci-failed"
@@ -137,6 +139,7 @@ class Signals:
     head_ref: str = ""
     default_branch: str = "main"
     parent_pr: int | None = None
+    ship_intent: bool = False
 
     @property
     def devin_on_head(self) -> DevinStatus | None:
@@ -273,14 +276,22 @@ RULES: tuple[Rule, ...] = (
         "Closed without merging. Nothing to do unless it was closed by mistake.",
     ),
     Rule(
+        State.DRAFT_TO_SHIP,
+        Verdict.ACT,
+        lambda s, now: s.is_draft and s.ship_intent,
+        "Draft, and you judged that the person you work for wants this change shipped. Once the change is "
+        "complete and its lane is green: gh pr ready {n}. From then on the chain can merge it with no further "
+        "human step.",
+    ),
+    Rule(
         State.DRAFT,
         Verdict.ESCALATE,
         lambda s, now: s.is_draft,
         "Draft: no Devin review, no approval, no queue. Marking it ready starts a chain that can end in a merge "
-        "with no further human step, so it is the decision to ship. Run gh pr ready {n} only when the change is "
-        "complete, its lane is green, and the person you work for has shown they want this change shipped. If you cannot "
-        "tell that from what they asked for, leave it in draft and ask them: 'PR #{n} is complete. Shall I mark it ready? "
-        "It then merges once Devin and CI are green.'",
+        "with no further human step, so it is the decision to ship. If what the person you work for asked for "
+        "shows they want this change shipped, run this command again with --ship. If you cannot tell, leave it "
+        "in draft and ask them: 'PR #{n} is complete. Shall I mark it ready? It then merges once Devin and CI "
+        "are green.'",
     ),
     Rule(
         State.CONFLICTS,
@@ -801,10 +812,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("pr", type=int)
     parser.add_argument("--repo", default=None, help="owner/name; defaults to the current checkout's repository")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--ship",
+        action="store_true",
+        help="the person you work for has shown they want this change shipped; a draft then gets ACT gh pr ready",
+    )
     args = parser.parse_args(argv)
     try:
         repo = args.repo or _gh("repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner").strip()
-        signals = collect(repo, args.pr)
+        signals = dataclasses.replace(collect(repo, args.pr), ship_intent=args.ship)
     except SignalsUnavailable as exc:
         message = f"ESCALATE [signals-unavailable] PR #{args.pr}\nCould not read the PR's signals ({exc}). Do not wait."
         print(
