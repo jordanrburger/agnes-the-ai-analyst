@@ -66,6 +66,7 @@
       '    <button type="button" class="share-dialog__x" data-share-close aria-label="Close">&times;</button>' +
       '  </div>' +
       '  <p class="share-dialog__subject"></p>' +
+      '  <p class="share-dialog__expect" hidden></p>' +
       '  <div class="share-dialog__loading">Loading groups…</div>' +
       '  <div class="share-dialog__groups"></div>' +
       '  <p class="share-dialog__note" hidden></p>' +
@@ -79,6 +80,7 @@
     els = {
       root: root,
       subject: root.querySelector('.share-dialog__subject'),
+      expect: root.querySelector('.share-dialog__expect'),
       loading: root.querySelector('.share-dialog__loading'),
       groups: root.querySelector('.share-dialog__groups'),
       note: root.querySelector('.share-dialog__note'),
@@ -129,6 +131,7 @@
     els.save.disabled = true;
     els.save.textContent = 'Save';
     delete els.save.dataset.busy;
+    els.expect.hidden = true;
     els.subject.innerHTML = 'Choose who can use <b></b>.';
     els.subject.querySelector('b').textContent = opts.title || 'this item';
 
@@ -152,6 +155,10 @@
       var declined = {};
       (out[1].declined || []).forEach(function (d) { declined[d.group_id] = d; });
       var isAgent = opts.resourceType === 'agent';
+      if (isAgent) {
+        els.expect.textContent = 'An admin reviews each new group. Approval also covers changes you make to this agent later.';
+        els.expect.hidden = false;
+      }
       // Agent-only: an admin approves each NEW group (the caller says so via
       // `approvalRequired`, or the sharing state does). A draft is flagged
       // because recipients see it as one.
@@ -234,6 +241,9 @@
         // the dialog no longer clears it (SA-04).
         if (isAgent && declined[g.id] && !cb.checked) els.groups.appendChild(declinedLine(declined[g.id], g.id, opts));
       });
+      // Groups an admin added that this caller is not in: shown, never
+      // editable. They carry no checkbox, so a save leaves them as they are.
+      if (isAgent) (out[1].locked_groups || []).forEach(function (lg) { els.groups.appendChild(lockedRow(lg)); });
       if (isAgent && !opts.isAdmin) {
         var scope = document.createElement('p');
         scope.className = 'share-dialog__scope';
@@ -257,6 +267,24 @@
     });
   }
 
+  function lockedRow(lg) {
+    var row = document.createElement('div');
+    row.className = 'share-dialog__grp share-dialog__grp--locked';
+    row.dataset.lockedGroupId = lg.group_id;
+    var ico = document.createElement('span');
+    ico.className = 'share-dialog__lock';
+    ico.innerHTML = LOCK_SVG;
+    var name = document.createElement('span');
+    name.textContent = lg.name;
+    var hint = document.createElement('span');
+    hint.className = 'share-dialog__grp-hint';
+    hint.textContent = 'Added by an admin \u00b7 only an admin can remove it';
+    row.appendChild(ico);
+    row.appendChild(name);
+    row.appendChild(hint);
+    return row;
+  }
+
   var MONTHS_LOCALE = function () { return document.documentElement.lang || 'en'; };
   function fmtDate(iso) {
     var d = new Date(iso);
@@ -277,7 +305,7 @@
 
   function agentNoteLines(opts) {
     var lines = [];
-    if (opts.approvalRequired) lines.push("An admin approves each new group. You'll get a notification when they decide.");
+    if (opts.approvalRequired) lines.push("You'll get a notification when an admin decides.");
     lines.push("People in these groups can chat with this agent and read how it's set up. They can't change it.");
     lines.push('It answers with your data access, limited to what you attached.');
     if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. People you share it with will see it as a draft.' });

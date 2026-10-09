@@ -687,7 +687,7 @@ describe('Review panel', () => {
     mount()
     await listRows()
     const row = bodyRows().find((r) => r.textContent?.includes('Finance'))!
-    await userEvent.click(within(row).getByText('12 people'))
+    await userEvent.click(within(row).getByText('12 people besides Dana'))
     const panel = await screen.findByRole('dialog')
     expect(within(panel).getByText('Monthly close checker')).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
@@ -700,7 +700,9 @@ describe('Review panel', () => {
 
   it('opens the review for #request-<id>, and says when it was already decided', async () => {
     mount({}, 'request-r2')
-    expect(await screen.findByText('Nothing changes for Sales')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Sales gets the agent · no new data or connections'),
+    ).toBeInTheDocument()
   })
 
   it('says so when the linked request was already decided', async () => {
@@ -728,7 +730,7 @@ describe('Review panel', () => {
       Array.from(lines.querySelectorAll('.rd-ln'), (l) => l.getAttribute('data-testid')),
     ).toEqual(['line-who', 'line-login', 'line-change'])
     expect(within(lines).getByTestId('line-who')).toHaveTextContent(
-      'Who12 people in Finance, and anyone added later',
+      'Who12 people besides Dana in Finance, and anyone added later',
     )
     expect(within(lines).getByTestId('line-login')).toHaveTextContent(
       'Whose loginTracker runs as Dana. Finance can do there what Dana can.',
@@ -987,10 +989,10 @@ describe('Review panel', () => {
 
   it('Low state: one success box in place of the lines and the new list', async () => {
     mount()
-    const panel = await openReview('Sales', 'Nothing changes for Sales')
+    const panel = await openReview('Sales', 'Sales gets the agent · no new data or connections')
     expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'low')
     expect(within(panel).getByTestId('review-ok')).toHaveTextContent(
-      '4 people. They already have all 2 things it uses, under their own logins. Read-only.',
+      '4 people besides Dana. They already have all 2 things it uses, under their own logins. Read-only.',
     )
     expect(within(panel).queryByText('If you approve')).toBeNull()
     expect(within(panel).queryByTestId('review-new')).toBeNull()
@@ -1183,7 +1185,9 @@ describe('Review panel', () => {
     const panel = await openFinance()
     await userEvent.click(within(panel).getByRole('button', { name: /^Also waiting/ }))
     await userEvent.click(within(panel).getByRole('button', { name: /^Sales/ }))
-    expect(await screen.findByText('Nothing changes for Sales')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Sales gets the agent · no new data or connections'),
+    ).toBeInTheDocument()
   })
 
   it('shows the most recent past decline with its reason', async () => {
@@ -1217,7 +1221,9 @@ describe('Review panel', () => {
     expect(await within(panel).findByText('Knowledge: Ledger, Close checklist')).toBeInTheDocument()
     // The pill and Who line still come from the list's row.
     expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'review')
-    expect(within(panel).getByTestId('line-who')).toHaveTextContent('12 people in Finance')
+    expect(within(panel).getByTestId('line-who')).toHaveTextContent(
+      '12 people besides Dana in Finance',
+    )
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeEnabled()
   })
 
@@ -1243,14 +1249,52 @@ describe('Deciding', () => {
     await approve(panel)
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith('r1', 'approve'))
     expect(decided[0]).toMatchObject({ id: 'r1', body: { decision: 'approve' } })
-    expect(toasts).toContain(
-      'Finance can now use “Monthly close checker”. Dana gets a notification.',
+    // The outcome shows as a strip in the drawer, not as a toast over its buttons.
+    expect(toasts).toEqual([])
+    expect(await screen.findByTestId('review-notice')).toHaveTextContent(
+      'Finance approved · Next for this agent: Sales (1 left)',
     )
-    expect(await screen.findByText('Nothing changes for Sales')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Sales gets the agent · no new data or connections'),
+    ).toBeInTheDocument()
     panel = await screen.findByRole('dialog')
     await approve(panel)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(bodyRows()).toHaveLength(4)
+  })
+
+  it('says in the panel and in the dialog that approval covers later changes', async () => {
+    mount()
+    const panel = await openFinance()
+    expect(within(panel).getByTestId('approval-scope')).toHaveTextContent(
+      'Approval also covers changes Dana makes to this agent later.',
+    )
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve…' }))
+    const dialog = await findConfirm()
+    expect(within(dialog).getByTestId('approval-scope')).toHaveTextContent(
+      'Approval also covers changes Dana makes to this agent later.',
+    )
+  })
+
+  it('focuses the reason when Decline opens, and Ctrl+Enter submits it', async () => {
+    mount()
+    const panel = await openFinance()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Decline…' }))
+    const dialog = await findConfirm()
+    const reason = within(dialog).getByRole('textbox')
+    await waitFor(() => expect(reason).toHaveFocus())
+    await userEvent.keyboard('Not now{Control>}{Enter}{/Control}')
+    await waitFor(() =>
+      expect(decided[0]).toMatchObject({ id: 'r1', body: { decision: 'reject', note: 'Not now' } }),
+    )
+  })
+
+  it('focuses the typed-confirmation field when a high-risk approval opens', async () => {
+    mount()
+    const panel = await openReview('Everyone', 'If you approve')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Approve for everyone…' }))
+    const dialog = await findConfirm()
+    await waitFor(() => expect(within(dialog).getByRole('textbox')).toHaveFocus())
   })
 
   it('the confirm dialog repeats the panel’s lines, so the numbers match', async () => {

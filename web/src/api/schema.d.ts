@@ -38516,6 +38516,13 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** LockedGroupOut */
+        LockedGroupOut: {
+            /** Group Id */
+            group_id: string;
+            /** Name */
+            name: string;
+        };
         /**
          * MCPCatalogEntryResponse
          * @description One catalog entry (``src/mcp_catalog_data.json``) merged with live
@@ -43929,6 +43936,8 @@ export interface components {
             levels?: {
                 [key: string]: string;
             } | null;
+            /** Locked Groups */
+            locked_groups?: components["schemas"]["LockedGroupOut"][] | null;
             /** Pending Group Ids */
             pending_group_ids?: string[];
             /** Resource Id */
