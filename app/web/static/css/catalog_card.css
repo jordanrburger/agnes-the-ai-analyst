@@ -170,7 +170,8 @@
 .cc-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Height matches the toolbar's other controls (`.fbar__search input`,
-   `.fbar-select select`, `.fbar-filter__btn`, `.fbar-toggle` — all 38px), so a
+   `.fbar-select select`, `.fbar-toggle` — all 38px; the Filter trigger is the
+   quieter 32px design-system button, centred in the row), so a
    primary action sitting beside the search field or an input doesn't read as
    a smaller, secondary control. The radius is the shared `--ds-radius-btn`,
    which every other labelled button in the product also wears — a toolbar CTA

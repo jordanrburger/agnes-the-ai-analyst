@@ -1,5 +1,5 @@
 import { createFileRoute, useLocation } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { ArtifactsFiltersPage } from '../features/artifacts-filters/ArtifactsFiltersPage'
 import {
   nextSearch,
@@ -23,8 +23,11 @@ function ArtifactsFiltersRoute() {
   const legacy =
     params.has('tag') ||
     params.has('live') ||
+    params.has('keyword') ||
+    params.has('new') ||
     params.get('status') === 'final' ||
     params.get('status') === 'draft'
+  const openNew = useRef(params.get('new') === '1').current
   const rewrite = legacy ? JSON.stringify(nextSearch(search)) : null
   useEffect(() => {
     if (rewrite) navigate({ search: JSON.parse(rewrite) as FiltersSearch, replace: true })
@@ -35,6 +38,8 @@ function ArtifactsFiltersRoute() {
       search={search}
       currentUserId={bootstrap.user.id}
       isAdmin={bootstrap.user.is_admin}
+      instanceSettings={bootstrap.artifacts}
+      openNewArtifact={openNew}
       onSearch={(next, options) =>
         navigate({
           search: nextSearch(next),
