@@ -21027,6 +21027,14 @@
             "title": "Allowed Templates",
             "type": "array"
           },
+          "egress_warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Warnings",
+            "type": "array"
+          },
           "max_turns_ceiling": {
             "title": "Max Turns Ceiling",
             "type": "integer"
