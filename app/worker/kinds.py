@@ -1352,24 +1352,23 @@ def _run_agent_response(payload: dict) -> dict:
     completion = run_result.get("completion")
     if status == "failed":
         raise agent_outcome.AgentRunFailed(str(error), answer=run_result.get("answer"), completion=completion)
-    unavailable = _tools_unavailable_for_run(payload)
-    if unavailable:
-        result["tools_unavailable"] = unavailable
-    return agent_outcome.AgentRunResult(result or {}, completion=completion)
+    toolset = _toolset_for_run(payload, run_result["chat_id"])
+    return agent_outcome.AgentRunResult({**(result or {}), **toolset}, completion=completion)
 
 
-def _tools_unavailable_for_run(payload: dict) -> list[dict]:
-    from src.agent_tool_preflight import tools_unavailable_to_caller
+def _toolset_for_run(payload: dict, chat_id: str) -> dict:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
     from src.repositories import agents_repo
 
     try:
         agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
-        return tools_unavailable_to_caller(agent, payload.get("owner_user_id")) if agent else []
+        return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
     except Exception:
         logger.warning(
-            "could not resolve the tools withheld from the caller of agent %s", payload.get("agent_id"), exc_info=True
+            "could not read the tool snapshot of the run of agent %s", payload.get("agent_id"), exc_info=True
         )
-        return []
+        return failed_snapshot("api")
 
 
 def _flush_usage_accumulator() -> None:
@@ -2099,12 +2098,6 @@ def _run_next_action_mining(payload: dict) -> dict:
     from app.worker.kinds_next_action_mining import run_next_action_mining
 
     return run_next_action_mining(payload)
-
-
-def _run_corporate_memory_import(payload: dict) -> dict:
-    from app.worker.kinds_corporate_memory import run_corporate_memory_import
-
-    return run_corporate_memory_import(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -2889,15 +2882,6 @@ def register_all_kinds() -> None:
             # a DuckDB-backed instance, so registering unconditionally is safe.
             name="next-action-mining",
             handler=_run_next_action_mining,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=300,
-        )
-    )
-    register_kind(
-        JobKind(
-            name="corporate-memory-import",
-            handler=_run_corporate_memory_import,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

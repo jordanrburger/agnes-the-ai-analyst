@@ -87,7 +87,7 @@ def _caller(*, agent_id="a1", session_id="s1", user_id="u1", funding="u1", human
     return WalletCaller(
         user_id=user_id,
         agent_id=agent_id,
-        funding_user_id=funding,
+        spender_user_id=funding,
         human=human,
         session_id=session_id,
         turn_id=None,

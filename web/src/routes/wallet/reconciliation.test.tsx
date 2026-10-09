@@ -213,6 +213,37 @@ describe('reconciliation', () => {
     ).toBeInTheDocument()
   })
 
+  it('says a rate-limited provider is retried and shows its answer as plain text', async () => {
+    const answer = 'eth_getLogs: HTTP 429; RPC -32011; <b>request limit reached</b>'
+    renderAt(PAGE, {
+      [RECONCILIATION_API]: () =>
+        json({
+          ...RECONCILIATION,
+          current: {
+            ...RECONCILIATION.current,
+            reconciliation_status: 'delayed',
+            scan_failure: 'provider_rate_limited',
+            scan_failure_detail: answer,
+            scan_failed_at: '2026-10-03T15:20:00Z',
+          },
+        }),
+    })
+    const now = await screen.findByRole('region', { name: 'Now' })
+    expect(
+      within(now).getByText(
+        /the blockchain data provider is limiting Agnes's requests; Agnes retries automatically/,
+      ),
+    ).toBeInTheDocument()
+    const detail = within(now).getByText(answer)
+    expect(detail.querySelector('b')).toBeNull()
+  })
+
+  it('shows no scan error line when the last scan succeeded', async () => {
+    renderAt(PAGE)
+    const now = await screen.findByRole('region', { name: 'Now' })
+    expect(within(now).queryByText('Last scan error')).toBeNull()
+  })
+
   it('shows the difference and when the chain was read', async () => {
     renderAt(PAGE)
     const now = await screen.findByRole('region', { name: 'Now' })

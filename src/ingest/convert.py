@@ -184,6 +184,12 @@ DOCLING_SUFFIXES = frozenset({".docx", ".pptx"})
 #: than a refusal naming the file.
 _OOXML_SUFFIXES = frozenset({".docx", ".pptx", ".xlsx"})
 
+_OOXML_MAX_MEMBERS = 20_000
+
+_OOXML_MAX_MARKUP_BYTES = 64 * 1024 * 1024
+
+_OOXML_BINARY_PART_MARKERS = ("/media/", "/embeddings/")
+
 #: Separator written between PDF pages.
 PAGE_BREAK = "\n\n---\n\n"
 
@@ -407,6 +413,31 @@ DETERMINISTIC_ERROR_CLASSES = frozenset(
         ERROR_CLASS_INGEST_ERROR,
     }
 )
+
+
+def _refuse_oversized_ooxml(path: Path, filename: str, suffix: str) -> None:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ConversionError(filename, f"unreadable OOXML archive: {exc}") from exc
+    if len(members) > _OOXML_MAX_MEMBERS:
+        raise ConversionError(
+            filename, f"OOXML archive holds {len(members)} parts, over the {_OOXML_MAX_MEMBERS} limit"
+        )
+    if suffix == ".xlsx":
+        return
+    markup_bytes = sum(
+        member.file_size
+        for member in members
+        if not any(marker in f"/{member.filename}" for marker in _OOXML_BINARY_PART_MARKERS)
+    )
+    if markup_bytes > _OOXML_MAX_MARKUP_BYTES:
+        raise ConversionError(
+            filename,
+            f"OOXML archive expands to {markup_bytes // (1024 * 1024)} MiB of markup, "
+            f"over the {_OOXML_MAX_MARKUP_BYTES // (1024 * 1024)} MiB limit",
+        )
 
 
 class ConversionError(RuntimeError):
@@ -969,6 +1000,8 @@ def convert_to_markdown(
     # the same answer this line gives for free.
     if suffix in _OOXML_SUFFIXES and not zipfile.is_zipfile(path):
         raise ConversionError(filename, f"not an OOXML archive — a '{suffix}' must be a zip package")
+    if suffix in _OOXML_SUFFIXES:
+        _refuse_oversized_ooxml(path, filename, suffix)
 
     rescue = ""
     if suffix in PASSTHROUGH_SUFFIXES or (not suffix and declared in _PASSTHROUGH_MIMES):

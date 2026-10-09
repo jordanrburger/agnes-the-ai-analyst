@@ -1549,21 +1549,59 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
 
 
+def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("voice")
+    if not isinstance(patch, dict) or not patch.get("switchboard_number"):
+        return
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+    from src.voice.enrolment import normalize_e164
+
+    try:
+        number = normalize_e164(str(patch["switchboard_number"]))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="voice.switchboard_number must be an E.164 phone number"
+        ) from exc
+    try:
+        owner = agent_voice_settings_repo().by_twilio_number(number)
+    except RequiresPostgresBackend:
+        return
+    if owner is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "voice.switchboard_number is already an agent's own phone number; "
+                "clear that agent's number first or pick another switchboard number"
+            ),
+        )
+
+
 def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("agents")
     if patch is None:
         return
     if not isinstance(patch, dict):
         raise HTTPException(status_code=422, detail="agents must be an object")
-    unknown = sorted(k for k in patch if k != "run_start_deadline_seconds")
+    editable = (
+        "run_start_deadline_seconds",
+        "agent_run_cancel_lock_timeout_ms",
+        "agent_run_cancel_teardown_deadline_seconds",
+    )
+    unknown = sorted(k for k in patch if k not in editable)
     if unknown:
         raise HTTPException(
             status_code=422,
             detail=(
-                f"agents.{unknown[0]} cannot be changed here; only agents.run_start_deadline_seconds is. "
-                "The rest of agents is set in instance.yaml."
+                f"agents.{unknown[0]} cannot be changed here; only {', '.join('agents.' + k for k in editable)} "
+                "can. The rest of agents is set in instance.yaml."
             ),
         )
+    for key in editable[1:]:
+        cancel_value = patch.get(key)
+        if cancel_value is not None and (
+            isinstance(cancel_value, bool) or not isinstance(cancel_value, int) or cancel_value < 1
+        ):
+            raise HTTPException(status_code=422, detail=f"agents.{key} must be a whole number, 1 or more")
     value = patch.get("run_start_deadline_seconds")
     if value is None:
         return
@@ -2407,6 +2445,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "agent_runtime",
     "knowledge",
     "agents",
 )
@@ -2437,7 +2476,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
     "agents": (
-        "only agents.run_start_deadline_seconds; the agents.inbound_triggers switch stays locked "
+        "only agents.run_start_deadline_seconds, agents.agent_run_cancel_lock_timeout_ms and "
+        "agents.agent_run_cancel_teardown_deadline_seconds; the agents.inbound_triggers switch stays locked "
         "and _validate_agents_section refuses everything else"
     ),
 }
@@ -2470,7 +2510,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
-    "agents": (("run_start_deadline_seconds",),),
+    "agents": (
+        ("run_start_deadline_seconds",),
+        ("agent_run_cancel_lock_timeout_ms",),
+        ("agent_run_cancel_teardown_deadline_seconds",),
+    ),
 }
 
 
@@ -2632,6 +2676,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "agent_runtime": "live",
     "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
@@ -3293,6 +3338,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every run, so a save applies without a restart."
             ),
         },
+        "agent_run_cancel_lock_timeout_ms": {
+            "kind": "int",
+            "default": 5000,
+            "hint": (
+                "Milliseconds a cancel escalation or a stop confirmation waits for an agent run's "
+                "database row before giving up. The cancellation then stays requested and the sweep "
+                "retries it. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "agent_run_cancel_teardown_deadline_seconds": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Seconds a cancel escalation may spend destroying and verifying a sandbox while it "
+                "holds the run's database row. Past it the escalation is abandoned, the run stays "
+                "requested with its sandbox reference kept, and the sweep retries. Read on every "
+                "call, so a save applies without a restart."
+            ),
+        },
     },
     "query": {
         "max_sql_bytes": {
@@ -3314,6 +3378,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
                 "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
                 "Read on every request; a save applies without a restart."
+            ),
+        },
+    },
+    "agent_runtime": {
+        "file_link_ttl_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": (
+                "Seconds a signed link to an agent-produced file stays valid "
+                "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
+                "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
+                "to the next link without a restart."
             ),
         },
     },
@@ -3911,6 +3987,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": "E.164 number that places the phone-number verification call. Empty turns phone-number enrolment off.",
         },
+        "switchboard_number": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "E.164 Twilio number that answers as the switchboard: callers type an agent's four-digit "
+                "extension. Its Twilio webhook is the same incoming URL as an agent's number. Empty turns it off."
+            ),
+        },
         "connect_timeout_s": {
             "kind": "int",
             "default": 5,
@@ -4284,6 +4368,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "A sync call still answers in-line when the turn finishes in time. OFF keeps the "
                 "previous path. Takes effect for runs created after the change; runs already "
                 "started finish on the path they began on."
+            ),
+        },
+        "agent_run_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_run_cancel", False),
+            "hint": (
+                "Agent run cancel: the run's starter, the agent owner for runs under the owner's "
+                "permissions, and Admins can request a stop of an agent run from the API, the CLI "
+                "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
+                "process and worker runs a release with the cancellation core."
             ),
         },
         "stack_auto_membership": {
@@ -7088,6 +7182,7 @@ def update_server_config(
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
+    _validate_voice_switchboard_number(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
@@ -16807,12 +16902,14 @@ async def admin_download_store_submission_bundle(
             zf.write(f, arcname)
     buf.seek(0)
 
+    from app.api.chat_session_files import _attachment_headers
+
     safe_name = (sub.get("name") or "bundle").replace("/", "_")
     filename = f"{safe_name}-{submission_id[:8]}.zip"
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=_attachment_headers(filename),
     )
 
 

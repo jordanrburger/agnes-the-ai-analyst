@@ -116,6 +116,15 @@ def test_row_policy_hint_names_the_packages_and_is_empty_without_any():
     assert "viewer" in text
 
 
+def test_row_policy_hint_for_a_linked_app_does_not_offer_viewer_identity():
+    from src.data_apps.packages import row_policy_hint
+
+    text = row_policy_hint(["pkg_detail"], linked=True)
+    assert "pkg_detail" in text
+    assert "data_identity='viewer'" not in text
+    assert "Agnes does not run this app" in text
+
+
 def test_broad_share_confirmation_detail_leads_with_the_policy_packages():
     import json
 
