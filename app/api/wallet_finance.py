@@ -103,11 +103,11 @@ _CSV_COLUMNS = (
     "kind",
     "response_size",
     "response_sha256",
-    "export_filters",
-    "export_as_of",
     "spent_by_user_id",
     "spent_by_email",
     "spent_by_name",
+    "export_filters",
+    "export_as_of",
 )
 _EXPLORERS = {"base": "https://basescan.org", "base-sepolia": "https://sepolia.basescan.org"}
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -647,11 +647,11 @@ def _csv_record(row: dict[str, Any], export_filters: str, as_of: str) -> list[An
         view["kind"],
         view["response_size"],
         view["response_sha256"],
-        export_filters,
-        as_of,
         row["spent_by_user_id"],
         row["spent_by_email"],
         row["spent_by_name"],
+        export_filters,
+        as_of,
     ]
 
 

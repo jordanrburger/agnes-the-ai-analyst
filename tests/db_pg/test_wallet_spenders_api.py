@@ -174,6 +174,7 @@ def test_history_shows_the_owner_every_purchase_and_a_spender_only_their_own(sha
     created = _create(env, spenders=[SPENDER])
     mandate = wallet_repo().get_mandate(created["id"])
     own = _purchase_as(env, mandate, "owner1")
+    wallet_repo().mark_released(own["id"], "test")
     shared = _purchase_as(env, mandate, "other1")
     owner_page = env["client"].get(f"{API}/my/purchases", headers=env["owner"]).json()
     assert {p["purchase_id"] for p in owner_page["purchases"]} == {own["id"], shared["id"]}
