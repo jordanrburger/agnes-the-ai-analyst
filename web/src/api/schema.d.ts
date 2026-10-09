@@ -19458,6 +19458,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/preferences/language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Preferred Language
+         * @description The caller's preferred language. It sets the language of the phone-number verification call and of voice calls with agents.
+         */
+        get: operations["get_preferred_language_api_me_preferences_language_get"];
+        /**
+         * Set Preferred Language
+         * @description Set or clear the caller's preferred language. Null clears it, so calls fall back to the browser language or the phone number's country.
+         */
+        put: operations["set_preferred_language_api_me_preferences_language_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/setup-code": {
         parameters: {
             query?: never;
@@ -41034,6 +41058,14 @@ export interface components {
             as_user?: string | null;
             /** Sql */
             sql?: string | null;
+        };
+        /**
+         * PreferredLanguage
+         * @description The caller's preferred language: `cs`, `en`, or null when not set.
+         */
+        PreferredLanguage: {
+            /** Language */
+            language?: ("cs" | "en") | null;
         };
         /**
          * PreviewAgentRequest
@@ -83476,6 +83508,100 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_preferred_language_api_me_preferences_language_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferredLanguage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_preferred_language_api_me_preferences_language_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferredLanguage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreferredLanguage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -81,6 +81,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "wallet_notice_settings": ["user_id"],
     "voice_call_transcript_chunks": ["call_id", "seq"],
     "agent_voice_settings": ["agent_id"],
+    "user_preferences": ["user_id"],
     "agent_voice_extensions": ["extension"],
     "user_phone_pins": ["user_id"],
     "voice_dtmf_failures": ["call_sid", "kind", "seq"],

@@ -34866,6 +34866,28 @@
         "title": "PolicyPreviewRequest",
         "type": "object"
       },
+      "PreferredLanguage": {
+        "description": "The caller's preferred language: `cs`, `en`, or null when not set.",
+        "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cs",
+                  "en"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          }
+        },
+        "title": "PreferredLanguage",
+        "type": "object"
+      },
       "PreviewAgentRequest": {
         "description": "The draft template to try out. Body only \u2014 a template carries no data\naccess of its own, and the preview must not invent any.",
         "properties": {
@@ -105668,6 +105690,126 @@
         "summary": "Set Phone Pin",
         "tags": [
           "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/preferences/language": {
+      "get": {
+        "description": "The caller's preferred language. It sets the language of the phone-number verification call and of voice calls with agents.",
+        "operationId": "get_preferred_language_api_me_preferences_language_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferredLanguage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Preferred Language",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Set or clear the caller's preferred language. Null clears it, so calls fall back to the browser language or the phone number's country.",
+        "operationId": "set_preferred_language_api_me_preferences_language_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferredLanguage"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferredLanguage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Preferred Language",
+        "tags": [
+          "me-preferences"
         ]
       }
     },
