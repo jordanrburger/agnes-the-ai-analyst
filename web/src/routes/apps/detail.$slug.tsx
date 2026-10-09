@@ -39,6 +39,7 @@ function DataAppDetailRoute() {
     <DetailPage<DataAppDetail>
       query={query}
       header={(app) => ({
+        eyebrow: 'Data app',
         title: app.name,
         subtitle: app.effective_description || '',
         back: { href: '/library?section=data_app', label: 'All apps' },
