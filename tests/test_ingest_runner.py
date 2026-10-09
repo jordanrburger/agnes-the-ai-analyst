@@ -501,3 +501,86 @@ def test_corrupt_xlsx_is_rejected_with_a_plain_reason(e2e_env, tmp_path):
     reason = corpus_files_repo().get(file_id)["processing_detail"]["reason"]
     assert "Failed to open zip" not in reason
     assert ".xlsx" in reason
+
+
+def _seed_chunks(corpus_id: str, file_id: str) -> None:
+    from src.repositories import corpus_chunks_repo
+
+    corpus_chunks_repo().add_many(
+        [
+            {
+                "corpus_id": corpus_id,
+                "file_id": file_id,
+                "ordinal": 0,
+                "text": "old price list: widget costs 10",
+                "section_path": "",
+            }
+        ]
+    )
+    assert len(corpus_chunks_repo().list_for_file(file_id)) == 1
+
+
+def test_rejected_ingest_clears_previously_indexed_chunks(e2e_env, tmp_path):
+    from src.ingest.retrieval import search
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo
+
+    corpus_id = _new_corpus("ing-stale-rej")
+    doc = tmp_path / "prices.docx"
+    doc.write_bytes(b"PK\x03\x04\x00\x00 not really a docx")
+    file_id = _add_file(corpus_id, "prices.docx", "docx", str(doc))
+    _seed_chunks(corpus_id, file_id)
+
+    assert ingest_file(file_id) == "rejected"
+    assert corpus_chunks_repo().list_for_file(file_id) == []
+    assert not any(r["file_id"] == file_id for r in search([corpus_id], "widget"))
+
+
+def test_needs_review_ingest_clears_previously_indexed_chunks(e2e_env, tmp_path):
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-stale-nr")
+    csv = tmp_path / "empty.csv"
+    csv.write_text("a,b\n", encoding="utf-8")
+    file_id = _add_file(corpus_id, "empty.csv", "csv", str(csv))
+    _seed_chunks(corpus_id, file_id)
+
+    assert ingest_file(file_id) == "needs_review"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "needs_review"
+    assert corpus_chunks_repo().list_for_file(file_id) == []
+
+
+def test_vision_pending_ingest_clears_previously_indexed_chunks(e2e_env, tmp_path, monkeypatch):
+    from src.ingest import vision
+
+    monkeypatch.setattr(vision, "transcribe_image", lambda path, *, ext: vision.VisionResult(None, "unconfigured"))
+    from src.ingest.runner import ingest_file
+    from src.repositories import corpus_chunks_repo
+
+    corpus_id = _new_corpus("ing-stale-pend")
+    img = tmp_path / "pic.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n fake")
+    file_id = _add_file(corpus_id, "pic.png", "png", str(img))
+    _seed_chunks(corpus_id, file_id)
+
+    assert ingest_file(file_id) == "pending"
+    assert corpus_chunks_repo().list_for_file(file_id) == []
+
+
+def test_status_is_still_recorded_when_clearing_chunks_fails(e2e_env, tmp_path, monkeypatch):
+    import src.ingest.runner as runner_mod
+    from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+    corpus_id = _new_corpus("ing-stale-fail")
+    doc = tmp_path / "prices.docx"
+    doc.write_bytes(b"PK\x03\x04\x00\x00 not really a docx")
+    file_id = _add_file(corpus_id, "prices.docx", "docx", str(doc))
+
+    def _boom(self, file_id):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(type(corpus_chunks_repo()), "delete_for_file", _boom)
+
+    assert runner_mod.ingest_file(file_id) == "rejected"
+    assert corpus_files_repo().get(file_id)["processing_status"] == "rejected"
