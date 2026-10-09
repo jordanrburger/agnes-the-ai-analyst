@@ -41,6 +41,13 @@ def _load_and_render_history_body() -> str:
     return js[start:end]
 
 
+def _real_upload_line_splitter() -> str:
+    js = _read()
+    start = js.index("  const _UPLOAD_LINE =")
+    end = js.index("  function _announceUpload()")
+    return js[start:end] + "\nconst ChatAttachments = { splitUploadLines };\n"
+
+
 def _node(script: str) -> dict:
     node = shutil.which("node")
     if not node:
@@ -88,7 +95,8 @@ def _node(script: str) -> dict:
         "const _syncArtifactStarterChips = () => 0;\n"
         "let lastAssistantArticle = null;\n"
         "let lastUserText = '';\n"
-        "const ChatAttachments = { splitUploadLines: (t) => ({ rest: t.replace(/^\\[Attached [^\\n]*\\]\\n?/gm, '') }) };\n"
+        + _real_upload_line_splitter()
+        + "\n"
         "const renderedMessages = [];\n"
         "const renderMessage = (m) => renderedMessages.push(m);\n"
         "const currentUserEmail = 'u@x';\n"
@@ -288,3 +296,27 @@ def test_a_superseded_empty_switch_does_not_clear_after_agents_loaded_either():
     )
     assert res["events"] == ["hideCapabilities", "paint"], "must not clear/render onto the newer conversation"
     assert res["result"] == {"ok": True, "error": None, "count": 0, "superseded": True}
+
+
+def test_a_reloaded_attachment_only_turn_keeps_its_text_for_ask_again_and_skips_recall():
+    res = _node(
+        """
+        const raw = '[Attached file: uploads/deck.pptx \u2014 read it from your working directory before answering.]';
+        loadAndRenderHistory('c1', { prefetched: [{ role: 'user', content: raw }] })
+          .then(() => process.stdout.write(JSON.stringify({ lastUserText, _promptHistory })));
+        """
+    )
+    assert res["lastUserText"].startswith("[Attached file: uploads/deck.pptx")
+    assert res["_promptHistory"] == []
+
+
+def test_a_reloaded_turn_with_text_and_file_recalls_only_the_typed_text():
+    res = _node(
+        """
+        const raw = 'Summarize this\\n\\n[Attached file: uploads/deck.pptx \u2014 read it from your working directory before answering.]';
+        loadAndRenderHistory('c1', { prefetched: [{ role: 'user', content: raw }] })
+          .then(() => process.stdout.write(JSON.stringify({ lastUserText, _promptHistory })));
+        """
+    )
+    assert "[Attached file" in res["lastUserText"]
+    assert res["_promptHistory"] == ["Summarize this"]

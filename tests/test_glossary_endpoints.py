@@ -153,3 +153,50 @@ def test_unified_search_drops_glossary_hits_the_principal_cannot_read(seeded_app
     assert hit_ids(None) >= {"t-hr"}
     assert "t-hr" not in hit_ids(glossary_term_filter(principal))
     assert "t-retail" in hit_ids(glossary_term_filter(principal))
+
+
+def test_a_projected_term_is_scoped_to_the_model_it_was_projected_from(seeded_app):
+    import json
+
+    from src.repositories import glossary_repo, semantic_model_repo
+    from src.semantic.projection import project_document
+
+    doc = {
+        "semantic_model": [
+            {
+                "name": "retail",
+                "datasets": [],
+                "custom_extensions": [
+                    {
+                        "vendor_name": "AGNES",
+                        "data": json.dumps({"glossary": [{"term": "ARR", "definition": "Annual recurring revenue."}]}),
+                    }
+                ],
+            }
+        ]
+    }
+    semantic_model_repo().upsert(
+        id="manual/_/retail",
+        slug="retail",
+        name="retail",
+        description="retail",
+        document="version: '0.2.0.dev0'\nsemantic_model:\n  - name: retail\n    datasets: []\n",
+        document_json={"semantic_model": [{"name": "retail", "datasets": []}]},
+        spec_version="0.2.0.dev0",
+        content_hash="h-retail",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
+    project_document(doc, source="manual", source_ref=None)
+    (term,) = [t for t in glossary_repo().list(limit=100) if t["term"] == "ARR"]
+    assert term.get("model_uuid") is None
+
+    blocked = _as_principal(seeded_app, _agent_principal(set()))
+    assert blocked.get(f"/api/glossary/{term['id']}").status_code == 404
+    assert term["id"] not in {t["id"] for t in blocked.get("/api/glossary").json()["terms"]}
+
+    allowed = _as_principal(seeded_app, _agent_principal({"manual/_/retail"}))
+    assert allowed.get(f"/api/glossary/{term['id']}").status_code == 200

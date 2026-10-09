@@ -1031,6 +1031,8 @@ def update_table(
             typer.echo(f"Warning: data app {warning['slug']} is shared in owner identity", err=True)
         if warnings and data.get("hint"):
             typer.echo(data["hint"], err=True)
+        if data.get("data_app_share_check") == "failed":
+            typer.echo("Warning: could not check which shared data apps this policy affects", err=True)
         return
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)

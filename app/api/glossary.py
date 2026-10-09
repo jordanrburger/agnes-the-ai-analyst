@@ -37,6 +37,12 @@ def with_definition_text(term: dict) -> dict:
     return {**term, "definition_text": render_plain(term.get("definition"), html_source=stores_html(term))}
 
 
+def _projected_model_id(term: dict) -> Optional[str]:
+    term_id = str(term.get("id") or "")
+    head, sep, _slug = term_id.rpartition("/")
+    return head if sep and head.count("/") >= 2 else None
+
+
 def glossary_term_filter(user: dict) -> Optional[Callable[[dict], bool]]:
     if not isinstance(user, PRINCIPAL_TYPES):
         return None
@@ -45,13 +51,17 @@ def glossary_term_filter(user: dict) -> Optional[Callable[[dict], bool]]:
     decisions: dict[str, bool] = {}
 
     def visible(term: dict) -> bool:
-        model_uuid = term.get("model_uuid")
-        if not model_uuid:
+        explicit = term.get("model_uuid")
+        model_id = explicit or _projected_model_id(term)
+        if not model_id:
             return True
-        if model_uuid not in decisions:
-            model = semantic_model_repo().get(model_uuid)
-            decisions[model_uuid] = model is not None and _can_read_model(user, model, None)
-        return decisions[model_uuid]
+        if model_id not in decisions:
+            model = semantic_model_repo().get(model_id)
+            if model is None:
+                decisions[model_id] = not explicit
+            else:
+                decisions[model_id] = _can_read_model(user, model, None)
+        return decisions[model_id]
 
     return visible
 

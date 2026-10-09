@@ -113,6 +113,8 @@ class EngineFilesUnavailable(Exception):
 
 SEMANTIC_TOPLEVEL = "semantic"
 
+OUTPUTS_SUBFOLDER_PREFIX = "outputs/"
+
 _SYNTHESIZED_TOPLEVEL = frozenset({SEMANTIC_TOPLEVEL, ".mcp.json"})
 
 
@@ -257,6 +259,8 @@ async def fetch_engine_listing(
                     if depth == 0 and name in _template_entries:
                         continue
                     if kind == "dir":
+                        if path.startswith(OUTPUTS_SUBFOLDER_PREFIX):
+                            continue
                         if depth + 1 < _MAX_DEPTH:
                             queue.append((path, depth + 1))
                         else:

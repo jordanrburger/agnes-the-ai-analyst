@@ -12360,7 +12360,7 @@ def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[s
         risks = broad_share_risks_for_table(table_id)
     except Exception:
         logger.warning("data app share-risk lookup failed for table %s", table_id, exc_info=True)
-        return {}
+        return {"data_app_share_check": "failed"}
     if not risks:
         return {}
     for risk in risks:

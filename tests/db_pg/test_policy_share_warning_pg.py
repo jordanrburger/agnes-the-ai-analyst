@@ -151,3 +151,4 @@ def test_lookup_failure_does_not_break_the_save(env, monkeypatch):
     )
     assert r.status_code == 200, r.text
     assert "data_app_share_warnings" not in r.json()
+    assert r.json()["data_app_share_check"] == "failed"

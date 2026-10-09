@@ -109,6 +109,9 @@ def missing_package_grants(package_ids: list[str], group_ids: list[str]) -> dict
     return missing
 
 
+_RISK_SCAN_LIMIT = 100000
+
+
 def broad_share_risks_for_table(table_id: str) -> list[dict[str, Any]]:
     from src.data_apps.identity import data_identity_of
     from src.grant_scopes import group_ids_for_resource
@@ -116,7 +119,7 @@ def broad_share_risks_for_table(table_id: str) -> list[dict[str, Any]]:
 
     apps = [
         (row, declared)
-        for row in data_apps_repo().list()
+        for row in data_apps_repo().list(limit=_RISK_SCAN_LIMIT)
         if data_identity_of(row) == "owner" and (declared := declared_package_ids_of(row))
     ]
     if not apps:

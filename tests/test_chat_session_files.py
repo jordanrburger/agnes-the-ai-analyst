@@ -334,7 +334,7 @@ def test_list_hides_files_in_an_outputs_subfolder(client: TestClient, session_di
     assert not any(p.startswith("outputs/report/") for p in listed)
 
 
-def test_engine_listing_drops_outputs_subfolder_files() -> None:
+def test_output_subfolder_predicate() -> None:
     from app.api.chat_session_files import _in_output_subfolder
 
     assert _in_output_subfolder("outputs/report/chart.png")

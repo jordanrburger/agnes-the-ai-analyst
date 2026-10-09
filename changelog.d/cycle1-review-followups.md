@@ -11,3 +11,6 @@
 - **The workspace archive log lines carry a short session id**, so a build can be matched to the turn and the engine's own log.
 - **The user guide no longer says an agent loses every semantic model it was not given.** Models you hold directly are not narrowed by what you attach.
 - **A file the agent saves in a subfolder of `outputs/` is no longer shown for a moment and then lost.** The live Files list showed it, but it was never kept after the turn, so it vanished on reload. Only files directly in `outputs/` are listed, before and after a reload.
+- **The glossary scoping for agents now works on terms the semantic-model sync projects.** Those terms carry no model id of their own, so the scope is read from the term's id. A table policy change that could not check the shared data apps now says so (`data_app_share_check: failed`) instead of looking like "no risk", and the check covers up to 100,000 apps.
+- **Reloading a conversation keeps "Ask again" working on a turn that was only an attachment.** Only the up-arrow recall drops the attachment lines.
+- **The engine file listing no longer walks subfolders of `outputs/`**, so a large tree there cannot use up the listing budget or show a false "truncated" notice.
