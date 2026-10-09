@@ -16,7 +16,7 @@ _GATE_CLOSED_BY_TRANSPORT = {
 }
 
 
-def agent_owner_paused(agent: dict[str, Any] | None) -> bool:
+def agent_owner_paused(agent: dict[str, Any] | None, caller_id: Any = None) -> bool:
     if not agent:
         return False
     owner_id = str(agent.get("owner_user_id") or "")
@@ -25,7 +25,9 @@ def agent_owner_paused(agent: dict[str, Any] | None) -> bool:
     from src.repositories import users_repo
 
     owner = users_repo().get_by_id(owner_id)
-    return owner is not None and not bool(owner.get("active", True))
+    if owner is None:
+        return caller_id is not None and str(caller_id) != owner_id
+    return not bool(owner.get("active", True))
 
 
 class AgentRunIdentityError(Exception):
