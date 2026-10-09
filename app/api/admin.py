@@ -3143,6 +3143,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
+        "pdf_conversion": {
+            "kind": "object",
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
+                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
+                "The original is never changed. Read per call; a save applies without a restart."
+            ),
+            "fields": {
+                "max_input_bytes": {
+                    "kind": "int",
+                    "default": 48 * 1024 * 1024,
+                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
+                },
+                "timeout_s": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
+                },
+                "max_output_bytes": {
+                    "kind": "int",
+                    "default": 64 * 1024 * 1024,
+                    "hint": "Largest generated PDF, in bytes, that is kept.",
+                },
+                "max_pending_per_user": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
+                },
+            },
+        },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,
@@ -4650,6 +4680,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "chat_pdf_conversion": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_pdf_conversion", True),
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
+                "OpenDocument and RTF files are rendered to a PDF next to the original, "
+                "whose text then reaches the agent. ON by default. Turning it off leaves "
+                "unreadable uploads with the plain export-as-PDF advice. The limits live "
+                "under chat.pdf_conversion."
             ),
         },
     },
