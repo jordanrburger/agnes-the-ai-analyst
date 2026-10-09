@@ -22,7 +22,7 @@
 - **New Requests tab on Content → Agents (`/admin/agents/requests`).** Each
   waiting request is one row: the agent and its owner, who would get it (people
   count and group), a plain "Why" line ("Keboola as Dana · 5 new", "Updates
-  HubSpot deals as Hugo · 19 new", "Nothing changes") and how long it has
+  HubSpot deals as Hugo · 19 new", "Gets the agent · nothing new") and how long it has
   waited. Rows are grouped by severity (High, Review, Low, Blocked) by default.
   A Display menu groups by severity, date requested, agent, owner, shared with
   or none, and sorts oldest first, newest first or by most people; the choice
