@@ -1,12 +1,9 @@
 {
   "path": "/",
-  "status": {
-    "state": "jinja"
-  },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "Never renders a page: `/` is the redirect dispatcher (app/web/router.py::index). A signed-out visitor goes to /login; a signed-in one to resolve_post_login_redirect() — the operator's home_route, or /how-it-works#connect while the account is not yet onboarded. Every target it can choose is gated here under its own path.",
+    "skip": "Never renders a page: `/` is the redirect dispatcher (app/web/router.py::index). A signed-out visitor goes to /login; a signed-in one to resolve_post_login_redirect() \u2014 the operator's home_route, or /how-it-works#connect while the account is not yet onboarded. Every target it can choose is gated here under its own path.",
     "redirectOnly": true
   }
 }

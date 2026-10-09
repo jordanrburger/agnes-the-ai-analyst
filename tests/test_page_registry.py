@@ -75,7 +75,7 @@ def test_documents_project_each_record_kind(tmp_path):
 
 def test_writing_the_gate_document_round_trips_and_drops_empty_fragments(tmp_path):
     _write(tmp_path, {"path": "/a", "route": {"spa": True}, "gate": {"masks": []}})
-    _write(tmp_path, {"path": "/gone", "gate": {"masks": []}})
+    _write(tmp_path, {"path": "/gone", "status": {"state": "jinja"}, "gate": {"masks": []}})
     config = tmp_path.parent / f"{tmp_path.name}-config.json"
     document = {
         "viewport": {"width": 2, "height": 2},
@@ -126,7 +126,11 @@ def test_a_valid_status_loads(tmp_path):
 
 def test_every_committed_page_carries_a_status():
     for fragment in load_fragments():
-        if not fragment["path"].startswith("/_"):
+        if fragment["path"].startswith("/_"):
+            continue
+        if fragment.get("gate", {}).get("redirectOnly"):
+            assert "status" not in fragment, f"{fragment['path']} only redirects; it is not a page to migrate"
+        else:
             assert "status" in fragment, (
                 f"{fragment['path']} has no status; give it one of {list(page_registry.STATES)}"
             )

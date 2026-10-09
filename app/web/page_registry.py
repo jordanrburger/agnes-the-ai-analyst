@@ -108,6 +108,8 @@ def write_gate_document(document: dict[str, Any], pages_dir: Path = PAGES_DIR, c
             fragment["gate"] = wanted[path]
         elif "gate" in fragment:
             del fragment["gate"]
+            if not fragment.keys() & {"route", "mirror", "staged"}:
+                fragment.pop("status", None)
         else:
             continue
         write_fragment(fragment, pages_dir)
