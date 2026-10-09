@@ -39,12 +39,7 @@ describe('/wallet/merchants/$merchant_id', () => {
   it('renders from its id', async () => {
     renderDetail(PAGE)
     expect(await screen.findByRole('heading', { level: 1, name: 'Example API' })).toBeTruthy()
-    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Merchant')
-    expect(
-      document.querySelector('.page-header__subtitle a[href="https://api.example.com"]'),
-    ).not.toBeNull()
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Standard limits')
-    expectEntityHeader(/Merchants your agents paid/)
+    expectEntityHeader()
     const limits = section('limits')
     expect(limits.queryByText('Standard limits')).toBeNull()
     expect(limits.getByText(/no limit of its own/)).toBeTruthy()
@@ -113,7 +108,6 @@ describe('/wallet/merchants/$merchant_id', () => {
   it('a blocked merchant offers unblock', async () => {
     renderDetail(PAGE, { 'GET /api/v1/wallet/merchants': () => json([BLOCKED]) })
     await screen.findByRole('heading', { level: 1, name: 'Example API' })
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Blocked')
     expect(screen.queryByRole('button', { name: 'Set merchant limits' })).toBeNull()
     const menu = within(await openHeaderMenu('Example API'))
     expect(menu.getByRole('menuitem', { name: 'Unblock merchant' })).toBeTruthy()

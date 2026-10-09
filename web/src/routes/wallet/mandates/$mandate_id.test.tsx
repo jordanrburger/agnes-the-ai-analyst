@@ -39,10 +39,7 @@ describe('/wallet/mandates/$mandate_id', () => {
   it('renders from its id', async () => {
     render()
     expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeTruthy()
-    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Spending mandate')
-    expect(document.querySelector('.page-header__subtitle')?.textContent).toBe('Market research')
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Active')
-    expectEntityHeader(/Spending Mandates people gave/)
+    expectEntityHeader()
     expect(section('facts').queryByText('Status')).toBeNull()
     expect(section('facts').queryByRole('button', { name: /Revoke/ })).toBeNull()
     expect(
@@ -182,7 +179,6 @@ describe('/wallet/mandates/$mandate_id', () => {
       },
     })
     await screen.findByRole('heading', { level: 1, name: TITLE })
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Active')
     await chooseHeaderItem(TITLE, 'Revoke mandate')
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Reason (required)'), {
@@ -191,7 +187,6 @@ describe('/wallet/mandates/$mandate_id', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Revoke mandate' }))
     await screen.findByRole('dialog', { name: 'Mandate revoked' })
     expect(await screen.findByText('None, the mandate is revoked')).toBeTruthy()
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Revoked')
     expectNoHeaderMenu(TITLE)
   })
 

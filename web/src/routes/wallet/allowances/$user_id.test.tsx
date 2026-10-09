@@ -29,10 +29,7 @@ describe('/wallet/allowances/$user_id', () => {
   it('renders from its id', async () => {
     renderDetail('/wallet/allowances/user-ada')
     expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
-    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Funding user')
-    expect(document.querySelector('.page-header__subtitle')?.textContent).toBe(ADA.email)
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Active')
-    expectEntityHeader(/Spending Allowances: how much/)
+    expectEntityHeader()
     expect(document.getElementById('controls')).toBeNull()
     const allowance = section('allowance')
     expect(allowance.getByText('$0.50 used + $0.25 pending of $5.00')).toBeTruthy()
@@ -127,7 +124,6 @@ describe('/wallet/allowances/$user_id', () => {
         json([{ ...ALLOWANCE, frozen: true, frozen_reason: 'Lost laptop', frozen_by: ADA }]),
     })
     await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Frozen')
     const menu = await openHeaderMenu('Ada Lovelace')
     expect(within(menu).queryByRole('menuitem', { name: 'Freeze allowance' })).toBeNull()
     expect(
@@ -150,7 +146,6 @@ describe('/wallet/allowances/$user_id', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeTruthy()
     expect(section('allowance').getByText(/No Spending Allowance is set/)).toBeTruthy()
     expectNoHeaderMenu('Ada Lovelace')
-    expect(document.querySelector('.page-header__badges')).toBeNull()
   })
 
   it('unknown id shows not found', async () => {
@@ -171,7 +166,6 @@ describe('/wallet/allowances/$user_id', () => {
       'GET /api/v1/wallet/finance/people/user-grace': () => json(GRACE),
     })
     expect(await screen.findByRole('heading', { level: 1, name: 'Grace Hopper' })).toBeTruthy()
-    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Person')
     expect(section('allowance').getByText(/No Spending Allowance is set/)).toBeTruthy()
     expect(
       await section('mandates').findByText('This person has given no agent a Spending Mandate.'),

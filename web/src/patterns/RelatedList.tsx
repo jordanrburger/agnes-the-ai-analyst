@@ -36,7 +36,7 @@ export function RelatedList({
         }
       : undefined
   if (variant === 'inline') {
-    const hidden = Math.max(items.length - limit, 0)
+    const hidden = showAll ? 0 : Math.max(items.length - limit, 0)
     const shown = showAll ? items : items.slice(0, limit)
     return (
       <p className="related-inline" aria-label={label}>

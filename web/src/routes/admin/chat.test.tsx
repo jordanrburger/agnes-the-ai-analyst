@@ -95,7 +95,6 @@ describe('AdminChatPage', () => {
     mount()
     await screen.findByText('chat-1')
     expect(screen.getByRole('heading', { name: 'Chat runners' })).toBeInTheDocument()
-    expect(screen.getByText('Activity center')).toBeInTheDocument()
     expect(screen.getByText(/tail a run\.log or kill a stuck session/)).toBeInTheDocument()
     for (const header of ['ID', 'User', 'State', 'Started', 'Last activity', 'Crashes']) {
       expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument()

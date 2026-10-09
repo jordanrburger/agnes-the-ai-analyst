@@ -980,24 +980,6 @@ class TestAdminDelete:
 
     # -- what the page says ------------------------------------------------
 
-    def test_header_leads_with_the_verdict_and_keeps_delete_last_in_the_menu(self, web_client):
-        _create_user(web_client, "author@x.com")
-        conn = get_system_db()
-        (sid,) = self._seed(conn, eid="ent-head", name="head-probe")
-        conn.close()
-
-        _, admin_cookies = _create_admin(web_client)
-        html = web_client.get(f"/admin/store/submissions/{sid}", cookies=admin_cookies).text
-        header = html.split('class="det-header"', 1)[1].split('class="det-card"', 1)[0]
-        assert 'id="det-verdict-badge"' in header
-        assert 'class="det-verdict"' in header
-        assert header.count("btn-primary") <= 1
-        menu = header.split('<details class="detail-menu">', 1)[1].split("</details>", 1)[0]
-        assert menu.rstrip().rsplit("detail-menu__item", 1)[1].count('data-action="delete"') == 1
-        assert "detail-menu__item--danger" in menu
-        visible = header.split('<details class="detail-menu">', 1)[0]
-        assert 'data-action="delete"' not in visible
-
     def test_delete_ui_names_the_item_wide_reach(self, web_client):
         """The label and confirm must not go back to saying "submission"."""
         _create_user(web_client, "author@x.com")

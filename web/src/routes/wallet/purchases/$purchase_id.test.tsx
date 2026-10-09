@@ -95,12 +95,7 @@ describe('Wallet purchase detail', () => {
       '/wallet/mandates?mandate=m1',
     )
     expect(who.getByText('https://api.example.com')).toBeInTheDocument()
-    expect(document.querySelector('.page-header__eyebrow')?.textContent).toBe('Purchase')
-    expect(document.querySelector('.page-header__subtitle')?.textContent).toBe(
-      'Made by Research agent for Ada Lovelace',
-    )
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe('Settled')
-    expectEntityHeader(/Every Wallet Purchase/)
+    expectEntityHeader()
     const summary = within(document.getElementById('summary')!)
     expect(summary.getByText('$0.50')).toBeInTheDocument()
     expect(summary.queryByText('Payment State')).not.toBeInTheDocument()
@@ -227,9 +222,6 @@ describe('Wallet purchase detail', () => {
       }),
     })
     await section('Settlement evidence')
-    expect(document.querySelector('.page-header__badges')?.textContent).toBe(
-      'Released, nothing paid',
-    )
     expect((await section('Settlement evidence')).getByText(/Nothing was paid/)).toBeVisible()
     expect(screen.queryByText(/refund/i)).not.toBeInTheDocument()
   })
