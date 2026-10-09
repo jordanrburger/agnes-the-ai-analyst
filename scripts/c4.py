@@ -667,7 +667,12 @@ def diff_markdown(
     ]
     heading = f"## Architecture delta (C4) — {base_label} → {head_label}"
     if not (added or removed or changed or added_relationships or removed_relationships or retargeted):
-        return f"{heading}\n\nNo architectural change: the C4 model is identical.\n"
+        unchanged = f"{heading}\n\nNo architectural change: the C4 model is identical.\n"
+        if max_chars is not None and len(unchanged) > max_chars:
+            raise DslError(
+                f"--max-chars {max_chars} cannot hold the delta's headings and counts (needs {len(unchanged)})"
+            )
+        return unchanged
     counts = (
         f"**Elements:** +{len(added)} −{len(removed)} ~{len(changed)} · "
         f"**Relationships:** +{len(added_relationships)} −{len(removed_relationships)} ~{len(retargeted)}"

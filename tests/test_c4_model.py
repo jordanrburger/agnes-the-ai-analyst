@@ -239,6 +239,9 @@ def test_a_capped_diff_fits_its_limit_and_says_what_it_left_out(toy: Path) -> No
     too_small = run_c4(toy, "diff", "--base", base, "--head", head, "--max-chars", "50")
     assert too_small.returncode == 2
     assert "cannot hold the delta's headings and counts" in too_small.stderr
+    unchanged = run_c4(toy, "diff", "--base", head, "--head", head, "--max-chars", "10")
+    assert unchanged.returncode == 2
+    assert "cannot hold the delta's headings and counts" in unchanged.stderr
 
 
 def test_diff_refuses_an_unknown_ref(toy: Path) -> None:
