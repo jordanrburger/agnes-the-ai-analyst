@@ -45,6 +45,21 @@ PUSH_RE = re.compile(r"\bgit\s+push\b")
 PR_COMMAND_RE = re.compile(r"\b(?:git\s+push|gh\s+pr\s+(?:create|ready|merge))\b")
 PR_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
 PR_ARGUMENT_RE = re.compile(r"^#?(\d+)$|/pull/(\d+)")
+GH_VALUE_FLAGS = frozenset(
+    {
+        "--body",
+        "-b",
+        "--body-file",
+        "-F",
+        "--subject",
+        "-t",
+        "--match-head-commit",
+        "--author-email",
+        "-A",
+        "--repo",
+        "-R",
+    }
+)
 
 DEVIN_SETTLE = timedelta(seconds=120)
 DEVIN_START_TIMEOUT = timedelta(minutes=10)
@@ -868,7 +883,37 @@ def _tokens(segment: str) -> list[str]:
         return segment.split()
 
 
+def _positional(args: list[str]) -> str | None:
+    skip = False
+    for token in args:
+        if skip:
+            skip = False
+            continue
+        if token.startswith("-"):
+            skip = "=" not in token and token in GH_VALUE_FLAGS
+            continue
+        return token
+    return None
+
+
+def _named_pr(token: str) -> tuple[int | None, str | None]:
+    match = PR_ARGUMENT_RE.search(token)
+    if match:
+        return int(match.group(1) or match.group(2)), None
+    return None, token
+
+
+def _head_option(args: list[str]) -> str | None:
+    for j, token in enumerate(args):
+        if token.startswith("--head="):
+            return token.split("=", 1)[1]
+        if token in ("--head", "-H") and j + 1 < len(args):
+            return args[j + 1]
+    return None
+
+
 def pr_target(command: str) -> tuple[int | None, str | None]:
+    target: tuple[int | None, str | None] = (None, None)
     for segment in PR_SEGMENT_SPLIT_RE.split(command):
         tokens = _tokens(segment)
         for i in range(len(tokens) - 2):
@@ -876,17 +921,11 @@ def pr_target(command: str) -> tuple[int | None, str | None]:
                 continue
             verb, rest = tokens[i + 2], tokens[i + 3 :]
             if verb in ("ready", "merge"):
-                for token in rest:
-                    match = PR_ARGUMENT_RE.search(token)
-                    if match:
-                        return int(match.group(1) or match.group(2)), None
-            if verb == "create":
-                for j, token in enumerate(rest):
-                    if token.startswith("--head="):
-                        return None, token.split("=", 1)[1]
-                    if token in ("--head", "-H") and j + 1 < len(rest):
-                        return None, rest[j + 1]
-    return None, None
+                positional = _positional(rest)
+                target = _named_pr(positional) if positional else (None, None)
+            elif verb == "create":
+                target = (None, _head_option(rest))
+    return target
 
 
 def _branch_pr(cwd: str | None, head: str | None = None) -> int | None:
@@ -1032,7 +1071,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     text = render(decision, as_json=args.json, unpushed=unpushed_commits(signals.head_ref, signals.head_sha))
     if args.json:
-        print(text)
+        print(json.dumps({**json.loads(text), "watch_gave_up": gave_up}) if args.watch else text)
     elif gave_up:
         print(text + WATCH_GAVE_UP.format(n=decision.pr, state=decision.state))
     else:

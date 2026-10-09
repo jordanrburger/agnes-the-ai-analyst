@@ -177,8 +177,9 @@ def pr_next_step_output(payload: dict, root: str) -> str:
         return ""
     reason = (result.stderr.strip().splitlines() or ["no output"])[-1]
     message = (
-        f"pr_next_step could not run ({reason}). It needs Python 3.11 or newer: run "
-        f".venv/bin/python {PR_NEXT_STEP_SCRIPT} <N> yourself before you wait on the PR."
+        f"pr_next_step could not run ({reason}). It needs Python 3.11 or newer: run {PR_NEXT_STEP_SCRIPT} <N> "
+        "with such an interpreter (the repository's .venv/bin/python once the venv is set up) before you wait "
+        "on the PR."
     )
     return json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": message}}) + "\n"
 

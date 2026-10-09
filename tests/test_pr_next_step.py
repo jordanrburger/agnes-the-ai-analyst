@@ -634,6 +634,13 @@ def test_the_hook_warns_when_a_pr_was_opened_ready(command, warned):
         ("gh pr create --fill", (None, None)),
         ("git push origin HEAD", (None, None)),
         ("gh pr merge --merge --auto", (None, None)),
+        ("gh pr merge --body 'Follow-up to https://github.com/o/r/pull/123' 42 --auto", (42, None)),
+        ("gh pr merge --subject 7 --body-file notes.md 42", (42, None)),
+        ("gh pr merge --subject=7 42", (42, None)),
+        ("gh pr merge -R o/r 42", (42, None)),
+        ("gh pr ready my-branch", (None, "my-branch")),
+        ("gh pr create --head feature-b --fill && gh pr ready 42", (42, None)),
+        ("gh pr ready 42 && gh pr create --head feature-b", (None, "feature-b")),
     ],
 )
 def test_the_hook_reads_the_pr_a_command_names(command, target):
@@ -663,3 +670,14 @@ def test_a_watch_that_gives_up_says_so_instead_of_suggesting_another(monkeypatch
     out = capsys.readouterr().out
     assert "--watch stopped" in out and "Do not start another watch" in out
     assert "To wait, run" not in out
+
+
+def test_watch_json_says_when_it_gave_up(monkeypatch, capsys):
+    stacked = _ready(base_ref="feature-parent", parent_pr=7)
+    monkeypatch.setattr("scripts.dev.pr_next_step._repo", lambda cwd=None: "o/r")
+    monkeypatch.setattr("scripts.dev.pr_next_step.collect", lambda repo, n: stacked)
+    monkeypatch.setattr("scripts.dev.pr_next_step.unpushed_commits", lambda ref, sha: 0)
+    monkeypatch.setattr("scripts.dev.pr_next_step.watch", lambda read: (classify(read(), now=_at(30)), stacked, True))
+    assert main(["1", "--watch", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["verdict"] == "WAIT" and out["watch_gave_up"] is True
