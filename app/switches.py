@@ -890,7 +890,7 @@ SWITCHES: tuple[Switch, ...] = (
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
             "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
             "credential — tool calls, scheduled materialize, admin introspection and "
-            "an analyst's own connection test — not only when a source is configured "
+            "an analyst's own connection test — not only when a source is configured. "
             "On by default. A source whose url the policy refuses (a "
             "link-local, reserved or unspecified literal IP, cleartext http to a "
             "public literal IP, a non-http(s) scheme) fails at call time before any "
