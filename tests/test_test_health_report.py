@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.dev.test_health_report import build_report, summarize_runs
+from scripts.dev.test_health_report import build_report, compare_coverage, mutation_section, summarize_runs
 
 
 def _git(repo: Path, *args: str, when: str = "2026-01-01T00:00:00Z") -> str:
@@ -60,7 +60,17 @@ def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "init")
     _merge_pr(root, 11, 5, {"tests/test_a.py": _tests("one", "three", "four") + _tests("five", prefix="async def")})
-    _merge_pr(root, 12, 6, {"tests/test_b.py": _tests("b1", "b2", "b3", "b4")})
+    _merge_pr(
+        root,
+        12,
+        6,
+        {
+            "tests/test_b.py": _tests("b1", "b2", "b3", "b4"),
+            "app/x.py": "a = 1\nb = 2\nc = 3\nd = 4\n",
+            "tests/snapshots/s.txt": "x\n" * 10,
+            "web/src/p.test.ts": "t\n" * 4,
+        },
+    )
     _merge_pr(
         root,
         13,
@@ -95,6 +105,12 @@ def test_window_aggregates(repo: Path, since: str) -> None:
     assert (summary["pr_count"], summary["tests_added"], summary["tests_removed"]) == (3, 17, 1)
     assert (summary["median_added"], summary["p90_added"], summary["new_file_pr_share"]) == (4, 10, 0.6667)
     assert [pr["pr"] for pr in summary["top_added"]] == [13, 12, 11]
+    assert [(pr["test_lines"], pr["production_lines"], pr["test_share"]) for pr in report["prs"]] == [
+        (7, 0, 1.0),
+        (16, 4, 0.8),
+        (31, 3, 0.9118),
+    ]
+    assert (summary["median_test_share"], summary["test_share_prs"]) == (0.9118, 3)
     assert report["durations"] == {
         "start": {"cpu_minutes": 2.0, "tests": 2},
         "end": {"cpu_minutes": 5.0, "tests": 3},
@@ -115,6 +131,8 @@ def test_window_without_merges_or_ratchet(repo: Path) -> None:
         "median_added": None,
         "p90_added": None,
         "new_file_pr_share": None,
+        "median_test_share": None,
+        "test_share_prs": 0,
         "top_added": [],
     }
     assert report["durations"]["delta"] == {"cpu_minutes": 0.0, "tests": 0}
@@ -132,3 +150,38 @@ def test_failure_share_counts_only_success_and_failure() -> None:
         "in_progress": 1,
         "failure_share": 0.25,
     }
+
+
+def _coverage(run_id: int, covered: dict[str, bool]) -> dict:
+    features = [{"name": name, "area": name.split(":")[0], "covered": value} for name, value in covered.items()]
+    hits = sum(covered.values())
+    return {
+        "run_id": run_id,
+        "commit": "abc",
+        "created_at": f"2026-01-0{run_id}T00:00:00Z",
+        "summary": {"features": len(features), "covered": hits, "share": round(hits / len(features), 4)},
+        "features": features,
+    }
+
+
+def test_coverage_change_since_last_week() -> None:
+    latest = _coverage(8, {"api: a": True, "api: b": False, "cli: agnes c": True, "job: d": False})
+    previous = _coverage(1, {"api: a": True, "api: b": True, "cli: agnes c": False})
+
+    section = compare_coverage(latest, previous)
+
+    assert (section["covered"], section["features"], section["share"], section["share_change"]) == (2, 4, 0.5, -0.1667)
+    assert section["uncovered"] == {"api": ["api: b"], "job": ["job: d"]}
+    assert (section["newly_covered"], section["lost_coverage"], section["new_uncovered"]) == (
+        ["cli: agnes c"],
+        ["api: b"],
+        ["job: d"],
+    )
+    assert compare_coverage(latest, None)["previous"] is None
+
+
+def test_mutation_overview_skips_without_the_probe(tmp_path: Path) -> None:
+    assert mutation_section(tmp_path) == (
+        None,
+        ["mutation overview skipped: scripts/dev/mutation_probe.py is not on this branch"],
+    )

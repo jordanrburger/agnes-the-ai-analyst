@@ -220,7 +220,7 @@ the root `conftest.py` and `scripts/dev/impacted_tests.py`; ratchets in
 that no agent instruction names the fast lane as a command without
 `--broad-local`.
 
-The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 scripts/dev/test_health_report.py --since "7 days ago"` (add `--with-ci` when `gh` is signed in).
+The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports test inflow per merged PR, suite CPU time from `.test_durations` and merge-queue failures in its job summary; run the same report locally with `python3 -m scripts.dev.test_health_report --since "7 days ago"` (add `--with-ci --with-coverage` when `gh` is signed in).
 
 **A merge-magnet change** — `src/db.py`, the repository factory,
 `tests/conftest.py` or `app/main.py` — gets the full suite from CI on the PR
