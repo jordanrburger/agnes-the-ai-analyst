@@ -977,7 +977,11 @@
     var panel = menu.querySelector(".detail-menu__panel");
     if (!panel) return;
     panel.classList.remove("detail-menu__panel--start");
-    if (panel.getBoundingClientRect().left < 8) panel.classList.add("detail-menu__panel--start");
+    panel.style.left = "";
+    if (panel.getBoundingClientRect().left >= 8) return;
+    panel.classList.add("detail-menu__panel--start");
+    var left = panel.getBoundingClientRect().left;
+    if (left < 8) panel.style.left = 8 - left + "px";
   }, true);
 })();
 </script>

@@ -814,6 +814,8 @@ function renderAccountStatus() {
     deleteBtn.hidden = sso;
     const sep = deleteBtn.previousElementSibling;
     if (sep && sep.classList.contains("detail-menu__sep")) sep.hidden = sso;
+    const menu = deleteBtn.closest(".detail-menu");
+    if (menu) menu.hidden = !menu.querySelector(".detail-menu__item:not([hidden])");
   }
   document.getElementById("sso-pill").hidden = !sso;
   document.getElementById("sso-note").hidden = !sso;
