@@ -283,6 +283,7 @@ STATE_CASES = [
     ({}, 30, State.AUTO_MERGE_OFF, Verdict.ACT),
     ({"release_cut": True, "author_type": "Bot"}, 30, State.RELEASE_CUT_TO_QUEUE, Verdict.ESCALATE),
     ({"release_cut": True, "auto_merge_since": _at(21)}, 30, State.RELEASE_CUT_ARMED, Verdict.ACT),
+    ({"release_cut": True, "mergeable": "CONFLICTING"}, 30, State.RELEASE_CUT_CONFLICTS, Verdict.ESCALATE),
     ({"release_cut": True, "review_decision": "REVIEW_REQUIRED"}, 30, State.RELEASE_CUT_UNAPPROVED, Verdict.WAIT),
     (
         {"release_cut": True, "review_decision": "REVIEW_REQUIRED"},

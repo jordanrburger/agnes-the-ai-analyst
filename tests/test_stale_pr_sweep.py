@@ -219,3 +219,14 @@ def test_the_skill_names_every_state_the_author_cannot_clear():
     person_row = next(line for line in skill.splitlines() if line.startswith("| person |"))
     for rule in (*RULES, FALLBACK):
         assert (f"`{rule.state.value}`" in person_row) == (not rule.author_can_clear), rule.state
+
+
+def test_an_unreadable_bridge_is_reported_and_the_sweep_goes_on(monkeypatch, capsys):
+    def broken(repo):
+        raise SignalsUnavailable("gh run list failed")
+
+    monkeypatch.setattr(stale_pr_sweep, "list_open_prs", lambda repo: [_pr(1)])
+    monkeypatch.setattr(stale_pr_sweep.pr_next_step, "collect", lambda repo, n: _signals(n))
+    monkeypatch.setattr(stale_pr_sweep.pr_next_step, "bridge_last_success", broken)
+    assert stale_pr_sweep.main(["--repo", "o/r"]) == 0
+    assert "could not be read" in capsys.readouterr().out

@@ -107,6 +107,7 @@ class State(StrEnum):
     APPROVAL_NEEDS_HUMAN = "approval-needs-human"
     RELEASE_CUT_TO_QUEUE = "release-cut-to-queue"
     RELEASE_CUT_ARMED = "release-cut-armed"
+    RELEASE_CUT_CONFLICTS = "release-cut-conflicts"
     RELEASE_CUT_UNAPPROVED = "release-cut-unapproved"
     CI_PENDING = "ci-pending"
     BRIDGE_STALLED = "bridge-stalled"
@@ -328,6 +329,15 @@ RULES: tuple[Rule, ...] = (
         Verdict.DONE,
         lambda s, now: s.state == "CLOSED",
         "Closed without merging. Nothing to do unless it was closed by mistake.",
+    ),
+    Rule(
+        State.RELEASE_CUT_CONFLICTS,
+        Verdict.ESCALATE,
+        lambda s, now: s.release_cut and s.mergeable == "CONFLICTING",
+        "A release cut that conflicts with main is closed and re-dispatched, never resolved by hand. "
+        + TELL
+        + "'Release cut PR #{n} conflicts with main; close it and re-run daily-cut.yml.'",
+        author_can_clear=False,
     ),
     Rule(
         State.CONFLICTS,

@@ -39,7 +39,7 @@ What it does:
 
 | Route | When | What happens |
 |---|---|---|
-| person | the author is a bot; the classifier's rule says the author cannot clear it (`devin-errored`, `devin-security-verdict`, `release-cut-armed`, `release-cut-unapproved`, `approval-needs-human`, `bridge-stalled`, `release-cut-to-queue`, `unrecognised`); or a wait is past its deadline and escalates (stuck CI, stuck queue, no approval) | listed for you to hand back |
+| person | the author is a bot; the classifier's rule says the author cannot clear it (`devin-errored`, `devin-security-verdict`, `release-cut-conflicts`, `release-cut-armed`, `release-cut-unapproved`, `approval-needs-human`, `bridge-stalled`, `release-cut-to-queue`, `unrecognised`); or a wait is past its deadline and escalates (stuck CI, stuck queue, no approval) | listed for you to hand back |
 | author | any other ACT or ESCALATE | a comment to the author, with `--post` |
 | moving | WAIT inside its deadline (in the queue, stacked on a parent, CI running), or a draft stacked on another PR | listed, nothing posted |
 | unknown | the signals could not be read | listed; look at the PR by hand |

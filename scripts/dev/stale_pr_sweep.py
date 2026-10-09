@@ -27,8 +27,8 @@ READ_ATTEMPTS = 2
 DRAFT_STEP = (
     "It is a draft, so Devin does not review it and nothing can merge it. If it is finished and you want it "
     "shipped: `gh pr ready {n}`; from then on it merges once Devin and CI are green. If it stays a draft on "
-    "purpose (a safety net, a CI vehicle, blocked on a question), say why in the PR body. If it is no longer "
-    "needed, close it."
+    "purpose (a safety net, a CI vehicle, blocked on a question), say why in the PR body, or ignore this if "
+    "it already does. If it is no longer needed, close it."
 )
 
 
@@ -221,13 +221,15 @@ def bridge_stalled(last_success: datetime | None, now: datetime) -> bool:
     return last_success is None or now - last_success > pr_next_step.BRIDGE_STALE_AFTER
 
 
-def report(rows: list[Row], *, posted: dict[int, bool] | None = None, stalled: bool = False) -> str:
+def report(rows: list[Row], *, posted: dict[int, bool] | None = None, stalled: bool | None = False) -> str:
     lines: list[str] = []
     cuts = [r for r in rows if r.release_cut]
     if cuts:
         lines.append("## Release cut open (daily-cut.yml skips while one is open)")
         lines.extend(_line(r) for r in cuts)
-    if stalled:
+    if stalled is None:
+        lines.append("## The Devin approval bridge's state could not be read; check it by hand")
+    elif stalled:
         lines.append("## The Devin approval bridge is not running; no PR gets approved until it is fixed")
     for section, title in SECTIONS:
         chosen = [r for r in rows if r.route == section and not r.release_cut]
@@ -254,7 +256,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo = args.repo or pr_next_step._repo()
     now = datetime.now(UTC)
-    stalled = bridge_stalled(pr_next_step.bridge_last_success(repo), now)
+    try:
+        stalled: bool | None = bridge_stalled(pr_next_step.bridge_last_success(repo), now)
+    except SignalsUnavailable:
+        stalled = None
     rows = sweep(
         list_open_prs(repo),
         lambda n: pr_next_step.collect(repo, n),
