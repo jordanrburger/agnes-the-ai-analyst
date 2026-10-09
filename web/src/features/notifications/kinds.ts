@@ -39,6 +39,7 @@ const KINDS: Record<string, KindStyle> = {
   issue_support_reply: { label: 'Support reply', Icon: LifeBuoy, verb: 'View' },
   agent_share_decision: { label: 'Agent sharing', Icon: Share2, verb: 'View agent' },
   agent_share_changed: { label: 'Agent sharing', Icon: Share2, verb: 'View agent' },
+  agent_shared_with_you: { label: 'Agent sharing', Icon: Share2, verb: 'View agent' },
 }
 
 const WALLET: KindStyle = { label: 'Agent Wallet', Icon: Wallet, verb: 'View' }

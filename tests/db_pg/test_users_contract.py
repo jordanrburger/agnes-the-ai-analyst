@@ -500,9 +500,19 @@ def test_get_info_by_ids_maps_email_and_name(users_repo):
     _make_user(repo, id="user-2", email="b@example.com", name="Bob")
     got = repo.get_info_by_ids(["user-1", "user-2", "missing"])
     assert got == {
-        "user-1": {"email": "a@example.com", "name": "Alice"},
-        "user-2": {"email": "b@example.com", "name": "Bob"},
+        "user-1": {"email": "a@example.com", "name": "Alice", "active": True},
+        "user-2": {"email": "b@example.com", "name": "Bob", "active": True},
     }
+
+
+def test_get_info_by_ids_reports_deactivated_accounts(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo, id="user-1", email="a@example.com", name="Alice")
+    _make_user(repo, id="user-2", email="b@example.com", name="Bob")
+    repo.update("user-2", active=False)
+    got = repo.get_info_by_ids(["user-1", "user-2"])
+    assert got["user-1"]["active"] is True
+    assert got["user-2"]["active"] is False
 
 
 def test_get_info_by_ids_empty_input_returns_empty(users_repo):

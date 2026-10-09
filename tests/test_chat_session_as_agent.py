@@ -663,7 +663,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         # call, and a naive substring search finds that instead of a real call.
         code = "\n".join(ln for ln in choose.splitlines() if not ln.lstrip().startswith("//"))
         assert "newChat(" not in code, "picking an agent still spends a session"
-        assert "_pendingAgentSlug = a.slug || null;" in choose
+        assert "_pendingAgentSlug = _agentPostKey(a);" in choose
         assert "_renderAgentHero({ animate: true })" in choose, (
             "the empty state does not recompose for the agent that was picked"
         )

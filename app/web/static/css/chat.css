@@ -6356,6 +6356,66 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 }
 .cloud-chat-agent-select-foot:hover { color: var(--ds-text-primary); }
 
+/* "Shared with you" group in the agent picker. The heading is plain text, not
+   an option: it takes no focus and no hover. */
+.cloud-chat-agent-select-group { list-style: none; margin: 4px 0 0; padding: 0; }
+.cloud-chat-agent-select-group-head {
+  display: block;
+  margin: 0 8px;
+  padding: 8px 0 4px;
+  border-top: 1px solid var(--ds-border-light);
+  color: var(--ds-text-secondary);
+  font-family: var(--ds-font);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.cloud-chat-agent-select-group-list { list-style: none; margin: 0; padding: 0; }
+.cloud-chat-agent-select-own-head { list-style: none; border-top: 0; margin-top: 4px; }
+
+/* Second line for an agent someone else built: "Dana's agent · via Sales Ops ·
+   About", plus a warning chip when tools are unavailable. Used under the hero
+   name and in the thread header. Long names ellipsize; the link and chip stay
+   whole, and the chip wraps below on a narrow screen instead of overflowing. */
+.cloud-chat-shared-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0;
+  row-gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  font-family: var(--ds-font);
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-shared-line[hidden] { display: none; }
+.cloud-chat-shared-line-text {
+  min-width: 0;
+  max-width: 100%;
+  /* wrap on a phone rather than cut the group name off; pre-wrap keeps the
+     trailing " · " space that a flex item would otherwise trim */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-shared-line-about { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+.cloud-chat-shared-line-about:hover { text-decoration: underline; }
+.cloud-chat-shared-line-warn {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-accent-warn-bg);
+  color: var(--ds-accent-warn-ink);
+  border: 1px solid var(--ds-accent-warn-line);
+  font-weight: 600;
+  text-decoration: none;
+}
+html[data-ui-layout="rail"] .cloud-chat-thread-header .cloud-chat-shared-line {
+  grid-column: 1 / 5;
+  grid-row: 3;
+}
+
 /* ── Instant tooltips for icon-only controls (TCRD-212) ──────────────────────
    Driven by `data-tip` and the `Tip` helper in chat.js. Lives on document.body
    at `position: fixed` because `.cloud-chat-files-list` scrolls, and anything
