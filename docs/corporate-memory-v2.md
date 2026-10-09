@@ -1,4 +1,4 @@
-# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3)
+# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3, M5a)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
