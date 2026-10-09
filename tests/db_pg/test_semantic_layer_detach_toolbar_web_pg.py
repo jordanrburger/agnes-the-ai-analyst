@@ -18,6 +18,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
 
 def _skip_unless_pg(state_backend) -> None:
     import pytest

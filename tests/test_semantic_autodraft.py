@@ -74,3 +74,21 @@ class TestClearPendingForDocument:
             ]
         }
         clear_pending_for_document(document)  # must not raise
+
+    def _pg_path_clears(self, monkeypatch):
+        import src.repositories as repos
+
+        real = repos.table_registry_repo()
+        cleared = []
+
+        class _Recording:
+            def __getattr__(self, attr):
+                return getattr(real, attr)
+
+            def clear_semantic_draft_pending(self, table_id):
+                cleared.append(table_id)
+
+        recording = _Recording()
+        monkeypatch.setattr(repos, "use_pg", lambda: True)
+        monkeypatch.setattr(repos, "table_registry_repo", lambda: recording)
+        return cleared

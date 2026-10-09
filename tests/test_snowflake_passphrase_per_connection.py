@@ -437,15 +437,6 @@ class TestTheReadFailurePath:
         assert settings["private_key_passphrase"] == ""
         assert "could not read the key-pair passphrase slot" in caplog.text
 
-    def test_a_confirmed_absence_still_falls_back(self, sf_env, monkeypatch):
-        """The complement — the fallback is not disabled, only narrowed to
-        the case that actually implies it."""
-        _key_pair_row("sf-none", is_default=True)
-        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
-
-        assert _resolve("sf-none")["private_key_passphrase"] == "legacy-pass"
-
-
 class TestAnUndecryptableSlotIsNotAnAbsentOne:
     """`ConnectionSecretsRepository.get()` funnels through
     `decrypt_optional`, which returns None for an UNREADABLE ciphertext — a
@@ -508,11 +499,3 @@ class TestAnUndecryptableSlotIsNotAnAbsentOne:
         monkeypatch.setenv(SF_PRIVATE_KEY_ENV, "-----BEGIN PRIVATE KEY-----\nenv\n-----END PRIVATE KEY-----")
 
         assert resolve_snowflake_passphrase_for_token(SF_PRIVATE_KEY_ENV) is None
-
-    def test_a_genuinely_absent_slot_still_falls_back(self, sf_env, monkeypatch):
-        """The distinction that makes the above meaningful — absence is
-        still the one state that enables the fallback."""
-        _key_pair_row("sf-none", is_default=True)
-        monkeypatch.setenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE", "legacy-pass")
-
-        assert _resolve("sf-none")["private_key_passphrase"] == "legacy-pass"

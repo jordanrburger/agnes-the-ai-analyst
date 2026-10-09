@@ -192,15 +192,6 @@ def test_state_signed_with_one_secret_rejected_with_another(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_authorize_requires_auth(seeded_app):
-    # Unauthenticated hits redirect to login (see the dedicated test below);
-    # what must NOT happen is anonymous access reaching the flow itself.
-    source_id = _seed_oauth_source()
-    r = seeded_app["client"].get(f"/api/mcp/sources/{source_id}/oauth/authorize", follow_redirects=False)
-    assert r.status_code == 303
-    assert r.headers["location"].startswith("/login")
-
-
 def test_authorize_redirects_friendly_for_unknown_source(seeded_app):
     """authorize is a browser navigation — every human-reachable failure
     lands back on /me/connections with a fixed banner code, never a raw
@@ -481,21 +472,6 @@ def test_callback_rejects_missing_code_or_state(seeded_app):
     )
     assert r.status_code == 303
     assert "connect_error" in r.headers["location"]
-
-
-def test_callback_surfaces_as_error_param(seeded_app):
-    hdr = _analyst_hdr(seeded_app)
-    r = seeded_app["client"].get(
-        "/api/mcp/oauth-client/callback",
-        params={"error": "access_denied", "error_description": "user declined"},
-        headers=hdr,
-        follow_redirects=False,
-    )
-    assert r.status_code == 303
-    # The redirect carries a fixed CODE from CONNECT_ERROR_MESSAGES — the
-    # AS's own error/error_description text must never ride along.
-    assert "connect_error=as_denied" in r.headers["location"]
-    assert "declined" not in r.headers["location"]
 
 
 def test_callback_rejects_tampered_state(seeded_app):

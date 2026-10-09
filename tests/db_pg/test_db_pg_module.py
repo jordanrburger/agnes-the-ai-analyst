@@ -124,6 +124,20 @@ def _clean_pool_env(monkeypatch):
 
 
 class TestPoolSettings:
+    @pytest.mark.parametrize(
+        ("env_var", "value", "expected"),
+        [
+            pytest.param("AGNES_PG_POOL_SIZE", "20", (20, 10, 30), id="pool_size"),
+            pytest.param("AGNES_PG_MAX_OVERFLOW", "40", (5, 40, 30), id="max_overflow"),
+            pytest.param("AGNES_PG_POOL_TIMEOUT_S", "5", (5, 10, 5), id="pool_timeout"),
+        ],
+    )
+    def test_env_override(self, monkeypatch, env_var, value, expected):
+        from src.db_pg import _resolve_pool_settings
+
+        monkeypatch.setenv(env_var, value)
+        assert _resolve_pool_settings() == expected
+
     def test_invalid_env_values_fall_back_to_defaults(self, monkeypatch):
         from src.db_pg import _resolve_pool_settings
 

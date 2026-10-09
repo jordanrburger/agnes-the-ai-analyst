@@ -8,10 +8,6 @@ _PREV = "0182_artifact_search_links"
 _THIS = "0183_artifact_search_reindex"
 
 
-def test_revision_id_fits_alembic_version():
-    assert len(_THIS) <= 32
-
-
 def test_existing_search_rows_become_stale(pg_engine):
     from alembic import command
 

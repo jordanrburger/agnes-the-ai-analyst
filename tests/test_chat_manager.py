@@ -2275,55 +2275,29 @@ def test_failed_notice_persist_does_not_set_the_dedup_flag(manager: ChatManager)
     asyncio.run(_run())
 
 
-def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: ChatManager):
-    """kill() firing while a question card is still open (e.g. an idle-TTL
-    reap or an explicit session delete racing QuestionGate's own timeout)
-    must resolve it through the SAME durable notice a graceful timeout would
-    have left — not the generic "this answer was interrupted" marker, which
-    names no next step (#2834 / TEAG-215)."""
-
+@pytest.mark.parametrize(
+    ("kind", "card_id", "kill_reason"),
+    [
+        pytest.param("question", "ques-1", "idle_ttl", id="question"),
+        pytest.param("approval", "appr-1", "ws_disconnect", id="approval"),
+    ],
+)
+def test_kill_midturn_with_a_pending_card_persists_timeout_notice(
+    manager: ChatManager, kind: str, card_id: str, kill_reason: str
+):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
 
         await manager.send_user_message(s.id, "hello")
-        _open_card(live, "question", "ques-1")
+        _open_card(live, kind, card_id)
 
-        await manager.kill(s.id, reason="idle_ttl")
-
-        msgs = manager._repo.list_messages(s.id)
-        assistant_rows = [m for m in msgs if m.role == "assistant"]
-        assert assistant_rows, "expected a persisted notice after kill mid-question"
-        notice = assistant_rows[-1]
-        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
-        interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
-        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
-        assert interrupted[0].get("reason") == "human_input_timeout", (
-            f"expected the timeout reason, not the raw kill reason — got {interrupted[0].get('reason')!r}"
-        )
-
-    asyncio.run(_run())
-
-
-def test_kill_midturn_with_pending_approval_persists_timeout_notice(manager: ChatManager):
-    """Same as the question case above, for a pending approval card — the
-    two gates share one stop signal and one user-facing notice, so the
-    persisted marker must agree (#2834 / TEAG-215)."""
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        ws = FakeWS()
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
-
-        await manager.send_user_message(s.id, "hello")
-        _open_card(live, "approval", "appr-1")
-
-        await manager.kill(s.id, reason="ws_disconnect")
+        await manager.kill(s.id, reason=kill_reason)
 
         msgs = manager._repo.list_messages(s.id)
         assistant_rows = [m for m in msgs if m.role == "assistant"]
-        assert assistant_rows, "expected a persisted notice after kill mid-approval"
+        assert assistant_rows, f"expected a persisted notice after kill mid-{kind}"
         notice = assistant_rows[-1]
         assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
         interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
@@ -6166,13 +6140,14 @@ def test_a_dead_web_sink_does_not_suppress_the_confirmation_required_nudge(manag
     asyncio.run(_run())
 
 
-def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(manager: ChatManager):
-    """The post-broadcast correction only covers the pump iteration that
-    raised the frame. A browser that leaves LATER — while the turn is still
-    parked at its tool-call budget — would otherwise leave nobody holding it
-    and nobody told (review on #2460, same wider-window gap as
-    #1157's approval/question fix)."""
-
+@pytest.mark.parametrize(
+    ("pump", "slack_method"),
+    [
+        pytest.param(_pump_one_confirmation_required, "_post_confirmation_required", id="confirmation_required"),
+        pytest.param(_pump_one_approval_request, "_post_approval_request", id="approval_request"),
+    ],
+)
+def test_a_browser_leaving_later_still_nudges_the_slack_thread(manager: ChatManager, pump, slack_method: str):
     class RecordingSlack:
         def __init__(self):
             self.nudges = []
@@ -6180,8 +6155,10 @@ def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(m
         async def send_json(self, frame):
             pass
 
-        async def _post_confirmation_required(self, data):
-            self.nudges.append(data)
+    async def _record(self, data):
+        self.nudges.append(data)
+
+    setattr(RecordingSlack, slack_method, _record)
 
     async def _run():
         from tests.chat_fakes import FakeWS
@@ -6195,15 +6172,13 @@ def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(m
         live = _attach_fake_live_with_fake_handle(
             manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
         )
-        await _pump_one_confirmation_required(manager, live)
+        await pump(manager, live)
         assert slack.nudges == [], "a browser was watching — no nudge expected yet"
 
-        # The browser goes away while the turn is still parked.
         await manager.detach_sink(s.id, web)
 
         assert slack.nudges, "nobody can see the stall any more and nobody was told"
         assert slack.nudges[0]["attended"] is False
-        # Idempotent: a second detach must not re-post.
         await manager.detach_sink(s.id, web)
         assert len(slack.nudges) == 1
 
@@ -6338,49 +6313,6 @@ def test_the_kill_switch_is_settable_again(manager: ChatManager):
         sess2 = manager._repo.get_session(s2.id)
         await manager._spawn_runner(sess2, Path("/tmp"))
         assert captured["env"]["AGNES_APPROVALS"] == "off"
-
-    asyncio.run(_run())
-
-
-def test_a_browser_leaving_later_still_nudges_the_slack_thread(manager: ChatManager):
-    """The post-broadcast correction only covers the pump iteration that raised
-    the request. A browser that leaves LATER — while the card is still pending
-    — would otherwise leave nobody holding it and nobody told: the same stall,
-    in a wider window (Devin Review on #1157)."""
-
-    class RecordingSlack:
-        def __init__(self):
-            self.nudges = []
-
-        async def send_json(self, frame):
-            pass
-
-        async def _post_approval_request(self, data):
-            self.nudges.append(data)
-
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        web = FakeWS()
-        web.supports_approvals = True
-        slack = RecordingSlack()
-        s = await manager.create_session(
-            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
-        )
-        live = _attach_fake_live_with_fake_handle(
-            manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
-        )
-        await _pump_one_approval_request(manager, live)
-        assert slack.nudges == [], "a browser was holding the card — no nudge expected yet"
-
-        # The browser goes away while the card is still pending.
-        await manager.detach_sink(s.id, web)
-
-        assert slack.nudges, "nobody can answer any more and nobody was told"
-        assert slack.nudges[0]["attended"] is False
-        # Idempotent: a second detach must not re-post.
-        await manager.detach_sink(s.id, web)
-        assert len(slack.nudges) == 1
 
     asyncio.run(_run())
 

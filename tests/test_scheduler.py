@@ -28,14 +28,28 @@ NOW = datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc)
 class TestParseIntervalMinutes:
     """Tests for parse_interval_minutes()."""
 
-    def test_minutes_basic(self) -> None:
-        assert parse_interval_minutes("every 15m") == 15
-
-    def test_hours_basic(self) -> None:
-        assert parse_interval_minutes("every 2h") == 120
-
-    def test_invalid_format_returns_none(self) -> None:
-        assert parse_interval_minutes("not a schedule") is None
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            pytest.param("every 15m", 15, id="minutes_basic"),
+            pytest.param("every 5m", 5, id="minutes_single_digit"),
+            pytest.param("every 120m", 120, id="minutes_large"),
+            pytest.param("every 2h", 120, id="hours_basic"),
+            pytest.param("every 1h", 60, id="hours_single"),
+            pytest.param("every 24h", 1440, id="hours_large"),
+            pytest.param("daily 05:00", None, id="daily_returns_none"),
+            pytest.param("not a schedule", None, id="invalid_format_returns_none"),
+            pytest.param("", None, id="empty_string_returns_none"),
+            pytest.param("every 15", None, id="missing_unit_returns_none"),
+            pytest.param("every 15s", None, id="wrong_unit_returns_none"),
+            pytest.param("every15m", None, id="no_space_returns_none"),
+            pytest.param("every  15m", None, id="extra_whitespace_returns_none"),
+            pytest.param("every -5m", None, id="negative_not_matched"),
+            pytest.param("every 0m", 0, id="zero_minutes"),
+        ],
+    )
+    def test_parse(self, text: str, expected: int | None) -> None:
+        assert parse_interval_minutes(text) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -463,35 +477,32 @@ class TestIsValidScheduleCron:
     rejects malformed ones so the admin API returns 422 (consistent with the
     `daily 25:00` rejection contract)."""
 
-    def test_simple_monthly_valid(self) -> None:
-        # 05:00 UTC on the 7th of every month — the motivating use case.
-        assert is_valid_schedule("cron 0 5 7 * *") is True
-
-    def test_minute_out_of_range_invalid(self) -> None:
-        assert is_valid_schedule("cron 99 5 7 * *") is False
-
-    def test_step_on_range_valid(self) -> None:
-        assert is_valid_schedule("cron 0 0-12/2 * * *") is True
-
-    def test_dom_zero_invalid(self) -> None:
-        # day-of-month is 1-31; 0 is out of range.
-        assert is_valid_schedule("cron 0 5 0 * *") is False
-
-    def test_dow_out_of_range_invalid(self) -> None:
-        # day-of-week is 0-6; 7 is out of range in this matcher.
-        assert is_valid_schedule("cron 0 5 * * 7") is False
-
-    def test_too_few_fields_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 5 7 *") is False
-
-    def test_garbage_field_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 5 abc * *") is False
-
-    def test_reversed_range_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 17-9 * * *") is False
-
-    def test_step_zero_invalid(self) -> None:
-        assert is_valid_schedule("cron */0 * * * *") is False
+    @pytest.mark.parametrize(
+        "expr,valid",
+        [
+            pytest.param("cron 0 5 7 * *", True, id="simple_monthly_valid"),
+            pytest.param("cron 99 5 7 * *", False, id="minute_out_of_range_invalid"),
+            pytest.param("cron 0 5 * * 1", True, id="weekly_valid"),
+            pytest.param("cron * * * * *", True, id="all_wildcards_valid"),
+            pytest.param("cron 30 6 1,15 * *", True, id="comma_list_valid"),
+            pytest.param("cron 0 9-17 * * 1-5", True, id="range_valid"),
+            pytest.param("cron */15 * * * *", True, id="step_valid"),
+            pytest.param("cron 0 0-12/2 * * *", True, id="step_on_range_valid"),
+            pytest.param("cron 0 24 * * *", False, id="hour_out_of_range_invalid"),
+            pytest.param("cron 0 5 0 * *", False, id="dom_zero_invalid"),
+            pytest.param("cron 0 5 1 13 *", False, id="month_out_of_range_invalid"),
+            pytest.param("cron 0 5 * * 7", False, id="dow_out_of_range_invalid"),
+            pytest.param("cron 0 5 7 *", False, id="too_few_fields_invalid"),
+            pytest.param("cron 0 5 7 * * *", False, id="too_many_fields_invalid"),
+            pytest.param("cron 0 5 abc * *", False, id="garbage_field_invalid"),
+            pytest.param("cron 0 17-9 * * *", False, id="reversed_range_invalid"),
+            pytest.param("cron */0 * * * *", False, id="step_zero_invalid"),
+            pytest.param("cron ", False, id="empty_cron_trailing_space_invalid"),
+            pytest.param("cron", False, id="empty_cron_invalid"),
+        ],
+    )
+    def test_cron_validity(self, expr: str, valid: bool) -> None:
+        assert is_valid_schedule(expr) is valid
 
 
 # ---------------------------------------------------------------------------
@@ -799,14 +810,20 @@ class TestRefreshModeTokens:
 class TestClassifySchedule:
     """classify_schedule() — the refresh mode a sync_schedule string expresses."""
 
-    def test_none_is_always(self) -> None:
-        assert classify_schedule(None) == "always"
-
-    def test_on_change_case_insensitive(self) -> None:
-        assert classify_schedule("ON_CHANGE") == "on_change"
-
-    def test_manual(self) -> None:
-        assert classify_schedule("manual") == "manual"
-
-    def test_every_is_scheduled(self) -> None:
-        assert classify_schedule("every 6h") == "scheduled"
+    @pytest.mark.parametrize(
+        "value,mode",
+        [
+            pytest.param(None, "always", id="none_is_always"),
+            pytest.param("", "always", id="empty_string_is_always"),
+            pytest.param("   ", "always", id="whitespace_only_is_always"),
+            pytest.param("on_change", "on_change", id="on_change"),
+            pytest.param("ON_CHANGE", "on_change", id="on_change_case_insensitive"),
+            pytest.param("manual", "manual", id="manual"),
+            pytest.param("MANUAL", "manual", id="manual_case_insensitive"),
+            pytest.param("every 6h", "scheduled", id="every_is_scheduled"),
+            pytest.param("daily 03:00", "scheduled", id="daily_is_scheduled"),
+            pytest.param("cron 0 5 * * *", "scheduled", id="cron_is_scheduled"),
+        ],
+    )
+    def test_classify(self, value: str | None, mode: str) -> None:
+        assert classify_schedule(value) == mode

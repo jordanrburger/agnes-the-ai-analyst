@@ -46,9 +46,10 @@ assignment or a request to "just take it" does not pass the behaviour gate.
 - `SR-XX` — work that finding (section A).
 - `next` — first resume your own unfinished findings (A0 for each issue
   assigned to you that is open). Then pick the highest-severity,
-  lowest-numbered open `sr:ready` issue with no assignee. Hold at most two open
-  finding PRs at a time. Nothing eligible: report what waits on a decision, a
-  review or a person, and stop.
+  lowest-numbered open `sr:ready` issue with no assignee. There is no limit on
+  open finding PRs: the merge queue tests each one on current `main`, and a
+  conflict between two of them is handled like any other (A9). Nothing
+  eligible: report what waits on a decision, a review or a person, and stop.
 - `answers` — process decision answers (section B). Only Petr's session runs it.
 - `dashboard` — republish the artifact (section C).
 

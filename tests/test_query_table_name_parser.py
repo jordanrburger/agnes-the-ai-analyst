@@ -107,7 +107,6 @@ class TestTableValuedFunctionsAreNotTables:
         sql = "SELECT c FROM UNNEST([STRUCT('A' AS c)])"
         assert _first_table_from_sql(sql) is None
 
-
 def test_paren_inside_a_string_literal_does_not_hide_the_table():
     """Walking left counting brackets used to read a `(` inside a quoted
     value as a function-argument list, dropping the genuine FROM and

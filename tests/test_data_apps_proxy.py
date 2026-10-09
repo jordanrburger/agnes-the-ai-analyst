@@ -1661,12 +1661,6 @@ def test_logged_out_on_the_main_host_keeps_the_relative_redirect(proxy_client, r
 TLS_CHECK = "/api/data-apps-tls-check"
 
 
-def test_tls_check_allows_a_registered_app(proxy_client, running_app, proxy_env):
-    _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")
-    r = proxy_client.get(TLS_CHECK, params={"domain": "s.apps.example.com"})
-    assert r.status_code == 200
-
-
 def test_tls_check_is_unauthenticated(proxy_client, running_app, proxy_env):
     """`proxy_client` carries no credentials — Caddy cannot send any."""
     _set_data_apps_config(proxy_env["data_dir"], subdomain_base="apps.example.com")

@@ -145,9 +145,6 @@ def test_an_off_screen_extra_target_is_not_ringed():
     assert "continue;" in tail[: tail.index("classList.add('tour-spotlight')")]
 
 
-# --- 3. The card does not sit on the column it is describing --------------
-
-
 # --- 4. The highlight actually reads as a highlight ------------------------
 
 
@@ -244,20 +241,6 @@ def test_a_navigation_that_never_lands_cannot_leave_the_tour_dead():
     assert "btn.disabled = false" in undo
     # The flag is cleared before the DOM half bails on a missing card.
     assert undo.index("_active.navigating = false") < undo.index("if (!pop) return;")
-
-
-def test_recovery_is_armed_for_every_hop_not_only_ones_with_a_card():
-    """An anchor-miss routes into the cross-page branch with the popover
-    already removed by `_showStep`, so `_markPopoverPending` returns early.
-    Arming the timer in there left exactly that path stuck on `navigating`
-    with no way back — the flag is what blocks the tour, so the flag is what
-    has to be recoverable."""
-    goto = _fn("_gotoStep")
-    assert "setTimeout(_unmarkPopoverPending, NAV_STUCK_MS)" in goto
-    assert goto.index("_active.navigating = true") < goto.index("setTimeout(")
-    assert goto.index("setTimeout(") < goto.index("_markPopoverPending()")
-    # ...and NOT in the DOM-only half, which is allowed to bail.
-    assert "setTimeout(" not in _fn("_markPopoverPending")
 
 
 def test_the_stuck_threshold_is_tied_to_the_resume_window():

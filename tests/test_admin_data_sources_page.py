@@ -2411,12 +2411,15 @@ console.log(_connectionCardHtml({json.dumps(row)}));
         assert 'id="sp-runnow-btn-kbc-conn-1"' not in html
 
 
-class TestGenericRenameOnTheCard(TestManageScopesButtonOnTheCard):
+class TestGenericRenameOnTheCard:
     """TCRD-347 item 2: a half-finished Keboola connection named e.g.
     "Untitled project 1700000000" used to be reachable only through
     Delete — the inline rename row + Save/Cancel pair SharePoint's own
     Settings panel already had, generalized onto the generic (non-
     SharePoint, non-derived) card's own Name fact rather than duplicated."""
+
+    _extract_function = staticmethod(TestSharePointSourceCardRendering._extract_function)
+    _run = TestManageScopesButtonOnTheCard._run
 
     def test_a_non_sharepoint_card_has_a_name_fact_with_rename(self):
         html = self._run({"id": "kbc-conn-3", "source_type": "keboola", "name": "Untitled project 1700000000"})

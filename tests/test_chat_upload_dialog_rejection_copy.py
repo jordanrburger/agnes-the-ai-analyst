@@ -424,77 +424,27 @@ def test_a_successful_data_upload_registers_an_attachment_chip_too():
     ]
 
 
-# ---------------------------------------------------------------------------
-# A co-drive session refuses the dialog upload outright (TEAG-211, Devin
-# Review): the paste/drop path already refused this — the dialogs had no
-# copy of the guard, so an upload still succeeded server-side and the next
-# message told the agent to read a path its ephemeral sandbox cannot reach.
-# ---------------------------------------------------------------------------
-
-
-def test_a_co_drive_media_dialog_never_uploads():
-    out = _run("""
-      (async () => {
-        _coDriveRefused = true;
-        dropOnZone(rtf);
-        await pressUpload();
-        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
-      })();
+@pytest.mark.parametrize(
+    ("guard", "drop", "press", "needle"),
+    [
+        pytest.param("_coDriveRefused", "dropOnZone(rtf)", "pressUpload", "co-drive", id="co_drive_media"),
+        pytest.param("_coDriveRefused", "dropOnDataZone(q1)", "pressDataUpload", "co-drive", id="co_drive_data"),
+        pytest.param("_stripFull", "dropOnZone(rtf)", "pressUpload", "8 attachments", id="full_strip_media"),
+        pytest.param("_stripFull", "dropOnDataZone(q1)", "pressDataUpload", "8 attachments", id="full_strip_data"),
+    ],
+)
+def test_a_refused_dialog_never_uploads(guard: str, drop: str, press: str, needle: str):
+    out = _run(f"""
+      (async () => {{
+        {guard} = true;
+        {drop};
+        await {press}();
+        console.log(JSON.stringify({{ requests, addUploadedCalls, toasts }}));
+      }})();
     """)
     assert out["requests"] == []
     assert out["addUploadedCalls"] == []
-    assert any("co-drive" in t for t, _ in out["toasts"])
-
-
-def test_a_co_drive_data_dialog_never_uploads():
-    out = _run("""
-      (async () => {
-        _coDriveRefused = true;
-        dropOnDataZone(q1);
-        await pressDataUpload();
-        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
-      })();
-    """)
-    assert out["requests"] == []
-    assert out["addUploadedCalls"] == []
-    assert any("co-drive" in t for t, _ in out["toasts"])
-
-
-# ---------------------------------------------------------------------------
-# A full attachment strip is refused BEFORE uploading, not after (Devin
-# Review): checking only inside addUploaded() meant the file was already
-# saved server-side and the dialog had already closed on a success toast by
-# the time the cap refused the chip — the sender saw success, the next
-# message quietly omitted the file.
-# ---------------------------------------------------------------------------
-
-
-def test_a_full_strip_media_dialog_never_uploads():
-    out = _run("""
-      (async () => {
-        _stripFull = true;
-        dropOnZone(rtf);
-        await pressUpload();
-        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
-      })();
-    """)
-    assert out["requests"] == []
-    assert out["addUploadedCalls"] == []
-    assert any("8 attachments" in t for t, _ in out["toasts"])
-
-
-def test_a_full_strip_data_dialog_never_uploads():
-    out = _run("""
-      (async () => {
-        _stripFull = true;
-        dropOnDataZone(q1);
-        await pressDataUpload();
-        console.log(JSON.stringify({ requests, addUploadedCalls, toasts }));
-      })();
-    """)
-    assert out["requests"] == []
-    assert out["addUploadedCalls"] == []
-    assert any("8 attachments" in t for t, _ in out["toasts"])
+    assert any(needle in t for t, _ in out["toasts"])
 
 
 def test_both_dialogs_hand_the_server_upload_id_to_their_chip():

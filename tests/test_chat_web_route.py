@@ -303,14 +303,34 @@ class TestWebJourneyMetricsFlag:
     in this test environment, since ``_active_backend()`` — the thing every
     repo factory consults — calls the exact same global ``use_pg()``."""
 
-    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
-        """The switch alone is not enough — a DuckDB-backed instance must
-        never enable this, since the ingest route can only 501 there."""
+    @pytest.mark.parametrize(
+        ("switch_on", "backend_is_pg", "expected"),
+        [
+            pytest.param(True, True, True, id="true_when_switch_on_and_backend_is_postgres"),
+            pytest.param(False, True, False, id="false_when_switch_off_even_with_postgres_backend"),
+            pytest.param(True, False, False, id="false_when_backend_is_duckdb_even_with_switch_on"),
+        ],
+    )
+    def test_flag_truth_table(self, monkeypatch, switch_on, backend_is_pg, expected):
         from app.web.router import _web_journey_metrics_enabled
 
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        assert _web_journey_metrics_enabled() is False
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: backend_is_pg)
+        assert _web_journey_metrics_enabled() is expected
+
+
+class TestWebJourneyMetricsBodyStamp:
+    """``data-web-journey-metrics`` on ``<body>`` renders straight from
+    ``_web_journey_metrics_enabled()`` — proven at HTTP level for the one
+    combination reachable on a real, DuckDB-backed test instance (switch off
+    and switch on both resolve "0" here, since the backend is never
+    Postgres in this suite); the switch x Postgres-backend truth table
+    itself is ``TestWebJourneyMetricsFlag`` above."""
+
+    def test_stamped_1_when_the_flag_is_on(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.web.router._web_journey_metrics_enabled", lambda: True)
+        body = api_client.get("/chat").text
+        assert 'data-web-journey-metrics="1"' in body
 
 
 class TestMemoryControlMarkup:

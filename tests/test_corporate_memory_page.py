@@ -46,9 +46,8 @@ class TestPendingBannerForAdmins:
         resp = c.get("/corporate-memory", headers=_auth(token))
         assert resp.status_code == 200
         body = resp.text
-        # Banner must mention the pending count and link to the admin queue.
-        assert "pending" in body.lower()
-        assert "/admin/corporate-memory" in body
+        assert "<strong>1</strong> pending item awaiting review" in body
+        assert "Open review queue" in body
 
     def test_admin_no_banner_when_no_pending(self, seeded_app):
         # Default seed has zero pending items.

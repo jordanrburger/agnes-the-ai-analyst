@@ -814,12 +814,13 @@ def test_preview_reads_a_pptx_slide_by_slide(client: TestClient, session_dir: Pa
     assert body["slides"][1]["lines"] == ["All 30 engagement types", "Two-column table"]
 
 
-def test_preview_of_a_pptx_that_is_not_really_a_pptx_is_none_not_500(client: TestClient, session_dir: Path) -> None:
-    """An agent picks the filename, so the extension is a claim, not a fact.
-    A wrong one degrades to the row's own download affordance."""
-    (session_dir / "broken.pptx").write_bytes(b"this is not a zip archive")
+@pytest.mark.parametrize("extension", ["pptx", "xlsx", "docx"])
+def test_preview_of_a_misnamed_office_file_is_none_not_500(
+    client: TestClient, session_dir: Path, extension: str
+) -> None:
+    (session_dir / f"broken.{extension}").write_bytes(b"this is not a zip archive")
 
-    body = _preview(client, "broken.pptx").json()
+    body = _preview(client, f"broken.{extension}").json()
     assert body["kind"] == "none"
     assert "download" in body["reason"].lower()
 
@@ -917,16 +918,6 @@ def test_preview_reads_an_xlsx_sheet_by_sheet(client: TestClient, session_dir: P
     ]
     assert body["sheets"][0]["truncated"] is False
     assert body["slides"] is None
-
-
-def test_preview_of_an_xlsx_that_is_not_really_an_xlsx_is_none_not_500(client: TestClient, session_dir: Path) -> None:
-    """Same posture as the deck: the extension is the agent's claim about the
-    bytes, and a wrong one degrades to the row's own download affordance."""
-    (session_dir / "broken.xlsx").write_bytes(b"this is not a zip archive")
-
-    body = _preview(client, "broken.xlsx").json()
-    assert body["kind"] == "none"
-    assert "download" in body["reason"].lower()
 
 
 def test_preview_of_an_unpreviewable_format_says_download_it(client: TestClient, session_dir: Path) -> None:

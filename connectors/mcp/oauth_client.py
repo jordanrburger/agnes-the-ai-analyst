@@ -34,8 +34,8 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse, urlunparse
+from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import quote, quote_plus, urlparse, urlunparse
 
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
@@ -562,34 +562,31 @@ class TokenSet:
     id_token: Optional[str] = None
 
 
-async def _raise_as_error(
-    resp: httpx.Response, *, action: str, redact: Optional[str] = None
-) -> None:
-    """Turn a non-200 token response into an ``OAuthTokenError``.
+def _scrub(text: str, redact: Sequence[Optional[str]]) -> str:
+    for secret in redact:
+        if secret:
+            text = text.replace(secret, "***")
+            for form in {quote(secret), quote(secret, safe=""), quote_plus(secret)} - {secret}:
+                text = re.sub(re.escape(form), "***", text, flags=re.IGNORECASE)
+    return text
 
-    ``redact`` is scrubbed from the message before it is raised. It matters
-    because this detail comes from the authorization server and ends up in
-    logs and in an admin-facing error: while the client secret only ever
-    travelled in the ``Authorization`` header, no response body could contain
-    it, but ``client_secret_post`` puts it in the POST body — and a server
-    that echoes the submitted parameters into its error page (or into
-    ``error_description``) would hand the secret straight back to us to log.
-    Scrubbed BEFORE the 500-character cut, so a truncation cannot leave half
-    of one behind.
-    """
-    detail = ""
+
+async def _raise_as_error(
+    resp: httpx.Response, *, action: str, redact: Sequence[Optional[str]] = ()
+) -> None:
+    code = ""
+    desc = ""
     try:
         body = resp.json()
         if isinstance(body, dict):
-            err = body.get("error", "")
-            desc = body.get("error_description", "")
-            detail = f"{err}: {desc}" if desc else err
+            code = str(body.get("error", ""))
+            desc = str(body.get("error_description", ""))
     except ValueError:
         pass
-    if not detail:
-        detail = resp.text
-    if redact:
-        detail = detail.replace(redact, "***")
+    if code:
+        detail = f"{code}: {_scrub(desc, redact)}" if desc else code
+    else:
+        detail = _scrub(resp.text, redact)
     raise OAuthTokenError(f"{action} failed (HTTP {resp.status_code}): {detail[:500]}")
 
 
@@ -700,7 +697,16 @@ async def _post_token_request(
                 action,
             )
             continue
-        await _raise_as_error(resp, action=action, redact=client_secret)
+        await _raise_as_error(
+            resp,
+            action=action,
+            redact=(
+                client_secret,
+                data.get("code"),
+                data.get("code_verifier"),
+                data.get("refresh_token"),
+            ),
+        )
 
     assert resp is not None  # every loop path either breaks, continues or raises
     try:

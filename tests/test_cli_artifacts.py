@@ -32,16 +32,15 @@ def test_cli_install_script_merges_config_not_clobber(monkeypatch):
     assert 'printf \'server: %s\\n\' "$SERVER" >> "$CFG_TMP"' in body
 
 
-def test_cli_download_returns_wheel_or_404(monkeypatch):
+def test_cli_download_404s_with_build_hint_when_no_wheel(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_CLI_DIST_DIR", str(tmp_path))
     from fastapi.testclient import TestClient
     from app.main import app
 
     client = TestClient(app)
     resp = client.get("/cli/download")
-    # Either serve the wheel or return a clear 404 telling where to find it.
-    assert resp.status_code in (200, 404)
-    if resp.status_code == 200:
-        assert resp.headers["content-disposition"].startswith("attachment")
+    assert resp.status_code == 404
+    assert "uv build --wheel" in resp.json()["detail"]
 
 
 def test_cli_download_serves_wheel_when_present(monkeypatch, tmp_path):
@@ -55,6 +54,7 @@ def test_cli_download_serves_wheel_when_present(monkeypatch, tmp_path):
     resp = client.get("/cli/download")
     assert resp.status_code == 200
     assert resp.content.startswith(b"PK")
+    assert resp.headers["content-disposition"] == f'attachment; filename="{wheel.name}"'
 
 
 def test_cli_wheel_versioned_serves_current_wheel(monkeypatch, tmp_path):

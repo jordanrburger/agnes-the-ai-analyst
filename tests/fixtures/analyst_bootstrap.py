@@ -7,9 +7,7 @@ DB before the subprocess starts so the test can authenticate immediately.
 
 Subprocess (not in-thread uvicorn): isolates the test's `DATA_DIR` and
 the load-bearing module-level singletons in `src.db` (cached system DB
-connection) and `app.instance_config` from the parent test runner. The
-existing E2E pattern in tests/test_e2e_corporate_memory.py uses the same
-shape; we reuse it here for the same reasons.
+connection) and `app.instance_config` from the parent test runner.
 
 Public API:
 - `fastapi_test_server` — yields `_ServerHandle` with `.url` + `.shutdown()`.

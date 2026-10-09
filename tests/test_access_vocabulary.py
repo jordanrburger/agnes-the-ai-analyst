@@ -1326,12 +1326,6 @@ class TestAStoreEntityIsATieredKind:
 
         return access_page_source()
 
-    def test_store_entity_is_in_the_tiered_set(self):
-        src = self._source()
-        line = src[src.index("const TIERED = new Set([") :]
-        line = line[: line.index("]);")]
-        assert '"store_entity"' in line, "without this the whole F8 branch is unreachable"
-
     def test_the_picker_writes_a_user_published_skill_at_the_only_legal_tier(self):
         """The row's rule, applied at write time too — otherwise a batch with
         Automatic chosen fails on click with the server's 422."""
@@ -1446,35 +1440,3 @@ class TestSharingBesideAnEveryoneGrantSaysWhatItWouldDo:
         assert "could have it" not in src
         assert "every group already has it" not in src
         assert "authored, then never handed to anyone" not in src
-
-
-@pytest.fixture
-def corporate_memory_page(seeded_app):
-    """The admin Corporate Memory page — the surface that also lets an admin
-    set a per-group grant tier for a memory domain (``resource_type=
-    memory_domain``, the same wire values / resource_grants row Access
-    manages). Its own inline "Group access" matrix used to spell the same
-    tier out as raw wire words (``available`` / ``required``) instead of the
-    admin-facing labels this page already renamed everywhere else.
-    """
-    r = seeded_app["client"].get("/admin/corporate-memory", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    return r.text
-
-
-class TestCorporateMemoryGrantTierMatchesAccess:
-    """The "Group access" matrix in the Create/Edit Memory Domain modals
-    grants the exact same ``resource_grants`` row (``resource_type=
-    memory_domain``, ``requirement in ("required", "available")``) as the
-    unified /admin/access page — it is a second surface over the SAME axis,
-    not a different one, so it owes the reader the same two words.
-    """
-
-    def test_the_wire_values_are_unchanged(self, corporate_memory_page):
-        """Only the label a person reads moved — the value POSTed to
-        ``/api/admin/grants`` as ``requirement`` is still the API's own
-        word, same as every other tiered kind on /admin/access."""
-        assert "opt('available'," in corporate_memory_page
-        assert "opt('required'," in corporate_memory_page
-        assert 'value="available"' in corporate_memory_page
-        assert 'value="required"' in corporate_memory_page

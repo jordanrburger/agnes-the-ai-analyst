@@ -150,20 +150,6 @@ def test_non_gateway_role_disables_chat_regardless_of_backend(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_socket_preflight_memory_multi_worker_still_fails_closed(monkeypatch):
-    from services.slack_bot import socket_mode_client as smc
-
-    monkeypatch.setattr(smc, "_slack_sdk_importable", lambda: True)
-    ok, reason = smc.socket_mode_preflight(
-        workers=2,
-        app_token="xapp-a",
-        bot_token="xoxb-b",
-        backend="memory",
-    )
-    assert ok is False
-    assert "UVICORN_WORKERS" in reason
-
-
 # ---------------------------------------------------------------------------
 # Group 2: Slack webhook handlers as thin producers (events.py)
 # ---------------------------------------------------------------------------

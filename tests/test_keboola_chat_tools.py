@@ -1675,10 +1675,13 @@ class TestClearingTheTokenDisablesTheDerivedSource(TestChatToolsEndpoint):
         from src.repositories import mcp_sources_repo, shared_secrets_repo
 
         source_id = derived_source_id(conn_id)
+        injection_name = mcp_sources_repo().get(source_id)["auth_secret_env"]
+        assert injection_name
         assert c.delete(f"{BASE}/{conn_id}/secret", headers=_auth(token)).status_code == 204
 
         assert shared_secrets_repo().get(source_id) is None
         assert mcp_sources_repo().get(source_id)["enabled"] is False
+        assert mcp_sources_repo().get(source_id)["auth_secret_env"] == injection_name
         assert c.get(f"{BASE}/{conn_id}", headers=_auth(token)).json()["has_chat_tools"] is False
 
     def test_re_adding_a_token_and_enabling_restores_service(self, seeded_app):

@@ -78,7 +78,17 @@ class TestRenderMessageDedupesOnRowId:
     def test_the_id_is_stamped_where_the_lookup_can_find_it(self):
         assert "idCarrier.dataset.messageId = String(m.id);" in _js()
 
-    def test_the_server_actually_sends_the_id(self):
-        # The dedupe is vacuous if the history payload drops it.
-        api = Path("app/api/chat.py").read_text(encoding="utf-8")
-        assert '"id": m.id' in api
+    def test_the_server_actually_sends_the_id(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from fastapi.testclient import TestClient
+
+        from tests.test_chat_api import _make_app
+
+        client = TestClient(_make_app(chat_enabled=True))
+        c = client.post("/api/chat/sessions", json={"surface": "web"}).json()
+        repo = client.app.state.chat_repo
+        first = repo.append_message(session_id=c["id"], role="user", content="one")
+        second = repo.append_message(session_id=c["id"], role="assistant", content="two")
+
+        rows = client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+        assert [r["id"] for r in rows] == [first.id, second.id]

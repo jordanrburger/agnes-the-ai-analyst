@@ -4,6 +4,45 @@ import pytest
 
 
 @pytest.mark.parametrize(
+    ("var", "value", "job", "expected"),
+    [
+        pytest.param(
+            "AGNES_ACL_SYNC_INTERVAL_HOURS", "2", "sharepoint-acl", "every 2h", id="acl_sync_schedule_reads_interval"
+        ),
+        pytest.param(
+            "SCHEDULER_BQ_METADATA_REFRESH_INTERVAL",
+            "7200",
+            "bq-metadata-refresh",
+            "every 2h",
+            id="bq_metadata_env_override",
+        ),
+        pytest.param(
+            "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL",
+            "3600",
+            "semantic-sources-refresh",
+            "every 1h",
+            id="semantic_sources_refresh_env_override",
+        ),
+    ],
+)
+def test_build_jobs_honors_interval_env_override(monkeypatch, var, value, job, expected):
+    monkeypatch.setenv(var, value)
+    from services.scheduler.__main__ import build_jobs
+
+    jobs = {name: schedule for name, schedule, *_ in build_jobs()}
+    assert jobs[job] == expected
+
+
+@pytest.mark.parametrize("bad", [pytest.param("-1", id="negative"), pytest.param("", id="empty")])
+def test_resolved_startup_grace_rejects(monkeypatch, bad):
+    monkeypatch.setenv("SCHEDULER_STARTUP_GRACE_SECONDS", bad)
+    from services.scheduler.__main__ import resolved_startup_grace_seconds
+
+    with pytest.raises(ValueError):
+        resolved_startup_grace_seconds()
+
+
+@pytest.mark.parametrize(
     "var",
     [
         "SCHEDULER_DATA_REFRESH_INTERVAL",

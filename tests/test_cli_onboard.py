@@ -387,13 +387,15 @@ def test_marketplace_passes_every_refresh_parameter(monkeypatch, tmp_path):
     from cli.commands.refresh_marketplace import refresh_marketplace
 
     captured: dict = {}
+    cwds: list[Path] = []
     monkeypatch.setattr(
         "cli.commands.refresh_marketplace.refresh_marketplace",
-        lambda **kw: captured.update(kw),
+        lambda **kw: (captured.update(kw), cwds.append(Path.cwd())),
     )
     row = onb._step_marketplace(workspace=tmp_path, quiet=True)
     assert row["status"] == "ok"
     assert set(captured) == set(inspect.signature(refresh_marketplace).parameters)
+    assert cwds == [tmp_path.resolve()]
 
 
 def _registered_group_names() -> set[str]:
@@ -433,37 +435,6 @@ def test_no_secret_ever_reaches_the_output(tmp_path, monkeypatch, stubbed):
     payload = json.dumps(json.loads(result.stdout))
     assert "--token " not in payload
     assert "Bearer" not in payload
-
-
-def test_workspace_flag_reaches_the_marketplace_and_diagnose_steps():
-    """`--workspace X` must move every step into X, not only the gated ones.
-
-    `refresh_marketplace` has no workspace parameter and its `target="project"`
-    means "the current directory"; `_step_diagnose` shells out to
-    `agnes diagnose`, which reads workspace-relative state. Both used to run in
-    whatever directory the operator invoked `agnes onboard --workspace X` from,
-    so the marketplace was bootstrapped into the wrong tree and the health
-    report described the wrong workspace — both reporting success, which is what
-    made it invisible. Asserted on the signatures and the call sites rather than
-    by running a real bootstrap, which needs a server.
-    """
-    import inspect
-
-    from cli.commands import onboard
-
-    for fn in (onboard._step_marketplace, onboard._step_diagnose):
-        assert "workspace" in inspect.signature(fn).parameters, (
-            f"{fn.__name__} must take the workspace, or --workspace cannot reach it"
-        )
-
-    # `_run_cli` must be able to place the child, and diagnose must use it.
-    assert "cwd" in inspect.signature(onboard._run_cli).parameters
-    src = inspect.getsource(onboard._step_diagnose)
-    assert "cwd=workspace" in src, "diagnose still runs in the caller's cwd"
-
-    # And the marketplace step must actually enter the workspace.
-    src = inspect.getsource(onboard._step_marketplace)
-    assert "chdir(workspace)" in src, "marketplace still bootstraps into the caller's cwd"
 
 
 # --------------------------------------------------------------------------- #
@@ -1091,13 +1062,16 @@ def test_run_cli_passes_the_active_profile(monkeypatch, tmp_path):
     monkeypatch.delenv("AGNES_SESSION_ID", raising=False)
     monkeypatch.chdir(tmp_path)
     calls = []
+    cwds = []
 
     def fake_run(argv, **kwargs):
         calls.append(argv)
+        cwds.append(kwargs.get("cwd"))
         return _subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(onboard.subprocess, "run", fake_run)
     with profile.activated("acme"):
-        onboard._run_cli(["diagnose", "--json"])
+        onboard._run_cli(["diagnose", "--json"], cwd=tmp_path)
     i = calls[0].index("cli.main")
     assert calls[0][i + 1 :] == ["--profile", "acme", "diagnose", "--json"]
+    assert cwds == [str(tmp_path)]

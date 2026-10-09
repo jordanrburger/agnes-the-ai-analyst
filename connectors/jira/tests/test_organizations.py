@@ -50,17 +50,27 @@ def _raw_issue(fields: dict) -> dict:
 
 
 class TestOrganizationDetailFields:
-    def test_multiple_mixed_and_whitespace(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(ORG_DETAIL_ENV, " 38:crm_account_id , 41 ")
-        assert organization_detail_fields() == [("38", "crm_account_id"), ("41", "detail_41")]
-
-    def test_invalid_alias_falls_back(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(ORG_DETAIL_ENV, "38:1bad")
-        assert organization_detail_fields() == [("38", "detail_38")]
-
-    def test_duplicate_columns_first_wins(self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv(ORG_DETAIL_ENV, "38:dup,41:dup")
-        assert organization_detail_fields() == [("38", "dup")]
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param("38", [("38", "detail_38")], id="id_only_defaults_column_to_detail_id"),
+            pytest.param("38:crm_account_id", [("38", "crm_account_id")], id="id_with_alias"),
+            pytest.param(
+                " 38:crm_account_id , 41 ",
+                [("38", "crm_account_id"), ("41", "detail_41")],
+                id="multiple_mixed_and_whitespace",
+            ),
+            pytest.param("38:1bad", [("38", "detail_38")], id="invalid_alias_falls_back"),
+            pytest.param("38:name", [("38", "detail_name")], id="reserved_column_is_prefixed"),
+            pytest.param("38:dup,41:dup", [("38", "dup")], id="duplicate_columns_first_wins"),
+            pytest.param("38:a,,41:b,", [("38", "a"), ("41", "b")], id="empty_entries_skipped"),
+        ],
+    )
+    def test_parses_env(
+        self, clear_org_env: None, monkeypatch: pytest.MonkeyPatch, raw: str, expected: list[tuple[str, str]]
+    ) -> None:
+        monkeypatch.setenv(ORG_DETAIL_ENV, raw)
+        assert organization_detail_fields() == expected
 
 
 # ---------------------------------------------------------------------------
@@ -1026,7 +1036,10 @@ class TestDevinReviewRoundTwo:
         # An unconfigured instance skips this job; it does not fail it every night.
         assert "jira_not_configured" not in FAILURE_REASONS
 
-    @pytest.mark.parametrize("reason", ["all_fetches_failed", "mass_removal_guard"])
+    @pytest.mark.parametrize(
+        "reason",
+        ["all_fetches_failed", "cloud_id_unresolved", "enumeration_empty", "existing_unreadable", "mass_removal_guard"],
+    )
     def test_worker_handler_raises_so_the_job_retries(self, reason: str) -> None:
         from app.worker import kinds
 
@@ -1133,14 +1146,6 @@ class TestUnreadableBaselineRefuses:
         meta.assert_not_called()
         svc.fetch_organization.assert_not_called()
         assert (table_dir / "data.parquet").read_bytes() == before
-
-    def test_worker_raises_on_an_unreadable_baseline(self) -> None:
-        from app.worker import kinds
-
-        stats = {"skipped_reason": "existing_unreadable"}
-        with patch("connectors.jira.organizations.refresh_organizations", return_value=stats):
-            with pytest.raises(RuntimeError, match="existing_unreadable"):
-                kinds._run_jira_org_refresh({})
 
 
 class TestEmptyEnumerationSignals:
@@ -1338,14 +1343,6 @@ class TestCloudIdResolvedOnce:
 
         assert "skipped_reason" not in stats
         svc.resolve_cloud_id.assert_not_called()
-
-    def test_worker_raises_on_unresolvable_cloud_id(self) -> None:
-        from app.worker import kinds
-
-        stats = {"skipped_reason": "cloud_id_unresolved"}
-        with patch("connectors.jira.organizations.refresh_organizations", return_value=stats):
-            with pytest.raises(RuntimeError, match="cloud_id_unresolved"):
-                kinds._run_jira_org_refresh({})
 
 
 class TestForcedEmptyEnumeration:

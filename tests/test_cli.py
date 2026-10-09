@@ -1,5 +1,7 @@
 """Tests for CLI commands."""
 
+import re
+
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -19,6 +21,28 @@ def tmp_config(tmp_path, monkeypatch):
     (tmp_path / "local").mkdir()
     (tmp_path / "data").mkdir()
     yield tmp_path
+
+
+class TestCLIHelp:
+    @pytest.mark.parametrize(
+        ("argv", "expected"),
+        [
+            pytest.param([], "AI Harness CLI", id="main"),
+            pytest.param(["auth"], "login", id="auth"),
+            pytest.param(["pull"], "--dry-run", id="pull"),
+            pytest.param(["push"], "--transcript", id="push"),
+            pytest.param(["init"], "--server-url", id="init"),
+            pytest.param(["query"], "--scope", id="query"),
+            pytest.param(["admin"], "list-users", id="admin"),
+            pytest.param(["admin", "metadata-show"], "TABLE_ID", id="admin_metadata"),
+            pytest.param(["diagnose"], "--symptom", id="diagnose"),
+            pytest.param(["skills"], "Display a skill's content", id="skills"),
+        ],
+    )
+    def test_help_renders_through_the_main_app(self, argv, expected):
+        result = runner.invoke(app, [*argv, "--help"], env={"COLUMNS": "200"})
+        assert result.exit_code == 0
+        assert expected in re.sub(r"\x1b\[[0-9;]*m", "", result.output)
 
 
 class TestAuth:

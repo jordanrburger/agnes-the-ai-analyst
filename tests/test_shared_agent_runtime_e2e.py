@@ -221,8 +221,6 @@ class TestSharedAgentRuntimeSessionCreation:
             json={"surface": "web", "agent_slug": env["agent_id"]},
             headers=_auth(env["grantee_token"]),
         )
-        if resp.status_code in (403, 503):
-            pytest.skip(f"chat unavailable in this environment ({resp.status_code})")
         assert resp.status_code == 201, resp.text
         assert resp.json()["agent_id"] == env["agent_id"]
 

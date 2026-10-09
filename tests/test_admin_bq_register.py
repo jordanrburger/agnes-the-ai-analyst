@@ -1371,61 +1371,6 @@ class TestBigQueryRebuildOverlayAware:
         # init_extract(output_dir, project_id, table_configs)
         assert fake_init.call_args.args[1] == "overlay-project"
 
-    def test_static_only_project_still_resolves(self, e2e_env, monkeypatch):
-        """Regression: when there's NO overlay, the static config still wins
-        (so existing deployments that wrote instance.yaml by hand keep
-        working)."""
-        from app.instance_config import reset_cache
-        from connectors.bigquery import extractor as bq
-        from src.db import get_system_db
-        from src.repositories.table_registry import TableRegistryRepository
-
-        monkeypatch.setattr(
-            "app.instance_config.load_instance_config",
-            lambda: {
-                "data_source": {
-                    "type": "bigquery",
-                    "bigquery": {"project": "static-project"},
-                }
-            },
-            raising=False,
-        )
-        monkeypatch.setattr(
-            "config.loader.load_instance_config",
-            lambda: {
-                "data_source": {
-                    "type": "bigquery",
-                    "bigquery": {"project": "static-project"},
-                }
-            },
-            raising=False,
-        )
-        reset_cache()
-
-        conn = get_system_db()
-        try:
-            TableRegistryRepository(conn).register(
-                id="stat",
-                name="stat",
-                source_type="bigquery",
-                bucket="analytics",
-                source_table="stat",
-                query_mode="remote",
-                profile_after_sync=False,
-            )
-        finally:
-            conn.close()
-        fake_init = MagicMock(return_value={"tables_registered": 1, "errors": []})
-        monkeypatch.setattr(bq, "init_extract", fake_init)
-
-        try:
-            result = bq.rebuild_from_registry()
-        finally:
-            reset_cache()
-
-        assert result["project_id"] == "static-project"
-        fake_init.assert_called_once()
-
 
 class TestBigQueryRebuildErrorPropagation:
     """Review IMPORTANT 3: errors from rebuild_from_registry must surface

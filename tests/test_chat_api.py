@@ -429,20 +429,25 @@ def test_reissue_ticket_for_existing_session(api_client: TestClient, logged_in_u
     assert body["ws_url"].startswith(f"/api/chat/sessions/{chat_id}/stream?ticket=")
 
 
-def test_reissue_ticket_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.post("/api/chat/sessions/chat_nonexistent/ticket")
+_SESSION_ROUTES = [
+    pytest.param("post", "ticket", None, id="ticket"),
+    pytest.param("post", "prepare", None, id="prepare"),
+    pytest.param("put", "pin", {"pinned": True}, id="pin"),
+    pytest.param("put", "title", {"title": "hijacked"}, id="rename"),
+]
+
+
+@pytest.mark.parametrize(("method", "route", "body"), _SESSION_ROUTES)
+def test_session_route_404_for_unknown_session(api_client: TestClient, logged_in_user, method, route, body):
+    r = api_client.request(method, f"/api/chat/sessions/chat_nonexistent/{route}", json=body)
     assert r.status_code == 404
 
 
-def test_reissue_ticket_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Ticket re-issue is auth-scoped — Alice cannot mint a ticket for Bob's
-    chat. The session_email check inside the handler matches ``get_session``
-    against ``user["email"]`` and 404s on mismatch (same shape as the
-    messages endpoint, so we don't disclose existence)."""
-    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    chat_id = created["id"]
+@pytest.mark.parametrize(("method", "route", "body"), _SESSION_ROUTES)
+def test_session_route_404_for_other_users_session(api_client: TestClient, logged_in_user, method, route, body):
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    before = api_client.get("/api/chat/sessions").json()[0]
 
-    # Re-override auth as a DIFFERENT user; ticket endpoint must refuse.
     app = api_client.app
     app.dependency_overrides[get_current_user] = lambda: {
         "id": "user2",
@@ -450,11 +455,15 @@ def test_reissue_ticket_404_for_other_users_session(api_client: TestClient, logg
         "is_admin": False,
     }
     try:
-        r = api_client.post(f"/api/chat/sessions/{chat_id}/ticket")
+        r = api_client.request(method, f"/api/chat/sessions/{chat_id}/{route}", json=body)
         assert r.status_code == 404
     finally:
-        # Restore Alice for any subsequent tests sharing the fixture.
         app.dependency_overrides[get_current_user] = lambda: TEST_USER
+
+    after = api_client.get("/api/chat/sessions").json()[0]
+    assert after["id"] == chat_id
+    assert after["pinned"] is False
+    assert after["title"] == before["title"]
 
 
 def test_prepare_session_starts_a_prewarm(api_client: TestClient, logged_in_user):
@@ -474,31 +483,6 @@ def test_prepare_session_starts_a_prewarm(api_client: TestClient, logged_in_user
     again = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
     assert again.status_code == 202
     assert again.json() == {"started": False}
-
-
-def test_prepare_session_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.post("/api/chat/sessions/chat_nonexistent/prepare")
-    assert r.status_code == 404
-
-
-def test_prepare_session_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Pre-warming spends real resources against a session, so it is scoped the
-    same way ticket re-issue is — and 404s rather than 403s, so it discloses no
-    more about Bob's chats than the messages endpoint does."""
-    created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    chat_id = created["id"]
-
-    app = api_client.app
-    app.dependency_overrides[get_current_user] = lambda: {
-        "id": "user2",
-        "email": "bob@test.com",
-        "is_admin": False,
-    }
-    try:
-        r = api_client.post(f"/api/chat/sessions/{chat_id}/prepare")
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
 
 
 # ---------------------------------------------------------------------------
@@ -1512,32 +1496,6 @@ def test_pinned_sessions_lead_the_list(api_client: TestClient, logged_in_user):
     assert [s["id"] for s in api_client.get("/api/chat/sessions").json()] == [second, first, third]
 
 
-def test_pin_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.put("/api/chat/sessions/chat_nonexistent/pin", json={"pinned": True})
-    assert r.status_code == 404
-
-
-def test_pin_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Pinning is auth-scoped — Alice cannot pin Bob's chat, and the refusal is
-    a 404 (not 403) so the endpoint can't be used to probe for session ids."""
-    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-
-    app = api_client.app
-    app.dependency_overrides[get_current_user] = lambda: {
-        "id": "user2",
-        "email": "bob@test.com",
-        "is_admin": False,
-    }
-    try:
-        r = api_client.put(f"/api/chat/sessions/{chat_id}/pin", json={"pinned": True})
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
-
-    # And Alice's own pin state is untouched by the refused call.
-    assert api_client.get("/api/chat/sessions").json()[0]["pinned"] is False
-
-
 # ---------------------------------------------------------------------------
 # Rename — PUT /sessions/{id}/title (the row menu's Rename action)
 # ---------------------------------------------------------------------------
@@ -1609,31 +1567,6 @@ def test_rename_preserves_pin_state(api_client: TestClient, logged_in_user):
     api_client.put(f"/api/chat/sessions/{chat_id}/title", json={"title": "still pinned"})
     row = api_client.get("/api/chat/sessions").json()[0]
     assert (row["title"], row["pinned"]) == ("still pinned", True)
-
-
-def test_rename_404_for_unknown_session(api_client: TestClient, logged_in_user):
-    r = api_client.put("/api/chat/sessions/chat_nonexistent/title", json={"title": "nope"})
-    assert r.status_code == 404
-
-
-def test_rename_404_for_other_users_session(api_client: TestClient, logged_in_user):
-    """Auth-scoped like the sibling routes — 404 (not 403) so the endpoint can't
-    be used to probe for other users' session ids."""
-    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-
-    app = api_client.app
-    app.dependency_overrides[get_current_user] = lambda: {
-        "id": "user2",
-        "email": "bob@test.com",
-        "is_admin": False,
-    }
-    try:
-        r = api_client.put(f"/api/chat/sessions/{chat_id}/title", json={"title": "hijacked"})
-        assert r.status_code == 404
-    finally:
-        app.dependency_overrides[get_current_user] = lambda: TEST_USER
-
-    assert api_client.get("/api/chat/sessions").json()[0]["title"] != "hijacked"
 
 
 def test_chat_requires_rbac_grant():
@@ -2301,44 +2234,40 @@ def test_builder_lookup_answers_an_array(api_client: TestClient, logged_in_user)
 
 
 def test_a_restored_builder_turn_shows_what_the_owner_typed():
-    """The page appends to what it SENDS — the opening directive, the
-    hand-edit note, the resumed-conversation relay — so the stored message
-    carries more than the owner's sentence. A restore must not read that back
-    to them as their own words; the relay can carry the whole configuration
-    (Devin Review, #2736). Pinned here because a template has no test of its
-    own: the helper's rule is reimplemented and checked against the markers
-    the page itself declares.
-    """
     import re
+    import shutil
+    import subprocess
     from pathlib import Path
 
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
     page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
         encoding="utf-8"
     )
-    helper = page[page.index("function ownWords(text) {") :][:700]
-    assert "text.indexOf(mark)" in helper, "cut at the marker, not a regex — values carry parentheses"
-    assert "cut === -1 || i < cut" in helper, "the FIRST marker wins; a turn can carry two"
-
-    marks = ["\n\n(Builder:"]
-    for const in ("HAND_EDIT_NOTE", "RESUMED_NOTE"):
-        m = re.search(const + r" = '([^']+)'", page)
-        assert m, f"{const} must be a literal the strip can build on"
-        assert const in helper, f"{const} must be one of the markers"
-        marks.append("\n\n(" + m.group(1))
-
-    def own_words(text: str) -> str:
-        hits = [i for i in (text.find(k) for k in marks) if i != -1]
-        return (text if not hits else text[: min(hits)]).strip()
+    consts = [
+        re.search(r"var " + name + r" = '[^']+';", page).group(0)
+        for name in ("ATTACHED_MARK", "HAND_EDIT_NOTE", "RESUMED_NOTE")
+    ]
+    helper_start = page.index("function ownWords(text) {")
+    helper = page[helper_start : page.index("\n  }\n", helper_start) + 4]
 
     typed = "Potřebuji agenta na denní pozdrav"
-    assert own_words(typed + marks[0] + " call the tool first.)") == typed
-    # A relay whose values carry parentheses of their own, and a turn carrying
-    # both a note and the directive.
-    assert own_words(typed + marks[1] + ': role → "Answers (finance) questions")' + marks[0] + " …)") == typed
-    assert own_words(typed + marks[2] + ': tone → "friendly")') == typed
-    # ...and a message that merely mentions the words is left alone.
     plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
-    assert own_words(plain) == plain
+    script = f"""{chr(10).join(consts)}
+{helper}
+const typed = {json.dumps(typed)};
+console.log(JSON.stringify([
+  ownWords(typed + '\\n\\n(Builder: call the tool first.)'),
+  ownWords(typed + '\\n\\n(' + HAND_EDIT_NOTE + ': role → "Answers (finance) questions")\\n\\n(Builder: …)'),
+  ownWords(typed + '\\n\\n(' + RESUMED_NOTE + ': tone → "friendly")'),
+  ownWords(typed + ATTACHED_MARK + ': notes.md)'),
+  ownWords({json.dumps(plain)}),
+]));
+"""
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == [typed, typed, typed, typed, plain]
 
 
 def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):

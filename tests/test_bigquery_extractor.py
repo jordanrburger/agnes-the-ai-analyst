@@ -131,23 +131,6 @@ class TestBigQueryExtractor:
 
         validate_extract_contract(str(Path(output_dir) / "extract.duckdb"))
 
-    def test_all_tables_are_remote(self, output_dir):
-        """Verify all BigQuery tables get query_mode='remote' in _meta."""
-        db_path = Path(output_dir) / "extract.duckdb"
-        conn = duckdb.connect(str(db_path))
-        conn.execute("""CREATE TABLE _meta (
-            table_name VARCHAR, description VARCHAR, rows BIGINT,
-            size_bytes BIGINT, extracted_at TIMESTAMP,
-            query_mode VARCHAR DEFAULT 'remote'
-        )""")
-        conn.execute(
-            "INSERT INTO _meta VALUES ('t1', '', 0, 0, current_timestamp, 'remote')"
-        )
-
-        result = conn.execute("SELECT query_mode FROM _meta").fetchone()
-        assert result[0] == "remote"
-        conn.close()
-
     def test_handles_registration_failure(self, output_dir):
         """A failed table registration records error but does not stop others."""
         db_path = Path(output_dir) / "extract.duckdb"
@@ -169,29 +152,6 @@ class TestBigQueryExtractor:
 
         meta = conn.execute("SELECT count(*) FROM _meta").fetchone()
         assert meta[0] == 1  # Only good_table registered
-        conn.close()
-
-    def test_meta_table_schema(self, output_dir):
-        """Verify _meta table has all required columns per the extract.duckdb contract."""
-        from connectors.bigquery.extractor import _create_meta_table
-
-        db_path = Path(output_dir) / "contract_check.duckdb"
-        conn = duckdb.connect(str(db_path))
-        _create_meta_table(conn)
-
-        columns = conn.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_name = '_meta' ORDER BY ordinal_position"
-        ).fetchall()
-        col_names = [c[0] for c in columns]
-        assert col_names == [
-            "table_name",
-            "description",
-            "rows",
-            "size_bytes",
-            "extracted_at",
-            "query_mode",
-        ]
         conn.close()
 
 

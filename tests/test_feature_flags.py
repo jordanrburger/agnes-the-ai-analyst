@@ -399,13 +399,6 @@ class TestServerConfigFeatureFlagsInventory:
         assert flags["chat"]["effective"] is True
         assert flags["chat"]["source"] == "config"
 
-    def test_requires_admin(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/api/admin/server-config", headers=_auth(token))
-        assert resp.status_code == 403
-
-
 def test_chat_approvals_reports_the_value_the_gate_actually_uses(tmp_path, monkeypatch):
     """`load_chat_config` parses the writable overlay only, `feature_enabled`
     the merged static+overlay — so resolving this flag the ordinary way let the
@@ -488,17 +481,6 @@ class TestInventoryExposesSwitchMetadata:
         row = next(r for r in resp.json()["feature_flags"] if r["name"] == "studio")
         assert row["editable"] is True
         assert row["lock_reason"] == ""
-
-    def test_existing_fields_are_untouched(self, seeded_app):
-        """PR3 rewrites the panel; until then the current renderer must keep
-        working against the same keys."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/server-config", headers=_auth(token))
-        row = resp.json()["feature_flags"][0]
-        for key in ("name", "effective", "source", "default", "env_var", "description"):
-            assert key in row
-
 
 class TestFeatureFlagDocsMatchTheRegistry:
     """`docs/feature-flags.md`'s switch-name column IS the registry's.

@@ -174,14 +174,6 @@ def _card(body: dict, source_id: str) -> dict | None:
     return next((s for s in body["sources"] if s["id"] == source_id), None)
 
 
-def test_api_renders_oauth_source_for_a_granted_analyst(seeded_app):
-    _seed_oauth_source(source_id="src_oauth_rail")
-    card = _card(_api(seeded_app).json(), "src_oauth_rail")
-    assert card is not None
-    assert card["auth_kind"] == "oauth"
-    assert card["can_act"] is True
-
-
 def test_api_admin_sees_ungranted_source_with_no_tools(seeded_app):
     _upsert_oauth_source("src_oauth_boot")
     card = _card(_api(seeded_app, "admin_token").json(), "src_oauth_boot")

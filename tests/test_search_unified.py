@@ -60,6 +60,35 @@ def _fake_knowledge(query, **kw):
     ]
 
 
+def _always_hit_spies():
+    calls = []
+
+    def chunks(corpus_ids, query, k=10):
+        calls.append("chunk")
+        return [dict(_CHUNK_HIT)]
+
+    def knowledge(query, **kw):
+        calls.append("knowledge")
+        return [dict(_KNOWLEDGE_HIT)]
+
+    return chunks, knowledge, calls
+
+
+_CHUNK_HIT = {
+    "chunk_id": "ch1",
+    "corpus_id": "c1",
+    "file_id": "f1",
+    "filename": "billing.md",
+    "ordinal": 0,
+    "section_path": None,
+    "text": "invoices are monthly revenue",
+    "score": 0.9,
+    "confidence": "high",
+}
+
+_KNOWLEDGE_HIT = {"id": "ki1", "title": "Billing revenue", "content": "We invoice monthly in EUR.", "domain": "finance"}
+
+
 def _no_glossary(query, limit=10):
     """Default glossary mock — empty, so the base tests keep their 3-type shape."""
     return []
@@ -110,15 +139,17 @@ def test_glossary_is_public_independent_of_grants():
     where the knowledge source is fail-closed."""
     from src.search.unified import unified_search
 
+    chunks, knowledge, calls = _always_hit_spies()
     with (
-        patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", _fake_knowledge),
+        patch("src.search.unified._chunk_search", chunks),
+        patch("src.search.unified._knowledge_search", knowledge),
         patch("src.search.unified._glossary_search", _fake_glossary),
     ):
         hits = unified_search("revenue", corpus_ids=[], user_groups=[], granted_domains=[], tables=[], metrics=[], k=10)
     types = {h["type"] for h in hits}
     assert "glossary" in types  # public
     assert "knowledge" not in types  # fail-closed with zero grants
+    assert calls == []
 
 
 def test_metrics_absent_when_not_passed():
@@ -141,15 +172,17 @@ def test_metrics_absent_when_not_passed():
 def test_fail_closed_per_source():
     from src.search.unified import unified_search
 
+    chunks, knowledge, calls = _always_hit_spies()
     with (
-        patch("src.search.unified._chunk_search", _fake_chunks),
-        patch("src.search.unified._knowledge_search", _fake_knowledge),
+        patch("src.search.unified._chunk_search", chunks),
+        patch("src.search.unified._knowledge_search", knowledge),
         patch("src.search.unified._glossary_search", _no_glossary),
     ):
         hits = unified_search(
             "invoices", corpus_ids=[], user_groups=[], granted_domains=[], tables=[], metrics=[], k=10
         )
     assert hits == []
+    assert calls == []
 
 
 def test_metric_scoring_prefers_term_overlap():

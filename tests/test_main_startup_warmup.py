@@ -1,7 +1,5 @@
 """The FastAPI startup hook schedules cache warmup."""
 
-from unittest.mock import patch
-
 
 def test_health_check_succeeds_immediately(seeded_app):
     """/api/health doesn't await warmup; readiness is fire-and-forget."""

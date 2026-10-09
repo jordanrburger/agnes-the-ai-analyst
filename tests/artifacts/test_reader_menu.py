@@ -10,21 +10,37 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.reader_menu import READER_MENU_ITEMS, normalize_reader_menu_hidden
 
 
-def test_a_list_of_known_keys_round_trips_in_canonical_order():
-    assert normalize_reader_menu_hidden(["markdown", "versions"]) == ["versions", "markdown"]
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        pytest.param(["markdown", "versions"], ["versions", "markdown"], id="list_round_trips_in_canonical_order"),
+        pytest.param("markdown,versions", ["versions", "markdown"], id="comma_separated_string"),
+        pytest.param(
+            " markdown , , versions ",
+            ["versions", "markdown"],
+            id="comma_separated_string_tolerates_whitespace_and_blank_parts",
+        ),
+        pytest.param(["markdown", "markdown", "versions"], ["versions", "markdown"], id="duplicates_are_deduplicated"),
+        pytest.param(list(READER_MENU_ITEMS), list(READER_MENU_ITEMS), id="every_known_item"),
+        pytest.param([], [], id="empty_list_stays_empty"),
+    ],
+)
+def test_normalize_reader_menu_hidden_accepts(value, expected):
+    assert normalize_reader_menu_hidden(value) == expected
 
 
-def test_a_comma_separated_string_tolerates_whitespace_and_blank_parts():
-    assert normalize_reader_menu_hidden(" markdown , , versions ") == ["versions", "markdown"]
-
-
-def test_every_known_item_is_accepted():
-    assert normalize_reader_menu_hidden(list(READER_MENU_ITEMS)) == list(READER_MENU_ITEMS)
-
-
-def test_unknown_key_raises_invalid_reader_menu_item():
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(["not_a_real_item"], id="unknown_key"),
+        pytest.param("versions,bogus", id="unknown_key_in_a_comma_string"),
+        pytest.param([1, 2], id="non_string_item_in_a_list"),
+        pytest.param(42, id="non_list_non_string_non_iterable_value"),
+    ],
+)
+def test_normalize_reader_menu_hidden_refuses(value):
     with pytest.raises(ArtifactError) as exc_info:
-        normalize_reader_menu_hidden(["not_a_real_item"])
+        normalize_reader_menu_hidden(value)
     err = exc_info.value
     assert err.code == "invalid_reader_menu_item"
     assert err.status == 422

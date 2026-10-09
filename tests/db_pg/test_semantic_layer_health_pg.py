@@ -692,6 +692,7 @@ class TestMuteOverlay:
         assert health["mutes"] == []
 
 
+@pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 class TestTheEndpointOnPostgres:
     def test_health_answers_200_with_the_full_shape(self, state_backend, seeded_app_both):
         if state_backend != "pg":

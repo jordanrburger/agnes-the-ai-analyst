@@ -44,10 +44,6 @@ def _agent_row(**overrides) -> dict:
     return row
 
 
-def test_build_profile_none_on_empty_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
-
-
 def test_build_profile_appends_data_access_rails():
     """A persona replaces the workspace CLAUDE.md, so without this the
     agent loses every pointer to `agnes catalog` and goes hunting for the

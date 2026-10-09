@@ -13,7 +13,11 @@ path. Flagged as a follow-up during PR #990's review.
 
 from __future__ import annotations
 
+import json
 import pathlib
+import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -38,70 +42,115 @@ class TestEditModalTemplateHasProjectField:
         window = template_source[max(0, idx - 400) : idx]
         assert "bq-edit-access-live" in window
 
-    def test_open_edit_modal_prefills_project_from_bq_fqn(self, template_source):
-        """_openEditBqModal must read the row's bq_fqn, not leave the
-        Project field stale/empty on every open."""
-        idx = template_source.index("function _openEditBqModal")
-        body = template_source[idx : idx + 3000]
-        assert "editBqProject" in body
-        assert "table.bq_fqn" in body
 
-    def test_save_composes_bq_fqn_on_the_live_branch(self, template_source):
-        """saveBqTabEdit must send bq_fqn explicitly (not omit it) on the
-        Live branch, mirroring _buildBigQueryPayload's register-time
-        composition, so a Dataset/Source Table edit doesn't leave a stale
-        bq_fqn in place."""
-        idx = template_source.index("function saveBqTabEdit")
-        end = template_source.index("(async function () {", idx)
-        body = template_source[idx:end]
-        live_branch = body[body.index("// Live") :]
-        assert "editBqProject" in live_branch
-        assert "payload.bq_fqn" in live_branch
+_EDIT_JS_FUNCS = ("_projectFromBqFqn", "_datasetFromBqFqn", "_openEditBqModal", "saveBqTabEdit")
 
-    def test_save_does_not_send_bq_fqn_on_synced_branches(self, template_source):
-        """PR #990's Devin-caught regression: composing bq_fqn for
-        synced/whole-table rows doesn't work because the materialize
-        scheduler ignores it. The synced (whole/custom) branches of
-        saveBqTabEdit must not set payload.bq_fqn."""
-        idx = template_source.index("function saveBqTabEdit")
-        end = template_source.index("(async function () {", idx)
-        body = template_source[idx:end]
-        live_start = body.index("// Live")
-        synced_branches = body[: body.index("} else {", body.index("accessMode === 'synced'"))]
-        assert "payload.bq_fqn" not in synced_branches
-        assert live_start > 0
+_EDIT_JS_HARNESS = r"""
+var els = {};
+var document = {
+    getElementById: function (id) {
+        if (!els[id]) {
+            els[id] = {
+                value: '', checked: false, textContent: '', disabled: false, style: {},
+                classList: { add: function () {}, remove: function () {} },
+            };
+        }
+        return els[id];
+    },
+};
+var currentEditTableId = null;
+var _editOriginalQueryMode = null;
+var _editBqOriginalBqFqn = '';
+var _editBqOriginalDataset = '';
+var _editBqOriginalPackageIds = null;
+var radios = {};
+function _setEditBqRadio(name, value) { radios[name] = value; }
+function _getEditBqAccessMode() { return radios.editBqAccessMode; }
+function _getEditBqSyncMode() { return radios.editBqSyncMode; }
+function _setEditBqEnforcement() {}
+function onEditBqAccessModeChange() {}
+function _hydrateEditPackagesChips() {}
+function _editBqEnforcementChange() { return null; }
+var sent = [];
+async function sendWithWidenConfirm(url, opts) {
+    sent.push({ url: url, payload: opts.payload });
+    return { cancelled: true };
+}
+"""
 
-    def test_open_edit_modal_snapshots_original_bq_fqn_and_dataset(self, template_source):
-        """saveBqTabEdit's decoupled-dataset guard (below) only works if
-        _openEditBqModal captured the row's pristine bq_fqn/dataset before
-        any admin edit."""
-        idx = template_source.index("function _openEditBqModal")
-        end = template_source.index("function closeEditBqModal", idx)
-        body = template_source[idx:end]
-        assert "_editBqOriginalBqFqn = table.bq_fqn" in body
-        assert "_editBqOriginalDataset = preDataset" in body
+_EDIT_JS_SCENARIO = r"""
+var input = JSON.parse(process.argv[2]);
+_openEditBqModal(input.table);
+var prefill = { project: els.editBqProject.value, dataset: els.editBqDataset.value };
+Object.keys(input.edits).forEach(function (k) { document.getElementById(k).value = input.edits[k]; });
+Object.keys(input.radios).forEach(function (k) { radios[k] = input.radios[k]; });
+saveBqTabEdit();
+setTimeout(function () { console.log(JSON.stringify({ prefill: prefill, sent: sent })); }, 0);
+"""
 
-    def test_save_preserves_decoupled_dataset_when_dataset_field_unchanged(self, template_source):
-        """Devin Review finding on #1008: bq_fqn intentionally decouples the
-        physical BigQuery dataset from the `bucket` label the Dataset field
-        shows (issue #343) — a row can have bucket != bq_fqn's own dataset
-        segment. Recomposing bq_fqn from the Dataset field's value
-        unconditionally would silently corrupt a decoupled row's real
-        dataset on ANY edit. The Live branch must fall back to the
-        pristine bq_fqn's own dataset segment when the Dataset field still
-        equals its original (unedited) value."""
-        idx = template_source.index("function saveBqTabEdit")
-        live_branch = template_source[idx : template_source.index("(async function () {", idx)]
-        live_branch = live_branch[live_branch.index("// Live") :]
-        guard_idx = live_branch.index("_editBqOriginalBqFqn && dataset === _editBqOriginalDataset")
-        fqn_idx = live_branch.index("_datasetFromBqFqn(_editBqOriginalBqFqn)")
-        compose_idx = live_branch.index("var bqFqn =")
-        # The guard and fallback lookup must both precede the bqFqn
-        # composition — otherwise the fallback value can't reach it.
-        assert guard_idx < fqn_idx < compose_idx
-        # And the composition must actually use the (possibly-overridden)
-        # variable, not the raw Dataset-field value directly.
-        assert "datasetForFqn" in live_branch[compose_idx : compose_idx + 120]
+_DECOUPLED_LIVE_ROW = {
+    "id": "decoupled_live",
+    "source_type": "bigquery",
+    "query_mode": "remote",
+    "bucket": "friendly-label",
+    "source_table": "orders",
+    "bq_fqn": "other-project.real_dataset.orders",
+}
+
+
+def _run_edit_modal(template_source: str, tmp_path: pathlib.Path, edits: dict, radios: dict) -> dict:
+    funcs = []
+    for name in _EDIT_JS_FUNCS:
+        m = re.search(r"( {4}function " + re.escape(name) + r"\(.*?\n {4}\}\n)", template_source, re.DOTALL)
+        assert m, name
+        funcs.append(m.group(1))
+    script = tmp_path / "edit_bq.js"
+    script.write_text(_EDIT_JS_HARNESS + "\n".join(funcs) + _EDIT_JS_SCENARIO, encoding="utf-8")
+    payload = json.dumps({"table": _DECOUPLED_LIVE_ROW, "edits": edits, "radios": radios})
+    out = subprocess.run(["node", str(script), payload], capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(out.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+class TestEditModalBehaviour:
+    def test_open_prefills_project_from_bq_fqn_and_dataset_from_bucket(self, template_source, tmp_path):
+        result = _run_edit_modal(template_source, tmp_path, {}, {})
+        assert result["prefill"] == {"project": "other-project", "dataset": "friendly-label"}
+
+    @pytest.mark.parametrize(
+        ("edits", "radios", "expected_bq_fqn"),
+        [
+            pytest.param({}, {}, "other-project.real_dataset.orders", id="live_unedited_keeps_decoupled_dataset"),
+            pytest.param(
+                {"editBqDataset": "analytics_v2", "editBqSourceTable": "orders_v2"},
+                {},
+                "other-project.analytics_v2.orders_v2",
+                id="live_retyped_dataset_recomposes",
+            ),
+            pytest.param(
+                {"editBqSourceTable": "orders_v2"},
+                {},
+                "other-project.real_dataset.orders_v2",
+                id="live_source_table_edit_keeps_decoupled_dataset",
+            ),
+            pytest.param({"editBqProject": ""}, {}, None, id="live_blank_project_clears"),
+        ],
+    )
+    def test_live_save_sends_composed_bq_fqn(self, template_source, tmp_path, edits, radios, expected_bq_fqn):
+        result = _run_edit_modal(template_source, tmp_path, edits, radios)
+        [put] = result["sent"]
+        assert put["url"] == "/api/admin/registry/decoupled_live"
+        assert put["payload"]["query_mode"] == "remote"
+        assert "bq_fqn" in put["payload"]
+        assert put["payload"]["bq_fqn"] == expected_bq_fqn
+
+    @pytest.mark.parametrize("sync_mode", ["whole", "custom"])
+    def test_synced_save_sends_no_bq_fqn(self, template_source, tmp_path, sync_mode):
+        radios = {"editBqAccessMode": "synced", "editBqSyncMode": sync_mode}
+        result = _run_edit_modal(template_source, tmp_path, {}, radios)
+        [put] = result["sent"]
+        assert put["payload"]["query_mode"] == "materialized"
+        assert "bq_fqn" not in put["payload"]
 
 
 class TestSaveBqTabEditPutContract:

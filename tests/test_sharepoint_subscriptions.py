@@ -803,6 +803,7 @@ def _sched_env_clean(monkeypatch):
 
 
 class TestSchedulerRegistration:
+
     def test_row_registered_with_a_daily_default_when_enabled(self, monkeypatch):
         _sched_env_clean(monkeypatch)
         monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
@@ -821,7 +822,6 @@ class TestSchedulerRegistration:
         from services.scheduler.__main__ import _subscription_renewal_schedule
 
         assert _subscription_renewal_schedule() == "daily 04:30"
-
 
 # ---------------------------------------------------------------------------
 # Config carry-forward — the erasure class this repo has already been bitten

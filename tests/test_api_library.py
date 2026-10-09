@@ -133,58 +133,24 @@ def test_tab_filter_restricts_the_response(client):
     assert [t["key"] for t in body["tabs"]] == ["knowledge"]
 
 
-def test_unsupported_tab_is_a_typed_400(client):
+@pytest.mark.parametrize(
+    ("params", "error"),
+    [
+        pytest.param({"tab": "not-a-real-tab"}, "invalid_query", id="unsupported_tab"),
+        pytest.param({"section": "not-a-real-section"}, "invalid_query", id="unsupported_section"),
+        pytest.param({"filter": "kind=not-a-real-kind"}, "invalid_query", id="unsupported_filter_kind"),
+        pytest.param({"limit": 99999}, "invalid_query", id="limit_over_the_ceiling_not_a_bare_422"),
+        pytest.param({"cursor": "not-a-cursor"}, "invalid_cursor", id="malformed_cursor"),
+    ],
+)
+def test_bad_query_is_a_typed_400(client, params, error):
     r = client["client"].get(
         "/api/library",
-        params={"tab": "not-a-real-tab"},
+        params=params,
         headers={"Authorization": f"Bearer {client['analyst_token']}"},
     )
     assert r.status_code == 400
-    assert r.json()["detail"]["error"] == "invalid_query"
-
-
-def test_unsupported_section_is_a_typed_400(client):
-    r = client["client"].get(
-        "/api/library",
-        params={"section": "not-a-real-section"},
-        headers={"Authorization": f"Bearer {client['analyst_token']}"},
-    )
-    assert r.status_code == 400
-    assert r.json()["detail"]["error"] == "invalid_query"
-
-
-def test_unsupported_filter_kind_is_a_typed_400(client):
-    r = client["client"].get(
-        "/api/library",
-        params={"filter": "kind=not-a-real-kind"},
-        headers={"Authorization": f"Bearer {client['analyst_token']}"},
-    )
-    assert r.status_code == 400
-    assert r.json()["detail"]["error"] == "invalid_query"
-
-
-def test_limit_over_the_ceiling_is_a_typed_400_not_a_bare_422(client):
-    """task-2-review Finding 9: FastAPI's own `le=` validation answers a
-    bare 422 the CLI's typed-error renderer cannot parse. The route checks
-    the ceiling itself instead, so this is `400 invalid_query` like every
-    other query-shape error."""
-    r = client["client"].get(
-        "/api/library",
-        params={"limit": 99999},
-        headers={"Authorization": f"Bearer {client['analyst_token']}"},
-    )
-    assert r.status_code == 400
-    assert r.json()["detail"]["error"] == "invalid_query"
-
-
-def test_a_malformed_cursor_is_a_typed_400(client):
-    r = client["client"].get(
-        "/api/library",
-        params={"cursor": "not-a-cursor"},
-        headers={"Authorization": f"Bearer {client['analyst_token']}"},
-    )
-    assert r.status_code == 400
-    assert r.json()["detail"]["error"] == "invalid_cursor"
+    assert r.json()["detail"]["error"] == error
 
 
 def test_limit_and_cursor_page(client):
@@ -448,23 +414,21 @@ def test_unauthenticated_request_is_401(client):
     assert r.status_code == 401
 
 
-def test_credential_kind_is_session_for_a_jwt_caller(client):
-    body = _get(client)
-    assert body["generated_for"]["credential"] == "session"
-
-
-def test_credential_kind_is_user_pat_for_a_full_surface_pat(client):
-    token = _mint_user_pat("analyst1", "analyst@test.com", surface="all")
+@pytest.mark.parametrize(
+    ("surface", "expected"),
+    [
+        pytest.param(None, "session", id="session_for_a_jwt_caller"),
+        pytest.param("all", "user_pat", id="user_pat_for_a_full_surface_pat"),
+        pytest.param("stack", "stack_pat", id="stack_pat_for_a_stack_surface_pat"),
+    ],
+)
+def test_credential_kind(client, surface, expected):
+    token = (
+        client["analyst_token"] if surface is None else _mint_user_pat("analyst1", "analyst@test.com", surface=surface)
+    )
     r = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 200, r.text
-    assert r.json()["generated_for"]["credential"] == "user_pat"
-
-
-def test_credential_kind_is_stack_pat_for_a_stack_surface_pat(client):
-    token = _mint_user_pat("analyst1", "analyst@test.com", surface="stack")
-    r = client["client"].get("/api/library", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 200, r.text
-    assert r.json()["generated_for"]["credential"] == "stack_pat"
+    assert r.json()["generated_for"]["credential"] == expected
 
 
 def test_agent_pat_is_refused_401_not_a_scoped_read(client):

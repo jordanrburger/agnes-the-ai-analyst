@@ -35,10 +35,17 @@ def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
     assert "Submit for approval" in body  # non-admin sees the suggestion action
 
 
-def test_studio_requires_login(seeded_app):
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/admin/studio/data-package", id="studio"),
+        pytest.param("/skills", id="skills_index"),
+        pytest.param("/admin/studio", id="studio_index"),
+    ],
+)
+def test_requires_login(seeded_app, path):
     c = seeded_app["client"]
-    # No auth header → redirect to login (don't follow it) or 401/403.
-    resp = c.get("/admin/studio/data-package", follow_redirects=False)
+    resp = c.get(path, follow_redirects=False)
     assert resp.status_code in (302, 307, 401, 403)
     if resp.status_code in (302, 307):
         assert "/login" in resp.headers.get("location", "")
@@ -305,27 +312,11 @@ def test_skills_page_no_longer_arms_a_spotlight_tour(seeded_app):
     assert "/marketplace/guide/curated" not in body
 
 
-def test_skills_index_requires_login(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/skills", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403)
-    if resp.status_code in (302, 307):
-        assert "/login" in resp.headers.get("location", "")
-
-
 def test_existing_domains_keep_suggestion_flow(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/admin/studio/data-package", headers=_auth(seeded_app["analyst_token"]))
     assert "submitDirect: false" in resp.text
     assert "Submit for approval" in resp.text
-
-
-def test_studio_index_requires_login(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403)
-    if resp.status_code in (302, 307):
-        assert "/login" in resp.headers.get("location", "")
 
 
 def test_studio_is_reachable_from_the_admin_nav(seeded_app):

@@ -23,6 +23,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pyarrow as pa
+import pytest
 
 from connectors.jira.transform import (
     COMMENTS_SCHEMA,
@@ -57,17 +58,21 @@ def _visibility(comment: dict):
 class TestPublicVisibilityExtraction:
     """The states a comment can arrive in, and what each must produce."""
 
-    def test_jsd_public_false_is_internal(self):
-        assert _visibility(_comment(jsdPublic=False)) is False
-
-    def test_absent_flag_is_null_never_defaulted(self):
-        assert _visibility(_comment()) is None
-
-    def test_string_false_is_null_never_inverted(self):
-        """``bool("false")`` is ``True`` — the exact miscoercion the sibling
-        dataset shipped for ``value.internal``. A mistyped flag must resolve to
-        NULL, never to an inverted boolean."""
-        assert _visibility(_comment(jsdPublic="false")) is None
+    @pytest.mark.parametrize(
+        ("flag", "expected"),
+        [
+            pytest.param({"jsdPublic": True}, True, id="jsd_public_true_is_customer_facing"),
+            pytest.param({"jsdPublic": False}, False, id="jsd_public_false_is_internal"),
+            pytest.param({}, None, id="absent_flag_is_null_never_defaulted"),
+            pytest.param({"jsdPublic": None}, None, id="explicit_null_flag_is_null"),
+            pytest.param({"jsdPublic": "false"}, None, id="string_false_is_null_never_inverted"),
+            pytest.param({"jsdPublic": "true"}, None, id="string_true_is_null_not_trusted"),
+            pytest.param({"jsdPublic": 1}, None, id="numeric_one_is_null_not_trusted"),
+            pytest.param({"jsdPublic": 0}, None, id="numeric_zero_is_null_not_trusted"),
+        ],
+    )
+    def test_flag_resolves_to(self, flag, expected):
+        assert _visibility(_comment(**flag)) is expected
 
     def test_unresolved_comments_are_counted_in_a_warning(self, caplog):
         issue = _issue(_comment("1", jsdPublic=True), _comment("2"), _comment("3"))

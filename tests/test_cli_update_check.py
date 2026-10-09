@@ -18,13 +18,22 @@ def tmp_config(tmp_path, monkeypatch):
     yield tmp_path
 
 
-def test_is_outdated_uses_pep440_comparison(tmp_config):
-    """`10.0.0 > 2.1.0` — must not be tripped by lexicographic string compare."""
+@pytest.mark.parametrize(
+    ("installed", "latest", "download_url", "expected"),
+    [
+        pytest.param("2.0.0", "2.0.0", "…", False, id="same_version"),
+        pytest.param("2.0.0", None, None, False, id="latest_unknown"),
+        pytest.param("2.0.0", "2.1.0", "…", True, id="installed_older"),
+        pytest.param("2.1.0", "2.0.0", "…", False, id="installed_newer"),
+        pytest.param("2.1.0", "10.0.0", "…", True, id="pep440_newer_on_server"),
+        pytest.param("10.0.0", "2.1.0", "…", False, id="pep440_older_on_server"),
+        pytest.param("nightly-abc", "nightly-def", "…", False, id="unparseable"),
+    ],
+)
+def test_is_outdated(tmp_config, installed, latest, download_url, expected):
     from cli.update_check import UpdateInfo
-    newer_on_server = UpdateInfo(installed="2.1.0", latest="10.0.0", download_url="…")
-    older_on_server = UpdateInfo(installed="10.0.0", latest="2.1.0", download_url="…")
-    assert newer_on_server.is_outdated() is True
-    assert older_on_server.is_outdated() is False
+    info = UpdateInfo(installed=installed, latest=latest, download_url=download_url)
+    assert info.is_outdated() is expected
 
 
 def test_format_outdated_notice_recommends_self_upgrade_when_url_present(tmp_config):

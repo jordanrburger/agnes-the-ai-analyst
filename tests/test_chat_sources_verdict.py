@@ -317,16 +317,26 @@ class TestPushSinksDoNotShowTheRawFence:
         content = "Revenue was 4.2M.\n\n```sources\ntable: orders\n```"
         assert verdict(content, [{"tool": "query", "args": {"sql": "select * from orders"}}]).declared
 
-    def test_the_slack_sink_strips_on_both_of_its_post_paths(self):
-        import pathlib
+    def test_the_slack_ephemeral_sink_posts_the_prose_alone(self, monkeypatch):
+        import asyncio
 
-        src = (pathlib.Path(__file__).resolve().parents[1] / "services" / "slack_bot" / "sink.py").read_text(
-            encoding="utf-8"
+        from services.slack_bot import sink as sink_mod
+
+        posted: list = []
+
+        async def fake_eph(url, text, blocks=None):
+            posted.append((url, text))
+
+        monkeypatch.setattr(sink_mod, "send_ephemeral", fake_eph)
+        content = (
+            "Revenue was 4.2M."
+            "\n\n```sources\ntable: orders\n```"
+            '\n\n```next_actions\n[{"label": "Break it down", "prompt": "by region"}]\n```'
         )
-        assert src.count('strip_block(data.get("content", ""))') == 2, (
-            "both the streaming reply and the ephemeral responder post content"
+        asyncio.run(
+            sink_mod.EphemeralCommandSink(response_url="u").send_json({"type": "assistant_message", "content": content})
         )
-        assert 'content = data.get("content", "")' not in src, "a post path still sends the raw fence"
+        assert posted == [("u", "Revenue was 4.2M.")]
 
 
 class TestTheBlockLocatorIsLinear:

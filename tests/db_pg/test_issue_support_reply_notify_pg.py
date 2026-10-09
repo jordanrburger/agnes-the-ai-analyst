@@ -8,6 +8,9 @@ T1 = "2026-09-10T12:05:00+00:00"
 T2 = "2026-09-10T12:10:00+00:00"
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 @pytest.fixture(autouse=True)
 def _push_secret(monkeypatch):
     monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", SECRET)
@@ -58,6 +61,7 @@ def _inbox(env, who: str = "analyst") -> list[dict]:
     return [i for i in r.json()["items"] if i["kind"] == "issue_support_reply"]
 
 
+@PG_ONLY
 def test_a_support_reply_lands_in_the_reporters_inbox(env):
     assert _push(env, comments=[_comment("100")]).status_code == 200
 
@@ -72,6 +76,7 @@ def test_a_support_reply_lands_in_the_reporters_inbox(env):
     assert "hidden text" not in (item["title"] + (item["body"] or ""))
 
 
+@PG_ONLY
 def test_waiting_for_the_reporter_says_so(env):
     assert _push(env, comments=[_comment("100")], status="awaiting_customer").status_code == 200
 
@@ -79,24 +84,28 @@ def test_waiting_for_the_reporter_says_so(env):
     assert item["title"] == "Support is waiting for your reply on EXT-1 “Tables render raw”"
 
 
+@PG_ONLY
 def test_the_reporters_own_reply_from_the_tracker_notifies_nobody(env):
     assert _push(env, comments=[_comment("100", author_kind="reporter")]).status_code == 200
 
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_a_status_change_without_a_comment_notifies_nobody(env):
     assert _push(env, comments=[], status="awaiting_customer").status_code == 200
 
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_only_the_reporter_is_told(env):
     assert _push(env, comments=[_comment("100")]).status_code == 200
 
     assert _inbox(env, "admin") == []
 
 
+@PG_ONLY
 def test_a_re_pushed_snapshot_does_not_notify_twice(env):
     assert _push(env, comments=[_comment("100")], updated_at=T0).status_code == 200
     assert _push(env, comments=[_comment("100")], updated_at=T1).status_code == 200
@@ -104,6 +113,7 @@ def test_a_re_pushed_snapshot_does_not_notify_twice(env):
     assert len(_inbox(env)) == 1
 
 
+@PG_ONLY
 def test_a_stale_snapshot_does_not_notify(env):
     assert _push(env, comments=[], updated_at=T1).status_code == 200
     assert _push(env, comments=[_comment("100")], updated_at=T0).status_code == 200
@@ -111,6 +121,7 @@ def test_a_stale_snapshot_does_not_notify(env):
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_several_replies_in_one_push_are_one_item_and_a_later_reply_another(env):
     assert _push(env, comments=[_comment("100"), _comment("101", created_at=T1)], updated_at=T1).status_code == 200
     assert len(_inbox(env)) == 1
@@ -120,6 +131,7 @@ def test_several_replies_in_one_push_are_one_item_and_a_later_reply_another(env)
     assert len(_inbox(env)) == 2
 
 
+@PG_ONLY
 def test_a_failing_notification_never_fails_the_push(env, monkeypatch):
     import app.services.issue_reply_notify as notify
 
@@ -133,6 +145,7 @@ def test_a_failing_notification_never_fails_the_push(env, monkeypatch):
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env):
     first = _change(env, comments=[_comment("100")], status="open", updated_at=T0)
     second = _change(

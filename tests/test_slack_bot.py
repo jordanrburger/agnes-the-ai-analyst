@@ -713,36 +713,47 @@ class TestSendEphemeralToUser:
         assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
-    def test_no_token_is_noop(self, monkeypatch):
+    def test_no_token_is_noop(self, monkeypatch, caplog):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
         monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
-        # Must not raise even though no HTTP client is patched.
+        posted = []
+
+        class _FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                posted.append(url)
+
+        monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
         asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert posted == []
+        assert "SLACK_BOT_TOKEN missing" in caplog.text
 
 
 class TestStripBotMention:
-    def test_strips_leading_mention(self):
+    @pytest.mark.parametrize(
+        ("text", "bot_id", "expected"),
+        [
+            pytest.param("<@U07BOT> what is revenue?", "U07BOT", "what is revenue?", id="leading_mention"),
+            pytest.param("hey <@U07BOT> hello", "U07BOT", "hey  hello", id="mid_text_mention"),
+            pytest.param("  hello  ", None, "hello", id="no_bot_id_returns_trimmed"),
+            pytest.param("<@U07BOT|agnes> hi", "U07BOT", "hi", id="angle_with_label"),
+        ],
+    )
+    def test_strip_bot_mention(self, text, bot_id, expected):
         from services.slack_bot.events import _strip_bot_mention
 
-        assert _strip_bot_mention("<@U07BOT> what is revenue?", "U07BOT") == "what is revenue?"
-
-    def test_strips_mid_text_mention(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("hey <@U07BOT> hello", "U07BOT") == "hey  hello".strip()
-
-    def test_no_bot_id_returns_trimmed(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("  hello  ", None) == "hello"
-
-    def test_handles_angle_with_label(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("<@U07BOT|agnes> hi", "U07BOT") == "hi"
+        assert _strip_bot_mention(text, bot_id) == expected
 
 
 class TestChannelAllowlist:

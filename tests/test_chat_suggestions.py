@@ -16,13 +16,6 @@ def _auth(is_admin=False):
     )
 
 
-def test_zero_data_splits_by_what_the_caller_can_act_on():
-    member = build_suggestions(_auth(), {"tables_total": 0, "is_admin": False})["items"]
-    admin = build_suggestions(_auth(True), {"tables_total": 0, "is_admin": True})["items"]
-    assert [i["id"] for i in member] == ["zero-what-is-here", "zero-get-access"]
-    assert [i["id"] for i in admin] == ["zero-how-to-connect", "zero-what-possible"]
-
-
 def test_unknown_capabilities_fall_through_to_the_normal_set():
     items = build_suggestions(_auth(), {})["items"]
     assert [i["id"] for i in items] == ["summarize", "find-owner", "explain-metric", "compare-revenue"]

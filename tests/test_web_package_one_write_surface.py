@@ -31,8 +31,14 @@ it. What this suite pins:
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
+
 STATIC = Path("app/web/static")
 
 COMPONENT = STATIC / "js" / "components" / "package_drawer.js"
@@ -40,6 +46,83 @@ COMPONENT = STATIC / "js" / "components" / "package_drawer.js"
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _fn(name: str) -> str:
+    src = COMPONENT.read_text(encoding="utf-8")
+    start = src.index(f"\n  function {name}(") + 1
+    return src[start : src.index("\n  }\n", start) + 4]
+
+
+def _node(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+_JS_EL = r"""
+function el(extra) {
+  return Object.assign({
+    value: '', textContent: '', hidden: false, disabled: false, title: '', checked: false,
+    focus: function () {}, getAttribute: function () { return null; },
+    closest: function () { return null; }, querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    classList: { contains: function () { return false; } },
+  }, extra || {});
+}
+"""
+
+_SETTLE = "for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));"
+
+_CREATE_ST = (
+    "{ mode: 'create', pkgId: null, tablesSelected: new Set(['t1', 't2']), tablesOriginal: new Set(),"
+    " grantsLoaded: false, grantsOriginal: new Map(), chipHost: null, skipShareWarning: true }"
+)
+
+
+def _run_submit(st: str, plan: dict, grants: list | None = None, after: str = "") -> dict:
+    harness = (
+        _JS_EL
+        + "var PKG_API = '/api/admin/data-packages';\n"
+        + "var GRANTS_API = '/api/admin/grants';\n"
+        + f"var plan = {json.dumps(plan)};\n"
+        + f"var grants = {json.dumps(grants or [])};\n"
+        + r"""
+var calls = [];
+function api(url, opts) {
+  var m = (opts && opts.method) || 'GET';
+  calls.push({ method: m, url: url, body: opts && opts.body ? JSON.parse(opts.body) : null });
+  var r = plan[m + ' ' + url];
+  return r === 'reject' ? Promise.reject(new Error('boom')) : Promise.resolve(r === undefined ? {} : r);
+}
+var failMsg = null, closed = 0, doneArgs = null;
+function fail(m) { failMsg = m; }
+function close() { closed += 1; }
+function discardDraft() {}
+function hydrateTables() {}
+function hydrateGrants() {}
+function questionLines() { return []; }
+function questionsProblem() { return null; }
+function chosenGrants() { return grants; }
+function record() { doneArgs = Array.prototype.slice.call(arguments); }
+var els = {
+  name: el({ value: 'Sales' }), slug: el({ value: 'sales' }), err: el(), submit: el(),
+  desc: el(), status: el({ value: 'prod' }), category: el(), questions: el(),
+};
+"""
+        + f"var st = {st};\nst.onCreated = record;\nst.onSaved = record;\n"
+        + _fn("slugify")
+        + _fn("submit")
+        + f"submit();\n{after}\n"
+        + "(async () => {\n"
+        + _SETTLE
+        + "\nprocess.stdout.write(JSON.stringify({ calls: calls, failMsg: failMsg, closed: closed, doneArgs: doneArgs }));\n"
+        + "})();\n"
+    )
+    return _node(harness)
 
 
 class TestTheComponentExists:
@@ -51,8 +134,8 @@ class TestTheComponentExists:
         what the chip and the toast used to show ('Data Package "undefined"
         created'). The component must hand the caller what it SENT plus the id.
         """
-        src = COMPONENT.read_text(encoding="utf-8")
-        assert "var pkg = { id: created.id, name: name, slug: slug };" in src
+        res = _run_submit(_CREATE_ST, {"POST /api/admin/data-packages": {"id": "pkg-9"}})
+        assert res["doneArgs"] == [{"id": "pkg-9", "name": "Sales", "slug": "sales"}, 0, 0]
 
 
 class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:

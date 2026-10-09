@@ -277,11 +277,11 @@ def test_a_term_says_which_semantic_model_declares_it(seeded_app):
         {"slug": "commercial", "title": "Commercial model", "href": "/semantic-layer/commercial"}
     ]
 
-    undeclared = _cite(c, token, "glossary", "Churn")
-    if undeclared.json()["status"] == "ok":
-        assert "no semantic model declares it" in undeclared.json()["defined_in_label"], (
-            "the absence is an answer too, and a bare label is not a sentence"
-        )
+    glossary_repo().create(id="g4", term="Churn", definition="An account that does not renew.")
+    undeclared = _cite(c, token, "glossary", "Churn").json()
+    assert undeclared["status"] == "ok"
+    assert undeclared["defined_in"] == []
+    assert "no semantic model declares it" in undeclared["defined_in_label"]
 
 
 def test_provenance_reads_only_the_newest_row_of_a_shared_slug():
@@ -322,18 +322,48 @@ def test_provenance_reads_only_the_newest_row_of_a_shared_slug():
     assert declaring.title("finance") == "Newer finance"
 
 
-def test_provenance_never_names_a_model_the_caller_cannot_read():
+def test_provenance_never_names_a_model_the_caller_cannot_read(seeded_app):
     """A badge is not a side channel: "defined in Finance model" would
     otherwise confirm the existence and title of a document the caller was
     never granted. `DeclaringModels` is built from the readable rows alone, so
     an ungranted model's term degrades to "defined directly" — the same thing
     a term no document declares says."""
-    import inspect
+    c = seeded_app["client"]
+    from src.repositories import glossary_repo, semantic_model_repo
 
-    from app.api import chat_citation
+    glossary_repo().create(id="g5", term="Seat", definition="One licensed user.")
+    semantic_model_repo().upsert(
+        id="manual/_/commercial",
+        slug="commercial",
+        name="Commercial model",
+        description="",
+        document="# fixture",
+        document_json={
+            "semantic_model": [
+                {
+                    "name": "commercial",
+                    "datasets": [],
+                    "custom_extensions": [{"vendor_name": "AGNES", "data": {"glossary": [{"term": "Seat"}]}}],
+                }
+            ]
+        },
+        spec_version="0.2.0.dev0",
+        content_hash="hash-commercial",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=None,
+        validated_at=None,
+    )
 
-    src = inspect.getsource(chat_citation._declaring)
-    assert "readable_semantic_model_rows" in src, "provenance must be built from the caller's readable rows"
+    admin = _cite(c, seeded_app["admin_token"], "glossary", "Seat").json()
+    assert [m["slug"] for m in admin["defined_in"]] == ["commercial"]
+
+    r = _cite(c, seeded_app["analyst_token"], "glossary", "Seat")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ok"
+    assert r.json()["defined_in"] == []
+    assert "Commercial model" not in r.text
 
 
 # ── the table's gate, and its column list's second gate ─────────────────────

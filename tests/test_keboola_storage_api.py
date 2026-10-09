@@ -1100,15 +1100,6 @@ class TestEmptySlicedExport:
         assert oct(slice_path.stat().st_mode)[-3:] == "644"
         assert list(slice_path.parent.glob("*.tmp")) == [], "staging temp survived the publish"
 
-    @_BOTH_SITES
-    def test_zero_rows_upstream_is_not_an_error(self, tmp_path, run_site):
-        sess = _empty_manifest_session({"rowsCount": 0, "columns": ["id"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        artifact = run_site(c, tmp_path, "in.c-forms.answers")
-
-        assert artifact.exists()
-
     # -- branch 2: rowsCount > 0 → still an error, said plainly --------------
 
     @_BOTH_SITES

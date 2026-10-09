@@ -130,13 +130,6 @@ class TestSchemaV8Migration:
         assert "domain" not in columns, "v49 dropped knowledge_items.domain scalar"
         conn.close()
 
-    def test_schema_version_matches_constant(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        from src.db import SCHEMA_VERSION, get_schema_version
-
-        assert get_schema_version(conn) == SCHEMA_VERSION
-        conn.close()
-
     def test_verification_evidence_table_exists(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         tables = {

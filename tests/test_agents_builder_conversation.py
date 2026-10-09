@@ -31,6 +31,37 @@ def markup() -> str:
 
 
 class TestTheConversationWritesTheConfiguration:
+    def test_a_turn_posts_to_the_builder_endpoint_with_the_pickers_candidates(self, markup):
+        fn = re.search(r"(  function sendOneShotTurn\(text, file\) \{.*?\n  \})\n", markup, re.DOTALL)
+        assert fn, "sendOneShotTurn not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = (
+            r"""
+var conv = [], convBusy = false, convErr = null, convDraft = '', EDITABLE = [];
+var calls = [];
+function current() { return { id: 'a/1' }; }
+function visibleText(text) { return text; }
+function deepCopy(v) { return v; }
+function renderConvPane() {}
+function agentPayload() { return { name: 'x' }; }
+function pluginCandidates() { return ['p1', 'p2']; }
+var BuilderShell = { turn: function (o) { calls.push(o); return new Promise(function () {}); } };
+"""
+            + fn.group(1)
+            + r"""
+sendOneShotTurn('hello', null);
+console.log(JSON.stringify(calls));
+"""
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        (call,) = json.loads(out.stdout.strip().splitlines()[-1])
+        assert call["url"] == "/api/agents/a%2F1/builder/turn"
+        assert call["body"]["plugin_candidates"] == ["p1", "p2"]
+        assert call["body"]["apply"] is False
+        assert call["body"]["history"] == []
 
     def test_saving_reflects_the_servers_row(self, markup):
         """Save is the only writer, and what comes back is what the agent

@@ -200,28 +200,6 @@ def test_a_slow_answer_is_not_read_as_a_connectivity_failure():
     assert "restarting" not in copy.lower()
 
 
-@pytest.mark.parametrize(
-    "kind,message",
-    [
-        ("engine_error", "connect ECONNREFUSED 127.0.0.1:8000"),
-        ("engine_error", "getaddrinfo ENOTFOUND kai-agent"),
-        (
-            "engine_error",
-            "Cannot reach sandbox egress upstream at https://example.com/api/broker/anthropic: "
-            "This operation was aborted",
-        ),
-    ],
-)
-def test_a_broker_connectivity_failure_is_a_wait_not_a_crash(kind, message):
-    """A failed CONNECTION attempt is transient the same way a restart is —
-    nothing is broken, the reader just waits. A bare 502/503 elsewhere in a
-    message deliberately keeps its existing `_FAULT_RE` red: that regex
-    exists specifically for "genuinely broken", and widening it to any 5xx
-    would repaint messages that earned that color for an unrelated reason."""
-    (tone,) = _run_tone([[kind, message]])
-    assert tone == "warn", tone
-
-
 # ---------------------------------------------------------------------------
 # chatErrorTone — red is reserved for a genuine failure
 # ---------------------------------------------------------------------------
@@ -237,6 +215,13 @@ def test_a_broker_connectivity_failure_is_a_wait_not_a_crash(kind, message):
         ("server_restarting", "gateway is restarting"),
         ("turn_idle_timeout", "turn timed out"),
         ("max_session_tokens", "budget for this conversation is spent"),
+        ("engine_error", "connect ECONNREFUSED 127.0.0.1:8000"),
+        ("engine_error", "getaddrinfo ENOTFOUND kai-agent"),
+        (
+            "engine_error",
+            "Cannot reach sandbox egress upstream at https://example.com/api/broker/anthropic: "
+            "This operation was aborted",
+        ),
     ],
 )
 def test_a_wait_is_not_painted_like_a_crash(kind, message):

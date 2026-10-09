@@ -337,9 +337,30 @@ def test_an_edge_with_no_evidence_fails():
 # ---------------------------------------------------------------------------
 
 
-def test_snap_quote_repairs_a_curly_apostrophe():
-    fixed = snap_quote_to_source("client's rollout", document_text="The client’s rollout began in March.")
-    assert fixed == "client’s rollout"
+@pytest.mark.parametrize(
+    "quote, document, expected",
+    [
+        pytest.param(
+            "client's rollout",
+            "The client’s rollout began in March.",
+            "client’s rollout",
+            id="repairs_a_curly_apostrophe",
+        ),
+        pytest.param("Q1-Q2 results", "Full Q1–Q2 results are attached.", "Q1–Q2 results", id="repairs_a_dash_variant"),
+        pytest.param(
+            "rollout began in", "The rollout  began in March.", "rollout  began in", id="collapses_a_doubled_space"
+        ),
+        pytest.param("underway", "The engagement is under­way now.", "under­way", id="treats_a_soft_hyphen_as_invisible"),
+        pytest.param(
+            "began in March and concluded",
+            "began in March\n\nand concluded",
+            "began in March\n\nand concluded",
+            id="finds_a_match_spanning_the_chunk_join",
+        ),
+    ],
+)
+def test_snap_quote_repairs(quote, document, expected):
+    assert snap_quote_to_source(quote, document_text=document) == expected
 
 
 def test_snap_quote_repairs_an_nfc_nfd_mismatch():
@@ -353,33 +374,20 @@ def test_snap_quote_repairs_an_nfc_nfd_mismatch():
     assert fixed == ud.normalize("NFD", "Café is on schedule")
 
 
-def test_snap_quote_treats_a_soft_hyphen_as_invisible():
-    fixed = snap_quote_to_source("underway", document_text="The engagement is under­way now.")
-    assert fixed == "under­way"
-
-
-def test_snap_quote_finds_a_match_spanning_the_chunk_join():
-    """Whitespace of any shape collapses into one match (§3's "doubled
-    space" case) — a single space in the model's quote finds the `\\n\\n`
-    the chunk join actually left there, same as any other whitespace run."""
-    fixed = snap_quote_to_source("began in March and concluded", document_text="began in March\n\nand concluded")
-    assert fixed == "began in March\n\nand concluded"
-
-
-def test_snap_quote_returns_none_when_nothing_matches():
-    assert snap_quote_to_source("this was never in the document", document_text="The rollout began in March.") is None
-
-
-def test_snap_quote_returns_none_when_the_match_is_ambiguous():
-    """Two DIFFERENT spellings of the same normalized phrase — no way to
-    tell which one the model actually read, so it is left for the retry
-    rather than guessed at."""
-    document = "The client’s rollout began, then the client's rollout paused."
-    assert snap_quote_to_source("client's rollout", document_text=document) is None
-
-
-def test_snap_quote_returns_none_for_a_meaningless_quote():
-    assert snap_quote_to_source(".", document_text="The rollout began in March.") is None
+@pytest.mark.parametrize(
+    "quote, document",
+    [
+        pytest.param("this was never in the document", "The rollout began in March.", id="when_nothing_matches"),
+        pytest.param(
+            "client's rollout",
+            "The client’s rollout began, then the client's rollout paused.",
+            id="when_the_match_is_ambiguous",
+        ),
+        pytest.param(".", "The rollout began in March.", id="for_a_meaningless_quote"),
+    ],
+)
+def test_snap_quote_returns_none(quote, document):
+    assert snap_quote_to_source(quote, document_text=document) is None
 
 
 def test_repair_verbatim_failures_fixes_evidence_in_place_and_counts():
@@ -1325,6 +1333,67 @@ def _config(monkeypatch, mapping: dict):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "sync", id="defaults_to_sync"),
+        pytest.param({("extraction", "facts", "transport"): "batch"}, "batch", id="reads_batch"),
+        pytest.param(
+            {("extraction", "facts", "transport"): "carrier-pigeon"}, "sync", id="falls_back_to_sync_on_garbage"
+        ),
+    ],
+)
+def test_transport_mode(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._transport_mode() == expected
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "batch", id="defaults_to_batch"),
+        pytest.param({("extraction", "facts", "retry_transport"): "sync"}, "sync", id="reads_sync"),
+    ],
+)
+def test_retry_transport_mode(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._retry_transport_mode() == expected
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, fe.DEFAULT_BATCH_SIZE, id="defaults"),
+        pytest.param({("extraction", "facts", "batch_size"): 42}, 42, id="reads_configured_value"),
+        pytest.param(
+            {("extraction", "facts", "batch_size"): 999_999},
+            fe.MAX_BATCH_API_REQUESTS,
+            id="is_hard_capped_at_the_api_ceiling",
+        ),
+        pytest.param({("extraction", "facts", "batch_size"): 0}, 1, id="clamps_a_non_positive_value"),
+        pytest.param(
+            {("extraction", "facts", "batch_size"): "lots"}, fe.DEFAULT_BATCH_SIZE, id="falls_back_on_garbage"
+        ),
+    ],
+)
+def test_batch_size(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._batch_size() == expected
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, fe.DEFAULT_BATCH_POLL_S, id="defaults"),
+        pytest.param({("extraction", "facts", "batch_poll_s"): 5}, 5.0, id="reads_configured_value"),
+        pytest.param({("extraction", "facts", "batch_poll_s"): 0}, 1.0, id="floors_at_one_second"),
+    ],
+)
+def test_batch_poll_s(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._batch_poll_s() == expected
+
+
 # ---------------------------------------------------------------------------
 # Per-document state — idempotent re-runs
 # ---------------------------------------------------------------------------
@@ -1754,6 +1823,25 @@ def test_a_document_ended_by_an_unavailable_model_still_counts_as_drained():
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "inherit", id="provider_setting_defaults_to_inherit"),
+        pytest.param(
+            {("extraction", "facts", "provider"): "vertex"}, "vertex", id="provider_setting_reads_the_configured_value"
+        ),
+        pytest.param(
+            {("extraction", "facts", "provider"): "openai"},
+            "inherit",
+            id="an_invalid_provider_setting_falls_back_to_inherit",
+        ),
+    ],
+)
+def test_provider_setting(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._provider_setting() == expected
+
+
 class TestResolveEffectiveProvider:
     """`resolve_effective_provider` — ALWAYS a concrete anthropic/vertex,
     never `inherit` itself."""
@@ -1783,6 +1871,32 @@ class TestResolveEffectiveProvider:
 # `transport`/`provider`/`retry_mode` above, plus a THIRD fallback level:
 # this instance's own `ai.vertex.region` (`vertex_config_or_none()`).
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "config, expected",
+    [
+        pytest.param({}, "", id="vertex_region_setting_defaults_to_empty"),
+        pytest.param(
+            {("extraction", "facts", "vertex_region"): "us-east4"},
+            "us-east4",
+            id="vertex_region_setting_reads_the_configured_value",
+        ),
+        pytest.param(
+            {("extraction", "facts", "vertex_region"): "US-East4!"},
+            "",
+            id="an_invalid_vertex_region_setting_falls_back_to_empty",
+        ),
+        pytest.param(
+            {("extraction", "facts", "vertex_region"): "global"},
+            "global",
+            id="global_is_a_valid_instance_level_vertex_region",
+        ),
+    ],
+)
+def test_vertex_region_setting(monkeypatch, config, expected):
+    _config(monkeypatch, config)
+    assert fe._vertex_region_setting() == expected
 
 
 def test_resolve_vertex_region_with_nothing_set_falls_back_to_ai_vertex_region(monkeypatch):
