@@ -925,7 +925,7 @@ def _scrubbed_error_document(outcome: "ToolCallResult", secrets: List[str]) -> s
     from src.redaction import scrub
 
     document = outcome.text if outcome.data is None else json.dumps(outcome.data, default=str)
-    return scrub(document, secrets, limit=len(document))
+    return scrub(document, secrets, limit=len(document) * 4 + 1024)
 
 
 @dataclass

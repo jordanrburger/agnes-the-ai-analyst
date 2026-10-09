@@ -135,3 +135,17 @@ def test_forward_threads_the_caller_agent_id(monkeypatch):
         )
     )
     assert captured["caller_agent_id"] == "ag_1"
+
+
+def test_a_short_credential_masked_in_the_error_document_keeps_it_valid_json():
+    import json
+
+    from connectors.mcp.client import ToolCallResult, _scrubbed_error_document
+
+    payload = {"reason": "bad filter", "token": "abcd"}
+    outcome = ToolCallResult(text=json.dumps(payload), data=payload, is_error=True)
+
+    document = json.loads(_scrubbed_error_document(outcome, ["abcd"]))
+
+    assert document["reason"] == "bad filter"
+    assert "abcd" not in document["token"]
