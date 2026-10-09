@@ -1406,6 +1406,7 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 - /api/admin/metrics
 - /api/admin/metrics/import
 - /api/admin/metrics/{metric_id}
+- /api/admin/metric-owners/{metric_id}
 
 `POST /api/admin/metrics` never accepts `source`: it stamps `manual`, and a
 request carrying the field is refused with 422. `POST /api/admin/metrics/import`
@@ -1416,6 +1417,12 @@ rule as `agnes admin metrics import`. `mode=upload` (default) stamps
 `<dir>/<file>.yml` parts and is the only mode that accepts `prune` and
 `source_ref`. `dry_run` writes nothing. The response lists `added`, `updated`,
 `adopted`, `deleted`, `unreadable` and `skipped` metric ids and filenames.
+
+`PUT /api/admin/metric-owners/{metric_id}` takes `{"owner": "<email or user id>"}`
+and assigns (or replaces) the metric's owner, an active user; `DELETE` removes
+it and keeps existing approvals. Both audit as `metric.owner_assign` /
+`metric.owner_remove`. Postgres app-state only: on the DuckDB backend they answer
+a typed `501 requires_postgres_backend`.
 
 ### `/api/admin/recipes` — Recipe management (admin)
 
@@ -7112,6 +7119,49 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 - /api/metrics
 - /api/metrics/{metric_id}
+- /api/metric-approvals/{metric_id}
+- /api/metric-approvals/{metric_id}/preview
+- /api/metric-approvals/{metric_id}/revoke
+
+`GET /api/metrics/{metric_id}` carries an `approval` block: `state` is `approved`
+(the live definition still hashes to a non-revoked approval), `lapsed` (an
+approval exists but the definition changed since) or `none`, with `approval_id`,
+`definition_hash`, `owner`, `approved_by`, `approved_at`, `admin_override`,
+`max_age_s` and the approved `contract`. `scope` is always `contract`: the approval certifies the contract's
+calculation, which is what verified numbers use, not the metric's canonical `sql`
+text. The contract `aggregate` must equal the metric's own `expression` when it has
+one (`422 aggregate_mismatch`); predicates, dimensions and grains are the approver's
+explicit additions. Deleting a metric through `DELETE /api/admin/metrics/{metric_id}`
+revokes its approvals and removes its owner. On the DuckDB app-state backend `state`
+is `unavailable`.
+
+A metric is approved under an explicit contract: one registered `table`, one
+`aggregate` expression, the `required_predicates` that always apply, the
+`time_column`, `timezone` (`UTC` only), the `dimensions` a caller may break down
+or filter by and the `grains` (`day`, `week`, `month`). Only column references,
+literals, arithmetic, CASE/COALESCE/NULLIF/CAST, comparisons, IN, BETWEEN,
+IS NULL and the aggregates SUM, COUNT, COUNT(DISTINCT), AVG, MIN, MAX are
+accepted; anything else is refused with `422 metric_not_eligible` and a list of
+`findings`. Every column the contract references must exist in the table's
+profiled columns (`unknown_column`); a table with no column metadata yet is not
+eligible (`columns_unknown`). Approval mutations need a person's own session or
+personal access token; sandbox and agent credentials get 403.
+
+- `GET /api/metric-approvals/{metric_id}/preview` (owner or admin) returns a
+  contract prefilled from the metric row, its `definition_hash`, the
+  `metric_definition_hash` of the row alone, `eligible`/`findings`, the metric's
+  `canonical_sql` and warnings: the prefilled predicates come from the metric's
+  `filters` and must be checked against `canonical_sql`.
+- `PUT /api/metric-approvals/{metric_id}` (owner or admin) takes `contract`,
+  `max_age_s` (at least 60) and `expected_definition_hash` and creates a new
+  immutable approval. `409 definition_changed` (with `current_definition_hash`)
+  means the metric changed since it was reviewed; `409 owner_required` means no
+  owner is assigned yet; `422` carries the contract findings. An admin who is
+  not the owner approves with `admin_override` recorded.
+- `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
+  `reason` and revokes the metric's non-revoked approvals.
+
+Audited as `metric.approve` and `metric.revoke`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 

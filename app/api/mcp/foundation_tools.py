@@ -2236,7 +2236,10 @@ def register_foundation_tools(
         This is the definition to ADAPT — never write your own calculation
         for a metric that is registered here. Carries `sql`, `description`,
         `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
-        pre-built breakdown variants) and `sql_variants`.
+        pre-built breakdown variants) and `sql_variants`. The `approval` block
+        says whether the number is verified: `state` is `approved` (an owner
+        or admin vouched for the current definition and `contract`), `lapsed`
+        (it was approved but the definition changed since) or `none`.
 
         Args:
             metric_id: The metric's id as `metrics_list` reports it, i.e.
