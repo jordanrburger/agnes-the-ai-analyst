@@ -236,7 +236,7 @@ function NotificationsRoute() {
             title="Needs you"
             meta={
               needsYou.data
-                ? counts.data
+                ? counts.data && !counts.isError
                   ? itemsLabel(counts.data.needs_you, false)
                   : itemsLabel(needsRows.length, needsYou.hasNextPage)
                 : undefined
