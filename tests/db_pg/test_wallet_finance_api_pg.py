@@ -580,14 +580,21 @@ def _settings(monkeypatch, values):
     monkeypatch.setattr("app.api.wallet_finance.get_value", fake)
 
 
-def _scan_state(env, *, checked_at, checked_through, failure=None, failed_at=None):
+def _scan_state(env, *, checked_at, checked_through, failure=None, failed_at=None, detail=None):
     with env["repo"]._engine.begin() as conn:
         conn.execute(
             sa.text(
                 "UPDATE wallets SET scan_cursor_block = 7, scan_cursor_hash = '0xhash', scan_checked_at = :c,"
-                " scan_cursor_time = :t, scan_failure = :f, scan_failed_at = :fa WHERE id = :w"
+                " scan_cursor_time = :t, scan_failure = :f, scan_failed_at = :fa, scan_failure_detail = :d WHERE id = :w"
             ),
-            {"c": checked_at, "t": checked_through, "f": failure, "fa": failed_at, "w": env["wallet"]["id"]},
+            {
+                "c": checked_at,
+                "t": checked_through,
+                "f": failure,
+                "fa": failed_at,
+                "d": detail,
+                "w": env["wallet"]["id"],
+            },
         )
 
 
@@ -801,6 +808,39 @@ def test_reconciliation_current_exposes_the_scan_failure(env, chain):
     assert current["scan_failure"] == "provider_unavailable"
     assert datetime.fromisoformat(current["scan_failed_at"]) == now
     assert datetime.fromisoformat(current["checked_through"]) == now
+
+
+def test_overview_and_reconciliation_expose_the_failure_detail(env, chain):
+    now = datetime.now(UTC)
+    detail = "eth_getLogs: HTTP 429; RPC -32011; request limit reached"
+    _scan_state(
+        env,
+        checked_at=now - timedelta(minutes=1),
+        checked_through=now - timedelta(hours=2),
+        failure="provider_rate_limited",
+        failed_at=now - timedelta(hours=1),
+        detail=detail,
+    )
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["failure"] == "provider_rate_limited"
+    assert body["reconciliation"]["failure_detail"] == detail
+    live = [a for a in body["action_items"] if a["source"] == "live"]
+    assert "limiting Agnes's requests" in live[0]["detail"]
+    assert "Agnes will retry automatically" in live[0]["detail"]
+    assert "administrator must restore checking" not in live[0]["detail"]
+    assert f"Provider answer: {detail}" in live[0]["detail"]
+    current = env["client"].get(f"{API}/finance/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["scan_failure"] == "provider_rate_limited"
+    assert current["scan_failure_detail"] == detail
+
+
+def test_the_failure_detail_is_null_when_the_scan_succeeds(env, chain):
+    now = datetime.now(UTC)
+    _scan_state(env, checked_at=now, checked_through=now)
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["failure_detail"] is None
+    current = env["client"].get(f"{API}/finance/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["scan_failure_detail"] is None
 
 
 def _live_kinds(body):
