@@ -1614,6 +1614,7 @@ def _share_state_dict(state: dict, available: list[dict]) -> dict:
     group_ids = state.get("group_ids") or []
     return {
         "visibility": state.get("visibility"),
+        "audience": state.get("audience"),
         "group_ids": group_ids,
         "groups": [{"id": gid, "name": names_by_id.get(gid, gid)} for gid in group_ids],
         "pending_group_ids": state.get("pending_group_ids") or [],
@@ -10668,13 +10669,16 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
 
-        Returns ``{"visibility", "group_ids", "groups": [{"id", "name"}],
+        Returns ``{"visibility", "audience", "group_ids", "groups": [{"id", "name"}],
         "levels": {<group id>: "contribute"|"manage"}, "pending_group_ids",
         "available_groups", "users": [{"user_id", "email", "name",
         "level"}]}`` — ``contribute`` is the Commenter role, ``manage``
         the Editor role; a group or person absent from ``levels``/``users``
-        is a Reader. Mirrors ``GET /api/sharing/artifact/{id}`` and
-        ``agnes artifact share`` (no flags).
+        is a Reader. ``audience`` is ``"everyone"`` when every signed-in
+        account can open it, ``"public_link"`` when anyone with the link can
+        (not workspace access), else null. Mirrors
+        ``GET /api/sharing/artifact/{id}`` and ``agnes artifact share``
+        (no flags).
         """
         artifact_id = await _artifact_id(artifact_id)
         state = await _artifact_call("get", f"/api/sharing/artifact/{_path_segment(artifact_id)}")
