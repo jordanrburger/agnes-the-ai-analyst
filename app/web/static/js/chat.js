@@ -551,7 +551,7 @@ function _clearPendingAgent() {
   _pendingAgentPicked = false;
   _pendingMemoryOff = false;
   _memoryAdoptedFor = null;
-  _syncCallButton();
+  if (typeof _syncCallButton === "function") _syncCallButton();
 }
 
 const _userMemoryOn = !!(document.body && document.body.dataset && document.body.dataset.userMemory === "1");
@@ -5671,7 +5671,7 @@ function _renderAgentSelectMenu(filter) {
       _syncAgentSelect();
       _syncMemoryControl();
       _renderAgentHero({ animate: true });
-      _syncCallButton();
+      if (typeof _syncCallButton === "function") _syncCallButton();
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
