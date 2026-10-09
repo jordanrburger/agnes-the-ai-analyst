@@ -24,7 +24,7 @@
 | **M3 delivery (#3835)**, branch `claude/corporate-memory-m3-delivery` | **open** | `delivery.select_items` / `agent_bundle` / `audience_for` / `DeliveryAudience`, `build_agent_bundle`'s v2 branch, `render_memory_rule_files`, `_narrow_session_memory_rules`, `kai._memory_rule_members`, `record_session_memory_delivery`, `search.search_items`, `memory_items_repo().list_active_for_delivery()` / `support_counts()`, migration `0244_memory_item_usage`, the regression slice and `tests/db_pg/_memory_delivery_util.py`. |
 | Semantic annotations slice 1 (#3839), branch `claude/semantic-annotations-slice-1` | open | `target_kind="semantic_model"` proposals. Slice 1 has no data probes, so they stay `unverified`. It edits `review.py`, `policy.py` and `improvement_proposals_pg.py`, the same files as Tasks 3 and 11. |
 
-**Prerequisite for Task 1: M3 is merged to `main`.** Start the branch from `main` after #3835's PR merges. Every task from Task 5 on edits M3 code, and none of it exists on `main` today. If semantic slice 1 merges first, follow the "if slice 1 is on main" steps in Tasks 3 and 11. If it merges after M4, its author applies them.
+**Prerequisite for Task 1: M3 is merged to `main`.** Start the branch from `main` after #3835's PR merges. Every task from Task 5 on edits M3 code, and none of it exists on `main` today. If semantic slice 1 (#3979) merges first, follow the "if slice 1 is on main" steps in Tasks 3 and 11. They match #3979's API: `create(target_kind=...)`, `get`/`lock` by id regardless of kind, and `decide` dispatching `semantic_model` to `_decide_semantic` / `src/semantic/annotation_review.py` and answering `422 unsupported_target_kind` for unknown kinds. If it merges after M4, its author applies them.
 
 ## Global Constraints
 
@@ -65,7 +65,7 @@
 - **On-prem parity.** No new cloud dependency. Checks run wherever chat runs; the job registers only on a process that has a `ChatManager`, like `agent_response`.
 - **No customer-specific content** in shipped files. Use neutral examples ("bench", "active customer").
 - **Migrations.**
-  - Check the head first: `ls migrations/versions | sort | tail -3`. M3 adds `0244_memory_item_usage`, and slice 1 adds a `0243`/`0245` that will be renumbered.
+  - Check the head first: `ls migrations/versions | sort | tail -3`. M3 adds `0244_memory_item_usage`, and semantic slice 1 (#3979) adds `0252_semantic_annotations`; both may be renumbered again before they land.
   - Name the revision `<head+1>_memory_checks`.
   - After any `main` merge, `alembic heads` must print exactly one head.
 - **Tests.** `source .venv/bin/activate` first. Per task, run the named tests. Before the PR, run `--lane impacted`, then the hand-run gates in Task 15.
