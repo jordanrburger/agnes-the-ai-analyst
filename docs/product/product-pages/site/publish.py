@@ -119,12 +119,9 @@ def main() -> None:
             continue
         title, summary, keywords = pages_meta[slug]
         html_hash = sha256(html_path)
+        md_hash = sha256(md_path) if md_path.exists() else None
         m_hash = meta_hash(pages_meta[slug])
         last = state.get(slug, {})
-        if not args.force and last.get("html_sha256") == html_hash and last.get("meta_sha256") == m_hash:
-            print(f"  {slug:24} unchanged since v{last.get('version')}")
-            counts["unchanged"] += 1
-            continue
 
         try:
             row = agnes(cmd, ["artifact", "show", url, "--json"])
@@ -137,12 +134,28 @@ def main() -> None:
             print(f"  {slug:24} failed: no head_version in `agnes artifact show` output")
             counts["failed"] += 1
             continue
+        if row.get("head_mode") == "pinned":
+            print(
+                f"  {slug:24} skipped: the link is pinned to v{head}, so a new version would not reach readers. "
+                f"Serve the latest again with `agnes artifact head {url} latest`, then rerun."
+            )
+            counts["skipped"] += 1
+            continue
         if last.get("version") and head != last["version"] and not args.accept_remote_head:
             print(
                 f"  {slug:24} skipped: head is v{head} but we last published v{last['version']}; "
                 "someone else published since. Review it, then rerun with --accept-remote-head."
             )
             counts["skipped"] += 1
+            continue
+        unchanged = (
+            last.get("html_sha256") == html_hash
+            and last.get("md_sha256") == md_hash
+            and last.get("meta_sha256") == m_hash
+        )
+        if unchanged and not args.force:
+            print(f"  {slug:24} unchanged since v{last.get('version')}")
+            counts["unchanged"] += 1
             continue
 
         if not args.apply:
@@ -178,16 +191,26 @@ def main() -> None:
             counts["failed"] += 1
             continue
         version = res.get("number")
-        state[slug] = {
+        try:
+            served = agnes(cmd, ["artifact", "show", url, "--json"]).get("head_version")
+        except RuntimeError as exc:
+            served = None
+            print(f"  {slug:24} warning: published v{version} but could not confirm the served head: {exc}")
+        record = {
             "url": url,
             "version": version,
             "base_version": head,
             "state": res.get("state"),
-            "html_sha256": html_hash,
-            "meta_sha256": m_hash,
             "published_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
+        if served == version:
+            record.update({"html_sha256": html_hash, "md_sha256": md_hash, "meta_sha256": m_hash})
+        state[slug] = record
         save_state(state)
+        if served != version:
+            print(f"  {slug:24} failed: published v{version} but readers are served v{served}; check the head pin")
+            counts["failed"] += 1
+            continue
         print(f"  {slug:24} published v{version} over v{head} ({res.get('state')})")
         counts["published"] += 1
 
