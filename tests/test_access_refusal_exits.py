@@ -1427,9 +1427,6 @@ class TestADanglingGrantIsVisibleInstanceWide:
         assert 'class="ax-colhd"' in html, "a group holding only an orphan got no column header"
 
     def test_a_waiting_agent_share_is_its_own_section_not_a_grant(self):
-        """An owner's share request is not a grant yet, so it must not read
-        as one: its own labelled section, a Waiting state instead of a tier,
-        and no Revoke, only the way to where an admin decides it."""
         html = self._render_group_lens(
             grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
             items=[{"resource_id": "pkg_live", "name": "Sales"}],
@@ -1444,19 +1441,15 @@ class TestADanglingGrantIsVisibleInstanceWide:
                 }
             ],
         )
-        # The block leads the group: everything after it is not part of it.
         assert html.index("Waiting for approval") < html.index("data-add-grant")
         waiting = html[html.index("Waiting for approval") : html.index("data-add-grant")]
         assert "Close checker" in waiting
         assert "Asked by dana@example.com" in waiting
         assert 'href="/admin/agents/requests#request-r1"' in waiting
-        # The island opens the review in place from this; the href is the fallback.
         assert 'data-review-request="r1"' in waiting
         assert "data-revoke" not in waiting, "a request is not a grant and has nothing to revoke"
 
     def test_a_tier_filter_keeps_waiting_shares(self):
-        """The waiting block ignores the page's facets, so the group's "N waiting"
-        chip always scrolls to every waiting request."""
         html = self._render_group_lens(
             grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
             items=[{"resource_id": "pkg_live", "name": "Sales"}],
@@ -1468,8 +1461,6 @@ class TestADanglingGrantIsVisibleInstanceWide:
     def test_a_group_with_only_a_waiting_share_is_not_called_empty(self):
         html = self._render_group_lens(
             grants=[],
-            # Something is registered (a waiting agent always is); this group
-            # just holds none of it.
             items=[{"resource_id": "pkg_other", "name": "Other"}],
             waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
         )

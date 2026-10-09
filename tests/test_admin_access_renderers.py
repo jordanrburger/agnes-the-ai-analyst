@@ -101,11 +101,19 @@ _EXPORTS = (
 )
 
 
+OVERVIEW_STUB = {
+    "grants": [],
+    "resources": [
+        {"type_key": "agent", "blocks": [{"items": [{"resource_id": "a1"}, {"resource_id": "a2"}]}]},
+    ],
+}
+
+
 def _declarations() -> str:
     js = access_js()
     start = js.index('"use strict";') + len('"use strict";')
     end = js.index(_SLICE_END)
-    return js[start:end]
+    return js[start:end].replace("let overview = null;", "let overview = OVERVIEW_STUB;", 1)
 
 
 def _harness(body: str, boot=None) -> str:
@@ -126,6 +134,7 @@ const document = {{
 }};
 const window = {{ location: {{ search: "", hash: "" }}, AgnesTime: null, AgnesKindGlyph: null }};
 const sessionStorage = {{ getItem: () => null, setItem: () => {{}} }};
+const OVERVIEW_STUB = {json.dumps(OVERVIEW_STUB)};
 let fetch = async () => ({{ ok: false, status: 501, json: async () => ({{}}) }});
 const api = (function () {{
 {_declarations()}
@@ -811,12 +820,6 @@ console.log(JSON.stringify(truncatedTotal));
 
 
 class TestAWaitingShareIsSaidButNotCounted:
-    """An agent share an owner asked for is not a grant until an admin
-    approves it. Access used to say nothing about it, so a group read
-    "0 granted" and the agent sat under "Granted to nobody" while exactly
-    that request was waiting. The page now reads the pending queue and says
-    so; it decides nothing."""
-
     PENDING = [
         {"id": "r1", "resource_id": "a1", "resource_name": "Close checker", "requested_group_id": "g-sales"},
         {"id": "r2", "resource_id": "a2", "resource_name": "Risk summary", "requested_group_id": "g-sales"},
@@ -847,7 +850,6 @@ class TestAWaitingShareIsSaidButNotCounted:
     @pytest.mark.parametrize(
         "response",
         [
-            # DuckDB: share requests are Postgres-only and the route answers 501.
             "async () => ({ ok: false, status: 501, json: async () => ({}) })",
             "async () => { throw new Error('offline'); }",
             "async () => ({ ok: true, json: async () => ({ unexpected: true }) })",
@@ -858,10 +860,41 @@ class TestAWaitingShareIsSaidButNotCounted:
         got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", response)
         assert got == 0
 
+    def test_a_group_with_only_a_waiting_share_survives_the_kind_filter(self):
+        src = access_js()
+        start = src.index("const kindHit = (g)")
+        assert "waitingForGroup(g.id)" in src[start : src.index(";", src.index("rowPassesFacets", start + 200)) + 1]
+
+    def test_every_page_of_the_queue_is_read(self):
+        pages = (
+            "(() => { const all = Array.from({ length: 5 }, (_, i) => ({ id: 'r' + i, resource_id: 'a1',"
+            " requested_group_id: 'g-sales' })); return async (url) => { const skip = Number(new URL(url, 'http://x')"
+            ".searchParams.get('skip')); return { ok: true, json: async () => ({ data: all.slice(skip, skip + 2),"
+            " total: 5 }) }; }; })()"
+        )
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').length;", pages)
+        assert got == 5
+
+    def test_a_request_for_a_deleted_agent_is_not_waiting(self):
+        pending = [{"id": "r9", "resource_id": "gone", "requested_group_id": "g-sales"}, *self.PENDING]
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(pending) + ", total: 4 }) })"
+        got = self._run_async("OUT = api.waitingForGroup('g-sales').map((r) => r.id);", ok)
+        assert got == ["r1", "r2"]
+
+    def test_a_failed_refresh_drops_the_previous_list(self):
+        ok = "async () => ({ ok: true, json: async () => ({ data: " + json.dumps(self.PENDING) + ", total: 3 }) })"
+        got = self._run_async(
+            "const before = api.waitingForGroup('g-sales').length;"
+            " fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });"
+            " await api.loadPendingShares();"
+            " OUT = { before, after: api.waitingForGroup('g-sales').length };",
+            ok,
+        )
+        assert got == {"before": 2, "after": 0}
+
     def test_the_tag_says_how_many_and_nothing_when_none(self):
         got = _run("OUT = { none: api.waitingTag(0), one: api.waitingTag(1), two: api.waitingTag(2) };")
         assert got["none"] == ""
-        # The words carry the meaning; there is no tooltip to depend on.
         assert ">1 share waiting<" in got["one"]
         assert ">2 shares waiting<" in got["two"]
 
@@ -877,11 +910,9 @@ class TestAWaitingShareIsSaidButNotCounted:
         assert ">2 waiting<" in got["two"]
 
     def test_the_waiting_block_ignores_the_page_facets(self):
-        """The chip counts every waiting request of the group, so the block it
-        scrolls to must list them all, whatever kind/tier/origin filter is on."""
         src = access_js()
         start = src.index("const waitingRows = waitingForGroup(selectedGroup)")
-        end = src.index("// First in the opened group", start)
+        end = src.index("const waitingBlock", start)
         block = src[start:end]
         assert "facetOn" not in block and "facetHas" not in block and "hits(" not in block
 
@@ -905,8 +936,6 @@ class TestAWaitingShareIsSaidButNotCounted:
         assert got == "/admin/agents/requests#request-r%201"
 
     def test_each_review_link_says_which_share_it_reviews(self):
-        """Every row's link reads "Review →"; a screen reader needs the agent
-        and the group, and the island needs the request and its agent."""
         got = _run(
             "OUT = api.reviewLink({ id: 'r1', resource_id: 'a1', resource_name: 'Close checker',"
             " requested_group_id: 'g1', requested_group_name: 'Finance' });"

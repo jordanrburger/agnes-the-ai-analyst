@@ -1,5 +1,3 @@
-// web/src/islands/share-request-review/main.tsx — widget island (ADR-FE-7).
-// The Jinja Access page owns the mount; this entry only renders into it.
 import '../../styles.css'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
@@ -15,8 +13,6 @@ if (mount) {
   createRoot(mount).render(
     <StrictMode>
       <QueryClientProvider client={client}>
-        {/* Mutations are gated by the Origin check (app/middleware/csrf_origin.py),
-            not by this header — the same as admin_access.js's own writes. */}
         <ShareRequestReviewIsland mount={mount} api={createApiClient('')} />
       </QueryClientProvider>
     </StrictMode>,

@@ -25,9 +25,6 @@
   const REACH_API = "/api/admin/groups/reach"; // distinct people a set of audiences reaches
   const MEMBER_SEARCH_API = "/api/admin/groups/member-search"; // which groups hold a matching person
   const OVERVIEW_API = "/api/admin/access-overview";
-  // Agent shares an owner asked for and no admin has decided yet. Read-only
-  // here: they are decided on the agent's own admin page, which is where the
-  // link below goes.
   const SHARE_REQUESTS_API = "/api/admin/share-requests?status=pending&resource_type=agent&limit=500";
   const SHARE_REQUESTS_PAGE = "/admin/agents/requests";
   const USERS_LIST_API = "/api/users";        // list + search + single user
@@ -55,7 +52,7 @@
   const INVITE_DOMAINS = BOOT.invite_domains || [];
 
   let overview = null;   // {groups, grants, resources}
-  let pendingShares = []; // pending agent share requests (SHARE_REQUESTS_API)
+  let pendingShares = [];
   let selectedGroup = null;
   //: "group" | "bundle" — which way the one list is read. Rides the URL so a
   //: link can hand someone the view that answers their question.
@@ -859,33 +856,16 @@
     return `<span class="ax-r__kd ds-kindtag" data-kind="${esc(k)}"${caveat}>${glyph}<span>${esc(kindWord(t))}</span></span>`;
   };
 
-  /* ── Waiting for approval ─────────────────────────────────────────────
-     A share an agent's owner asked for is not a grant until an admin
-     approves it, so it is not a row in `grants` and this page used to say
-     nothing about it: a group read "0 granted" and the agent sat under
-     "Granted to nobody" while a request for exactly that was waiting. The
-     decision stays on Agents › Requests; this page only says it exists. */
-  /* A request whose group already holds the agent (an admin granted it
-     directly) is still `pending` in the table but is not waiting for anyone.
-     The Requests tab drops it by the same rule
-     (`app/services/admin_agents_inventory.py`); without this Access showed
-     the agent twice, granted and waiting, and its Review found nothing. */
   const alreadyHeld = (r) => ((overview && overview.grants) || []).some((g) =>
     g.resource_type === "agent" && g.resource_id === r.resource_id && g.group_id === r.requested_group_id);
-  const stillWaiting = () => pendingShares.filter((r) => !alreadyHeld(r));
+  const stillWaiting = () => pendingShares.filter((r) => overview && !alreadyHeld(r) && itemOf("agent", r.resource_id));
   const waitingForGroup = (gid) => stillWaiting().filter((r) => r.requested_group_id === gid);
   const waitingForAgent = (aid) => stillWaiting().filter((r) => r.resource_id === aid);
-  //: "1 share waiting" / "3 shares waiting". The words say what is waiting,
-  //: so nothing depends on a tooltip a keyboard or touch reader never gets.
   const sharesWaiting = (n) => `${n} ${n === 1 ? "share" : "shares"} waiting`;
   const waitingTag = (n) => (n
     ? `<span class="ax-gs__wait">${sharesWaiting(n)}</span>`
     : "");
-  //: Where an admin decides one request: the Requests tab opens its review
-  //: from `#request-<id>` (web/src/features/agent-sharing/ShareRequestDecisions.tsx).
   const requestHref = (req) => `${SHARE_REQUESTS_PAGE}#request-${encodeURIComponent(req.id)}`;
-  //: "Review →", named for a screen reader: every row's link otherwise reads
-  //: the same. `data-review-*` is what the review island opens in place.
   const reviewLink = (req) => {
     const target = overview && req.requested_group_id === everyoneGroupId()
       ? "everyone" : req.requested_group_name;
@@ -893,8 +873,6 @@
       data-review-agent="${esc(req.resource_id)}"
       aria-label="${esc(`Review sharing ${req.resource_name} with ${target}`)}">Review →</a>`;
   };
-  //: The group-row chip: a button, so it can take an admin to the block it
-  //: counts. "N waiting" because the row already says these are shares.
   const waitingChip = (gid) => {
     const n = waitingForGroup(gid).length;
     return n
@@ -902,10 +880,8 @@
           aria-label="${esc(sharesWaiting(n))}, show them">${n} waiting</button>`
       : "";
   };
-  //: "25 min ago". Plain words; the absolute time rides in the `title`.
   const agoWords = (iso) => {
     if (!iso) return "";
-    // The server prints "2026-10-08 12:00:00+00:00"; a missing offset is UTC.
     let str = String(iso).replace(" ", "T");
     if (/T\d{2}:\d{2}/.test(str) && !/(Z|[+\-]\d{2}:?\d{2})$/.test(str)) str += "Z";
     const t = new Date(str).getTime();
@@ -919,24 +895,25 @@
     if (day < 30) return `${day} ${day === 1 ? "day" : "days"} ago`;
     return fmtDate(iso);
   };
-  //: Who asked and when, said the same way in both lenses. A name when the
-  //: server has one, the address otherwise; the time is relative, with the
-  //: exact one in the tooltip.
   const askedLine = (req) => {
     const who = esc(req.requested_by_name || req.requested_by_email);
     const ago = agoWords(req.created_at);
     return `Asked by ${who}${ago
       ? ` · <span title="${esc(fmtDate(req.created_at))}">${esc(ago)}</span>` : ""}`;
   };
-  // Never throws: share requests live only on the Postgres backend (DuckDB
-  // answers 501), and a page about grants must not fail over a hint.
   async function loadPendingShares() {
+    const rows = [];
     try {
-      const r = await fetch(SHARE_REQUESTS_API, { credentials: "include" });
-      if (!r.ok) return;
-      const body = await r.json();
-      pendingShares = Array.isArray(body && body.data) ? body.data : [];
-    } catch (_) { /* no hint is the honest fallback */ }
+      for (;;) {
+        const r = await fetch(`${SHARE_REQUESTS_API}&skip=${rows.length}`, { credentials: "include" });
+        if (!r.ok) { rows.length = 0; break; }
+        const body = await r.json();
+        const page = Array.isArray(body && body.data) ? body.data : [];
+        rows.push(...page);
+        if (!page.length || rows.length >= (body.total || 0)) break;
+      }
+    } catch (_) { rows.length = 0; }
+    pendingShares = rows;
   }
 
   /* Who wrote this grant. Two writers, two shapes: the admin API records an
@@ -1043,7 +1020,8 @@
        sense here — "show me the groups that hold something granted to
        everyone" — and it is what the count beside each option promises. */
     const kindHit = (g) => !anyFacetOn()
-      || grantsFor(g.id).some((x) => rowPassesFacets(x.resource_type, [x]));
+      || grantsFor(g.id).some((x) => rowPassesFacets(x.resource_type, [x]))
+      || waitingForGroup(g.id).some(() => rowPassesFacets("agent", []));
     /* The filter narrows the list it sits above, and in this view that list
        is GROUPS — so it shows the groups holding that kind, not just the
        rows inside a group somebody happens to have opened. Filtering rows
@@ -1712,9 +1690,6 @@
       </div>`;
     }).join("");
 
-    /* Shares asked for this group, not granted yet. Deliberately NOT filtered
-       by the page facets or search: the group chip says "N waiting" and
-       clicking it scrolls here, so the block must always list all N. */
     const agentType = (overview.resources || []).find((t) => t.type_key === "agent")
       || { type_key: "agent", type_display: "Agents" };
     const waitingRows = waitingForGroup(selectedGroup)
@@ -1728,7 +1703,6 @@
         <span class="ax-r__rd ax-r__manage">${reviewLink(r)}</span>
       </div>`).join("");
 
-    // First in the opened group: it is the one thing here waiting on an admin.
     const waitingBlock = waitingRows
       ? sectionLabel("Waiting for approval", scopeSelected
           ? "Not granted yet. Each agent's owner asked to share it with every account."
@@ -1858,8 +1832,6 @@
      page has one way to refresh its model rather than five. */
   let _overviewFetchedAt = Date.now();
   async function refetchOverview() {
-    // The waiting hint rides along: a share approved in another tab is a
-    // grant in the new overview and must stop reading as waiting with it.
     const pendingLoaded = loadPendingShares();
     try {
       const r = await fetch(OVERVIEW_API, { credentials: "include" });
@@ -3279,19 +3251,12 @@
      reload. Cheap to skip on a quick alt-tab; the threshold is what keeps a
      busy admin's switching from becoming a request per glance. */
   const STALE_AFTER_MS = 30000;
-  /* Review opens the request in place: the Requests tab's own review panel,
-     mounted here as an island (web/src/islands/share-request-review). Until
-     the island says it is ready the link is just a link, to the same review
-     on the Requests tab. After a decision Access re-reads what it shows, so
-     the share lands in the group's list and leaves "waiting" right away. */
   document.addEventListener("click", (e) => {
     const link = e.target instanceof Element ? e.target.closest("[data-review-request]") : null;
     if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     const island = document.querySelector('[data-agnes-island="share-request-review"]');
     if (!island || island.dataset.ready !== "1") return;
     e.preventDefault();
-    // The row the review came from. A decision repaints the list, so the link
-    // the drawer would hand focus back to is gone; its group or agent row is not.
     const host = link.closest("details[data-gs], details[data-bb]");
     reviewFrom = host ? (host.hasAttribute("data-gs")
       ? `details[data-gs="${cssEsc(host.getAttribute("data-gs"))}"] > summary`
@@ -3306,8 +3271,6 @@
   let reviewFrom = null;
   document.addEventListener("agnes:share-requests-changed", async () => {
     if (await refetchOverview()) await repaint();
-    // After the drawer's own close: it returns focus first, to a link the
-    // repaint may have removed.
     setTimeout(() => {
       const active = document.activeElement;
       if (active && active !== document.body && document.contains(active)) return;
@@ -3599,8 +3562,6 @@
        that carry a decision under a wall of ids. So they come OUT of the
        list and collect behind one line at the foot, counted by kind. */
     const byName = (a, c) => String(itemName(a.i)).localeCompare(String(itemName(c.i)));
-    // Agents with a share waiting lead the drawer: of everything granted to
-    // nobody, they are the ones an admin is being asked about.
     const waitsFirst = (r) => (r.t.type_key === "agent" && waitingForAgent(r.i.resource_id).length ? 0 : 1);
     const nobody = rows.filter((r) => !r.held.length).sort((a, b) => waitsFirst(a) - waitsFirst(b) || byName(a, b));
     const held = rows.filter((r) => r.held.length).sort(byName);
@@ -3608,8 +3569,6 @@
     //: One row shape across both views. The columns differ (a group's list
     //: names things, a bundle's list names audiences) but the anatomy —
     //: label, subject, control, consequence — does not.
-    /* The groups this agent's owner asked to share it with, under the ones
-       that have it. Same columns as `groupRow`; decided on Agents › Requests. */
     const waitingGroupRows = (r) => {
       if (r.t.type_key !== "agent") return "";
       const asks = waitingForAgent(r.i.resource_id);
@@ -3753,8 +3712,6 @@
                change nothing, and nothing is offered. */
             const evGrant = r.held.find((g) => g.audience === "everyone");
             const tieredKind = TIERED.has(r.t.type_key);
-            // Nothing to offer a group here, but an owner's request for one
-            // can still be waiting, and the row's summary says so.
             if (evGrant && !tieredKind) {
               const waiting = waitingGroupRows(r);
               return waiting ? `<div class="ax-table">${waiting}</div>` : "";
@@ -3836,7 +3793,6 @@
     // "2 data packages, 4 agents" — counted by kind, because "9 things" is
     // not a sentence anyone can act on.
     const tally = new Map();
-    // By name, as before: the waiting-first order is for the rows, not this line.
     for (const r of [...nobody].sort(byName)) {
       const k = r.t.type_display;
       tally.set(k, (tally.get(k) || 0) + 1);
@@ -3853,9 +3809,6 @@
           }).join(", ")}.
           <span class="ax-nobody__hint">Authored, then never handed to anyone.</span>
           ${(() => {
-            /* An agent here may already have a share waiting. Without this
-               line the drawer called it "never handed to anyone" while its
-               owner was asking for exactly that. */
             const n = nobody.filter((r) => r.t.type_key === "agent"
               && waitingForAgent(r.i.resource_id).length).length;
             return n ? `<span class="ax-gs__wait">${n} ${n === 1 ? "agent has" : "agents have"} a share waiting, listed first</span>` : "";
@@ -4230,8 +4183,6 @@
       return;
     }
 
-    // "N waiting" on a group row: open that group and bring its waiting block
-    // into view. Not a toggle, so a second press does not shut it again.
     const waitJump = e.target.closest("[data-wait-jump]");
     if (waitJump) {
       e.preventDefault();
@@ -6111,9 +6062,6 @@
     : fn());
 
   bootWhenReady(async function boot() {
-    // Started with the overview but never waited on: the page paints without
-    // the hint and repaints once it arrives (see the end of boot), so a slow
-    // or large queue cannot hold up or fail the page.
     const pendingLoaded = loadPendingShares();
     try {
       const r = await fetch(OVERVIEW_API, { credentials: "include" });

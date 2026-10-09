@@ -7,9 +7,6 @@ import { shareRequestsOldestFirst } from '../../features/agent-sharing/requests'
 import { useRequestReview } from '../../features/agent-sharing/useRequestReview'
 import { CHANGED, OPEN, asOpenDetail, type OpenDetail } from './events'
 
-/** The Requests tab's review panel, opened from the Access page. Nothing is
-    fetched until the first open, so Access pays nothing for a drawer an admin
-    never opens. */
 export function ShareRequestReviewIsland({ mount, api }: { mount: HTMLElement; api: ApiClient }) {
   const [wanted, setWanted] = useState<Wanted | null>(null)
 
@@ -20,8 +17,6 @@ export function ShareRequestReviewIsland({ mount, api }: { mount: HTMLElement; a
       if (detail) setWanted({ ...detail, n: (n += 1) })
     }
     document.addEventListener(OPEN, onOpen)
-    // The host's Review links stay plain links until this is set, so a page
-    // whose island bundle failed to load still gets to the request.
     mount.dataset.ready = '1'
     return () => {
       document.removeEventListener(OPEN, onOpen)
@@ -38,8 +33,6 @@ const changed = () => document.dispatchEvent(new CustomEvent(CHANGED))
 
 const GONE = 'That request was already decided or withdrawn.'
 
-/** What became of a request that is no longer waiting, in the words the
-    admin needs: who decided it, or that the owner took it back. */
 async function outcomeOf(api: ApiClient, wanted: Wanted): Promise<string> {
   if (!wanted.agentId) return GONE
   try {
@@ -52,7 +45,7 @@ async function outcomeOf(api: ApiClient, wanted: Wanted): Promise<string> {
     if (req?.status === 'rejected') return `Already declined by ${who}.`
     if (req?.status === 'withdrawn') return 'The owner withdrew this request.'
   } catch {
-    /* the generic sentence is still true */
+    return GONE
   }
   return GONE
 }
@@ -69,18 +62,12 @@ function Review({ api, wanted }: { api: ApiClient; wanted: Wanted }) {
     advance: false,
   })
 
-  // Every open waits for a fresh read of the queue before it shows anything:
-  // Access may be minutes old, and the request may have been decided in
-  // another tab since. Opening from the cached list first would show a
-  // request that then vanished without a word.
   const refetch = useRef(inventory.refetch)
   refetch.current = inventory.refetch
   useEffect(() => {
     let live = true
     void refetch.current().then((res) => {
       if (!live) return
-      // `pending_total: null` is the inventory saying it could not read the
-      // queue (the rows then carry no requests at all), not that it is empty.
       if (res.isError || res.data?.pending_total === null) {
         toast('Couldn’t load the request. Try again.', 'error')
         return
@@ -101,8 +88,6 @@ function Review({ api, wanted }: { api: ApiClient; wanted: Wanted }) {
     }
   }, [api, wanted, setOpenId, toast])
 
-  // The open request left the queue (decided elsewhere, withdrawn): close,
-  // and let Access catch up. Same rule as the Requests tab.
   useEffect(() => {
     if (openId && inventory.data && !open) {
       setOpenId(null)

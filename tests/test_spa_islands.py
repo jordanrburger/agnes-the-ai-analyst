@@ -55,9 +55,6 @@ def test_every_island_entry_is_a_vite_input() -> None:
 
 
 def test_the_access_page_hosts_the_share_request_review() -> None:
-    """Review on a waiting share opens the Requests tab's own review panel in
-    place. The page owns the mount and loads the island; its Review links stay
-    real links to the request until the island marks the mount ready."""
     from tests.helpers.access_page import access_js, access_template
 
     tpl = access_template()

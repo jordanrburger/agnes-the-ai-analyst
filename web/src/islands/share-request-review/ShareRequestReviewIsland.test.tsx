@@ -178,6 +178,14 @@ describe('ShareRequestReviewIsland', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull())
   })
 
+  it('does not offer the agent’s other waiting groups', async () => {
+    pending = [request('r1', 'Finance'), request('r2', 'Sales')]
+    mountIsland()
+    await openRequest('r1')
+    await screen.findByRole('dialog')
+    expect(screen.queryByText('Also waiting for this agent')).toBeNull()
+  })
+
   it('says who decided a request that is no longer waiting', async () => {
     mountIsland()
     pending = []

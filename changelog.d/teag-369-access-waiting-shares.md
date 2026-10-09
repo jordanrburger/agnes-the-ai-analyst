@@ -12,6 +12,8 @@
 - **On a phone, the Manage column on Access no longer starts with "They will see:"**, a label left over from a column that was replaced.
 - **On a phone, Access group rows keep the icon, name and ⋯ menu on one line.** A long name used to drop the whole name block under the icon.
 
+- **Access lists every waiting share**, not just the newest 500, and drops requests for deleted agents. A group with only a waiting share stays in the list under the Agent kind filter. If the queue can't be read on a refresh, the waiting hint clears instead of showing stale shares. The review drawer no longer offers the agent's other waiting groups.
+
 ### Internal
 
 - The share-request review panel's wiring is one hook (`web/src/features/agent-sharing/useRequestReview.tsx`) used by the Requests tab and by a new widget island (`web/src/islands/share-request-review`) on the Access page.
