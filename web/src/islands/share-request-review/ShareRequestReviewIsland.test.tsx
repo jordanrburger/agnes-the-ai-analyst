@@ -97,7 +97,42 @@ beforeEach(() => {
     if (req.method === 'GET' && pathname === '/api/admin/share-requests')
       return json({ data: history, total: history.length, limit: 500, skip: 0 })
     if (req.method === 'GET' && pathname.endsWith('/share-preview'))
-      return json({ detail: 'not in this test' }, 404)
+      return json({
+        agent_id: pathname.split('/').at(-2),
+        group_id: new URL(req.url).searchParams.get('group_id'),
+        group_name: 'Finance',
+        is_everyone: false,
+        items: [],
+        everything_areas: [],
+        truncated: {},
+        area_counts: {},
+        unresolved_areas: [],
+        other_access: [],
+        owner_only_connections: [],
+        flags: [],
+        severity: 'review',
+        severity_reasons: [],
+        why: null,
+        summary: {
+          who: { people: 2, group_name: 'Finance', is_everyone: false },
+          whose_login: {
+            owner_connections: [],
+            each_person: false,
+            shared_connections: [],
+            known: true,
+          },
+          can_change: [],
+          new_access: {
+            new_count: 0,
+            has_count: 0,
+            total_count: 0,
+            memory_count: 0,
+            unchecked_count: 0,
+            open_ended: false,
+            open_areas: [],
+          },
+        },
+      })
     if (req.method === 'PATCH' && pathname.startsWith('/api/admin/share-requests/')) {
       const id = pathname.split('/').pop()!
       decided.push(id)
