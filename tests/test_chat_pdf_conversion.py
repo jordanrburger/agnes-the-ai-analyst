@@ -130,13 +130,6 @@ def _docx(directory: Path, name: str = "report.docx", markup: bytes = b"<w:docum
 
 
 def _pdf_bytes(text: str) -> bytes:
-    """A minimal, real, pypdf-extractable one-page PDF carrying ``text``.
-
-    Same hand-written, computed-xref construction as
-    ``test_ingest_text_extract.py``'s ``test_pypdf_is_a_core_dependency`` —
-    kept local rather than imported so this file stays independent of that
-    one's internals.
-    """
     stream_content = f"BT /F1 12 Tf 100 700 Td ({text}) Tj ET\n".encode("latin-1")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>\n",
