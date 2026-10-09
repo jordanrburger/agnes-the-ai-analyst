@@ -174,7 +174,9 @@ The Overview separates what needs a person from what only informs.
   confirm in the meantime, why the last check failed when it knows (with the
   provider's own answer in plain text under the cause), and that an
   {{ brand }} administrator must restore checking, except when the provider is
-  only limiting requests: then {{ brand }} retries by itself. Not being able to
+  only limiting requests (then {{ brand }} retries by itself) or when the check
+  runs and is only catching up with the chain (then the item says nothing needs
+  to be done). Not being able to
   confirm a payment says nothing about whether it succeeded or failed. The
   item turns urgent once the delay exceeds
   `wallet.reconciliation_urgent_minutes` (240 by default) or when a purchase
