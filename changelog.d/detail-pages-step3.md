@@ -13,6 +13,8 @@
   of "Tables 0" or offers "Ask Agnes"; a table's "Shape of the data" is an open list, its
   identifier moved to the side column, and a table without column details says
   why. The fact band only appears when it holds at least two facts.
+- Admin pages sit 32px from the sidebar and the window edge (16px on phones), the
+  same gutter as every other page, instead of 16px.
 - An action inside a note is a text link instead of a button, across Agnes, and
   sits under the note's text on phones.
 - Back links name their destination: "CRM in Admin", "Conversation", "All data
