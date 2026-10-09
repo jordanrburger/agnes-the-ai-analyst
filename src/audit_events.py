@@ -291,6 +291,8 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
+    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
+    "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
@@ -1155,6 +1157,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.secrets.test": AuditEvent(
         "chat.secrets.test", "read", "An admin tested the configured chat-engine secrets' connectivity."
+    ),
+    "connection.test": AuditEvent(
+        "connection.test",
+        "mutation",
+        "The server config page reported the result of a connection test an admin ran (a key or an address).",
     ),
     "chat.session.tail_ticket_issue": AuditEvent(
         "chat.session.tail_ticket_issue",

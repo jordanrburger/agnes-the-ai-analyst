@@ -2132,6 +2132,41 @@ _EXEMPT: dict[str, str] = {
         "the existing grandfathered GET/POST /api/admin/server-config, "
         "which the same reasoning already covers"
     ),
+    "/api/admin/server-config/settings": (
+        "typed, flat settings list behind the redesigned /admin/server-config "
+        "page: presentation plus resolved value, source and env locks for every "
+        "server-config field. A web-page read model for the admin screen, "
+        "deliberately never MCP-exposed for the same reason as the "
+        "GET /api/admin/server-config it mirrors (a one-call map of the "
+        "instance's configuration is reconnaissance in a prompt-injected chat "
+        "session); `agnes admin config export` already covers the CLI side"
+    ),
+    "/api/admin/server-config/overview": (
+        "attention items, area statuses, setup progress and pending restarts for "
+        "the redesigned /admin/server-config page: a web-page read model for "
+        "the admin screen, deliberately never MCP-exposed (a one-call map of what "
+        "is and is not configured is reconnaissance in a prompt-injected chat "
+        "session); the underlying checks are covered by `agnes admin doctor`"
+    ),
+    "/api/admin/server-config/connection-tests": (
+        "latest connection-test result per card on the redesigned "
+        "/admin/server-config page (read) and recording a result the page "
+        "just ran (write), both a formatted view of audit rows; a web-page "
+        "model for the admin screen, deliberately never MCP-exposed, same "
+        "reasoning as /api/admin/server-config/settings"
+    ),
+    "/api/admin/ai/key": (
+        "AI key presence/set/clear (write-only vault row ai/api_key), "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
+        "through `agnes admin ai-key`"
+    ),
+    "/api/admin/server-config/history": (
+        "plain-language configuration change list for the redesigned "
+        "/admin/server-config page, a formatted view of audit rows the "
+        "audit log API and `agnes admin audit` already expose; deliberately "
+        "never MCP-exposed, same reasoning as /api/admin/server-config/settings"
+    ),
     "/api/admin/doctor/new-instance": (
         "deployment-gate doctor (post-deploy smoke checks) — CLI-reachable via "
         "`agnes admin doctor --new-instance` and called by "

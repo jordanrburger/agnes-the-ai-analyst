@@ -3393,6 +3393,33 @@
         "title": "AgentShareHistory",
         "type": "object"
       },
+      "AiKeyBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "AiKeyBody",
+        "type": "object"
+      },
+      "AiKeyStatus": {
+        "description": "Whether an AI key is saved from the admin page. Never the key itself.",
+        "properties": {
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set"
+        ],
+        "title": "AiKeyStatus",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -3970,6 +3997,30 @@
           "unknown"
         ],
         "title": "AreaCounts",
+        "type": "object"
+      },
+      "AreaStatus": {
+        "properties": {
+          "status": {
+            "enum": [
+              "ok",
+              "warn",
+              "bad",
+              "off"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "summary"
+        ],
+        "title": "AreaStatus",
         "type": "object"
       },
       "ArtifactAudienceRequest": {
@@ -10453,6 +10504,48 @@
         "title": "AttentionAcknowledgeRequest",
         "type": "object"
       },
+      "AttentionItem": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "bad",
+              "warn"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "severity",
+          "text",
+          "action",
+          "area",
+          "target"
+        ],
+        "title": "AttentionItem",
+        "type": "object"
+      },
       "AttentionSummaryOut": {
         "description": "One schedule's line in the Needs-you panel \u2014 see\n`app.services.agent_activity._attention_summary`.",
         "properties": {
@@ -12529,6 +12622,161 @@
         "title": "ChainObservation",
         "type": "object"
       },
+      "ChatLlmRuntime": {
+        "description": "The last classified LLM-credential failure chat hit at runtime.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ChatLlmRuntime",
+        "type": "object"
+      },
+      "ChatProbeResult": {
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ChatProbeResult",
+        "type": "object"
+      },
+      "ChatReadinessResponse": {
+        "description": "Presence-only chat readiness; never carries a secret value.",
+        "properties": {
+          "anthropic_api_key_server_fallback": {
+            "default": false,
+            "title": "Anthropic Api Key Server Fallback",
+            "type": "boolean"
+          },
+          "anthropic_api_key_source": {
+            "default": "unset",
+            "enum": [
+              "page",
+              "server",
+              "unset"
+            ],
+            "title": "Anthropic Api Key Source",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "llm_provider": {
+            "title": "Llm Provider",
+            "type": "string"
+          },
+          "llm_runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatLlmRuntime"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "secrets": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ChatSecretState"
+            },
+            "title": "Secrets",
+            "type": "object"
+          },
+          "unmetered_caps": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmetered Caps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "provider",
+          "llm_provider",
+          "secrets",
+          "missing",
+          "ready"
+        ],
+        "title": "ChatReadinessResponse",
+        "type": "object"
+      },
+      "ChatSecretState": {
+        "properties": {
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          },
+          "set": {
+            "title": "Set",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "set",
+          "required"
+        ],
+        "title": "ChatSecretState",
+        "type": "object"
+      },
       "ChatSecretsBody": {
         "properties": {
           "anthropic_api_key": {
@@ -12544,6 +12792,53 @@
           }
         },
         "title": "ChatSecretsBody",
+        "type": "object"
+      },
+      "ChatSecretsSaveResponse": {
+        "properties": {
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Changed",
+            "type": "array"
+          },
+          "restart_required": {
+            "title": "Restart Required",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChatReadinessResponse"
+          }
+        },
+        "required": [
+          "changed",
+          "restart_required",
+          "status"
+        ],
+        "title": "ChatSecretsSaveResponse",
+        "type": "object"
+      },
+      "ChatSecretsTestResponse": {
+        "properties": {
+          "anthropic_api_key": {
+            "$ref": "#/components/schemas/ChatProbeResult"
+          },
+          "docker_sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatProbeResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "anthropic_api_key"
+        ],
+        "title": "ChatSecretsTestResponse",
         "type": "object"
       },
       "ChatUploadListItem": {
@@ -13724,6 +14019,96 @@
           "href"
         ],
         "title": "ConnectionIssueOut",
+        "type": "object"
+      },
+      "ConnectionTestRecord": {
+        "description": "One test the page ran. Only known connection cards are accepted, so the log can't fill\nup with ids no page shows.",
+        "properties": {
+          "connection": {
+            "description": "The connection card's id, e.g. card-chat-section",
+            "pattern": "^[a-z0-9][a-z0-9_.:-]{0,63}$",
+            "title": "Connection",
+            "type": "string"
+          },
+          "fingerprint": {
+            "default": "",
+            "description": "Short hash of the non-secret settings the test ran against; a later change makes the result stale",
+            "pattern": "^[a-z0-9]{0,32}$",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "text": {
+            "default": "",
+            "description": "The plain result shown to the admin",
+            "maxLength": 300,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection",
+          "ok"
+        ],
+        "title": "ConnectionTestRecord",
+        "type": "object"
+      },
+      "ConnectionTestResult": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "fingerprint": {
+            "default": "",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "stale": {
+            "default": false,
+            "description": "This connection's key or settings were saved after the test",
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "text",
+          "at",
+          "by"
+        ],
+        "title": "ConnectionTestResult",
+        "type": "object"
+      },
+      "ConnectionTestsResponse": {
+        "properties": {
+          "results": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ConnectionTestResult"
+            },
+            "title": "Results",
+            "type": "object"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "ConnectionTestsResponse",
         "type": "object"
       },
       "ConnectorMeta": {
@@ -23866,6 +24251,92 @@
         "title": "HeadUpdate",
         "type": "object"
       },
+      "HistoryChange": {
+        "description": "One line of an entry: the sentence, its area, and the setting it changed (to link to).",
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "HistoryChange",
+        "type": "object"
+      },
+      "HistoryEntry": {
+        "properties": {
+          "area": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "changes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HistoryChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "who": {
+            "title": "Who",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "who",
+          "items"
+        ],
+        "title": "HistoryEntry",
+        "type": "object"
+      },
       "HistoryFilters": {
         "properties": {
           "agent_id": {
@@ -26409,6 +26880,39 @@
           "expires_at"
         ],
         "title": "KaiSessionResponse",
+        "type": "object"
+      },
+      "KeboolaTestConnectionResponse": {
+        "properties": {
+          "bucket_count": {
+            "title": "Bucket Count",
+            "type": "integer"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "stack_url": {
+            "title": "Stack Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "scope",
+          "stack_url",
+          "bucket_count",
+          "elapsed_ms"
+        ],
+        "title": "KeboolaTestConnectionResponse",
         "type": "object"
       },
       "KnobEntry": {
@@ -34400,6 +34904,34 @@
         "title": "OnboardingStatusResponse",
         "type": "object"
       },
+      "OnlyWhen": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "values"
+        ],
+        "title": "OnlyWhen",
+        "type": "object"
+      },
       "OntologyDraftCreate": {
         "properties": {
           "name": {
@@ -35521,6 +36053,47 @@
           }
         },
         "title": "PatchItemRequest",
+        "type": "object"
+      },
+      "PendingRestart": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "saved_at": {
+            "title": "Saved At",
+            "type": "string"
+          },
+          "saved_by": {
+            "title": "Saved By",
+            "type": "string"
+          },
+          "targets": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "area",
+          "saved_at",
+          "saved_by"
+        ],
+        "title": "PendingRestart",
         "type": "object"
       },
       "PerUserSecretCoverage": {
@@ -39613,6 +40186,43 @@
         "title": "RestartSignal",
         "type": "object"
       },
+      "RestartState": {
+        "properties": {
+          "can_restart": {
+            "title": "Can Restart",
+            "type": "boolean"
+          },
+          "last_started_at": {
+            "title": "Last Started At",
+            "type": "string"
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/PendingRestart"
+            },
+            "title": "Pending",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "can_restart",
+          "last_started_at",
+          "pending"
+        ],
+        "title": "RestartState",
+        "type": "object"
+      },
       "ResumeScanBody": {
         "properties": {
           "reason": {
@@ -42311,6 +42921,98 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
+      "ServerConfigHistoryResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "ServerConfigHistoryResponse",
+        "type": "object"
+      },
+      "ServerConfigOverviewResponse": {
+        "properties": {
+          "areas": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AreaStatus"
+            },
+            "title": "Areas",
+            "type": "object"
+          },
+          "attention": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            },
+            "title": "Attention",
+            "type": "array"
+          },
+          "restart": {
+            "$ref": "#/components/schemas/RestartState"
+          },
+          "setup": {
+            "items": {
+              "$ref": "#/components/schemas/SetupStep"
+            },
+            "title": "Setup",
+            "type": "array"
+          },
+          "signin_methods": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Signin Methods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attention",
+          "areas",
+          "setup",
+          "restart"
+        ],
+        "title": "ServerConfigOverviewResponse",
+        "type": "object"
+      },
+      "ServerConfigSettingsResponse": {
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingEntry"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "areas",
+          "settings",
+          "cards"
+        ],
+        "title": "ServerConfigSettingsResponse",
+        "type": "object"
+      },
       "ServerConfigUpdateRequest": {
         "description": "Patch payload for POST /api/admin/server-config.\n\nOnly the sections listed in `_EDITABLE_SECTIONS` are accepted; anything\nelse is rejected with 400. `confirm_danger` must be true if the patch\ntouches a danger-zone section (auth.*, server.*) or changes one of the\nraw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,\nsupport, overview, custom_scripts), and `confirm_connection_change` must\nbe true to repoint a data source that already has registrations.",
         "properties": {
@@ -42343,6 +43045,67 @@
           }
         },
         "title": "ServerConfigUpdateRequest",
+        "type": "object"
+      },
+      "ServerConfigUpdateResponse": {
+        "properties": {
+          "danger_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Danger Fields",
+            "type": "array"
+          },
+          "diff_count": {
+            "title": "Diff Count",
+            "type": "integer"
+          },
+          "restart_required": {
+            "title": "Restart Required",
+            "type": "boolean"
+          },
+          "restart_targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Restart Targets",
+            "type": "array"
+          },
+          "sections_effect": {
+            "additionalProperties": {
+              "enum": [
+                "live",
+                "restart",
+                "deploy"
+              ],
+              "type": "string"
+            },
+            "title": "Sections Effect",
+            "type": "object"
+          },
+          "sections_updated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sections Updated",
+            "type": "array"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "restart_required",
+          "sections_effect",
+          "restart_targets",
+          "sections_updated",
+          "diff_count",
+          "danger_fields"
+        ],
+        "title": "ServerConfigUpdateResponse",
         "type": "object"
       },
       "ServiceAccountResponse": {
@@ -42939,6 +43702,325 @@
         "title": "SetSharesRequest",
         "type": "object"
       },
+      "SettingEntry": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control"
+          },
+          "default": {
+            "title": "Default"
+          },
+          "display_scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Scale"
+          },
+          "effect": {
+            "enum": [
+              "live",
+              "restart",
+              "deploy"
+            ],
+            "title": "Effect",
+            "type": "string"
+          },
+          "env_var": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Env Var"
+          },
+          "essential": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Essential"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "help": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "text",
+              "integer",
+              "number",
+              "toggle",
+              "select",
+              "list",
+              "map",
+              "json",
+              "secret",
+              "readonly"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lock_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Reason"
+          },
+          "locked": {
+            "default": false,
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "needs_confirmation": {
+            "default": false,
+            "title": "Needs Confirmation",
+            "type": "boolean"
+          },
+          "only_when": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnlyWhen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "option_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Option Labels"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
+          },
+          "overridden": {
+            "default": false,
+            "title": "Overridden",
+            "type": "boolean"
+          },
+          "path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Path",
+            "type": "array"
+          },
+          "reset_source": {
+            "default": "default",
+            "enum": [
+              "default",
+              "config_file"
+            ],
+            "title": "Reset Source",
+            "type": "string"
+          },
+          "reset_value": {
+            "title": "Reset Value"
+          },
+          "secret_set": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Set"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "default",
+              "changed",
+              "config_file",
+              "env"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "basic",
+              "advanced"
+            ],
+            "title": "Tier",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "section",
+          "path",
+          "label",
+          "area",
+          "group",
+          "tier",
+          "kind",
+          "source",
+          "effect"
+        ],
+        "title": "SettingEntry",
+        "type": "object"
+      },
+      "SettingsArea": {
+        "properties": {
+          "about": {
+            "title": "About",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operator": {
+            "title": "Operator",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "about",
+          "operator"
+        ],
+        "title": "SettingsArea",
+        "type": "object"
+      },
+      "SettingsCard": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "card_id": {
+            "title": "Card Id",
+            "type": "string"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id",
+          "title",
+          "area",
+          "group",
+          "items",
+          "href"
+        ],
+        "title": "SettingsCard",
+        "type": "object"
+      },
       "SettingsUpdate": {
         "properties": {
           "chat_agent_id": {
@@ -43235,6 +44317,39 @@
           "server_url"
         ],
         "title": "SetupCodeResponse",
+        "type": "object"
+      },
+      "SetupStep": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "done": {
+            "title": "Done",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "done",
+          "area",
+          "target"
+        ],
+        "title": "SetupStep",
         "type": "object"
       },
       "SetupTokenItem": {
@@ -44047,6 +45162,47 @@
         "title": "SlackSecretBody",
         "type": "object"
       },
+      "SlackSecretStatus": {
+        "description": "One Slack token's presence and source. Never its value.",
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "has_value"
+        ],
+        "title": "SlackSecretStatus",
+        "type": "object"
+      },
+      "SlackSecretsStatus": {
+        "description": "What ``GET /api/admin/slack-secrets`` answers.",
+        "properties": {
+          "secrets": {
+            "items": {
+              "$ref": "#/components/schemas/SlackSecretStatus"
+            },
+            "title": "Secrets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "title": "SlackSecretsStatus",
+        "type": "object"
+      },
       "SlidePreview": {
         "description": "One slide of a ``.pptx`` preview \u2014 see ``src/office_preview.Slide``.",
         "properties": {
@@ -44740,6 +45896,200 @@
         "title": "SsoConfigBody",
         "type": "object"
       },
+      "SsoConfigStatus": {
+        "description": "Config status for the admin panel. Never carries the client secret.",
+        "properties": {
+          "allowed_email_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Email Domains",
+            "type": "array"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_client_secret": {
+            "title": "Has Client Secret",
+            "type": "boolean"
+          },
+          "idp_registration": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SsoIdpRegistration"
+            },
+            "title": "Idp Registration",
+            "type": "object"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "provider_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Type"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          },
+          "updated_at": {
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "vault_key_configured": {
+            "title": "Vault Key Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured",
+          "enabled",
+          "preset",
+          "provider_type",
+          "tenant_id",
+          "issuer",
+          "client_id",
+          "display_name",
+          "allowed_email_domains",
+          "has_client_secret",
+          "vault_key_configured",
+          "updated_by",
+          "idp_registration"
+        ],
+        "title": "SsoConfigStatus",
+        "type": "object"
+      },
+      "SsoIdpRegistration": {
+        "description": "What the identity provider's admin registers for one preset.",
+        "properties": {
+          "admin_enters": {
+            "title": "Admin Enters",
+            "type": "string"
+          },
+          "app_type": {
+            "title": "App Type",
+            "type": "string"
+          },
+          "assignment": {
+            "title": "Assignment",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "preset": {
+            "title": "Preset",
+            "type": "string"
+          },
+          "realm_claim": {
+            "title": "Realm Claim",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "title": "Redirect Uri",
+            "type": "string"
+          },
+          "required_claims": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Claims",
+            "type": "array"
+          },
+          "scopes": {
+            "title": "Scopes",
+            "type": "string"
+          },
+          "subject_claim": {
+            "title": "Subject Claim",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "label",
+          "app_type",
+          "redirect_uri",
+          "scopes",
+          "subject_claim",
+          "realm_claim",
+          "required_claims",
+          "assignment",
+          "admin_enters"
+        ],
+        "title": "SsoIdpRegistration",
+        "type": "object"
+      },
       "SsoSecretBody": {
         "properties": {
           "value": {
@@ -44751,6 +46101,75 @@
           "value"
         ],
         "title": "SsoSecretBody",
+        "type": "object"
+      },
+      "SsoTestConfigResult": {
+        "description": "Outcome of the discovery probe: ``ok`` plus ``error`` on a failure, or the\nprovider's published endpoints on success. Keys a branch does not set are absent.",
+        "properties": {
+          "authorization_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Endpoint"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "token_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Endpoint"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "SsoTestConfigResult",
         "type": "object"
       },
       "StackItem": {
@@ -54788,7 +56207,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReadinessResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -54846,7 +56267,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSecretsSaveResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -54863,6 +56286,49 @@
           }
         },
         "summary": "Set Chat Secrets",
+        "tags": [
+          "admin-chat"
+        ]
+      }
+    },
+    "/admin/chat/secrets/anthropic_api_key": {
+      "delete": {
+        "description": "Remove the chat key saved from the admin page. A key set in the server's own\nenvironment can't be removed here (it would come back on restart): 409.",
+        "operationId": "remove_chat_key_admin_chat_secrets_anthropic_api_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Chat Key",
         "tags": [
           "admin-chat"
         ]
@@ -54894,7 +56360,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSecretsTestResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -56117,10 +57585,10 @@
         ]
       }
     },
-    "/admin/server-config": {
+    "/admin/server-config/classic": {
       "get": {
         "description": "Server configuration editor \u2014 instance.yaml fields grouped by section.\n\nShell-only page. The form is populated client-side from\nGET /api/admin/server-config (which redacts secrets) and submitted\nsection-by-section to POST /api/admin/server-config. Auth/server\nsections require an explicit confirmation dialog before save (see\n``_DANGER_SECTIONS`` in the API). Saves trigger the \"restart required\"\nbanner \u2014 hot-reload is out of scope for #91.",
-        "operationId": "admin_server_config_page_admin_server_config_get",
+        "operationId": "admin_server_config_page_admin_server_config_classic_get",
         "parameters": [
           {
             "in": "header",
@@ -58880,6 +60348,166 @@
         "summary": "Admin Agent Tools",
         "tags": [
           "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/ai/key": {
+      "delete": {
+        "description": "Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,\ntakes over.",
+        "operationId": "remove_ai_key_api_admin_ai_key_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Ai Key",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether the AI features have a key saved from the admin page.",
+        "operationId": "ai_key_status_api_admin_ai_key_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiKeyStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ai Key Status",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "Store the AI key in the secrets vault. The AI features use it on their next call, ahead of\nany `ai.api_key` in the configuration.",
+        "operationId": "set_ai_key_api_admin_ai_key_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Ai Key",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -65266,7 +66894,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/KeboolaTestConnectionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -75502,7 +77132,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ServerConfigUpdateResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -75525,6 +77157,212 @@
           }
         },
         "summary": "Update Server Config",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/server-config/connection-tests": {
+      "get": {
+        "description": "The latest recorded test of each connection on the redesigned page, so a\ncard can say \"Working, checked 2 days ago\" after a reload.",
+        "operationId": "get_connection_tests_api_admin_server_config_connection_tests_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTestsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Connection Tests",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "description": "Record the result of a connection test run from the page (audited as\n``connection.test``; the plain result only, never a key).",
+        "operationId": "post_connection_test_api_admin_server_config_connection_tests_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectionTestRecord"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Connection Test",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/server-config/history": {
+      "get": {
+        "description": "Plain-language list of recent configuration changes, newest first.\n\nRead from the audit log: settings saves (with layout labels and readable\nvalues, secrets only as \"updated\") and the secret / connection actions of\nthe hand-built cards.",
+        "operationId": "get_server_config_history_api_admin_server_config_history_get",
+        "parameters": [
+          {
+            "description": "Only changes that touched this area",
+            "in": "query",
+            "name": "area",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only changes that touched this area",
+              "title": "Area"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerConfigHistoryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Server Config History",
         "tags": [
           "admin"
         ]
@@ -75579,6 +77417,118 @@
           }
         },
         "summary": "Get Server Config Overlay",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/server-config/overview": {
+      "get": {
+        "description": "What needs attention, one status line per area, setup progress and\nsettings still waiting for a restart: the redesigned page's home view.\n\nEvery item comes from a real check (sign-in domains, AI key, email relay,\nchat key, connected sources) or the audit log; nothing is sampled.",
+        "operationId": "get_server_config_overview_api_admin_server_config_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerConfigOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Server Config Overview",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/server-config/settings": {
+      "get": {
+        "description": "Every setting of the redesigned server-config page as one typed list.\n\nPresentation comes from ``app.api.server_config_layout``; value, source,\nenv locks, effect and danger come from the same registry and helpers the\n``GET /server-config`` editor uses. Secret values are never returned.",
+        "operationId": "get_server_config_settings_api_admin_server_config_settings_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerConfigSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Server Config Settings",
         "tags": [
           "admin"
         ]
@@ -81964,7 +83914,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SlackSecretsStatus"
+                }
               }
             },
             "description": "Successful Response"
@@ -83070,7 +85022,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfigStatus"
+                }
               }
             },
             "description": "Successful Response"
@@ -83132,7 +85086,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SsoConfigStatus"
+                }
               }
             },
             "description": "Successful Response"
@@ -83320,7 +85276,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SsoTestConfigResult"
+                }
               }
             },
             "description": "Successful Response"

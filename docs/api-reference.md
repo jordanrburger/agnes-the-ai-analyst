@@ -760,6 +760,11 @@ Platform-wide settings live here, including the data source connection configura
 | `GET` | `/api/admin/server-config` | Return current config + `known_fields` self-documentation |
 | `POST` | `/api/admin/server-config` | **Partial-patch** (preferred) — only the sections you send are changed |
 | `GET` | `/api/admin/server-config/overlay` | Raw, editable-section-only instance.yaml overlay (unresolved, secrets stripped) — the `agnes admin config export`/`apply` round-trip projection |
+| `GET` | `/api/admin/server-config/overview` | Home view of the redesigned page: items needing attention, one status per area, setup progress, restart state and settings still waiting for a restart (all from real checks and the audit log) |
+| `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated" |
+| `GET` | `/api/admin/server-config/connection-tests` | Latest recorded test result of each connection card on the redesigned page (`ok`, plain result, when, by whom), read from the audit log |
+| `POST` | `/api/admin/server-config/connection-tests` | Record a connection test the page just ran (`connection`, `ok`, plain `text`); audited as `connection.test`, never a key |
+| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag (secrets never returned) |
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
@@ -1092,6 +1097,10 @@ fabricated one is dropped rather than corrected.
 
 - /api/admin/server-config
 - /api/admin/server-config/overlay
+- /api/admin/server-config/overview
+- /api/admin/server-config/history
+- /api/admin/server-config/connection-tests
+- /api/admin/server-config/settings
 - /api/admin/configure
 
 ### `/api/admin/processes` — Restart Agnes's own processes (spec 2026-09-29)
@@ -3203,6 +3212,19 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 `POST /api/admin/validate-gws-credentials` format-checks a Google Workspace OAuth `client_id` (no network call, no persistence) for the UI "Test" button; returns `{"valid": bool}`.
 
 - /api/admin/validate-gws-credentials
+
+### `/api/admin/ai/key` — AI key
+
+Admin-only, write-only vault secret `ai/api_key`. `GET` → `{set}` (presence
+only), `PUT {value}` → `204` (`422` empty, `409 vault_key_not_configured` or
+`vault_key_invalid`), `DELETE` → `204`. The AI features read the row on every
+call and prefer it over `ai.api_key` in the configuration; after a `DELETE`
+that configured key, if any, applies again. The value is never returned or
+audited (`ai.key.update`, `ai.key.read`). CLI: `agnes admin ai-key
+status|set|clear` (`set` reads the key from a hidden prompt or one line of
+stdin, never argv); no MCP tool (vault writes are never MCP-exposed).
+
+- /api/admin/ai/key
 
 ### `/api/admin/slack-secrets` — Slack secret management
 

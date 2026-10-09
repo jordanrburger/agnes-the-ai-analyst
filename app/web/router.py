@@ -7924,7 +7924,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get("/admin/server-config", response_class=HTMLResponse)
+@router.get("/admin/server-config/classic", response_class=HTMLResponse)
 async def admin_server_config_page(
     request: Request,
     user: dict = Depends(require_admin),
@@ -9490,6 +9490,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/users",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users_page(
     request: Request,

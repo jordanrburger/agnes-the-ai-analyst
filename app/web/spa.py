@@ -319,6 +319,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
+    from app.api.server_config_layout import AREAS
+
+    return any(area["id"] == area_id for area in AREAS)
+
+
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -377,6 +383,7 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 
 
 ENTITIES: dict[str, EntityLookup] = {
+    "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
@@ -694,7 +701,11 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # Jinja. An entry not listed here cannot be emitted — the list is the
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
 ISLAND_ENTRIES: Final = frozenset(
-    {"src/islands/deck-preview/main.tsx", "src/islands/share-request-review/main.tsx"}
+    {
+        "src/islands/deck-preview/main.tsx",
+        "src/islands/share-request-review/main.tsx",
+        "src/islands/share-dialog/main.tsx",
+    }
 )
 
 

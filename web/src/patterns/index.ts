@@ -1,12 +1,20 @@
 import './patterns.css'
 
-export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage', 'ProseView'] as const
+export const ARCHETYPES = [
+  'IndexPage',
+  'DetailPage',
+  'FormPage',
+  'ProseView',
+  'SettingsOverview',
+  'SettingsArea',
+] as const
 
 export {
   CollapsibleList,
   type CollapsibleListItem,
   type CollapsibleListProps,
 } from './CollapsibleList'
+export { AppLink } from './AppLink'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
@@ -92,5 +100,12 @@ export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
+export {
+  SideNav,
+  SideNavPage,
+  type SideNavItem,
+  type SideNavPageProps,
+  type SideNavProps,
+} from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
 export { useNarrow } from './useNarrow'

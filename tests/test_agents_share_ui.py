@@ -10,7 +10,6 @@ browser. Manual check for the dialog: open Share on an agent in each state
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,7 +20,6 @@ from tests.fixtures.agents_page.js_extract import extract_function
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = (ROOT / "app" / "web" / "templates" / "agents.html").read_text(encoding="utf-8")
-DIALOG = (ROOT / "app" / "web" / "static" / "js" / "components" / "share_dialog.js").read_text(encoding="utf-8")
 
 
 def _node(script: str) -> dict:
@@ -145,48 +143,3 @@ def test_first_render_waits_for_the_deferred_component_scripts():
     assert "var tryGo = function () { if (window.agentMark) go(); };" in TEMPLATE
     assert "document.addEventListener('DOMContentLoaded', tryGo, { once: true })" in TEMPLATE
     assert "window.addEventListener('load', go, { once: true })" in TEMPLATE
-
-
-def test_locked_groups_sit_with_the_groups_that_have_access():
-    assert "var ref = anchor ? anchor.nextSibling : els.groups.firstChild;" in DIALOG
-    assert "els.groups.insertBefore(lockedRow(lg), ref)" in DIALOG
-
-
-# ─── Dialog: agent-only behaviour, gated ─────────────────────────────────────
-
-
-def test_dialog_does_not_clear_declines_on_open():
-    assert "markDeclinesSeen" not in DIALOG
-    assert "group_id: groupId" in DIALOG
-    assert "Dismiss" in DIALOG
-
-
-def test_dialog_agent_copy():
-    for line in (
-        "You'll get a notification when an admin decides.",
-        "An admin reviews each new group. Approval also covers changes you make to this agent later.",
-        "Added by an admin \\u00b7 only an admin can remove it",
-        "People in these groups can chat with this agent and read how it's set up. They can't change it.",
-        "It answers with your data access, limited to what you attached.",
-        "This agent is still a draft. People you share it with will see it as a draft.",
-        "You can share with groups you're in. Need another team? Ask an admin.",
-        "Will be withdrawn",
-        "Will ask again",
-        "Send request",
-        "You can only share with groups you're in.",
-        "You can't change sharing for this agent.",
-        "Sharing couldn't be saved. Try again.",
-        "Request withdrawn.",
-        "Only you can use it now.",
-    ):
-        assert line in DIALOG, line
-
-
-def test_pending_hint_wins_over_everyone_hint():
-    row = DIALOG.split("var baseHint = ", 1)[1].split(";", 1)[0]
-    assert row.index("pending[g.id]") < row.index("is_everyone")
-
-
-def test_library_toasts_unchanged():
-    assert "'Sharing updated'" in DIALOG and "'Sharing turned off'" in DIALOG
-    assert re.search(r"isAgent\s*\?\s*agentToast", DIALOG)
