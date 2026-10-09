@@ -393,6 +393,24 @@ def test_agent_hangs_up_after_its_goodbye_has_played(env, fake_provider, monkeyp
     assert [(f["end_reason"], f["chat_session_id"]) for f in ended] == [("agent_hangup", f"voice-{t['call_id']}")]
 
 
+def test_agent_that_speaks_the_hangup_tool_name_still_hangs_up(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Nemáš zač. Ahoj! end_"),
+        OutputTranscript("call"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert [c["text"] for c in _chunks(t["call_id"])] == ["Nemáš zač. Ahoj!"]
+
+
 def test_failed_post_end_withholds_the_transcript_link_until_the_sweeper_writes_it(env, fake_provider, monkeypatch):
     from datetime import UTC, datetime, timedelta
 

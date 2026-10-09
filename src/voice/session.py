@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -82,10 +83,21 @@ def make_provider() -> VoiceProvider:
     return GeminiLiveProvider(connect_timeout_s=timeout)
 
 
+SPOKEN_HANGUP = re.compile(r"\s*\bend[_ ]?call\b[.!]?", re.IGNORECASE)
+
+
 @dataclass
 class _Turn:
     segments: list[list[str]] = field(default_factory=list)
     marks: set[int] = field(default_factory=set)
+
+    def strip_spoken_hangup(self) -> bool:
+        found = False
+        for segment in self.segments:
+            if segment[0] == "agent" and SPOKEN_HANGUP.search(segment[1]):
+                segment[1] = SPOKEN_HANGUP.sub("", segment[1]).strip()
+                found = True
+        return found
 
     def add(self, speaker: str, text: str) -> None:
         if self.segments and self.segments[-1][0] == speaker:
@@ -328,9 +340,13 @@ class VoiceSession:
         elif isinstance(event, OutputTranscript):
             self._turn.add("agent", event.text)
         elif isinstance(event, TurnComplete):
+            spoken_hangup = self._turn.strip_spoken_hangup()
             await self.transport.end_turn()
             await self._persist(self._write_turn(interrupted=False))
             self._turn_completed.set()
+            if spoken_hangup:
+                await self._wait_played(self.PLAYBACK_DRAIN_S)
+                self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
         elif isinstance(event, Interrupted):
             await self.transport.flush()
             await self._persist(self._settle_interrupted())

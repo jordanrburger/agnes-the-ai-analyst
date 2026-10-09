@@ -45,11 +45,13 @@ def test_parse_interrupted_goaway_usage():
     assert Interrupted() in events and GoAway(5.0) in events and Usage({"output_audio": 40}) in events
 
 
-def test_setup_declares_the_end_call_tool_without_parameters():
+def test_setup_declares_the_end_call_tool_with_a_gemini_schema():
     tools = build_setup_message(cfg())["setup"]["tools"]
     [declaration] = tools[0]["functionDeclarations"]
     assert declaration["name"] == END_CALL_TOOL == "end_call"
-    assert declaration["description"] and "parameters" not in declaration
+    assert declaration["description"]
+    assert declaration["parameters"]["type"] == "OBJECT"
+    assert declaration["parameters"]["properties"]["reason"]["type"] == "STRING"
 
 
 def test_parse_tool_call():
