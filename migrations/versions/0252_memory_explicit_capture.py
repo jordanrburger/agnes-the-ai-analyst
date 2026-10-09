@@ -1,7 +1,7 @@
 """memory_signals: explicit-capture origin, per-signal consumption and claims; evidence confirmation
 
-Revision ID: 0244_memory_explicit_capture
-Revises: 0243_memory_signal_consumption
+Revision ID: 0252_memory_explicit_capture
+Revises: 0251_memory_item_usage
 Create Date: 2026-10-09
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0244_memory_explicit_capture"
-down_revision: str | None = "0243_memory_signal_consumption"
+revision: str = "0252_memory_explicit_capture"
+down_revision: str | None = "0251_memory_item_usage"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

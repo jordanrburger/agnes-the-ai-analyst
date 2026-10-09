@@ -4094,6 +4094,12 @@
             "title": "Edit",
             "type": "boolean"
           },
+          "public_links": {
+            "default": true,
+            "description": "The instance allows public links; false when artifacts.external_access is deny.",
+            "title": "Public Links",
+            "type": "boolean"
+          },
           "share": {
             "description": "The caller may change who can open it (owner or admin).",
             "title": "Share",
@@ -19227,6 +19233,19 @@
         "title": "DelegateRequest",
         "type": "object"
       },
+      "DeletedCount": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "DeletedCount",
+        "type": "object"
+      },
       "DeliveryTestResult": {
         "description": "A synchronous test delivery \u2014 the receiver's answer, not an API error.\nAn agent watch channel's test answers ``job_id`` / ``run_id`` instead of\n``status_code`` / ``duration_ms``.",
         "properties": {
@@ -21006,6 +21025,14 @@
               "type": "string"
             },
             "title": "Allowed Templates",
+            "type": "array"
+          },
+          "egress_warnings": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Warnings",
             "type": "array"
           },
           "max_turns_ceiling": {
@@ -33663,6 +33690,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "frame_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frame Url"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -33714,6 +33752,11 @@
               }
             ],
             "title": "Resolved At"
+          },
+          "resolved_by_you": {
+            "default": false,
+            "title": "Resolved By You",
+            "type": "boolean"
           },
           "target_id": {
             "anyOf": [
@@ -43696,6 +43739,18 @@
       },
       "ShareStateResponse": {
         "properties": {
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: everyone (every signed-in account) | public_link | null (grants only)",
+            "title": "Audience"
+          },
           "declined": {
             "anyOf": [
               {
@@ -48507,8 +48562,42 @@
         "title": "TriggerWithSecretOut",
         "type": "object"
       },
+      "TurnRecordResponse": {
+        "description": "One tracked turn of a conversation when durable chat turns are on.\n`state` is `queued`, `running`, `stale` (its owner stopped renewing),\n`quiescing` (its sandbox is being stopped before input is accepted) or the\nturn's outcome (`completed`, `failed`, `interrupted`, `not_answered`);\n`exec_state` and `evidence` are the execution lifecycle and completion\nproof that the outcome is separate from.",
+        "properties": {
+          "evidence": {
+            "title": "Evidence",
+            "type": "string"
+          },
+          "exec_state": {
+            "title": "Exec State",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "seq",
+          "state",
+          "exec_state",
+          "evidence"
+        ],
+        "title": "TurnRecordResponse",
+        "type": "object"
+      },
       "TurnStatusResponse": {
-        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript.",
+        "description": "Best-effort answer to \"is an answer still being written for this\nconversation\": `running` (the owning gateway or a fresh busy snapshot says\nso), `possibly_running` (an unanswered question inside the staleness\nwindow), `uncertain` (the evidence expired without a completion proof) or\n`idle`. `last_assistant_message_id` is the newest persisted answer, for\nreconciling a rendered transcript. `turns` lists every pending turn plus\nthe ones asked for with `turn_ids`, whatever their state, and is empty\nunless durable chat turns are on.",
         "properties": {
           "last_assistant_message_id": {
             "anyOf": [
@@ -48530,6 +48619,13 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TurnRecordResponse"
+            },
+            "title": "Turns",
+            "type": "array"
           }
         },
         "required": [
@@ -95972,7 +96068,7 @@
     },
     "/api/chat/sessions/{chat_id}/status": {
       "get": {
-        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.",
+        "description": "Best-effort \"is an answer still running\" for one conversation, polled\nby a page that has no live socket (a reload mid-answer). Read-only; the\nowner or a live co-drive participant only, anyone else a uniform 404.\n`turn_ids` (comma separated, at most 20) asks for those tracked turns\nwhatever their state, so a page learns how a turn it showed ended.",
         "operationId": "get_turn_status_api_chat_sessions__chat_id__status_get",
         "parameters": [
           {
@@ -95982,6 +96078,23 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "turn_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Turn Ids"
             }
           },
           {
@@ -96047,6 +96160,23 @@
             "schema": {
               "title": "Chat Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Turn-Ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Turn-Ids"
             }
           },
           {
@@ -112629,8 +112759,85 @@
       }
     },
     "/api/notifications": {
+      "delete": {
+        "description": "Delete every update you have already read. Work that waits on you and unread updates are kept.",
+        "operationId": "delete_read_updates_api_notifications_delete",
+        "parameters": [
+          {
+            "description": "Only updates can be deleted in bulk",
+            "in": "query",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "const": "updates",
+              "description": "Only updates can be deleted in bulk",
+              "title": "Section",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Must be true: only read updates are deleted",
+            "in": "query",
+            "name": "read",
+            "required": true,
+            "schema": {
+              "description": "Must be true: only read updates are deleted",
+              "title": "Read",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Read Updates",
+        "tags": [
+          "notifications"
+        ]
+      },
       "get": {
-        "description": "Your notification inbox, most recent activity first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else; a\nhandled item no longer counts as unread, ``unread=true`` leaves it out,\nand it sorts by when it was handled.\n``needs_you`` is true while the item asks you to do something that is not\ndone yet; reading it does not change that, only handling the work does.",
+        "description": "Your notification inbox, most recent activity first.\n\nOnly your own items. Page with ``before=<next_cursor>``; ``next_cursor``\nis null on the last page. Each item says why you got it (``reason``)\nand, when there is one, where to act (``url``). ``resolved_at`` is set\nonce the work behind the item was handled, by you or someone else\n(``resolution`` then reads \"... by you\" and ``resolved_by_you`` is true\nwhen it was you); a\nhandled item no longer counts as unread, ``unread=true`` leaves it out,\nand it sorts by when it was handled.\n``needs_you`` is true while the item asks you to do something that is not\ndone yet; reading it does not change that, only handling the work does.",
         "operationId": "list_notifications_api_notifications_get",
         "parameters": [
           {
@@ -112826,9 +113033,58 @@
         ]
       }
     },
+    "/api/notifications/seen": {
+      "post": {
+        "description": "Record that you have just looked at your Inbox.\n\nOnly the \"new\" badge on the bell moves: items stay unread and keep\nwaiting on you. An item that comes back after being handled counts as\nnew again.",
+        "operationId": "mark_inbox_seen_api_notifications_seen_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Inbox Seen",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those changed since you last looked. ``updates_unread`` counts unread\nitems that ask nothing of you.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -112877,6 +113133,64 @@
           }
         },
         "summary": "Unread Count",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{notification_id}": {
+      "delete": {
+        "description": "Delete one of your notifications.\n\nWork that still waits on you cannot be deleted: it answers ``409`` until\nthe work is handled, after which the item is an update like any other.",
+        "operationId": "delete_notification_api_notifications__notification_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Notification",
         "tags": [
           "notifications"
         ]
@@ -112942,6 +113256,71 @@
           }
         },
         "summary": "Mark Read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/notifications/{notification_id}/unread": {
+      "post": {
+        "description": "Mark one of your notifications as unread again. Repeating it changes nothing.",
+        "operationId": "mark_unread_api_notifications__notification_id__unread_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkedRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Unread",
         "tags": [
           "notifications"
         ]
@@ -122811,7 +123190,7 @@
     },
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": {
       "post": {
-        "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.",
+        "description": "Mark that a human has seen this run's question or failure.\n\nDoes NOT change `status`: acknowledging is about the reader, not about\nrewriting what the run did, so a failed run stays failed and simply\nstops asking. Idempotent \u2014 a second call is not a second event.\n\nOwner only: the owner's session or PAT, or this agent's own agent PAT. A\nrun asks its owner, so only its owner may say it has been seen; a grantee\nwho may RUN a shared agent, admin included, may not silence the owner's\nnotice. One they started themselves is `403 agent_run_acknowledge_owner_only`;\nanyone else's run is a `404 run_not_found`.",
         "operationId": "acknowledge_agent_run_api_v1_agents__slug__runs__run_id__acknowledge_post",
         "parameters": [
           {
@@ -136358,6 +136737,56 @@
           }
         },
         "summary": "News Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/notifications": {
+      "get": {
+        "description": "Redirect the Notifications page's old address to the Inbox, keeping its query.",
+        "operationId": "notifications_redirect_notifications_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notifications Redirect",
         "tags": [
           "web"
         ]

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.auth.access import can_access, can_access_session, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.services.admin_queue_notify import refreshes_admin_queue
 from src.audit_helpers import identity_for_audit, log_safe
 from src.knowledge_directive_scan import DELIVERY_NOTICE, scan_item
 from src.next_actions import validate_follow_ups
@@ -910,6 +911,7 @@ def _audit_action(conn, admin: dict, action: str, item_id: str, details: dict = 
 
 
 @router.post("/admin/approve")
+@refreshes_admin_queue
 async def admin_approve(
     item_id: str,
     user: dict = Depends(require_admin),
@@ -937,6 +939,7 @@ async def admin_approve(
 
 
 @router.post("/admin/reject")
+@refreshes_admin_queue
 async def admin_reject(
     item_id: str,
     request: AdminActionRequest,
@@ -1071,6 +1074,7 @@ async def mark_unmandatory(
 
 
 @router.post("/admin/revoke")
+@refreshes_admin_queue
 async def admin_revoke(
     item_id: str,
     request: AdminActionRequest,
@@ -1105,6 +1109,7 @@ async def admin_edit(
 
 
 @router.post("/admin/batch")
+@refreshes_admin_queue
 async def admin_batch(
     request: BatchActionRequest,
     user: dict = Depends(require_admin),
@@ -1710,6 +1715,7 @@ async def admin_bulk_update(
 
 
 @router.post("/admin/bulk-reject")
+@refreshes_admin_queue
 async def admin_bulk_reject(
     request: BulkRejectRequest,
     user: dict = Depends(require_admin),
@@ -2138,6 +2144,12 @@ def _build_per_domain_markdown(slug: str, user: dict, conn: duckdb.DuckDBPyConne
         params={"slug": slug},
     )
 
+    from src.corporate_memory.delivery import audience_for, delivery_enabled, domain_bundle
+
+    if delivery_enabled():
+        body, _items = domain_bundle(audience_for(user), dom)
+        return Response(content=body, media_type="text/markdown; charset=utf-8")
+
     # Pull items the same way the manifest md5 helper does — id order,
     # full payload (title/status/is_required pulled via the knowledge
     # repository for content), no token-budget truncation.
@@ -2215,6 +2227,11 @@ def build_agent_bundle(user, conn=None, *, now=None) -> dict:
     ``token_estimate``, ``token_budget``. Audit logging stays with the route —
     this function only reads.
     """
+    from src.corporate_memory.delivery import agent_bundle, delivery_enabled
+
+    if delivery_enabled():
+        return agent_bundle(user, budget_tokens=BUNDLE_TOKEN_BUDGET, now=now)
+
     from datetime import datetime
 
     repo = knowledge_repo()

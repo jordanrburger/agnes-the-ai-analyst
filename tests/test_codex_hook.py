@@ -441,6 +441,51 @@ def test_main_outside_a_git_repository_exits_zero(tmp_path):
     assert _run(["post-tool-use"], json.dumps(payload)).returncode == 0
 
 
+def test_main_post_tool_use_on_a_shell_command_delivers_pr_next_step_output(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    script = tmp_path / "scripts" / "dev" / "pr_next_step.py"
+    script.parent.mkdir(parents=True)
+    script.write_text("import sys\nassert sys.argv[1:] == ['--hook']\nsys.stdout.write(sys.stdin.read().upper())\n")
+    payload = {"cwd": _root(tmp_path), "tool_name": "Bash", "tool_input": {"command": "git push"}}
+    result = _run(["post-tool-use"], json.dumps(payload))
+    assert result.returncode == 0
+    assert '"COMMAND": "GIT PUSH"' in result.stdout
+
+
+def _repo_with_pr_next_step(tmp_path, body: str, *, venv: bool = False) -> str:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    script = tmp_path / "scripts" / "dev" / "pr_next_step.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(body)
+    if venv:
+        python = tmp_path / ".venv" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.write_text(f'#!/bin/sh\necho venv\nexec {sys.executable} "$@" >/dev/null\n')
+        python.chmod(0o755)
+    return _root(tmp_path)
+
+
+def test_the_pr_hook_prefers_the_repository_venv_python(tmp_path):
+    root = _repo_with_pr_next_step(tmp_path, "import sys\n", venv=True)
+    payload = {"cwd": root, "tool_name": "Bash", "tool_input": {"command": "git push"}}
+    assert _run(["post-tool-use"], json.dumps(payload)).stdout == "venv\n"
+
+
+def test_a_pr_hook_that_cannot_run_says_so_on_a_pr_command(tmp_path):
+    root = _repo_with_pr_next_step(tmp_path, "from datetime import NOPE\n")
+    payload = {"cwd": root, "tool_name": "Bash", "tool_input": {"command": "git push"}}
+    out = json.loads(_run(["post-tool-use"], json.dumps(payload)).stdout)["hookSpecificOutput"]["additionalContext"]
+    assert "ImportError" in out and "Python 3.11" in out
+    quiet = {"cwd": root, "tool_name": "Bash", "tool_input": {"command": "ls"}}
+    assert _run(["post-tool-use"], json.dumps(quiet)).stdout == ""
+
+
+def test_the_pr_command_pattern_matches_pr_next_step():
+    from scripts.dev.pr_next_step import PR_COMMAND_RE
+
+    assert codex_hook.PR_COMMAND_PATTERN == PR_COMMAND_RE.pattern
+
+
 def test_main_rejects_unknown_subcommand():
     result = _run(["bogus"], "{}")
     assert result.returncode == 1

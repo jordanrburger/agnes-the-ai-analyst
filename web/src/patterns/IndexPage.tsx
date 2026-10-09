@@ -2,6 +2,7 @@ import { Button, SearchInput, ToggleGroup } from '@keboola/design'
 import { LayoutGrid, Menu } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
+import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import type { ViewState } from './StateView'
 
@@ -105,12 +106,13 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
   const { header, tabs, intro, notice, children } = props
+  const host = usePaneHost()
   return (
     <>
       <div className="index-page">
         <PageHeader {...header} />
         {tabs}
-        {intro}
+        {host ? null : intro}
         {notice}
         {/* The key, not its value: `sections={undefined}` (a page whose
             sections are still loading) is sections mode, not a single list
@@ -177,11 +179,14 @@ function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexVi
 }
 
 function SingleList<T>({ query, search, filter, primaryAction, cards, body }: IndexPageSingle<T>) {
+  const host = usePaneHost()
   const [view, setView] = useState<IndexView>(() =>
     cards
-      ? cards.switchable === false
-        ? (cards.defaultView ?? 'table')
-        : readView(cards.storageKey, cards.defaultView ?? 'table')
+      ? host
+        ? 'cards'
+        : cards.switchable === false
+          ? (cards.defaultView ?? 'table')
+          : readView(cards.storageKey, cards.defaultView ?? 'table')
       : 'table',
   )
   const all = query.data ?? []

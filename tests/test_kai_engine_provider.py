@@ -57,6 +57,7 @@ def _no_profile_lookup(monkeypatch):
     import app.chat.kai_engine_provider as kep
 
     monkeypatch.setattr(kep, "_default_profile_fingerprint", lambda session_id: "")
+    monkeypatch.setattr(kep, "_default_history_seed", lambda session_id: None)
 
 
 @pytest.fixture(autouse=True)
@@ -5441,3 +5442,73 @@ def test_close_ignores_a_ref_that_names_no_engine_chat(monkeypatch, sandbox_id):
         repo.get_session.assert_not_called()
 
     asyncio.run(_run())
+
+
+def test_a_history_seed_rides_turns_until_it_runs_out():
+    async def _run():
+        engine = FakeEngine()
+        finish = {"pre": [{"type": "start"}, {"type": "finish"}]}
+        engine.turns = [dict(finish), dict(finish), dict(finish)]
+        seeds = ["Call transcript", None]
+        looked_up: list[str] = []
+
+        def _seed(session_id: str) -> str | None:
+            looked_up.append(session_id)
+            return seeds.pop(0)
+
+        provider = KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory([]), transport=engine, history_seed=_seed
+        )
+        chat_id = str(uuid.uuid4())
+        handle = await _spawn(provider, chat_id)
+        for text in ("first", "second", "third"):
+            await _send(handle, {"type": "user_msg", "text": text})
+            await _drain_until_done(handle)
+        await handle.kill()
+        return engine, looked_up, chat_id
+
+    engine, looked_up, chat_id = asyncio.run(_run())
+    texts = [_text_part(r["body"]) for r in engine.chat_requests]
+    assert texts == ["Call transcript\n\nfirst", "second", "third"]
+    assert looked_up == [chat_id, chat_id]
+
+
+def test_a_fresh_handle_never_yields_frames_of_a_message_the_previous_handle_started(monkeypatch):
+    async def _run():
+        import src.repositories as repos
+
+        monkeypatch.setattr(repos, "chat_session_repo", lambda: _session_repo(Surface.WEB))
+        engine = FakeEngine()
+        gate = asyncio.Event()
+        engine.turns = [
+            {
+                "pre": [{"type": "start"}, {"type": "text-delta", "id": "a", "delta": "old-runner-text"}],
+                "gate": gate,
+                "post": [{"type": "text-delta", "id": "a", "delta": "late-old-text"}, {"type": "finish"}],
+            },
+            {
+                "pre": [
+                    {"type": "start"},
+                    {"type": "text-delta", "id": "b", "delta": "new-runner-text"},
+                    {"type": "finish"},
+                ]
+            },
+        ]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        old = await _spawn(provider)
+        await _send(old, {"type": "user_msg", "text": "first", "turn_id": "t1"})
+        started = [json.loads(await asyncio.wait_for(old.stdout.readline(), 5)) for _ in range(3)]
+        await provider.pause(old)
+        new = await provider.resume(sandbox_id=old.sandbox_id, runner_pid=old.pid, env={"AGNES_USER_EMAIL": "u@x"})
+        await _send(new, {"type": "user_msg", "text": "second", "turn_id": "t2"})
+        frames = await _drain_until_done(new)
+        gate.set()
+        trailing = await _read_trailing(new)
+        await new.kill()
+        return started, frames, trailing
+
+    started, frames, trailing = asyncio.run(_run())
+    assert "old-runner-text" in [f.get("text") for f in started]
+    texts = [f.get("text") for f in [*frames, *trailing] if f.get("type") == "token"]
+    assert texts == ["new-runner-text"]
+    assert not any("old" in json.dumps(f) for f in [*frames, *trailing])

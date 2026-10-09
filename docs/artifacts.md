@@ -359,7 +359,7 @@ delete the HMAC key and its secrets after the rollback window. Switching
 artifacts:
   enabled: true                     # env AGNES_ARTIFACTS_ENABLED, effect: restart
   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST
-  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes); editable in /admin/server-config, env AGNES_ARTIFACTS_EXTERNAL_ACCESS pins it
   default_visibility: instance      # instance | public
 ```
 
@@ -435,6 +435,16 @@ see the main-origin session cookie. There are no guest accounts: someone
 outside Agnes reads through a public link (optionally with a password) and
 cannot comment. `external_access: deny` turns off public links
 instance-wide, regardless of what an individual artifact's owner sets.
+An admin switches it in `/admin/server-config` (Artifacts → `external_access`)
+and it applies to the next request, no restart; `AGNES_ARTIFACTS_EXTERNAL_ACCESS`
+set to exactly `allow` or `deny` pins it and the panel then shows the field
+locked (a save answers `409 field_locked_by_deployment`). Under `deny` the
+surfaces stop offering "public": the create and share controls omit it,
+`default_visibility` resolves to `instance` whatever is configured, and a
+stored `public` artifact is never rewritten — it simply opens only for the
+signed-in people it is shared with, and its reach card says so. Switching back
+to `allow` restores its public link as it was. `GET /api/artifacts` rows carry
+`capabilities.public_links` (false under `deny`) for clients.
 
 | Action | anon (public link) | Reader | Commenter | Editor | owner | Admin |
 |---|---|---|---|---|---|---|

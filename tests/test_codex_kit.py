@@ -81,9 +81,12 @@ def test_session_start_hook_runs_the_claude_command():
 
 def test_edit_hooks_dispatch_to_codex_hook():
     codex = _hooks(".codex/hooks.json")
-    for event, sub in (("PreToolUse", "pre-tool-use"), ("PostToolUse", "post-tool-use")):
+    for event, sub, expected in (
+        ("PreToolUse", "pre-tool-use", "Edit|Write"),
+        ("PostToolUse", "post-tool-use", "Edit|Write|Bash"),
+    ):
         matcher, command = _only_command(codex[event])
-        assert matcher == "Edit|Write", f"{event} must match apply_patch through Edit|Write"
+        assert matcher == expected, f"{event} must match {expected}"
         assert command == f'python3 "$(git rev-parse --show-toplevel)/scripts/codex_hook.py" {sub}'
 
 

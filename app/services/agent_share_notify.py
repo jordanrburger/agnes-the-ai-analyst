@@ -6,6 +6,8 @@ import threading
 from collections.abc import Collection
 from typing import Any
 
+from src.notification_wording import person_name, row_body
+
 logger = logging.getLogger(__name__)
 
 
@@ -84,17 +86,17 @@ def _inbox_decision(row: dict[str, Any]) -> None:
     if not live:
         return
     group = _group_label(row)
+    group_label = "Everyone" if group == "everyone" else group
     if row["status"] == "approved":
-        title = f"{'Everyone' if group == 'everyone' else group} can now use “{agent_name}”"
-        body = None
+        body = f"Shared with {group_label}"
     else:
-        title = f"Sharing “{agent_name}” with {group} was declined"
-        body = _one_line(row.get("note") or "") or None
+        decider = users_repo().get_by_id(row["decided_by"]) if row.get("decided_by") else None
+        body = row_body(f"Share with {group_label} declined", person_name(decider, "An admin"))
     publish_notification(
         str(requester["id"]),
         {
             "kind": "agent_share_decision",
-            "title": title,
+            "title": agent_name,
             "body": body,
             "url": f"/agents?open={row['resource_id']}",
             "event_key": f"agent_share_decision:{row['id']}",
@@ -102,13 +104,6 @@ def _inbox_decision(row: dict[str, Any]) -> None:
             "target_id": row["resource_id"],
         },
     )
-
-
-_VIA_WORDS = {
-    "access_page": "on the Access page",
-    "admin": "from Share",
-    "group_deleted": "when the group was deleted",
-}
 
 
 def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, via: str, added: bool) -> None:
@@ -133,16 +128,14 @@ def notify_owner_share_changed(agent_id: str, group_id: str, *, actor_id: str, v
             group = "Everyone"
         else:
             group = _one_line((user_groups_repo().get(group_id) or {}).get("name") or "a group")
-        actor = _display_name(users_repo().get_by_id(actor_id) if actor_id else None)
-        title = f"{group} can now use “{name}”" if added else f"{group} can no longer use “{name}”"
-        where = _VIA_WORDS.get(via, "")
-        body = f"Changed by {actor}{' ' + where if where else ''}."
+        event = f"Shared with {group}" if added else f"Removed from {group}"
+        body = row_body(event, person_name(users_repo().get_by_id(actor_id) if actor_id else None, "An admin"))
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
         publish_notification(
             str(owner_id),
             {
                 "kind": "agent_share_changed",
-                "title": title,
+                "title": name,
                 "body": body,
                 "url": f"/agents?open={agent_id}",
                 "event_key": f"agent_share_changed:{agent_id}:{group_id}:{'added' if added else 'removed'}:{stamp}",

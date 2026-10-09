@@ -311,6 +311,12 @@ def _default_mint(user_email: str, session_id: str) -> tuple[str, int]:
     return mint_engine_session_token(user_email, session_id)
 
 
+def _default_history_seed(session_id: str) -> str | None:
+    from src.voice.lifecycle import engine_handoff_context
+
+    return engine_handoff_context(session_id)
+
+
 def _default_profile_fingerprint(session_id: str) -> str:
     """The session's current ``sandbox_profile`` claim fingerprint, via the
     host wiring's own helper. Late import for the same reason as
@@ -485,6 +491,7 @@ class KaiEngineHandle:
         approvals_enabled: bool = True,
         fail_reason: str | None = None,
         uploads_dir: Path | None = None,
+        history_seed: Callable[[str], str | None] | None = None,
     ) -> None:
         self.pid = 1  # no host process; a stable placeholder for set_sandbox_ref
         self.sandbox_id = f"{_SANDBOX_ID_PREFIX}{chat_id}"
@@ -497,6 +504,7 @@ class KaiEngineHandle:
         self._question_timeout_seconds = question_timeout_seconds
         self._approvals_enabled = approvals_enabled
         self._fail_reason = fail_reason
+        self._history_seed = history_seed
         self._token: str | None = None
         self._token_expires_at = 0
         #: The fingerprint (``sandbox_profile`` claim, stably serialized) the
@@ -1474,6 +1482,7 @@ class KaiEngineHandle:
             attachments, text, attached_entries, reported_entries = await asyncio.to_thread(
                 self._attachment_parts, text
             )
+            text = await self._with_history_seed(text)
             await self._forget_stale_run_budget_refusal()
             while True:
                 token = await self._bearer()
@@ -1589,6 +1598,20 @@ class KaiEngineHandle:
             self._emit_turn_failure(state, f"engine turn failed: {exc}", cause="turn_crashed")
             return
         self._finish_turn(state, completion=COMPLETION_EXECUTOR_END if state.engine_ended else COMPLETION_UNVERIFIED)
+
+    async def _with_history_seed(self, text: str) -> str:
+        seed_for = self._history_seed
+        if seed_for is None:
+            return text
+        try:
+            seed = await asyncio.to_thread(seed_for, self._chat_id)
+        except Exception:
+            logger.warning("engine turn for %s: history handoff lookup failed", self._chat_id, exc_info=True)
+            return text
+        if not seed:
+            self._history_seed = None
+            return text
+        return f"{seed}\n\n{text}"
 
     async def _forget_stale_run_budget_refusal(self) -> None:
         from app.api.broker_agent_policy import consume_run_budget_refusal
@@ -1997,8 +2020,10 @@ class KaiEngineProvider:
         mint: Callable[[str, str], tuple[str, int]] | None = None,
         profile_fingerprint: Callable[[str], str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        history_seed: Callable[[str], str | None] | None = None,
     ) -> None:
         self._base_url = base_url
+        self._history_seed = history_seed or _default_history_seed
         self._mint = mint or _default_mint
         self._profile_fingerprint = profile_fingerprint or _default_profile_fingerprint
         self._transport = transport
@@ -2060,6 +2085,7 @@ class KaiEngineProvider:
             approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off",
             fail_reason=fail_reason,
             uploads_dir=uploads_dir,
+            history_seed=self._history_seed,
         )
 
     @staticmethod
@@ -2311,6 +2337,8 @@ class KaiEngineProvider:
             raise RuntimeError(f"kai engine close for {chat_id} refused: HTTP {resp.status_code}")
 
     verifies_termination = False
+
+    isolates_turns_on_new_handle = True
 
     done_provenance = True
 

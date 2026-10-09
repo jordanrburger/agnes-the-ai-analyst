@@ -1139,8 +1139,9 @@ def test_decision_lands_in_the_requesters_inbox_with_reason(tmp_path, monkeypatc
         headers=_auth(admin_token),
     )
     [item] = _inbox("owner1", "agent_share_decision")
-    assert item["title"] == "Sharing “Monthly close checker” with c6-group was declined"
-    assert item["body"] == "Finance data stays with finance"
+    assert item["title"] == "Monthly close checker"
+    assert item["body"].startswith("Share with c6-group declined · ")
+    assert "Finance data stays" not in item["body"]
     assert item["url"] == f"/agents?open={agent_id}"
     assert item["event_key"] == f"agent_share_decision:{request_id}"
 
@@ -1167,11 +1168,11 @@ def test_approval_via_access_page_and_admin_unticking_notify_the_owner(tmp_path,
     )
     client.put(f"/api/sharing/agent/{agent_id}", json={"group_ids": [env["group_id"]]}, headers=_auth(admin_token))
 
-    titles = sorted(i["title"] for i in _inbox("owner1", "agent_share_decision"))
-    assert titles == [
-        "Sharing “Monthly close checker” with c6-other was declined",
-        "c6-group can now use “Monthly close checker”",
-    ]
+    items = _inbox("owner1", "agent_share_decision")
+    assert {i["title"] for i in items} == {"Monthly close checker"}
+    bodies = sorted(i["body"] for i in items)
+    assert bodies[0].startswith("Share with c6-other declined · ")
+    assert bodies[1] == "Shared with c6-group"
 
 
 def test_owner_is_told_when_an_admin_adds_or_removes_a_group_on_access(tmp_path, monkeypatch, pg_engine):
@@ -1186,11 +1187,11 @@ def test_owner_is_told_when_an_admin_adds_or_removes_a_group_on_access(tmp_path,
     client.delete(f"/api/admin/grants/{grant['id']}", headers=_auth(admin_token))
 
     items = _inbox("owner1", "agent_share_changed")
-    assert sorted(i["title"] for i in items) == [
-        "c6-group can no longer use “Monthly close checker”",
-        "c6-group can now use “Monthly close checker”",
-    ]
-    assert all(i["body"].endswith("on the Access page.") for i in items)
+    assert {i["title"] for i in items} == {"Monthly close checker"}
+    bodies = sorted(i["body"] for i in items)
+    assert bodies[0].startswith("Removed from c6-group · ")
+    assert bodies[1].startswith("Shared with c6-group · ")
+    assert not any("@" in body for body in bodies)
     assert all(i["url"] == f"/agents?open={agent_id}" for i in items)
     # The owner's own changes never notify the owner.
     client.put(f"/api/sharing/agent/{agent_id}", json={"group_ids": []}, headers=_auth(env["owner_token"]))

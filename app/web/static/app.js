@@ -235,6 +235,19 @@
         close.textContent = "✕";
         el.appendChild(close);
 
+        if (opts.action && typeof opts.action.onClick === "function") {
+            var act = document.createElement("button");
+            act.type = "button";
+            act.className = "btn btn-secondary btn-sm notice__action toast-action";
+            act.textContent = String(opts.action.label || "Undo");
+            act.addEventListener("click", function (e) {
+                e.stopPropagation();
+                dismiss();
+                opts.action.onClick();
+            });
+            el.insertBefore(act, close);
+        }
+
         var timer = null;
         function dismiss() { if (timer) clearTimeout(timer); el.remove(); }
         function arm() { if (timeout > 0) timer = setTimeout(dismiss, timeout); }
