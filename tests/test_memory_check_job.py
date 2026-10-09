@@ -99,21 +99,30 @@ def test_the_catalog_lists_registered_tables_and_metrics(monkeypatch):
     assert catalog.metrics == frozenset({"revenue/mrr"})
 
 
-def test_the_kind_is_registered_only_where_chat_runs(monkeypatch):
+@pytest.fixture
+def isolated_job_kinds():
+    from app.chat.manager import set_current_chat_manager
+    from app.worker.registry import JOB_KINDS
+
+    saved = dict(JOB_KINDS)
+    JOB_KINDS.clear()
+    set_current_chat_manager(None)
+    yield JOB_KINDS
+    JOB_KINDS.clear()
+    JOB_KINDS.update(saved)
+    set_current_chat_manager(None)
+
+
+def test_the_kind_is_registered_only_where_chat_runs(isolated_job_kinds, monkeypatch):
     from app.chat.manager import set_current_chat_manager
     from app.worker.kinds import register_all_kinds
-    from app.worker.registry import JOB_KINDS, LIGHT_LANE
+    from app.worker.registry import LIGHT_LANE
 
-    JOB_KINDS.pop("corporate-memory-check", None)
-    set_current_chat_manager(None)
-    try:
-        register_all_kinds()
-        assert "corporate-memory-check" not in JOB_KINDS
-        set_current_chat_manager(object())
-        register_all_kinds()
-    finally:
-        set_current_chat_manager(None)
-    kind = JOB_KINDS.pop("corporate-memory-check")
+    register_all_kinds()
+    assert "corporate-memory-check" not in isolated_job_kinds
+    set_current_chat_manager(object())
+    register_all_kinds()
+    kind = isolated_job_kinds["corporate-memory-check"]
     assert (kind.lane, kind.lease_seconds, kind.retry_in_seconds) == (LIGHT_LANE, 900, 600)
     monkeypatch.setattr("app.worker.kinds_memory_checks.run_corporate_memory_checks", lambda payload: {"got": payload})
     assert kind.handler({"probe": True}) == {"got": {"probe": True}}

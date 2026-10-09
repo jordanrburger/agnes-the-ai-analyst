@@ -98,6 +98,25 @@ class TestEnqueueJob:
         assert "does-not-exist" in detail
         assert fake_kind in detail
 
+    def test_a_chat_bound_kind_enqueues_where_chat_does_not_run(self, seeded_app, fake_kind):
+        from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
+
+        assert "corporate-memory-check" in CHAT_BOUND_JOB_KINDS
+        assert "corporate-memory-check" not in JOB_KINDS
+        resp = seeded_app["client"].post(
+            "/api/jobs",
+            json={"kind": "corporate-memory-check", "idempotency_key": "corporate-memory-check"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 202, resp.text
+        job = resp.json()["job"]
+        assert (job["kind"], job["status"]) == ("corporate-memory-check", "queued")
+
+    def test_agent_kinds_are_not_chat_bound_enqueue_kinds(self):
+        from app.worker.registry import CHAT_BOUND_JOB_KINDS
+
+        assert CHAT_BOUND_JOB_KINDS == frozenset({"corporate-memory-check"})
+
     def test_agent_run_is_refused_even_when_registered(self, seeded_app, monkeypatch):
         from app.worker.registry import JOB_KINDS, JobKind
 

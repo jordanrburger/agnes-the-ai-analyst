@@ -480,7 +480,7 @@ class MemoryChecksPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.update(attempts)
-                .where(attempts.c.session_id == session_id)
+                .where(attempts.c.session_id == session_id, attempts.c.status == ATTEMPT_RUNNING)
                 .values(
                     status=status,
                     detail=attempts.c.detail.op("||")(sa.cast(detail, attempts.c.detail.type)),

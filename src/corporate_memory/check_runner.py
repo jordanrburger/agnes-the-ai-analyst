@@ -166,6 +166,13 @@ def _sweep_stale(now: datetime, owner: str) -> int:
     return swept
 
 
+def _requeue_orphans(now: datetime) -> int:
+    requeued = improvement_proposals_repo().requeue_orphaned_evaluations(updated_before=now - STALE_AFTER)
+    for proposal_id in requeued:
+        logger.info("memory checks: %s was evaluating with no evaluation; requeued", proposal_id)
+    return len(requeued)
+
+
 def _open_or_resume(config: Mapping, owner: str, stats: dict) -> list[tuple[dict, dict]]:
     checks, proposals = memory_checks_repo(), improvement_proposals_repo()
     work: list[tuple[dict, dict]] = []
@@ -180,7 +187,9 @@ def _open_or_resume(config: Mapping, owner: str, stats: dict) -> list[tuple[dict
         work.append((proposal, checks.get_evaluation(evaluation["id"]) or evaluation))
         stats["resumed"] += 1
     room = MAX_PROPOSALS_PER_TICK - len(work)
-    for proposal in proposals.claim_for_evaluation(limit=room) if room > 0 else []:
+    if room <= 0 or budget_left(config) <= 0:
+        return work
+    for proposal in proposals.claim_for_evaluation(limit=room):
         try:
             evaluation = checks.open_evaluation(
                 proposal_id=proposal["id"],
@@ -301,8 +310,12 @@ def _counts_as_error(attempt: Mapping) -> bool:
     return attempt["status"] == _ERROR and (attempt.get("detail") or {}).get("reason") != LEASE_LOST_REASON
 
 
+def _hold_lease(evaluation: Mapping, owner: str) -> bool:
+    return memory_checks_repo().lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS)
+
+
 def _before_attempt(evaluation: Mapping, proposal_id: str, config: Mapping, deadline: float, owner: str) -> str | None:
-    if not memory_checks_repo().lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
+    if not _hold_lease(evaluation, owner):
         return PAUSED
     if not _room_for_an_attempt(deadline):
         return PAUSED
@@ -477,6 +490,8 @@ def evaluate_proposal(
     owner: str,
 ) -> str:
     proposal_id = proposal["id"]
+    if not _hold_lease(evaluation, owner):
+        return PAUSED
     if check_audience(proposal.get("payload") or {}, domain_ids=runner_domain_ids()) is None:
         return _finish(evaluation, proposal_id, "audience_not_checkable")
     if budget_left(config) <= 0:
@@ -492,6 +507,8 @@ def evaluate_proposal(
         return PAUSED
     if not checks:
         return _finish(evaluation, proposal_id, "no_checks")
+    if not _hold_lease(evaluation, owner):
+        return PAUSED
     plan = _plan(checks, _regression_for(proposal, evaluation), int(evaluation["runs_per_arm"]))
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
     return _execute(
@@ -516,8 +533,10 @@ def run_checks(
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
     tick_owner = owner or uuid.uuid4().hex
-    stats = {"stale": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0}
-    stats["stale"] = _sweep_stale(now or datetime.now(UTC), tick_owner)
+    stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0}
+    moment = now or datetime.now(UTC)
+    stats["stale"] = _sweep_stale(moment, tick_owner)
+    stats["orphaned"] = _requeue_orphans(moment)
     if not _room_for_an_attempt(deadline):
         return stats
     work = _open_or_resume(config, tick_owner, stats)

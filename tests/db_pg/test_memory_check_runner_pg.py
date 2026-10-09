@@ -325,17 +325,43 @@ def test_two_errors_at_one_position_end_the_evaluation_as_error(world):
     assert executor.calls == 3
 
 
+def _leasable_evaluation(proposal_id, owner="dead"):
+    from src.repositories import improvement_proposals_repo, memory_checks_repo
+
+    improvement_proposals_repo().claim_for_evaluation(limit=10)
+    evaluation = memory_checks_repo().open_evaluation(
+        proposal_id=proposal_id, trigger="proposal", runs_per_arm=2, margin=0.5, leased_by=owner, lease_seconds=420
+    )
+    _expire_lease(evaluation["id"])
+    return evaluation
+
+
 def test_a_spent_budget_marks_the_proposal_unverified_never_verified(world):
     proposal, _ = _update_proposal(world)
+    evaluation = _leasable_evaluation(proposal["id"])
     _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC))
     executor = _executor()
     extractor = DraftingExtractor()
-    _run(executor, extractor=extractor)
+    stats = _run(executor, extractor=extractor)
     latest = _latest(proposal["id"])
+    assert stats["resumed"] == 1
+    assert latest["id"] == evaluation["id"]
     assert (latest["status"], latest["reason"]) == ("unverified", "budget_exhausted")
     assert _status(proposal["id"]) == "unverified"
     assert executor.calls == 0
     assert extractor.calls == 0
+
+
+def test_a_spent_budget_leaves_drafted_proposals_for_the_next_day(world):
+    proposal, _ = _update_proposal(world)
+    _seed_llm_call(cost_usd=5.01, created_at=datetime.now(UTC))
+    executor = _executor()
+    extractor = DraftingExtractor()
+    stats = _run(executor, extractor=extractor)
+    assert stats["claimed"] == 0
+    assert _status(proposal["id"]) == "drafted"
+    assert _latest(proposal["id"]) is None
+    assert executor.calls == 0 and extractor.calls == 0
 
 
 def test_budget_running_out_mid_evaluation_stops_it_unverified(world):
@@ -528,6 +554,60 @@ def test_losing_the_race_for_an_attempt_position_pauses_without_counting_an_erro
     assert memory_checks_repo().attempt_for_session("s1") is None
 
 
+def test_a_lease_lost_before_drafting_means_no_draft_and_no_write(world):
+    from src.db_pg import get_engine
+    from src.repositories import memory_checks_repo
+
+    first = _create_proposal("BENCH-NEW first.")
+    second = _create_proposal("BENCH-NEW second.")
+
+    def hand_the_second_to_another_worker(call, session_id):
+        if call == 1:
+            evaluation = memory_checks_repo().running_evaluation(second["id"])
+            with get_engine().begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE memory_check_evaluations SET leased_by = 'other', "
+                        "lease_expires_at = now() + interval '10 minutes' WHERE id = :i"
+                    ),
+                    {"i": evaluation["id"]},
+                )
+
+    executor = _executor(on_call=hand_the_second_to_another_worker)
+    extractor = DraftingExtractor()
+    stats = _run(executor, extractor=extractor, owner="tick-a")
+    assert stats["claimed"] == 2 and stats["paused"] == 1 and stats["finished"] == 1
+    assert _status(first["id"]) == "verified"
+    assert extractor.calls == 1
+    assert executor.calls == PLANNED_ONE_CHECK
+    checks = memory_checks_repo()
+    held = checks.running_evaluation(second["id"])
+    assert held["leased_by"] == "other"
+    assert held["regression_check_ids"] == []
+    assert checks.runs_for_evaluation(held["id"]) == []
+    assert checks.list_checks(proposal_id=second["id"]) == []
+    assert _status(second["id"]) == "evaluating"
+
+
+def test_an_orphaned_evaluating_proposal_is_requeued(world):
+    from src.db_pg import get_engine
+    from src.repositories import improvement_proposals_repo
+
+    proposal, _ = _update_proposal(world)
+    improvement_proposals_repo().claim_for_evaluation(limit=10)
+    with get_engine().begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET updated_at = :u WHERE id = :i"),
+            {"u": datetime.now(UTC) - timedelta(hours=3), "i": proposal["id"]},
+        )
+    executor = _executor()
+    stats = _run(executor, deadline=time.monotonic())
+    assert stats["orphaned"] == 1
+    assert _status(proposal["id"]) == "drafted"
+    _run(executor)
+    assert _status(proposal["id"]) == "verified"
+
+
 def test_an_expired_lease_is_taken_over_and_its_running_attempt_is_errored(world):
     from src.repositories import improvement_proposals_repo, memory_checks_repo
 
@@ -698,6 +778,56 @@ def test_a_regression_in_the_targets_own_check_blocks_an_update(world):
     roles = {(r["check_id"], r["arm"]): (r["role"], r["verdict"]) for r in checks.runs_for_evaluation(latest["id"])}
     assert roles[(own["id"], "baseline")] == ("regression", "pass")
     assert roles[(own["id"], "candidate")] == ("regression", "fail")
+
+
+def _item_check(item_id, must_contain):
+    from src.repositories import memory_checks_repo
+
+    return memory_checks_repo().create_check(
+        question="What do we know about this?",
+        expectations=_expectations(must_contain=[must_contain]),
+        runs_per_check=2,
+        created_by="admin1",
+        item_id=item_id,
+        origin="authored",
+    )
+
+
+def test_the_nearest_items_newest_check_joins_as_a_regression_check(world):
+    from src.repositories import memory_checks_repo
+
+    neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
+    _item_check(neighbour, "monthly")
+    newest = _item_check(neighbour, "weekly")
+    unrelated = world.approve("Revenue excludes VAT.", domains=["md_company"])
+    _item_check(unrelated, "VAT")
+    proposal = _create_proposal()
+    executor = _executor()
+    _run(executor)
+    latest = _latest(proposal["id"])
+    assert latest["regression_check_ids"] == [newest["id"]]
+    assert executor.calls == 2 * PLANNED_ONE_CHECK
+    roles = {(r["check_id"], r["arm"]): r["role"] for r in memory_checks_repo().runs_for_evaluation(latest["id"])}
+    assert roles[(newest["id"], "baseline")] == roles[(newest["id"], "candidate")] == "regression"
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+
+
+def test_resolve_conflict_losers_are_never_regression_checks(world):
+    from src.repositories import improvement_proposals_repo
+
+    target = world.approve(OLD, domains=["md_company"])
+    loser = world.approve("LOSER Bench is anyone on leave.", domains=["md_company"])
+    _item_check(loser, "on leave")
+    neighbour = world.approve("NEIGHBOUR Bench hours are reported weekly.", domains=["md_company"])
+    kept = _item_check(neighbour, "weekly")
+    proposal = improvement_proposals_repo().create(
+        action="resolve_conflict",
+        subject="bench",
+        target_id=target,
+        payload=_payload(conflict_item_ids=[loser]),
+    )
+    _run(_executor())
+    assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
 def test_a_group_proposal_ends_unverified_without_spending(world):

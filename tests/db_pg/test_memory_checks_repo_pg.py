@@ -391,6 +391,46 @@ def test_finish_attempt_keeps_what_materialisation_recorded(checks, run):
     }
 
 
+def test_finish_attempt_never_overwrites_a_takeovers_lease_lost_row(checks, run):
+    _add(checks, run, "sess_late")
+    checks.abandon_running_attempts(run["evaluation_id"])
+    checks.finish_attempt("sess_late", status="passed", detail={"matched": {}}, cost_usd=0.5)
+    late = checks.attempt_for_session("sess_late")
+    assert late["status"] == "error"
+    assert late["detail"] == {"reason": "lease_lost"}
+    assert late["cost_usd"] == 0
+
+
+def _backdate_proposal(engine, proposal_id, *, hours):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET updated_at = :u WHERE id = :i"),
+            {"u": datetime.now(UTC) - timedelta(hours=hours), "i": proposal_id},
+        )
+
+
+def test_requeue_orphaned_evaluations_takes_only_old_evaluating_proposals_without_a_running_evaluation(
+    stores, checks, pg_engine_with_schema
+):
+    proposals = stores[0]
+
+    def evaluating(subject):
+        proposal_id = proposals.create(action="create", subject=subject, payload={"statement": subject})["id"]
+        proposals.claim_for_evaluation(limit=10)
+        return proposal_id
+
+    orphan = evaluating("orphan")
+    _backdate_proposal(pg_engine_with_schema, orphan, hours=3)
+    fresh = evaluating("fresh orphan")
+    running = evaluating("running")
+    _open(checks, running)
+    _backdate_proposal(pg_engine_with_schema, running, hours=3)
+    cutoff = datetime.now(UTC) - timedelta(hours=2)
+    assert proposals.requeue_orphaned_evaluations(updated_before=cutoff) == [orphan]
+    assert [proposals.get(p)["status"] for p in (orphan, fresh, running)] == ["drafted", "evaluating", "evaluating"]
+    assert proposals.requeue_orphaned_evaluations(updated_before=cutoff) == []
+
+
 def test_stale_evaluations_lists_only_old_running_ones(checks, proposal_id, stores, pg_engine_with_schema):
     proposals, _, _ = stores
     other = proposals.create(action="create", subject="other", payload={"statement": "Other.", "domain_ids": []})["id"]

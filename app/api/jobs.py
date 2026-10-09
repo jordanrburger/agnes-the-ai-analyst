@@ -130,7 +130,7 @@ async def enqueue_job(
     queued/running job of the caller returns that job unchanged instead of
     inserting a duplicate (see ``JobsRepository.enqueue`` docstring).
     """
-    from app.worker.registry import JOB_KINDS
+    from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
 
     if payload.kind == DURABLE_AGENT_JOB_KIND:
         raise HTTPException(
@@ -140,7 +140,7 @@ async def enqueue_job(
                 "start an agent run through POST /api/v1/agents/{slug}/responses instead"
             ),
         )
-    if payload.kind not in JOB_KINDS:
+    if payload.kind not in JOB_KINDS and payload.kind not in CHAT_BOUND_JOB_KINDS:
         registered = sorted(JOB_KINDS) or ["(none registered)"]
         raise HTTPException(
             status_code=400,

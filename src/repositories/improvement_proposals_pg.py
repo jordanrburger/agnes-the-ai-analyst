@@ -4,6 +4,7 @@ import hashlib
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -12,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.memory_checks import MemoryCheckEvaluation
 
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
@@ -296,6 +298,28 @@ class ImprovementProposalsPgRepository:
                 .values(status=status, updated_at=sa.func.now())
             )
             return result.rowcount == 1
+
+    def requeue_orphaned_evaluations(self, *, updated_before: datetime) -> list[str]:
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        running = (
+            sa.select(evaluations.c.id)
+            .where(evaluations.c.proposal_id == proposals.c.id, evaluations.c.status == "running")
+            .exists()
+        )
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.update(proposals)
+                .where(
+                    proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    proposals.c.status == STATUS_EVALUATING,
+                    proposals.c.updated_at < updated_before,
+                    ~running,
+                )
+                .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
+                .returning(proposals.c.id)
+            )
+            return [row[0] for row in rows]
 
     def requeue_for_evaluation(self, proposal_id: str) -> bool:
         with self._engine.begin() as conn:
