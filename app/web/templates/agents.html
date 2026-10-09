@@ -528,7 +528,7 @@
          may have opened another one meanwhile. */
       if (current() === a) baseline = sentSnap;
       toolsetState = { agentId: null, state: null, body: null };
-      if (current() === a) loadToolset(a);
+      if (current() === a && typeof loadToolset === 'function') loadToolset(a);
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
