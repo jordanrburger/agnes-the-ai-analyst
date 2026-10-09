@@ -1310,9 +1310,12 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "design_system_version_add": ("Publish a design system version", _design_version_add),
 }
 
-#: Arguments that are secrets: never on the card, blanked in the visible
+#: Tools whose arguments can carry a secret, mapped to the ONLY arguments
+#: that are safe to show. An allowlist, not a list of secret names: a
+#: password the model puts in an unexpected or nested field is blanked too.
+#: Everything else is never on the card and is blanked in the visible
 #: ``command`` before the frame fans out (web card, replay, Slack).
-SECRET_ARGUMENTS: dict[str, frozenset[str]] = {"artifact_password": frozenset({"password"})}
+SECRET_TOOLS_SAFE_ARGUMENTS: dict[str, frozenset[str]] = {"artifact_password": frozenset({"artifact_id", "clear"})}
 
 
 def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict | None:
@@ -1328,11 +1331,11 @@ def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict |
     ctx.text(".")
     if ctx.headline:
         headline = ctx.headline
-    secret = SECRET_ARGUMENTS.get(name, frozenset())
+    safe = SECRET_TOOLS_SAFE_ARGUMENTS.get(name)
     extra = [
-        {"label": f"Also sets {key}", "value": _raw(args[key])}
+        {"label": f"Also sets {key}", "value": _raw(args[key]) if safe is None or key in safe else MASKED}
         for key in sorted(args)
-        if key not in ctx.used and key not in secret and args[key] is not None
+        if key not in ctx.used and args[key] is not None
     ]
     return {
         "kind": "action",
@@ -1359,10 +1362,11 @@ def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict |
     }
 
 
-def _masked_args(args: dict, secret: frozenset[str]) -> dict:
-    """A COPY of ``args`` with each secret blanked — never mutated in place:
-    a provider may still hold the same dict."""
-    return {k: (MASKED if k in secret and v is not None else v) for k, v in args.items()}
+def _masked_args(args: dict, safe: frozenset[str]) -> dict:
+    """A COPY of ``args`` with every value outside ``safe`` blanked, nested
+    or not — never mutated in place: a provider may still hold the same
+    dict."""
+    return {k: (v if k in safe or v is None else MASKED) for k, v in args.items()}
 
 
 #: The native runner's MCP approval command: ``<tool>(<json arguments>)``.
@@ -1371,7 +1375,7 @@ def _masked_args(args: dict, secret: frozenset[str]) -> dict:
 _CALL_SHAPE = re.compile(r"\A(?P<name>[\w.\-]+)\((?P<args>.*?)\)?\Z", re.DOTALL)
 
 
-def _masked_command(command: str, secret: frozenset[str]) -> str:
+def _masked_command(command: str, safe: frozenset[str]) -> str:
     """The visible ``command`` with each secret blanked. Two shapes reach
     here: the engine's bare JSON and the native runner's ``name(<json>)``.
     Anything that cannot be parsed keeps only the tool name — better a thin
@@ -1384,7 +1388,7 @@ def _masked_command(command: str, secret: frozenset[str]) -> str:
         parsed = None
     if not isinstance(parsed, dict):
         return f"{prefix}(arguments hidden: they include a secret)" if prefix else ""
-    text = json.dumps(_masked_args(parsed, secret), ensure_ascii=False, indent=None if prefix else 2)
+    text = json.dumps(_masked_args(parsed, safe), ensure_ascii=False, indent=None if prefix else 2)
     return f"{prefix}({text})" if prefix else text
 
 
@@ -1394,18 +1398,18 @@ def mask_secret_arguments(frame: dict, name: str | None) -> None:
     raw ``arguments``, a ``tool_call``'s ``args``. Run on every frame before
     the fan-out, so the web card, the tool row, the pending-approval replay,
     the persisted message parts, AG-UI and the Slack nudge never see it."""
-    secret = SECRET_ARGUMENTS.get(name or "")
-    if not secret:
+    safe = SECRET_TOOLS_SAFE_ARGUMENTS.get(name or "")
+    if safe is None:
         return
     command = frame.get("command")
     if isinstance(command, str) and command.strip():
-        frame["command"] = _masked_command(command, secret)
+        frame["command"] = _masked_command(command, safe)
     for key in ("args", "arguments"):
         value = frame.get(key)
         if isinstance(value, dict):
-            frame[key] = _masked_args(value, secret)
+            frame[key] = _masked_args(value, safe)
         elif isinstance(value, str) and value.strip():
-            frame[key] = _masked_command(value, secret)
+            frame[key] = _masked_command(value, safe)
 
 
 __all__ = [
@@ -1413,7 +1417,7 @@ __all__ = [
     "ACTION_APPROVAL_REASON",
     "FACT_VALUE_MAX_CHARS",
     "MASKED",
-    "SECRET_ARGUMENTS",
+    "SECRET_TOOLS_SAFE_ARGUMENTS",
     "build_action_preview",
     "mask_secret_arguments",
 ]

@@ -499,3 +499,23 @@ def test_setting_and_clearing_a_password_in_one_call_is_refused_as_the_tool_does
     so the card says this call will fail."""
     p = _preview("artifact_password", {"artifact_id": "x", "password": "pw", "clear": True})
     assert p["refusals"] == ["it both sets and removes a password"]
+
+
+def test_a_password_in_an_unexpected_or_nested_field_is_hidden_everywhere(readable):
+    """Masking is an allowlist for the password tool: only `artifact_id` and
+    `clear` are shown, so a credential the model puts anywhere else never
+    reaches the card, the command, the tool row or the replay."""
+    args = {"artifact_id": "x", "password": "hunter2", "pwd": "hunter2", "extra": {"secret": "hunter2"}}
+    frame = {
+        "type": "approval_request",
+        "tool": "mcp__agnes__artifact_password",
+        "command": json.dumps(args),
+        "arguments": dict(args),
+    }
+    ap.attach_artifact_preview(frame, USER)
+    assert "hunter2" not in json.dumps(frame)
+    assert json.loads(frame["command"])["artifact_id"] == "x"
+    assert _facts(frame["preview"])["Also sets pwd"] == aa.MASKED
+    row = {"type": "tool_call", "tool": "mcp__agnes__artifact_password", "args": dict(args)}
+    aa.mask_secret_arguments(row, "artifact_password")
+    assert "hunter2" not in json.dumps(row) and row["args"]["artifact_id"] == "x"
