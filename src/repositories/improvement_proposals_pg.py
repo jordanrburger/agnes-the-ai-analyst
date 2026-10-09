@@ -109,6 +109,7 @@ class ImprovementProposalsPgRepository:
         created_by: str | None = None,
         directive_findings: list[dict] | None = None,
         evidence: Sequence[dict] = (),
+        target_kind: str = TARGET_KIND_MEMORY,
         conn: Connection | None = None,
     ) -> dict:
         if action not in PROPOSAL_ACTIONS:
@@ -118,6 +119,7 @@ class ImprovementProposalsPgRepository:
             c.execute(
                 sa.insert(self._proposals).values(
                     id=proposal_id,
+                    target_kind=target_kind,
                     action=action,
                     target_id=target_id,
                     status=STATUS_UNVERIFIED,
@@ -145,11 +147,8 @@ class ImprovementProposalsPgRepository:
         )
         return [dict(r._mapping) for r in rows]
 
-    def _memory(self) -> sa.Select:
-        return sa.select(self._proposals).where(self._proposals.c.target_kind == TARGET_KIND_MEMORY)
-
     def _get(self, conn: Connection, proposal_id: str) -> dict | None:
-        row = conn.execute(self._memory().where(self._proposals.c.id == proposal_id)).first()
+        row = conn.execute(sa.select(self._proposals).where(self._proposals.c.id == proposal_id)).first()
         if row is None:
             return None
         out = dict(row._mapping)
@@ -163,13 +162,19 @@ class ImprovementProposalsPgRepository:
     def list(
         self,
         *,
+        target_kind: str = TARGET_KIND_MEMORY,
         status: str | None = None,
         domain_ids: Sequence[str] | None = None,
         include_unassigned: bool = True,
         limit: int = 50,
     ) -> list[dict]:
         proposals = self._proposals
-        stmt = self._memory().order_by(proposals.c.created_at.desc(), proposals.c.id).limit(limit)
+        stmt = (
+            sa.select(proposals)
+            .where(proposals.c.target_kind == target_kind)
+            .order_by(proposals.c.created_at.desc(), proposals.c.id)
+            .limit(limit)
+        )
         if status is not None:
             stmt = stmt.where(proposals.c.status == status)
         if domain_ids is not None:
@@ -184,7 +189,7 @@ class ImprovementProposalsPgRepository:
 
     def lock(self, proposal_id: str, *, conn: Connection) -> dict | None:
         row = conn.execute(
-            self._memory().where(self._proposals.c.id == proposal_id).with_for_update()
+            sa.select(self._proposals).where(self._proposals.c.id == proposal_id).with_for_update()
         ).first()
         return dict(row._mapping) if row is not None else None
 
@@ -214,3 +219,13 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+
+    def open_with_payload_value(self, *, target_kind: str, key: str, value: str) -> list[dict]:
+        proposals = self._proposals
+        stmt = sa.select(proposals).where(
+            proposals.c.target_kind == target_kind,
+            proposals.c.status.in_(OPEN_STATUSES),
+            proposals.c.payload[key].astext == value,
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]

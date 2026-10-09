@@ -1030,6 +1030,21 @@ CATALOG: dict[str, AuditEvent] = {
         "system",
         "A semantic annotation stopped being served because its object no longer exists.",
     ),
+    "semantic_annotation.apply": AuditEvent(
+        "semantic_annotation.apply",
+        "mutation",
+        "An approved proposal added a semantic annotation.",
+    ),
+    "semantic_annotation.supersede": AuditEvent(
+        "semantic_annotation.supersede",
+        "mutation",
+        "An approved proposal replaced a semantic annotation.",
+    ),
+    "semantic_annotation.retire": AuditEvent(
+        "semantic_annotation.retire",
+        "mutation",
+        "An approved proposal retired a semantic annotation.",
+    ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
         "mutation",

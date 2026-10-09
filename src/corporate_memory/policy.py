@@ -6,6 +6,8 @@ AUTO_ACTIONS = frozenset({"create", "update"})
 
 
 def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None) -> str:
+    if (proposal.get("target_kind") or "memory") != "memory":
+        return "review"
     if not config or config.get("approval_policy") != "auto":
         return "review"
     payload = proposal.get("payload") or {}
