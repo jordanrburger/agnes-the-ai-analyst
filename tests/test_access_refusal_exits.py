@@ -1325,6 +1325,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
         assert by_rid2[live_pkg]["dangling_status"] is None
 
     def _render_group_lens(self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False) -> str:
+        tier_check = 'k === "tier"' if tier_filter else 'false'
         """`renderResources` for real — the production row loop, which walks
         the live projection and therefore cannot reach a dangling grant on
         its own."""
@@ -1372,7 +1373,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const resourceFilter = '';"
             "const LEAD_TYPE = 'data_package';"
             "const facets = new Map([['kind', new Set()]]);"
-            f"const facetOn = (k) => {'k === \"tier\"' if tier_filter else 'false'};"
+            f"const facetOn = (k) => {tier_check};"
             "const facetHas = () => false;"
             "const everyoneGroupId = () => '';"
             "const itemName = (i) => (i && i.name) || '';"
