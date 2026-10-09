@@ -1,0 +1,18 @@
+{
+  "path": "/metric-approvals",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Metric approvals",
+    "chrome": "app",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: metric owners and approvals live in Postgres-only repositories, so on this DuckDB-backed gate server the list answers a typed 501. Covered by web/src/routes/metric-approvals.test.tsx and tests/db_pg/test_metric_approvals_api.py."
+  }
+}

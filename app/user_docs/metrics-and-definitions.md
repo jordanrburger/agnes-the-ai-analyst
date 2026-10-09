@@ -42,6 +42,19 @@ A metric can be **approved**: its owner (or an admin) has signed off on the exac
 
 An approval also records a maximum age for a number, and whether an admin approved it in place of the owner.
 
+#### Approving a metric
+
+Open [Metric approvals](/metric-approvals) to see the metrics you own, or switch to **All readable** to browse every metric you can see. Narrow the list by state: **Needs attention** (lapsed approvals, plus your own metrics that were never approved; admins also see metrics with no owner), **Approved**, **Lapsed** or **Not approved**. A metric's expanded detail on the Definitions page links to its approval with **Review approval**. An admin assigns the owner; if you own no metrics, ask one.
+
+Click a metric to review it. Only its owner or an admin can approve it; everyone else sees the saved approval read-only. The panel shows the contract the approval would certify next to the canonical SQL:
+
+- the registered table and the aggregate, which you cannot change
+- the time column, the grains (day, week, month) and the breakdown dimensions
+- the required predicates, which are combined with AND and apply to every number
+- the maximum age of a number: 1 hour, 6 hours, 24 hours or 7 days
+
+The predicates are prefilled from the metric's filters and can be incomplete, so compare them with the canonical SQL, tick **I compared the required predicates with the canonical SQL** and then approve. With no dimensions, no breakdowns are approved; with no grains, no time breakdown is approved. The approval certifies this contract's calculation, not arbitrary SQL and not the quality of the data. If the metric changes while you are reviewing, you are shown what changed and must confirm again. **Revoke approval** withdraws every active approval of the metric. Changing or removing a metric's owner keeps its existing approvals.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.
