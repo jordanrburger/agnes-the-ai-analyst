@@ -34,8 +34,11 @@ function groupSub(group: AdminGroup): string {
 }
 
 function matches(group: AdminGroup, term: string): boolean {
-  const needle = foldAccents(term.trim())
-  return foldAccents(`${group.name} ${group.description ?? ''}`).includes(needle)
+  const haystack = foldAccents(`${group.name} ${group.description ?? ''}`)
+  return foldAccents(term)
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word))
 }
 
 export function InvitePanel({
@@ -113,6 +116,7 @@ export function InvitePanel({
       setGroupError(null)
       setCreating(false)
       setNewName('')
+      setSearch('')
     } catch (e) {
       setGroupError(`Could not create the group: ${e instanceof Error ? e.message : String(e)}`)
     }

@@ -1,5 +1,5 @@
 import { Checkbox, Label, PasswordInput, Select, TextInput } from '@keboola/design'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction, CopyValue, Note, ResultDialog, StateView } from '../../patterns'
 import type {
   AdminGroup,
@@ -324,8 +324,15 @@ export function AudienceDialog({
   onSubmit: (groupIds: string[] | null) => void
 }) {
   const [checked, setChecked] = useState<string[]>([])
+  const seededFor = useRef<string | null>(null)
   useEffect(() => {
-    setChecked(initial ?? [])
+    if (!account) {
+      seededFor.current = null
+      return
+    }
+    if (initial === undefined || seededFor.current === account.id) return
+    seededFor.current = account.id
+    setChecked(initial)
   }, [account, initial])
   const toggle = (id: string, on: boolean) =>
     setChecked((current) => (on ? [...current, id] : current.filter((x) => x !== id)))

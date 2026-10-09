@@ -84,7 +84,11 @@ function AdminUsersRoute() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
   const [mintError, setMintError] = useState<string | null>(null)
-  const [minted, setMinted] = useState<{ token: CreatedToken; kind: TokenKind } | null>(null)
+  const [minted, setMinted] = useState<{
+    token: CreatedToken
+    kind: TokenKind
+    account: ServiceAccount
+  } | null>(null)
   const [audienceAccount, setAudienceAccount] = useState<ServiceAccount | null>(null)
   const [audienceError, setAudienceError] = useState<string | null>(null)
 
@@ -257,11 +261,18 @@ function AdminUsersRoute() {
   })
 
   const mint = useMutation({
-    mutationFn: ({ name, kind }: { name: string; kind: TokenKind }) =>
-      client.mintToken((mintAccount as ServiceAccount).id, name, kind),
+    mutationFn: ({
+      account,
+      name,
+      kind,
+    }: {
+      account: ServiceAccount
+      name: string
+      kind: TokenKind
+    }) => client.mintToken(account.id, name, kind),
     onMutate: () => setMintError(null),
-    onSuccess: (token, { kind }) => {
-      setMinted({ token, kind })
+    onSuccess: (token, { account, kind }) => {
+      setMinted({ token, kind, account })
       return invalidate('service-accounts')
     },
     onError: (e: Error) => setMintError(e.message),
@@ -531,13 +542,13 @@ function AdminUsersRoute() {
         onSubmit={(body) => createAccount.mutate(body)}
       />
       <MintTokenDialog
-        account={mintAccount}
+        account={minted?.account ?? mintAccount}
         busy={mint.isPending}
         error={mintError}
         minted={minted?.token ?? null}
         kind={minted?.kind ?? 'general'}
         onCancel={closeMint}
-        onSubmit={(name, kind) => mint.mutate({ name, kind })}
+        onSubmit={(name, kind) => mintAccount && mint.mutate({ account: mintAccount, name, kind })}
       />
       <AudienceDialog
         account={audienceAccount}
