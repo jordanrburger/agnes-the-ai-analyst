@@ -32,7 +32,8 @@
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp (/api/v1/files/shared/)[^/?#\s]+ $1[redacted]
+				request>uri regexp (?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\s]+ $1[redacted]
+				request>headers>Referer regexp (?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\s]+ $1[redacted]
 			}
 		}
 	}

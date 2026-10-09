@@ -438,9 +438,14 @@ def _ooxml_limit(key: str, default: int) -> int:
     from app.instance_config import get_value
 
     try:
-        return int(get_value("extraction", key, default=default))
+        value = int(get_value("extraction", key, default=default))
     except (TypeError, ValueError):
         return default
+    return default if value < 0 else value
+
+
+def _is_binary_part(member: zipfile.ZipInfo) -> bool:
+    return any(marker in f"/{member.filename}" for marker in _OOXML_BINARY_PART_MARKERS)
 
 
 def ooxml_size_violation(members: list[zipfile.ZipInfo], suffix: str) -> str | None:
@@ -457,17 +462,14 @@ def ooxml_size_violation(members: list[zipfile.ZipInfo], suffix: str) -> str | N
     if max_ratio > 0:
         for member in members:
             if (
-                member.file_size >= _OOXML_RATIO_MIN_MEMBER_BYTES
+                not _is_binary_part(member)
+                and member.file_size >= _OOXML_RATIO_MIN_MEMBER_BYTES
                 and member.file_size > max(member.compress_size, 1) * max_ratio
             ):
                 return f"OOXML part '{member.filename}' compresses more than {max_ratio}:1, which no real document does"
     if suffix in _OOXML_SPREADSHEET_SUFFIXES:
         return None
-    markup_bytes = sum(
-        member.file_size
-        for member in members
-        if not any(marker in f"/{member.filename}" for marker in _OOXML_BINARY_PART_MARKERS)
-    )
+    markup_bytes = sum(member.file_size for member in members if not _is_binary_part(member))
     if markup_bytes > _OOXML_MAX_MARKUP_BYTES:
         return (
             f"OOXML archive expands to {markup_bytes // (1024 * 1024)} MiB of markup, "

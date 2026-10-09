@@ -1899,6 +1899,60 @@ def test_a_highly_compressed_part_is_refused_by_ratio(tmp_path, monkeypatch):
         convert._refuse_oversized_ooxml(bomb, "bomb.docx", ".docx")
 
 
+@pytest.mark.parametrize("value", [-1, -500, "lots"])
+def test_a_negative_or_non_numeric_ooxml_limit_means_the_default(monkeypatch, value):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=value)
+    assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 512
+
+
+def test_zero_still_disables_an_ooxml_limit(monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=0)
+    assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 0
+
+
+def test_a_flat_colour_bitmap_in_a_docx_is_not_refused_by_ratio(tmp_path):
+    import src.ingest.convert as convert
+
+    flat_bmp = b"BM" + b"\xff" * (4 * 1024 * 1024)
+    document = _ooxml_with(tmp_path / "flat.docx", {"word/media/image1.bmp": flat_bmp})
+    assert convert.oversized_ooxml_reason(document) is None
+
+
+def test_a_flat_colour_bitmap_in_a_pptx_embedding_is_not_refused_by_ratio(tmp_path):
+    import src.ingest.convert as convert
+
+    deck = _ooxml_with(tmp_path / "flat.pptx", {"ppt/embeddings/blank.tiff": b"\0" * (4 * 1024 * 1024)})
+    assert convert.oversized_ooxml_reason(deck) is None
+
+
+def test_an_xml_part_with_a_huge_ratio_is_still_refused(tmp_path):
+    import src.ingest.convert as convert
+
+    bomb = _ooxml_with(tmp_path / "bomb.docx", {"word/document.xml": b"\0" * (4 * 1024 * 1024)})
+    assert "compresses more than" in (convert.oversized_ooxml_reason(bomb) or "")
+
+
+def test_the_ratio_rule_starts_at_exactly_one_mebibyte_for_an_xml_part(tmp_path):
+    import src.ingest.convert as convert
+
+    at_floor = _ooxml_with(tmp_path / "at.docx", {"word/document.xml": b"\0" * (1024 * 1024)})
+    below = _ooxml_with(tmp_path / "below.docx", {"word/document.xml": b"\0" * (1024 * 1024 - 1)})
+    assert "compresses more than" in (convert.oversized_ooxml_reason(at_floor) or "")
+    assert convert.oversized_ooxml_reason(below) is None
+
+
+def test_a_binary_part_still_counts_against_the_total_after_the_ratio_exemption(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=2)
+    document = _ooxml_with(tmp_path / "flat.docx", {"word/media/image1.bmp": b"\xff" * (4 * 1024 * 1024)})
+    assert "in total" in (convert.oversized_ooxml_reason(document) or "")
+
+
 @pytest.mark.parametrize("suffix", [".docm", ".dotx", ".pptm", ".potx", ".ppsx", ".xlsm", ".xlsb", ".xltx"])
 def test_the_guard_covers_the_whole_ooxml_family(tmp_path, monkeypatch, suffix):
     _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)

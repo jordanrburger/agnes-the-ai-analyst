@@ -4131,8 +4131,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Address-space cap, in MiB, for the child process that extracts text from a "
                 "document too large to attach to a chat turn. A child that exceeds it fails and "
-                "frees its memory instead of taking the server down. Raise it if a heavy parser "
-                "such as Docling is installed. 0 disables the cap."
+                "frees its memory instead of taking the server down. 0 disables the cap, and a "
+                "negative or non-numeric value falls back to the default. An image that bundles "
+                "torch or Docling (the -rich variant) can need a higher value, or 0, because "
+                "importing them reserves a lot of address space."
             ),
         },
         "timeout_s": {

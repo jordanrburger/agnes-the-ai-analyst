@@ -560,22 +560,42 @@ def _child_command(path: str, memory_bytes: int) -> list[str]:
     return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(MAX_TURN_UPLOAD_BYTES)]
 
 
-def _child_extract(path: str) -> bytes:
+_DEFAULT_CHILD_MEMORY_MB = 4096
+
+
+def _child_memory_mb() -> int:
     from app.instance_config import get_value
 
     try:
-        memory_mb = int(get_value("extraction", "chat_extraction_memory_mb", default=4096))
+        memory_mb = int(get_value("extraction", "chat_extraction_memory_mb", default=_DEFAULT_CHILD_MEMORY_MB))
     except (TypeError, ValueError):
-        memory_mb = 4096
-    result = subprocess.run(
-        _child_command(path, max(memory_mb, 0) * 1024 * 1024),
-        capture_output=True,
-        timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
-        check=False,
-        cwd=str(Path(__file__).resolve().parents[2]),
-    )
+        return _DEFAULT_CHILD_MEMORY_MB
+    return _DEFAULT_CHILD_MEMORY_MB if memory_mb < 0 else memory_mb
+
+
+def _child_extract(path: str) -> bytes:
+    try:
+        result = subprocess.run(
+            _child_command(path, _child_memory_mb() * 1024 * 1024),
+            capture_output=True,
+            timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
+            check=False,
+            cwd=str(Path(__file__).resolve().parents[2]),
+        )
+    except subprocess.TimeoutExpired:
+        logger.warning(
+            "sandbox_uploads: extraction child for %s timed out and was killed", Path(path).name, exc_info=True
+        )
+        raise
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.decode("utf-8", "replace")[-500:] or f"exit {result.returncode}")
+        detail = result.stderr.decode("utf-8", "replace")[-500:] or f"exit {result.returncode}"
+        logger.warning(
+            "sandbox_uploads: extraction child for %s exited with code %s: %s",
+            Path(path).name,
+            result.returncode,
+            detail,
+        )
+        raise RuntimeError(detail)
     return result.stdout
 
 
@@ -616,7 +636,7 @@ def _document_text(path: Path) -> str | None:
         )
         return ""
     except Exception:
-        logger.info("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
+        logger.warning("sandbox_uploads: no text could be extracted from %s", path.name, exc_info=True)
         return ""
 
 
@@ -693,7 +713,7 @@ def unreadable_note(names: list[str]) -> str:
     return (
         f"[Agnes: {_listed_names(names)} could not be delivered to this session's sandbox — "
         "too large to send mid-conversation, and its text could not be read (no text layer, "
-        "password-protected, damaged, or too slow to extract). Do not claim to have read it. "
+        "password-protected, damaged, too slow to extract, or the text extractor failed). Do not claim to have read it. "
         "Tell the user the document may be a scan, that a text-based copy would work here, and "
         "that a new conversation loads the original file into the workspace.]"
     )

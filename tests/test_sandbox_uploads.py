@@ -665,20 +665,92 @@ def test_the_child_process_extracts_a_real_document(tmp_path):
     assert b"quarterly revenue" in sandbox_uploads._child_extract(str(path))
 
 
-def test_the_child_process_is_held_to_its_memory_cap(tmp_path, monkeypatch):
-    from app.chat import sandbox_uploads
+def _with_memory_setting(monkeypatch, value):
     from app.instance_config import get_value as real_get_value
 
-    path = _docx_with(tmp_path / "report.docx", _MINIMAL_DOCX)
     monkeypatch.setattr(
         "app.instance_config.get_value",
         lambda *keys, default=None: (
-            64 if keys[-1] == "chat_extraction_memory_mb" else real_get_value(*keys, default=default)
+            value if keys[-1] == "chat_extraction_memory_mb" else real_get_value(*keys, default=default)
         ),
     )
 
+
+def test_the_child_process_is_held_to_its_memory_cap(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    path = _docx_with(tmp_path / "report.docx", _MINIMAL_DOCX)
+
+    _with_memory_setting(monkeypatch, 0)
+    assert b"quarterly revenue" in sandbox_uploads._child_extract(str(path))
+
+    _with_memory_setting(monkeypatch, 64)
     with pytest.raises(RuntimeError):
         sandbox_uploads._child_extract(str(path))
+
+
+@pytest.mark.parametrize("value", [-1, -4096, "lots", None])
+def test_a_negative_or_non_numeric_memory_setting_means_the_default(monkeypatch, value):
+    from app.chat import sandbox_uploads
+
+    _with_memory_setting(monkeypatch, value)
+    assert sandbox_uploads._child_memory_mb() == 4096
+
+
+def test_zero_still_disables_the_memory_cap(monkeypatch):
+    from app.chat import sandbox_uploads
+
+    _with_memory_setting(monkeypatch, 0)
+    assert sandbox_uploads._child_memory_mb() == 0
+
+
+def test_a_failing_child_is_logged_as_a_warning(tmp_path, monkeypatch, caplog):
+    import logging
+    import sys
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(
+        sandbox_uploads,
+        "_child_command",
+        lambda path, memory: [
+            sys.executable,
+            "-c",
+            "import sys; sys.stderr.write('ModuleNotFoundError: x'); sys.exit(1)",
+        ],
+    )
+    with (
+        caplog.at_level(logging.INFO, logger=sandbox_uploads.logger.name),
+        pytest.raises(RuntimeError, match="ModuleNotFoundError"),
+    ):
+        sandbox_uploads._child_extract(str(tmp_path / "x.docx"))
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings and "ModuleNotFoundError" in warnings[0].getMessage()
+
+
+def test_a_timed_out_child_is_logged_as_a_warning(tmp_path, monkeypatch, caplog):
+    import logging
+    import subprocess
+    import sys
+
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "EXTRACTION_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(sandbox_uploads, "_CHILD_KILL_GRACE_S", 0)
+    monkeypatch.setattr(
+        sandbox_uploads, "_child_command", lambda path, memory: [sys.executable, "-c", "import time; time.sleep(60)"]
+    )
+    with caplog.at_level(logging.INFO, logger=sandbox_uploads.logger.name), pytest.raises(subprocess.TimeoutExpired):
+        sandbox_uploads._child_extract(str(tmp_path / "x.docx"))
+
+    assert any(r.levelno == logging.WARNING and "timed out" in r.getMessage() for r in caplog.records)
+
+
+def test_the_unreadable_note_does_not_blame_only_the_document():
+    from app.chat.sandbox_uploads import unreadable_note
+
+    assert "the text extractor failed" in unreadable_note(["a.docx"])
 
 
 def test_a_child_that_outlives_the_timeout_is_killed(tmp_path, monkeypatch):
