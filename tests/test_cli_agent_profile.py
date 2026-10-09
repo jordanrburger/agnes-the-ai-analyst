@@ -90,6 +90,42 @@ def test_show_json_passes_the_body_through():
     assert json.loads(result.output)["profile"]["max_turns"] == 10
 
 
+def _show_output(policy_overrides):
+    body = _profile_body(_EXISTING)
+    body["policy"] = {**_POLICY, **policy_overrides}
+
+    def _get(path, **kw):
+        if path == "/api/v1/agents":
+            return _resp(200, {"data": [_AGENT]})
+        return _resp(200, body)
+
+    with patch("cli.commands.agent_profile.api_get", side_effect=_get):
+        return runner.invoke(app, ["agent", "profile", "show", "research"])
+
+
+def test_show_explains_where_an_empty_egress_ceiling_comes_from():
+    result = _show_output({"allowed_egress_hosts": []})
+    assert result.exit_code == 0, result.output
+    assert "instance ceiling" in result.output
+    assert "agents.execution.allowed_egress_hosts" in result.output
+    assert "instance.yaml" in result.output
+    assert "empty" in result.output
+
+
+def test_show_names_the_source_of_a_non_empty_egress_ceiling():
+    result = _show_output({})
+    assert "agents.execution.allowed_egress_hosts" in result.output
+    assert "instance.yaml" in result.output
+    assert "empty" not in result.output
+    assert "github.com" in result.output
+
+
+def test_show_prints_egress_pattern_warnings():
+    result = _show_output({"egress_warnings": ["'10.0.0.1' looks like an IP address"]})
+    assert "warning" in result.output.lower()
+    assert "'10.0.0.1' looks like an IP address" in result.output
+
+
 def test_set_merges_onto_the_current_profile():
     with (
         patch("cli.commands.agent_profile.api_get", side_effect=_get_router(_EXISTING)),

@@ -1,0 +1,2 @@
+### Changed
+- The refusal of an agent egress host now says the instance ceiling `agents.execution.allowed_egress_hosts` is operator-set in `instance.yaml` (not editable in server-config today) and whether it is empty or lists what it allows; `agnes agent profile show` prints the same source. The execution-profile policy payload gains advisory `egress_warnings` for operator entries that can never match (IP addresses, DNS names embedding one), also logged once at startup and shown by `agent profile show`. No entry is dropped and matching is unchanged.
