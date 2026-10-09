@@ -314,6 +314,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "decides whether a source-access refusal may name tables by comparing registry ids and names against "
         "the caller's granted ids; it returns a bool and reads or returns no row, column or value"
     ),
+    "app/services/agent_recipient_reach.py::_visibility": (
+        "decides whether an attached item's name may be shown to the caller by comparing item ids against the "
+        "caller's own grants; it returns a predicate and reads or returns no row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
