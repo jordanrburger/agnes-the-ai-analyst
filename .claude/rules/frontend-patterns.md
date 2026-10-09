@@ -4,6 +4,9 @@ paths: ["web/src/**"]
 
 # Frontend patterns
 
+Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
+read it before asking one.
+
 ## Find the archetype first
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:

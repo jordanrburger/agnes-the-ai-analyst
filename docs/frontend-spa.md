@@ -10,6 +10,10 @@ Agnes serves two kinds of HTML page from the same FastAPI process:
   React route inside `<div id="agnes-spa">`. Which paths are SPA pages is
   owned by the server: `web/spa-routes.json`.
 
+Questions about SPA pages that have already been answered are logged in
+[`.claude/rules/frontend-decisions.md`](../.claude/rules/frontend-decisions.md);
+read it before asking one, and add the answer there when a PR needs a new one.
+
 The rule that makes gradual migration safe: **a flipped page keeps its Jinja
 twin at `/_legacy<path>`** until its Jinja template is deleted, so the two
 renders can be compared side by side. `web/mirrors.json` lists every page in
