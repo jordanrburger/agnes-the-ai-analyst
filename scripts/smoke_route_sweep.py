@@ -149,7 +149,7 @@ def sweep(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="GET every parameter-free OpenAPI and SPA route as admin and as analyst; fail on any 5xx."
+        description="GET every parameter-free OpenAPI and SPA route as admin and as analyst; fail on any unexpected 5xx."
     )
     parser.add_argument("host")
     parser.add_argument(

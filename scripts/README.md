@@ -50,7 +50,7 @@ One-line purposes quoted from each script's header docstring.
 | `post-edit-quality.sh` | Post-edit quality gate: ruff fix/format (blocking; a missing ruff blocks too) + mypy (advisory) on the single project Python file just edited |
 | `run-local-dev.sh` / `run-local-dev.ps1` | Run Agnes locally with auth bypass + dev-mode magic links (PowerShell sibling for Windows) |
 | `smoke-test.sh` | Agnes smoke test — verifies a running instance is functional |
-| `smoke_route_sweep.py` | Called by `smoke-test.sh`: GETs every parameter-free route of the OpenAPI document and the SPA route table as admin and as analyst, fails on any 5xx; exclusions, expected statuses and timeout in `smoke-route-sweep.json` |
+| `smoke_route_sweep.py` | Called by `smoke-test.sh`: GETs every parameter-free route of the OpenAPI document and the SPA route table as admin and as analyst, fails on any unexpected 5xx (an expected status from the config, or a typed 501 `requires_postgres_backend` on DuckDB, passes); exclusions, expected statuses and timeout in `smoke-route-sweep.json` |
 | `smoke-test-materialized-bq.sh` | Smoke test — `query_mode='materialized'` for BigQuery |
 | `sync_bundled_seed.sh` | Sync the bundled seed snapshot (`src/_bundled_seed/`) to a specific ref of the OSS seed repo |
 | `tls-fetch.sh` | Fetch a TLS artifact (cert chain or private key) from a URL to a local path |
