@@ -380,8 +380,12 @@ The amount, task, expiry and optional per-purchase cap a user gives an agent or 
 _Avoid_: Grant, approval, budget (alone)
 
 **Funding User**:
-The human whose session a Wallet Purchase runs in; their Spending Mandate and Spending Allowance pay.
+The human whose Spending Mandate and Spending Allowance pay for a Wallet Purchase. Today that is the person whose session the purchase runs in. On a Purchased Access the API reports the Funding User of its current generation.
 _Avoid_: Payer (that is the wallet address on chain)
+
+**Access Manager**:
+The person who owns a Purchased Access and decides its sharing and renewal (`manager_user_id`). Notices about the access go to them; it is not necessarily the Funding User.
+_Avoid_: Owner (alone)
 
 **Wallet Purchase**:
 One paid request, from reservation to settlement.
@@ -578,6 +582,10 @@ _Avoid_: Auto-grant, enablement, source policy
 **Last Check**:
 What the most recent real call to an MCP Source observed: whether it got through, when, and the last error, kept after a later success. It is a record of the last call, never a continuous health signal, so it is always shown with its age. A failure of one person's or one agent's own credential does not count against the source.
 _Avoid_: health, uptime, connected status
+
+**Effective Toolset**:
+The passthrough tools one agent has for one person right now, each shown as available, limited or unavailable with a fixed reason code. It is computed the way a run would start for that person but starts no run, so it is a read, not a promise: a tool can change between the check and the call. A check that could not run says so and is never an empty list.
+_Avoid_: tool list, tool access, permissions
 
 **MCP Catalog**:
 The curated list of well-known MCP servers an admin can connect from, each with its endpoint and sign-in method already filled in. It lists servers; connecting one creates an MCP Source.

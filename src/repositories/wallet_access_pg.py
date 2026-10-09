@@ -216,9 +216,9 @@ class WalletAccessPgRepository:
         self._engine = engine
 
     def _existing_operation(
-        self, funding_user_id: str, idempotency_key: str, fingerprint: str
+        self, spent_by_user_id: str, idempotency_key: str, fingerprint: str
     ) -> dict[str, Any] | None:
-        existing = self.credential_by_key(funding_user_id, idempotency_key)
+        existing = self.credential_by_key(spent_by_user_id, idempotency_key)
         if existing is None:
             return None
         if existing["fingerprint"] != fingerprint:
@@ -230,7 +230,7 @@ class WalletAccessPgRepository:
         *,
         adapter: str,
         buying_agent_id: str,
-        funding_user_id: str,
+        manager_user_id: str,
         idempotency_key: str,
         fingerprint: str,
         amount_atomic: int,
@@ -239,15 +239,20 @@ class WalletAccessPgRepository:
         renew_access_id: str | None,
         lease_s: int,
         lifetime: timedelta,
+        payer_user_id: str | None = None,
+        spent_by_user_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
-        existing = self._existing_operation(funding_user_id, idempotency_key, fingerprint)
+        spender = spent_by_user_id or manager_user_id
+        existing = self._existing_operation(spender, idempotency_key, fingerprint)
         if existing is not None:
             return existing, False
         try:
             return self._open_new(
                 adapter=adapter,
                 buying_agent_id=buying_agent_id,
-                funding_user_id=funding_user_id,
+                manager_user_id=manager_user_id,
+                payer_user_id=payer_user_id or manager_user_id,
+                spent_by_user_id=spender,
                 idempotency_key=idempotency_key,
                 fingerprint=fingerprint,
                 amount_atomic=amount_atomic,
@@ -258,7 +263,7 @@ class WalletAccessPgRepository:
                 lifetime=lifetime,
             )
         except RenewalInFlight:
-            raced = self._existing_operation(funding_user_id, idempotency_key, fingerprint)
+            raced = self._existing_operation(spender, idempotency_key, fingerprint)
             if raced is not None:
                 return raced, False
             raise
@@ -268,7 +273,9 @@ class WalletAccessPgRepository:
         *,
         adapter: str,
         buying_agent_id: str,
-        funding_user_id: str,
+        manager_user_id: str,
+        payer_user_id: str,
+        spent_by_user_id: str,
         idempotency_key: str,
         fingerprint: str,
         amount_atomic: int,
@@ -282,25 +289,26 @@ class WalletAccessPgRepository:
             with self._engine.begin() as conn:
                 if renew_access_id is None:
                     access_id = self._insert_access(
-                        conn, adapter, buying_agent_id, funding_user_id, share_everyone, group_ids
+                        conn, adapter, buying_agent_id, manager_user_id, share_everyone, group_ids
                     )
                     generation = 1
                 else:
                     access_id = renew_access_id
-                    generation = self._next_generation(conn, renew_access_id, adapter, funding_user_id)
+                    generation = self._next_generation(conn, renew_access_id, adapter, manager_user_id)
                 now = _now()
                 created = conn.execute(
                     sa.text(
-                        "INSERT INTO access_credentials (id, access_id, generation, funding_user_id, idempotency_key,"
-                        " fingerprint, amount_atomic, status, operation_token, operation_expires_at, cleanup_after)"
-                        " VALUES (:id, :access, :generation, :user, :key, :fingerprint, :amount, 'pending', :token,"
-                        " :lease, :cleanup) RETURNING *"
+                        "INSERT INTO access_credentials (id, access_id, generation, payer_user_id, spent_by_user_id,"
+                        " idempotency_key, fingerprint, amount_atomic, status, operation_token, operation_expires_at,"
+                        " cleanup_after) VALUES (:id, :access, :generation, :payer, :spender, :key, :fingerprint,"
+                        " :amount, 'pending', :token, :lease, :cleanup) RETURNING *"
                     ),
                     {
                         "id": _new_id(),
                         "access": access_id,
                         "generation": generation,
-                        "user": funding_user_id,
+                        "payer": payer_user_id,
+                        "spender": spent_by_user_id,
                         "key": idempotency_key,
                         "fingerprint": fingerprint,
                         "amount": amount_atomic,
@@ -315,7 +323,7 @@ class WalletAccessPgRepository:
             if name == "uq_access_credentials_one_pending":
                 raise RenewalInFlight() from exc
             if name == "uq_access_credentials_idempotency":
-                raced = self._existing_operation(funding_user_id, idempotency_key, fingerprint)
+                raced = self._existing_operation(spent_by_user_id, idempotency_key, fingerprint)
                 if raced is not None:
                     return raced, False
             raise
@@ -325,26 +333,26 @@ class WalletAccessPgRepository:
         conn: Connection,
         adapter: str,
         buying_agent_id: str,
-        funding_user_id: str,
+        manager_user_id: str,
         share_everyone: bool,
         group_ids: Iterable[str],
     ) -> str:
         access_id = _new_id()
         conn.execute(
             sa.text(
-                "INSERT INTO purchased_access (id, adapter, buying_agent_id, funding_user_id, mcp_source_id,"
+                "INSERT INTO purchased_access (id, adapter, buying_agent_id, manager_user_id, mcp_source_id,"
                 " status, share_everyone) VALUES (:id, :adapter, :agent, :user, :source, 'provisioning', :everyone)"
             ),
             {
                 "id": access_id,
                 "adapter": adapter,
                 "agent": buying_agent_id,
-                "user": funding_user_id,
+                "user": manager_user_id,
                 "source": f"purchased-{access_id}",
                 "everyone": share_everyone,
             },
         )
-        self._add_groups(conn, access_id, frozenset(group_ids), funding_user_id)
+        self._add_groups(conn, access_id, frozenset(group_ids), manager_user_id)
         return access_id
 
     def _add_groups(self, conn: Connection, access_id: str, group_ids: frozenset[str], by: str) -> None:
@@ -357,12 +365,12 @@ class WalletAccessPgRepository:
                 {"a": access_id, "g": group_id, "by": by},
             )
 
-    def _next_generation(self, conn: Connection, access_id: str, adapter: str, funding_user_id: str) -> int:
+    def _next_generation(self, conn: Connection, access_id: str, adapter: str, manager_user_id: str) -> int:
         access = conn.execute(
-            sa.text("SELECT status, adapter, funding_user_id FROM purchased_access WHERE id = :id FOR UPDATE"),
+            sa.text("SELECT status, adapter, manager_user_id FROM purchased_access WHERE id = :id FOR UPDATE"),
             {"id": access_id},
         ).first()
-        if access is None or access.adapter != adapter or access.funding_user_id != funding_user_id:
+        if access is None or access.adapter != adapter or access.manager_user_id != manager_user_id:
             raise AccessNotFound()
         if access.status == "revoked":
             raise AccessRevokedError()
@@ -781,7 +789,9 @@ class WalletAccessPgRepository:
             clauses.append("a.status = ANY(:statuses)")
             params["statuses"] = sorted(statuses)
         if funding_user_id is not None:
-            clauses.append("a.funding_user_id = :user")
+            clauses.append(
+                "EXISTS (SELECT 1 FROM access_credentials pc WHERE pc.access_id = a.id AND pc.payer_user_id = :user)"
+            )
             params["user"] = funding_user_id
         order = "a.created_at DESC, a.id DESC" if newest_first else "a.created_at, a.id"
         page = ""
@@ -794,11 +804,11 @@ class WalletAccessPgRepository:
             ).all()
         return _rows(rows)
 
-    def credential_by_key(self, funding_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
+    def credential_by_key(self, spent_by_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT * FROM access_credentials WHERE funding_user_id = :user AND idempotency_key = :key"),
-                {"user": funding_user_id, "key": idempotency_key},
+                sa.text("SELECT * FROM access_credentials WHERE spent_by_user_id = :user AND idempotency_key = :key"),
+                {"user": spent_by_user_id, "key": idempotency_key},
             ).first()
         return _row(row)
 
@@ -1042,7 +1052,7 @@ class WalletAccessPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT c.*, a.adapter, a.funding_user_id AS access_funding_user_id FROM access_credentials c"
+                    "SELECT c.*, a.adapter, a.manager_user_id AS access_manager_user_id FROM access_credentials c"
                     " JOIN purchased_access a ON a.id = c.access_id WHERE c.status = 'active' AND a.status = 'active'"
                     " AND c.credential_cleaned_at IS NULL"
                     " AND (c.balance_observed_at IS NULL OR c.balance_observed_at < :older)"

@@ -1910,6 +1910,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/{agent_id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Admin Agent Tools
+         * @description The passthrough tools a named person would have on this agent, each with a reason when one is missing.
+         *
+         *     Read-only diagnostic for an admin. It evaluates the named person's
+         *     identity the way a run starts for them, and has no execution path: no
+         *     token, session, upstream call or rate-limit allowance is used. The result
+         *     is the same sanitized shape the person gets from
+         *     `GET /api/v1/agents/{slug}/tools`, plus `evaluated_user_id`. Audited as
+         *     `admin.agent_tools_inspect`.
+         */
+        get: operations["admin_agent_tools_api_admin_agents__agent_id__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/analytics/migrate": {
         parameters: {
             query?: never;
@@ -24073,6 +24100,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{slug}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Tools
+         * @description The passthrough tools this agent has for YOU, each with a reason when one is missing.
+         *
+         *     Evaluated for the caller's own identity the way a run starts, without
+         *     starting one: no session, token or upstream call is made and no rate-limit
+         *     allowance is used. `check` is `ok`, `failed` (could not be checked; never
+         *     read it as an empty list) or `not_supported` (this instance's engine is not
+         *     checked yet). Reasons are fixed codes with fixed text, never URLs or
+         *     policy details. `surface` decides how an approval-gated tool reads: on
+         *     `api` a tool that needs approval and has none is `limited`.
+         */
+        get: operations["get_agent_tools_api_v1_agents__slug__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{slug}/triggers": {
         parameters: {
             query?: never;
@@ -29236,10 +29291,14 @@ export interface components {
             outcome: "active" | "pending" | "superseded" | "failed_unpaid" | "failed_paid" | "paid_lost_activation";
             /** Paid */
             paid: boolean;
+            /** Payer User Id */
+            payer_user_id: string;
             /** Purchase Id */
             purchase_id: string | null;
             /** Purchase State */
             purchase_state: string | null;
+            /** Spent By User Id */
+            spent_by_user_id: string;
             /**
              * Status
              * @enum {string}
@@ -29453,10 +29512,18 @@ export interface components {
             buying_agent_id: string;
             /** Expires At */
             expires_at: string | null;
-            /** Funding User Id */
+            /**
+             * Funding User Id
+             * @description Payer of the access's current generation.
+             */
             funding_user_id: string;
             /** Is Manager */
             is_manager: boolean;
+            /**
+             * Manager User Id
+             * @description Owner who manages the access: sharing and renewal.
+             */
+            manager_user_id: string;
             /** Mcp Source Id */
             mcp_source_id: string;
             /** Mutating Tools */
@@ -29872,6 +29939,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -29993,6 +30067,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -35936,7 +36017,10 @@ export interface components {
             expires_at: string | null;
             /** Funding User Email */
             funding_user_email: string | null;
-            /** Funding User Id */
+            /**
+             * Funding User Id
+             * @description Payer of the access's current generation.
+             */
             funding_user_id: string;
             /** Funding User Name */
             funding_user_name: string | null;
@@ -35948,6 +36032,15 @@ export interface components {
             };
             /** Is Manager */
             is_manager: boolean;
+            /** Manager User Email */
+            manager_user_email: string | null;
+            /**
+             * Manager User Id
+             * @description Owner who manages the access: sharing and renewal.
+             */
+            manager_user_id: string;
+            /** Manager User Name */
+            manager_user_name: string | null;
             /** Mcp Source Id */
             mcp_source_id: string;
             /** Merchant Name */
@@ -41913,6 +42006,13 @@ export interface components {
             asks_owner: boolean;
             /** Attention Reason */
             attention_reason?: string | null;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
+            /** Cancel Status */
+            cancel_status?: ("requested" | "stopped") | null;
             /** Cleared By */
             cleared_by?: ("person" | "later_success") | null;
             /** Compactions */
@@ -43306,6 +43406,23 @@ export interface components {
             /** Mode */
             mode: string;
         };
+        /** SourceRowOut */
+        SourceRowOut: {
+            /** Code */
+            code: string;
+            /** Message */
+            message: string;
+            /** Source Id */
+            source_id?: string | null;
+            /** Source Name */
+            source_name?: string | null;
+            /**
+             * Status
+             * @default unavailable
+             * @constant
+             */
+            status: "unavailable";
+        };
         /** SourceToolDTO */
         SourceToolDTO: {
             /** Allowed */
@@ -44463,6 +44580,102 @@ export interface components {
         ToolGrantsListResponse: {
             /** Grants */
             grants: components["schemas"]["ToolGrantResponse"][];
+        };
+        /** ToolRowOut */
+        ToolRowOut: {
+            /**
+             * Asks Approval
+             * @default false
+             */
+            asks_approval: boolean;
+            /** Code */
+            code?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Mutating */
+            mutating: boolean;
+            /** Name */
+            name: string;
+            /** Remedy */
+            remedy?: string | null;
+            /** Source Id */
+            source_id: string;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "limited" | "unavailable";
+            /** Tool Id */
+            tool_id: string;
+        };
+        /** ToolsetOut */
+        ToolsetOut: {
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "ok" | "failed" | "not_supported";
+            /** Checked At */
+            checked_at: string;
+            /** Code */
+            code?: string | null;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "kai" | "docker" | "unknown";
+            /** Evaluated User Id */
+            evaluated_user_id?: string | null;
+            /**
+             * Hidden Unavailable
+             * @default 0
+             */
+            hidden_unavailable: number;
+            /** Message */
+            message?: string | null;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["SourceRowOut"][];
+            /**
+             * @default {
+             *       "available": 0,
+             *       "limited": 0,
+             *       "unavailable": 0
+             *     }
+             */
+            summary: components["schemas"]["ToolsetSummary"];
+            /**
+             * Surface
+             * @enum {string}
+             */
+            surface: "interactive" | "api";
+            /**
+             * Tools
+             * @default []
+             */
+            tools: components["schemas"]["ToolRowOut"][];
+        };
+        /** ToolsetSummary */
+        ToolsetSummary: {
+            /**
+             * Available
+             * @default 0
+             */
+            available: number;
+            /**
+             * Limited
+             * @default 0
+             */
+            limited: number;
+            /**
+             * Unavailable
+             * @default 0
+             */
+            unavailable: number;
         };
         /** TopSpend */
         TopSpend: {
@@ -48886,6 +49099,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminAgentTokensRevoked"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_agent_tools_api_admin_agents__agent_id__tools_get: {
+        parameters: {
+            query: {
+                /** @description User id or email whose tools are inspected */
+                user: string;
+                surface?: "interactive" | "api";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolsetOut"];
                 };
             };
             /** @description Not authenticated */
@@ -93130,6 +93394,55 @@ export interface operations {
             };
         };
     };
+    get_agent_tools_api_v1_agents__slug__tools_get: {
+        parameters: {
+            query?: {
+                surface?: "interactive" | "api";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolsetOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_triggers_api_v1_agents__slug__triggers_get: {
         parameters: {
             query?: never;
@@ -95165,7 +95478,7 @@ export interface operations {
                 status?: ("provisioning" | "active" | "provisioning_failed" | "failed" | "expired" | "revoked") | null;
                 /** @description Only this Access Adapter, e.g. apify */
                 adapter?: string | null;
-                /** @description Only accesses of this Funding User */
+                /** @description Only accesses this Funding User paid for in any generation */
                 funding_user_id?: string | null;
                 /** @description Most accesses returned, newest first */
                 limit?: number;

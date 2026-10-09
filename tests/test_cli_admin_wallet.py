@@ -1103,6 +1103,7 @@ _FIN_VIEW = {
     "sharing": {"everyone": False, "group_ids": ["g1"], "locked": True},
     "buying_agent_id": "ag1",
     "funding_user_id": "u1",
+    "manager_user_id": "u2",
     "is_manager": False,
     "revoked_reason": None,
     "usage": _USAGE_ROW,
@@ -1129,6 +1130,7 @@ def test_access_list_passes_filters_and_labels_rows():
     assert result.exit_code == 0, result.output
     get.assert_called_once_with(_ACCESS, params={"status": "active", "funding_user_id": "u1", "limit": 1, "offset": 0})
     assert "acc1" in result.output and "balance=unknown" in result.output
+    assert "payer=u1" in result.output and "manager=u2" in result.output
     assert "locked by finance" in result.output and "calls: 3 (ok 2, denied 1" in result.output
     assert "generation 2: failed, paid but a newer generation became active first" in result.output
     assert "reprovision available" in result.output and "--offset 1" in result.output

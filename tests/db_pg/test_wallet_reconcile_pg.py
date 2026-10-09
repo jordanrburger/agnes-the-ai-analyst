@@ -317,9 +317,9 @@ def _retired_with_signed_purchase(env):
     with env["engine"].begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, nonce, valid_before)"
-                " VALUES (:id, :w, :m, 'u1', 'a1', :id, 'GET', 'https://merchant.example.com/d', 'x', 1,"
+                " VALUES (:id, :w, :m, 'u1', 'u1', 'a1', :id, 'GET', 'https://merchant.example.com/d', 'x', 1,"
                 " 'signed', :nonce, :vb)"
             ),
             {

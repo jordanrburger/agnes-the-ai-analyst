@@ -33,13 +33,16 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
+from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.resource_types import ResourceType
 from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
+from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
 from src.service_accounts import is_system_identity
@@ -78,6 +81,71 @@ def _load_agent_for_delete(agent_id: str) -> Dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail={"code": "agent_not_found", "message": "no such agent"})
     return row
+
+
+def _audit_tools_inspection(
+    admin_id: str, agent_id: str, person_id: str | None, surface: str, engine: str | None, result: str
+) -> None:
+    log_safe(
+        user_id=admin_id,
+        action="admin.agent_tools_inspect",
+        resource=f"agent:{agent_id}",
+        params={"agent_id": agent_id, "evaluated_user_id": person_id, "surface": surface, "engine": engine},
+        result=result,
+    )
+
+
+def _inspected_person(identifier: str) -> Dict[str, Any] | None:
+    users = users_repo()
+    return users.get_by_id(identifier) or users.get_by_email(identifier)
+
+
+@router.get("/{agent_id}/tools", response_model=ToolsetOut)
+def admin_agent_tools(
+    agent_id: str,
+    person: str = Query(..., alias="user", description="User id or email whose tools are inspected"),
+    surface: Literal["interactive", "api"] = "interactive",
+    admin: dict = Depends(require_admin),
+) -> ToolsetOut:
+    """The passthrough tools a named person would have on this agent, each with a reason when one is missing.
+
+    Read-only diagnostic for an admin. It evaluates the named person's
+    identity the way a run starts for them, and has no execution path: no
+    token, session, upstream call or rate-limit allowance is used. The result
+    is the same sanitized shape the person gets from
+    `GET /api/v1/agents/{slug}/tools`, plus `evaluated_user_id`. Audited as
+    `admin.agent_tools_inspect`.
+    """
+    try:
+        agent = _load_live_agent(agent_id)
+    except HTTPException:
+        _audit_tools_inspection(admin["id"], agent_id, None, surface, None, "agent_not_found")
+        raise
+    row = _inspected_person(person)
+    if row is None:
+        _audit_tools_inspection(admin["id"], agent_id, None, surface, None, "user_not_found")
+        raise HTTPException(status_code=404, detail={"code": "user_not_found", "message": "no such user"})
+    person_id = str(row["id"])
+    if not bool(row.get("active", True)):
+        _audit_tools_inspection(admin["id"], agent_id, person_id, surface, None, "user_inactive")
+        raise HTTPException(status_code=409, detail={"code": "user_inactive", "message": "that user is deactivated"})
+    if agents_repo().get_runnable_by_slug(person_id, agent_id) is None or not can_access(
+        person_id, ResourceType.CHAT.value, "chat"
+    ):
+        _audit_tools_inspection(admin["id"], agent_id, person_id, surface, None, "agent_not_runnable_by_user")
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "agent_not_runnable_by_user", "message": "that user cannot run this agent"},
+        )
+    toolset = resolve_agent_toolset(
+        agent,
+        evaluated_user_id=person_id,
+        surface=surface,
+        viewer="admin",
+        include_evaluated_user=True,
+    )
+    _audit_tools_inspection(admin["id"], agent_id, person_id, surface, toolset.engine, toolset.check)
+    return toolset
 
 
 @router.post("/{agent_id}/revoke-tokens", response_model=AdminAgentTokensRevoked)

@@ -164,6 +164,33 @@ with them; the runs stay in the schedule's history.
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
 
+## Which tools will my agent get?
+
+An agent's tools from connected services (passthrough tools) depend on who is
+running it: your groups' grants, whether the connection signs in with your own
+account, and whether you have connected it. [Agents](/agents) shows a
+**Tools for you** section for each agent, and `agnes agent tools <agent>`
+prints the same list. Every tool is one of:
+
+- **available** — the agent can use it for you;
+- **limited** — it is offered but a call may be refused, for example because
+  you have not connected your own account to that service, or because the tool
+  changes data and, on an unattended run, has not been approved in advance;
+- **unavailable** — the agent does not get it, with the reason.
+
+Each tool that is not available carries a short reason and what to do about
+it. Tools you cannot be told about (a service you have no access to) are only
+counted: "N more tools are unavailable; the agent's owner can say why". A
+message that says the tools could not be checked means the check itself did
+not run, which is not the same as having no tools. The check covers
+passthrough tools only, and on instances whose chat engine is not checked yet
+the page says "not checked" instead of a list.
+
+An Admin can look at the same list for a named person with
+`agnes admin mcp effective-tools <agent id> --user <email>`. It only reads: it
+starts no run, uses no sign-in of that person and is recorded in the audit
+trail.
+
 ## Sharing an agent
 
 An agent shared with one of your groups appears in your own list at
@@ -391,6 +418,15 @@ stop can stay `requested` for good, because the engine cannot confirm it.
 The answer also lists what the run bought: paid, signed but not yet settled,
 reserved, and refused. A caller waiting on the run gets `409` with
 `run_cancelled` and the answer so far.
+
+On the [Agents](/agents) page, open your agent and its **Runs** section: a run
+you may stop has a **Cancel run** button while it is queued or running. A run
+that has already ended has none; stop it from the CLI or the API if you need
+to. After you confirm, the run's row says
+what happened — stopped, stop requested, already finished, or already stopped —
+and lists what the run bought. Amounts appear only if you funded those
+purchases or are an Admin; otherwise you see how many there were. A run whose
+stop is not confirmed yet is marked **stop requested**.
 
 **Limits a script runs into.** Every run opens a conversation, and conversations
 are limited per person, across every surface — see

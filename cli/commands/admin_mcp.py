@@ -28,6 +28,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_delete, api_get, api_post, api_put
+from cli.toolset_render import render_toolset
 from src.identifier_validation import is_safe_identifier
 from src.mcp_tool_shape import input_schema_problem
 
@@ -1254,3 +1255,30 @@ def tool_delete(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted tool {tool_id}")
+
+
+@mcp_app.command("effective-tools")
+def effective_tools(
+    agent_id: str = typer.Argument(..., help="Agent id"),
+    user: str = typer.Option(..., "--user", help="Email or id of the person to inspect"),
+    surface: str = typer.Option("interactive", "--surface", help="interactive or api"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON to stdout"),
+):
+    """Show which passthrough tools a named person would have on an agent, read-only.
+
+    Maps to `GET /api/admin/agents/{agent_id}/tools`. It starts no run and
+    uses no token or upstream call; the lookup is audited.
+    """
+    if surface not in ("interactive", "api"):
+        typer.echo("--surface must be interactive or api", err=True)
+        raise typer.Exit(2)
+    from urllib.parse import quote
+
+    resp = api_get(
+        f"/api/admin/agents/{quote(agent_id.strip(), safe='')}/tools",
+        params={"user": user, "surface": surface},
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    render_toolset(body, as_json=as_json, heading=f"Tools for {body.get('evaluated_user_id') or user}")

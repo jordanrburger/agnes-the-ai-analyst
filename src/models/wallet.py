@@ -153,6 +153,7 @@ class WalletPurchase(Base):
     mandate_id: Mapped[str] = mapped_column(String, nullable=False)
     merchant_id: Mapped[str | None] = mapped_column(String, nullable=True)
     funding_user_id: Mapped[str] = mapped_column(String, nullable=False)
+    spent_by_user_id: Mapped[str] = mapped_column(String, nullable=False)
     agent_id: Mapped[str] = mapped_column(String, nullable=False)
     session_id: Mapped[str | None] = mapped_column(String, nullable=True)
     turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -214,7 +215,7 @@ class WalletPurchase(Base):
         ),
         UniqueConstraint("nonce", name="uq_wallet_purchases_nonce"),
         UniqueConstraint("access_credential_id", name="uq_wallet_purchases_access_credential"),
-        UniqueConstraint("funding_user_id", "idempotency_key", name="uq_wallet_purchases_idempotency"),
+        UniqueConstraint("spent_by_user_id", "idempotency_key", name="uq_wallet_purchases_idempotency"),
         Index("ix_wallet_purchases_mandate_state", "mandate_id", "state"),
         Index("ix_wallet_purchases_user_reserved", "funding_user_id", "reserved_at"),
         Index("ix_wallet_purchases_merchant_reserved", "merchant_id", "reserved_at"),

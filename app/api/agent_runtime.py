@@ -44,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import json
 import logging
@@ -130,7 +131,7 @@ from src.agent_runs import (
     unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
-from src.agent_tool_preflight import tools_unavailable_to_caller
+from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset, tools_unavailable_to_caller
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -1376,6 +1377,62 @@ async def get_agent_usage(
     }
 
 
+@dataclasses.dataclass(frozen=True)
+class AgentToolsInspection:
+    agent: dict[str, Any]
+    person_id: str
+    viewer: Literal["owner", "person"]
+    authority: Any = None
+
+
+def require_agent_self_inspection_principal(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> AgentToolsInspection:
+    from app.api.mcp_policy import caller_authority
+    from app.auth.session_principal import AgentPrincipal
+
+    if isinstance(user, AgentPrincipal):
+        agent = agents_repo().get_by_id(user.agent_id)
+        if agent is None or agent.get("deleted_at") is not None:
+            raise HTTPException(status_code=404, detail={"code": "agent_not_found"})
+        if slug not in (user.agent_id, agent.get("slug")):
+            raise HTTPException(status_code=403, detail={"code": "agent_self_only"})
+        person_id = str(user.caller_user_id or user.owner_user_id)
+        viewer = "owner" if person_id == str(agent.get("owner_user_id")) else "person"
+        return AgentToolsInspection(agent=agent, person_id=person_id, viewer=viewer, authority=caller_authority(user))
+    principal = require_agent_runtime_principal(slug, request, user, conn)
+    viewer = "owner" if str(user["id"]) == str(principal.agent.get("owner_user_id")) else "person"
+    return AgentToolsInspection(agent=principal.agent, person_id=str(user["id"]), viewer=viewer)
+
+
+@router.get("/agents/{slug}/tools", response_model=ToolsetOut)
+def get_agent_tools(
+    slug: str,
+    surface: Literal["interactive", "api"] = "interactive",
+    inspection: AgentToolsInspection = Depends(require_agent_self_inspection_principal),
+) -> ToolsetOut:
+    """The passthrough tools this agent has for YOU, each with a reason when one is missing.
+
+    Evaluated for the caller's own identity the way a run starts, without
+    starting one: no session, token or upstream call is made and no rate-limit
+    allowance is used. `check` is `ok`, `failed` (could not be checked; never
+    read it as an empty list) or `not_supported` (this instance's engine is not
+    checked yet). Reasons are fixed codes with fixed text, never URLs or
+    policy details. `surface` decides how an approval-gated tool reads: on
+    `api` a tool that needs approval and has none is `limited`.
+    """
+    return resolve_agent_toolset(
+        inspection.agent,
+        evaluated_user_id=inspection.person_id,
+        surface=surface,
+        viewer=inspection.viewer,
+        authority=inspection.authority,
+    )
+
+
 # ── agent runs ─────────────────────────────────────────────────────────
 #
 # Reads over `agent_runs` (wave 1 of the agent-operations-surface design).
@@ -1398,7 +1455,54 @@ async def _conversation_links(user: Any, rows: list[dict[str, Any]]) -> Conversa
     )
 
 
-def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) -> dict[str, Any]:
+_WEB_CANCELLABLE_STATUSES = frozenset({"queued", "running"})
+
+
+@dataclasses.dataclass(frozen=True)
+class RunViewer:
+    user_id: str
+    is_admin: bool
+    cancel_enabled: bool
+    agent_credential: bool = False
+    principals: dict[str, str | None] = dataclasses.field(default_factory=dict)
+
+
+def run_viewer(user: dict[str, Any], is_admin: bool, request: Request | None = None) -> RunViewer:
+    from app.switches import switch_value
+
+    agent_credential = isinstance(user, PRINCIPAL_TYPES) or agent_id_from_request(request) is not None
+    return RunViewer(
+        user_id=user["id"],
+        is_admin=is_admin,
+        cancel_enabled=bool(switch_value(AGENT_RUN_CANCEL_SWITCH)),
+        agent_credential=agent_credential,
+    )
+
+
+def run_cancel_status(row: dict[str, Any]) -> str | None:
+    if row.get("cancel_requested_at") is None:
+        return None
+    return "stopped" if row.get("cancel_confirmed_at") is not None else "requested"
+
+
+def run_can_cancel(row: dict[str, Any], viewer: RunViewer | None) -> bool:
+    if viewer is None or not viewer.cancel_enabled or viewer.agent_credential:
+        return False
+    if row.get("trigger_kind") == "chat" or row.get("cancel_requested_at") is not None:
+        return False
+    if row.get("status") not in _WEB_CANCELLABLE_STATUSES:
+        return False
+    if viewer.is_admin:
+        return True
+    principal_id = None
+    if row.get("session_id"):
+        principal_id = run_provenance(row, {"owner_user_id": row.get("owner_user_id")}, viewer.principals).principal_id
+    return _cancel_basis(row, viewer.user_id, False, principal_id) is not None
+
+
+def _serialize_run(
+    row: dict[str, Any], links: ConversationLinks | None = None, viewer: RunViewer | None = None
+) -> dict[str, Any]:
     """Public shape of one run.
 
     `needs_attention` is computed here rather than stored — see
@@ -1442,6 +1546,8 @@ def _serialize_run(row: dict[str, Any], links: ConversationLinks | None = None) 
         "end_reason": end_reason(row),
         "compactions": row.get("compactions"),
         "end_detail": public_end_detail(row.get("end_detail")),
+        "cancel_status": run_cancel_status(row),
+        "can_cancel": run_can_cancel(row, viewer),
         "content_withheld": False,
     }
 
@@ -1587,6 +1693,8 @@ class AgentRunOut(BaseModel):
     end_reason: EndReasonName | None = None
     compactions: int | None = None
     end_detail: AgentRunEndDetailOut | None = None
+    cancel_status: Literal["requested", "stopped"] | None = None
+    can_cancel: bool = False
     content_withheld: bool = False
 
 
@@ -1614,6 +1722,8 @@ async def list_agent_runs(
     trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
+    *,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1668,11 +1778,12 @@ async def list_agent_runs(
     links = await _conversation_links(principal.user, rows)
     sees_all = _caller_sees_all_runs(principal, conn)
     cache: dict[str, str | None] = {}
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     return {
         "data": [
-            _serialize_run(r, links)
+            _serialize_run(r, links, viewer)
             if sees_all or started_and_ran_as(r, principal.agent, principal.user["id"], cache)
-            else _withhold_content(_serialize_run(r, links))
+            else _withhold_content(_serialize_run(r, links, viewer))
             for r in rows
         ],
         "has_more": has_more,
@@ -1686,6 +1797,7 @@ async def list_agent_runs(
 async def get_agent_run(
     slug: str,
     run_id: str,
+    request: Request,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict:
@@ -1699,11 +1811,12 @@ async def get_agent_run(
     """
     row = _load_own_run(principal.agent, run_id)
     links = await _conversation_links(principal.user, [row])
+    viewer = run_viewer(principal.user, is_user_admin(principal.user["id"], conn), request)
     if not _caller_sees_all_runs(principal, conn) and not started_and_ran_as(
         row, principal.agent, principal.user["id"], {}
     ):
-        return {**_withhold_content(_serialize_run(row, links)), "prompt": None, "outcome": None}
-    return {**_serialize_run(row, links), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
+        return {**_withhold_content(_serialize_run(row, links, viewer)), "prompt": None, "outcome": None}
+    return {**_serialize_run(row, links, viewer), "prompt": row.get("prompt"), "outcome": row.get("outcome_json")}
 
 
 TRANSCRIPT_DEFAULT_PAGE_SIZE = 50

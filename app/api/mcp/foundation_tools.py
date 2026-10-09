@@ -1026,6 +1026,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # Agent-as-API monthly usage (agent-api V1b, Task 8) — triple-surface
     # with GET /api/v1/agents/{slug}/usage + `agnes agent usage`.
     "agent_usage",
+    "agent_tools",
     # Agent runs (agent-operations-surface design, wave 1) — triple-surface
     # with GET /api/v1/agents/{slug}/runs + `agnes agent runs`.
     "agent_runs",
@@ -1349,6 +1350,7 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_list",
         "agent_ask",
         "agent_usage",
+        "agent_tools",
         "agent_runs",
         "agent_run_get",
         "agent_run_transcript",
@@ -2662,8 +2664,8 @@ def register_foundation_tools(
         expected and not a fault.
 
         Returns `accesses` (newest first) and `usage`. Each access carries
-        `access_id`, `adapter`, `buying_agent_id`, `funding_user_id`,
-        `status` (`provisioning`, `active`, `provisioning_failed`, `failed`,
+        `access_id`, `adapter`, `buying_agent_id`, `funding_user_id` (the payer of
+        the current generation), `manager_user_id`, `status` (`provisioning`, `active`, `provisioning_failed`, `failed`,
         `expired` or `revoked`), `expires_at`, `balance_usd` with
         `balance_status` (`unknown` when the balance could not be read, never
         zero), `sharing` with its finance `locked` flag, its Access Usage
@@ -2679,7 +2681,7 @@ def register_foundation_tools(
         Args:
             status: Only accesses in this status.
             adapter: Only this Access Adapter, e.g. apify.
-            funding_user_id: Only accesses of this Funding User.
+            funding_user_id: Only accesses this Funding User paid for in any generation.
             usage_group_by: user (default), agent, group, access or tool.
             since: ISO-8601 timestamp; only usage started at or after it.
             until: ISO-8601 timestamp; only usage started before it.
@@ -7500,6 +7502,36 @@ def register_foundation_tools(
                 f"{base_url}/api/v1/agents/{_path_segment(slug)}/usage",
                 headers=headers_fn(),
                 params=params,
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def agent_tools(slug: str, surface: str = "interactive") -> dict:
+        """Show which passthrough tools one of your agents has for you, and why any is missing.
+
+        Args:
+            slug:    Agent slug (from ``agent_list``).
+            surface: ``interactive`` (default) or ``api``. On ``api`` a tool
+                     that needs approval and has none reads as ``limited``.
+
+        Returns ``{engine, surface, checked_at, check, code, message, tools,
+        sources, hidden_unavailable, summary}``. ``check`` is ``ok``,
+        ``failed`` (could not be checked; never read it as an empty list) or
+        ``not_supported`` (this engine is not checked yet). Each tool has a
+        ``status`` of ``available``, ``limited`` or ``unavailable`` and, when
+        it is not available, a fixed ``code`` with a ``message`` and a
+        ``remedy``. ``hidden_unavailable`` counts tools you cannot be told
+        about. Called from inside an agent run, it reports on that run's own
+        agent only. Mirrors ``GET /api/v1/agents/{slug}/tools`` and ``agnes
+        agent tools``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/v1/agents/{_path_segment(slug)}/tools",
+                headers=headers_fn(),
+                params={"surface": surface},
                 timeout=30,
             )
             _raise_for_status_with_detail(r)

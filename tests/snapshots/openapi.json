@@ -197,6 +197,10 @@
             "title": "Paid",
             "type": "boolean"
           },
+          "payer_user_id": {
+            "title": "Payer User Id",
+            "type": "string"
+          },
           "purchase_id": {
             "anyOf": [
               {
@@ -219,6 +223,10 @@
             ],
             "title": "Purchase State"
           },
+          "spent_by_user_id": {
+            "title": "Spent By User Id",
+            "type": "string"
+          },
           "status": {
             "enum": [
               "pending",
@@ -234,6 +242,8 @@
           "generation",
           "status",
           "outcome",
+          "payer_user_id",
+          "spent_by_user_id",
           "failure_reason",
           "paid",
           "amount_usd",
@@ -836,12 +846,18 @@
             "title": "Expires At"
           },
           "funding_user_id": {
+            "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
             "type": "string"
           },
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
+          },
+          "manager_user_id": {
+            "description": "Owner who manages the access: sharing and renewal.",
+            "title": "Manager User Id",
+            "type": "string"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
@@ -911,6 +927,7 @@
           "sharing",
           "buying_agent_id",
           "funding_user_id",
+          "manager_user_id",
           "purchase_id",
           "purchase_state",
           "tools",
@@ -2009,6 +2026,26 @@
             ],
             "title": "Attention Reason"
           },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
+          },
           "cleared_by": {
             "anyOf": [
               {
@@ -2474,6 +2511,26 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
           },
           "cleared_by": {
             "anyOf": [
@@ -21054,6 +21111,7 @@
             "title": "Funding User Email"
           },
           "funding_user_id": {
+            "description": "Payer of the access's current generation.",
             "title": "Funding User Id",
             "type": "string"
           },
@@ -21085,6 +21143,33 @@
           "is_manager": {
             "title": "Is Manager",
             "type": "boolean"
+          },
+          "manager_user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager User Email"
+          },
+          "manager_user_id": {
+            "description": "Owner who manages the access: sharing and renewal.",
+            "title": "Manager User Id",
+            "type": "string"
+          },
+          "manager_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager User Name"
           },
           "mcp_source_id": {
             "title": "Mcp Source Id",
@@ -21222,6 +21307,7 @@
           "sharing",
           "buying_agent_id",
           "funding_user_id",
+          "manager_user_id",
           "purchase_id",
           "purchase_state",
           "tools",
@@ -21240,6 +21326,8 @@
           "buying_agent_name",
           "funding_user_email",
           "funding_user_name",
+          "manager_user_email",
+          "manager_user_name",
           "group_names"
         ],
         "title": "FinanceAccessView",
@@ -37709,6 +37797,26 @@
             ],
             "title": "Attention Reason"
           },
+          "can_cancel": {
+            "default": false,
+            "title": "Can Cancel",
+            "type": "boolean"
+          },
+          "cancel_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requested",
+                  "stopped"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Status"
+          },
           "cleared_by": {
             "anyOf": [
               {
@@ -41717,6 +41825,52 @@
         "title": "SourceRequest",
         "type": "object"
       },
+      "SourceRowOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Name"
+          },
+          "status": {
+            "const": "unavailable",
+            "default": "unavailable",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SourceRowOut",
+        "type": "object"
+      },
       "SourceToolDTO": {
         "properties": {
           "allowed": {
@@ -45224,6 +45378,212 @@
           "grants"
         ],
         "title": "ToolGrantsListResponse",
+        "type": "object"
+      },
+      "ToolRowOut": {
+        "properties": {
+          "asks_approval": {
+            "default": false,
+            "title": "Asks Approval",
+            "type": "boolean"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "mutating": {
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "remedy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remedy"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "limited",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_id",
+          "name",
+          "source_id",
+          "source_name",
+          "mutating",
+          "status"
+        ],
+        "title": "ToolRowOut",
+        "type": "object"
+      },
+      "ToolsetOut": {
+        "properties": {
+          "check": {
+            "enum": [
+              "ok",
+              "failed",
+              "not_supported"
+            ],
+            "title": "Check",
+            "type": "string"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "engine": {
+            "enum": [
+              "kai",
+              "docker",
+              "unknown"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "evaluated_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluated User Id"
+          },
+          "hidden_unavailable": {
+            "default": 0,
+            "title": "Hidden Unavailable",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SourceRowOut"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/ToolsetSummary",
+            "default": {
+              "available": 0,
+              "limited": 0,
+              "unavailable": 0
+            }
+          },
+          "surface": {
+            "enum": [
+              "interactive",
+              "api"
+            ],
+            "title": "Surface",
+            "type": "string"
+          },
+          "tools": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ToolRowOut"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "engine",
+          "surface",
+          "checked_at",
+          "check"
+        ],
+        "title": "ToolsetOut",
+        "type": "object"
+      },
+      "ToolsetSummary": {
+        "properties": {
+          "available": {
+            "default": 0,
+            "title": "Available",
+            "type": "integer"
+          },
+          "limited": {
+            "default": 0,
+            "title": "Limited",
+            "type": "integer"
+          },
+          "unavailable": {
+            "default": 0,
+            "title": "Unavailable",
+            "type": "integer"
+          }
+        },
+        "title": "ToolsetSummary",
         "type": "object"
       },
       "TopSpend": {
@@ -55605,6 +55965,96 @@
           }
         },
         "summary": "Admin Revoke Agent Tokens",
+        "tags": [
+          "admin-agents"
+        ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/tools": {
+      "get": {
+        "description": "The passthrough tools a named person would have on this agent, each with a reason when one is missing.\n\nRead-only diagnostic for an admin. It evaluates the named person's\nidentity the way a run starts for them, and has no execution path: no\ntoken, session, upstream call or rate-limit allowance is used. The result\nis the same sanitized shape the person gets from\n`GET /api/v1/agents/{slug}/tools`, plus `evaluated_user_id`. Audited as\n`admin.agent_tools_inspect`.",
+        "operationId": "admin_agent_tools_api_admin_agents__agent_id__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "User id or email whose tools are inspected",
+            "in": "query",
+            "name": "user",
+            "required": true,
+            "schema": {
+              "description": "User id or email whose tools are inspected",
+              "title": "User",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "default": "interactive",
+              "enum": [
+                "interactive",
+                "api"
+              ],
+              "title": "Surface",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolsetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Agent Tools",
         "tags": [
           "admin-agents"
         ]
@@ -119742,6 +120192,85 @@
         ]
       }
     },
+    "/api/v1/agents/{slug}/tools": {
+      "get": {
+        "description": "The passthrough tools this agent has for YOU, each with a reason when one is missing.\n\nEvaluated for the caller's own identity the way a run starts, without\nstarting one: no session, token or upstream call is made and no rate-limit\nallowance is used. `check` is `ok`, `failed` (could not be checked; never\nread it as an empty list) or `not_supported` (this instance's engine is not\nchecked yet). Reasons are fixed codes with fixed text, never URLs or\npolicy details. `surface` decides how an approval-gated tool reads: on\n`api` a tool that needs approval and has none is `limited`.",
+        "operationId": "get_agent_tools_api_v1_agents__slug__tools_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "default": "interactive",
+              "enum": [
+                "interactive",
+                "api"
+              ],
+              "title": "Surface",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ToolsetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Agent Tools",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agents/{slug}/triggers": {
       "get": {
         "operationId": "list_triggers_api_v1_agents__slug__triggers_get",
@@ -122805,7 +123334,7 @@
             }
           },
           {
-            "description": "Only accesses of this Funding User",
+            "description": "Only accesses this Funding User paid for in any generation",
             "in": "query",
             "name": "funding_user_id",
             "required": false,
@@ -122819,7 +123348,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Only accesses of this Funding User",
+              "description": "Only accesses this Funding User paid for in any generation",
               "title": "Funding User Id"
             }
           },

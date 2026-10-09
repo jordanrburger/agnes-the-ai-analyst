@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
@@ -113,3 +116,414 @@ def unavailable_tools_section(unavailable: list[dict[str, Any]]) -> str:
         "reason above, instead of trying it or discovering it later. Do not call them."
     )
     return "".join(lines)
+
+
+OWNER_ONLY_CODES = frozenset(
+    {
+        "tool_disabled",
+        "source_missing",
+        "source_disabled",
+        "not_in_scope",
+        "purchased_access",
+        "no_tools_registered",
+    }
+)
+
+TOOLSET_TEXT: dict[str, tuple[str, str]] = {
+    "no_grant": (
+        "The groups this agent runs under have no grant on this tool.",
+        "Ask an admin to grant the tool to one of those groups.",
+    ),
+    "no_grant_for_you": (
+        "Your groups have no grant on this tool.",
+        "Ask an admin to grant the tool to one of your groups.",
+    ),
+    "source_not_granted": (
+        "The connection {source} is not visible to the groups this agent runs under.",
+        "Ask an admin to grant the connection to those groups.",
+    ),
+    "purchased_access": (
+        "{source} is a Purchased Access and is not served as an agent tool.",
+        "Use it through the wallet.",
+    ),
+    "mutating_not_allowed": (
+        "This tool changes data and is not enabled for the groups this agent runs under.",
+        "Ask an admin to allow changes for those groups.",
+    ),
+    "not_in_scope": (
+        "{source} is outside this agent's connections.",
+        "The agent's owner can add the connection to the agent.",
+    ),
+    "source_missing": ("The connection no longer exists.", "The agent's owner can remove it from the agent."),
+    "source_disabled": ("{source} is turned off.", "An admin can turn the connection back on."),
+    "tool_disabled": ("This tool is turned off.", "An admin can turn the tool back on."),
+    "no_tools_registered": (
+        "{source} has no tools registered yet.",
+        "An admin can register the connection's tools.",
+    ),
+    "source_url_refused": (
+        "This connection is not configured correctly.",
+        "Ask an admin to check it.",
+    ),
+    "owner_only": (
+        "{source} signs in with the agent owner's personal login, which is not shared with you.",
+        "The agent's owner can let each person sign in themselves.",
+    ),
+    "sign_in_unavailable": (
+        "How {source} signs in could not be checked right now.",
+        "Try again in a moment.",
+    ),
+    "credential_missing": (
+        "You are not signed in to {source}.",
+        "Connect {source} from your Connections page.",
+    ),
+    "approval_required": (
+        "This tool changes data and will be refused on an API run unless it is approved in advance.",
+        "The agent's owner can approve it for the agent.",
+    ),
+    "approval_ambiguous": (
+        "More than one tool answers to this name, so it cannot be approved in advance.",
+        "An admin can rename one of the tools.",
+    ),
+    "name_reserved": (
+        "This tool's name is taken by a built-in tool.",
+        "An admin can rename the tool.",
+    ),
+    "schema_invalid": (
+        "This tool's input description is not valid.",
+        "An admin can fix the tool's registration.",
+    ),
+    "name_collision": (
+        "Another tool with the same name was registered first.",
+        "An admin can rename one of the tools.",
+    ),
+    "unknown": ("This tool is not available.", "Ask an admin."),
+    "check_failed": ("The tools could not be checked right now.", "Try again in a moment."),
+    "agent_owner_deactivated": (
+        "The agent's owner is deactivated.",
+        "An admin can reassign or remove the agent.",
+    ),
+    "agent_not_found": ("The agent could not be found.", "Check the agent and try again."),
+    "not_supported": (
+        "Tool check is not available for this engine yet.",
+        "This agent's tools were not checked, which is not the same as having none.",
+    ),
+}
+
+
+Engine = Literal["kai", "docker", "unknown"]
+Surface = Literal["interactive", "api"]
+Check = Literal["ok", "failed", "not_supported"]
+Status = Literal["available", "limited", "unavailable"]
+
+
+class ToolRowOut(BaseModel):
+    tool_id: str
+    name: str
+    source_id: str
+    source_name: str
+    mutating: bool
+    status: Status
+    code: str | None = None
+    message: str | None = None
+    remedy: str | None = None
+    asks_approval: bool = False
+
+
+class SourceRowOut(BaseModel):
+    source_id: str | None = None
+    source_name: str | None = None
+    status: Literal["unavailable"] = "unavailable"
+    code: str
+    message: str
+
+
+class ToolsetSummary(BaseModel):
+    available: int = 0
+    limited: int = 0
+    unavailable: int = 0
+
+
+class ToolsetOut(BaseModel):
+    engine: Engine
+    surface: Surface
+    checked_at: str
+    check: Check
+    code: str | None = None
+    message: str | None = None
+    evaluated_user_id: str | None = None
+    tools: list[ToolRowOut] = []
+    sources: list[SourceRowOut] = []
+    hidden_unavailable: int = 0
+    summary: ToolsetSummary = ToolsetSummary()
+
+
+def toolset_text(code: str, source_name: str | None = None) -> tuple[str, str]:
+    message, remedy = TOOLSET_TEXT.get(code, TOOLSET_TEXT["unknown"])
+    label = source_name or "this connection"
+    return message.format(source=label), remedy.format(source=label)
+
+
+def current_engine() -> str:
+    from app.chat.config import load_chat_config
+    from app.chat.kai_engine_files import is_engine_sandbox
+    from app.secrets import _state_dir
+
+    return "kai" if is_engine_sandbox(load_chat_config(_state_dir() / "instance.yaml")) else "docker"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _terminal(
+    engine: Engine, surface: Surface, check: Check, code: str | None, evaluated_user_id: str | None
+) -> ToolsetOut:
+    message = toolset_text(code)[0] if code else None
+    return ToolsetOut(
+        engine=engine,
+        surface=surface,
+        checked_at=_now(),
+        check=check,
+        code=code,
+        message=message,
+        evaluated_user_id=evaluated_user_id,
+    )
+
+
+def resolve_agent_toolset(
+    agent: dict[str, Any],
+    *,
+    evaluated_user_id: str,
+    surface: Surface,
+    viewer: str,
+    authority: Any = None,
+    engine: str | None = None,
+    include_evaluated_user: bool = False,
+) -> ToolsetOut:
+    shown_user = evaluated_user_id if include_evaluated_user else None
+    try:
+        resolved_engine = engine or current_engine()
+    except Exception:
+        logger.warning("tool check: could not tell which engine agent %s runs on", agent.get("id"), exc_info=True)
+        return _terminal("unknown", surface, "failed", "check_failed", shown_user)
+    if resolved_engine != "kai":
+        return _terminal(
+            "docker" if resolved_engine == "docker" else "unknown",
+            surface,
+            "not_supported",
+            "not_supported",
+            shown_user,
+        )
+    from app.auth.run_identity import AgentRunIdentityError
+
+    try:
+        out = _resolve_kai(agent, evaluated_user_id, surface, viewer, authority)
+    except AgentRunIdentityError as exc:
+        return _terminal("kai", surface, "failed", exc.code, shown_user)
+    except Exception:
+        logger.warning("tool check failed for agent %s", agent.get("id"), exc_info=True)
+        return _terminal("kai", surface, "failed", "check_failed", shown_user)
+    out.evaluated_user_id = shown_user
+    return out
+
+
+def _resolve_kai(agent: dict[str, Any], person_id: str, surface: Surface, viewer: str, authority: Any) -> ToolsetOut:
+    from app.api.mcp.tools_generator import http_members, passthrough_catalog, passthrough_mcp_tool
+    from app.api.mcp_policy import connection_scope_ids, passthrough_access_verdict, passthrough_forward_verdict
+    from app.auth.run_identity import KAI_ENGINE, diagnostic_authority, run_shape
+    from src.repositories import mcp_sources_repo, tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    agent_id = str(agent["id"])
+    if authority is None:
+        authority = diagnostic_authority(agent, person_id, run_shape(agent, person_id, KAI_ENGINE))
+    catalog = passthrough_catalog()
+    members = {row["tool_id"]: row for row in http_members(catalog, authority)}
+    sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
+    rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=False)
+    scope = connection_scope_ids(authority)
+
+    tools: list[ToolRowOut] = []
+    hidden = 0
+    for row in _candidates(rows, members, scope, authority):
+        source = sources.get(row["source_id"])
+        member = row["tool_id"] in members
+        status, code, asks_approval = _row_status(
+            row,
+            source,
+            authority,
+            agent_id,
+            surface,
+            member=member,
+            skipped=catalog.skipped.get(row["tool_id"]),
+            to_mcp_tool=passthrough_mcp_tool,
+            access_verdict=passthrough_access_verdict,
+            forward_verdict=passthrough_forward_verdict,
+        )
+        if not _disclosable(viewer, person_id, row, code, member):
+            hidden += 1
+            continue
+        source_name = (source or {}).get("name") or row["source_id"]
+        message, remedy = toolset_text(code, source_name) if code else (None, None)
+        tools.append(
+            ToolRowOut(
+                tool_id=row["tool_id"],
+                name=row["exposed_name"],
+                source_id=row["source_id"],
+                source_name=source_name,
+                mutating=bool(row.get("mutating")),
+                status=status,
+                code=code,
+                message=message,
+                remedy=remedy,
+                asks_approval=asks_approval,
+            )
+        )
+
+    source_rows, hidden_sources = _scope_source_rows(scope, rows, sources, viewer)
+    order = {"available": 0, "limited": 1, "unavailable": 2}
+    tools.sort(key=lambda t: (order[t.status], t.source_name.lower(), t.name))
+    summary = ToolsetSummary(
+        available=sum(1 for t in tools if t.status == "available"),
+        limited=sum(1 for t in tools if t.status == "limited"),
+        unavailable=sum(1 for t in tools if t.status == "unavailable"),
+    )
+    return ToolsetOut(
+        engine="kai",
+        surface=surface,
+        checked_at=_now(),
+        check="ok",
+        tools=tools,
+        sources=source_rows,
+        hidden_unavailable=hidden + hidden_sources,
+        summary=summary,
+    )
+
+
+def _candidates(
+    rows: list[dict[str, Any]],
+    members: dict[str, dict[str, Any]],
+    scope: frozenset | None,
+    authority: Any,
+) -> list[dict[str, Any]]:
+    if scope is not None:
+        return [row for row in rows if row["source_id"] in scope]
+    if not authority.user_id:
+        return []
+    if authority.is_admin:
+        return list(rows)
+    from app.auth.access import _user_group_ids
+    from src.repositories import tool_registry_repo
+
+    repo = tool_registry_repo()
+    group_ids = list(_user_group_ids(authority.user_id))
+    granted = {tool["tool_id"] for tool in repo.list_passthrough_for_groups(group_ids)}
+    out = []
+    for row in rows:
+        if row["tool_id"] in members or row["tool_id"] in granted:
+            out.append(row)
+        elif not row.get("enabled", True) and repo.is_granted_to_groups(row["tool_id"], group_ids):
+            out.append(row)
+    return out
+
+
+def _row_status(
+    row: dict[str, Any],
+    source: dict[str, Any] | None,
+    authority: Any,
+    agent_id: str,
+    surface: Surface,
+    *,
+    member: bool,
+    skipped: str | None,
+    to_mcp_tool: Any,
+    access_verdict: Any,
+    forward_verdict: Any,
+) -> tuple[Status, str | None, bool]:
+    if not member:
+        return "unavailable", _unavailable_code(row, source, authority, skipped, access_verdict), False
+    refusal = access_verdict(row, authority) or forward_verdict(row, source, authority, agent_id)
+    if refusal is not None:
+        return "limited", refusal.code, False
+    if to_mcp_tool(row).annotations.read_only_hint:
+        return "available", None, False
+    if surface != "api":
+        return "available", None, True
+    from app.chat.tool_approvals import approved_grant_key_for_frame, tool_approval_keys_for_frame
+
+    frame = f"mcp__host__{row['exposed_name']}"
+    if approved_grant_key_for_frame(frame, agent_id, engine=True) is not None:
+        return "available", None, False
+    if not tool_approval_keys_for_frame(frame, agent_id, engine=True):
+        return "limited", "approval_ambiguous", False
+    return "limited", "approval_required", False
+
+
+def _unavailable_code(
+    row: dict[str, Any], source: dict[str, Any] | None, authority: Any, skipped: str | None, access_verdict: Any
+) -> str:
+    if source is None:
+        return "source_missing"
+    if not source.get("enabled", True):
+        return "source_disabled"
+    if not row.get("enabled", True):
+        return "tool_disabled"
+    refusal = access_verdict(row, authority, include_mutating=False)
+    if refusal is not None:
+        return refusal.code
+    driver_code = _driver_listing_code(row, source, authority)
+    if driver_code:
+        return driver_code
+    if skipped:
+        return skipped
+    logger.warning("tool check: tool %s is neither served nor explained", row.get("tool_id"))
+    return "unknown"
+
+
+def _driver_listing_code(row: dict[str, Any], source: dict[str, Any], authority: Any) -> str | None:
+    from app.api.mcp_policy import sign_in_plan, user_may_use_tool
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    if not authority.driven_by_non_owner:
+        return None
+    try:
+        user_id, uses_driver_login = sign_in_plan(source, authority)
+    except AgentCredentialUnavailable:
+        return "sign_in_unavailable"
+    if user_id is None:
+        return "owner_only"
+    if uses_driver_login and not user_may_use_tool(row, user_id):
+        return "no_grant_for_you"
+    return None
+
+
+def _disclosable(viewer: str, person_id: str, row: dict[str, Any], code: str | None, member: bool) -> bool:
+    if viewer in ("owner", "admin") or member:
+        return True
+    if code in OWNER_ONLY_CODES:
+        return False
+    from app.api.mcp_policy import mcp_source_is_visible_to, user_may_use_tool
+
+    return mcp_source_is_visible_to(person_id, row["source_id"]) and user_may_use_tool(row, person_id)
+
+
+def _scope_source_rows(
+    scope: frozenset | None, rows: list[dict[str, Any]], sources: dict[str, dict[str, Any]], viewer: str
+) -> tuple[list[SourceRowOut], int]:
+    if not scope:
+        return [], 0
+    with_tools = {row["source_id"] for row in rows}
+    out: list[SourceRowOut] = []
+    hidden = 0
+    for source_id in sorted(scope):
+        source = sources.get(source_id)
+        if source is not None and source_id in with_tools:
+            continue
+        if viewer not in ("owner", "admin"):
+            hidden += 1
+            continue
+        code = "source_missing" if source is None else "no_tools_registered"
+        name = (source or {}).get("name")
+        out.append(SourceRowOut(source_id=source_id, source_name=name, code=code, message=toolset_text(code, name)[0]))
+    return out, hidden
