@@ -92,7 +92,7 @@ then works through items one at a time, clearing its notebook between items.
 
 ## Run it
 
-From your main Agnes checkout:
+From your main Agnes checkout (keep the Mac awake while it runs, e.g. `caffeinate -i` in another terminal):
 
 ```bash
 git fetch origin claude/memory-bench-spike
@@ -114,7 +114,22 @@ Notes:
 
 ## Time and cost
 
-<!-- measured -->
+Measured on 2026-10-08 on an M-series MacBook running the `regression` tier (pool of 2 notebooks), with other Docker
+workloads on the same machine. Instance-side figures are the per-user `llm_calls` ledger deltas the report prints.
+
+| Phase | Volume | Time per unit | Cost |
+|---|---|---|---|
+| `b1` ingest | 19 LoCoMo + 44 LongMemEval relayed sessions | mean 19 s (LoCoMo) / 61 s (LongMemEval), p90 131 s | $10.83 ($0.14–0.19 per turn) |
+| `b1i` ingest | the same 63 sessions | mean 65 s, p90 175 s | $11.65 (about $0.18 per turn) |
+| `b1e2e` | 25 LoCoMo + 26 LongMemEval questions (63 attempts with retries) | — | $7.45 (about $0.12 per attempt) |
+| answers, judges, diagnosis | 229 questions × 6 arms | 8 parallel calls | about $22, of which `a1` on LoCoMo is about $12.40 |
+| **Whole tier** | | **about 1.5–2 h of wall time** | **about $52** |
+
+`stack.sh up` takes about 5 minutes once `kai-sandbox:bench` and the pnpm store are cached; the first time on a
+machine it builds the sandbox image, about 15–20 minutes. Keep the machine awake for the whole run: a run that spans
+sleep stalls, and relays that time out during it fail their item. A rerun of `all` re-ingests failed items and keeps
+the rest. Under heavy load from other containers, sandboxes miss their liveness ping; each relay is retried twice
+with backoff, and a reaper removes sandboxes the engine leaves running past the relay timeout.
 
 ## Tear down
 
