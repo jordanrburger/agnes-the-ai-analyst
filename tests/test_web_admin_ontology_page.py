@@ -94,12 +94,6 @@ def test_template_extends_admin_page_base():
     assert '{% extends "base_admin_page.html" %}' in _TEMPLATE_SRC
 
 
-def test_template_save_is_the_only_write_comment_present():
-    """Documentation smoke check: the Save-only-write invariant is stated in
-    the template itself, not just in code review memory."""
-    assert "Save is the only write" in _TEMPLATE_SRC
-
-
 # ---------------------------------------------------------------------------
 # Section 3 (relationship types) — a description field, mirroring entity types
 # ---------------------------------------------------------------------------

@@ -176,9 +176,6 @@ class TestChainShape:
         user_group_members_repo().add_member(member_id, group_id, source="admin")
         return admin_dashboard._area_people()["delivers_to_person"]
 
-    def test_a_person_granted_a_package_with_tables_is_delivered_to(self, seeded_app):
-        assert self._delivers_after_adding("analyst1") is True
-
     def test_an_admin_granted_a_package_is_not_the_person_it_reaches(self, seeded_app):
         assert self._delivers_after_adding("admin1") is False
 

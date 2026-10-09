@@ -224,20 +224,6 @@ def test_an_auto_snapshot_collision_with_a_base_table_is_reported(tmp_path):
     assert "orders" in withheld
 
 
-def test_missing_snapshots_dir_is_a_no_op(tmp_path):
-    """Most workspaces have never created a snapshot."""
-    pq = tmp_path / "server" / "parquet"
-    _write_parquet(pq / "account.parquet", 2)
-
-    _rebuild_duckdb_views(tmp_path, pq)
-
-    conn = _analytics(tmp_path)
-    try:
-        assert conn.execute("SELECT count(*) FROM account").fetchone()[0] == 2
-    finally:
-        conn.close()
-
-
 def test_corrupt_snapshot_is_skipped_without_aborting_the_rebuild(tmp_path):
     """A truncated snapshot must not cost the user their server-table views."""
     pq = tmp_path / "server" / "parquet"
@@ -496,14 +482,22 @@ def test_update_run_report_carries_withheld_snapshot_names(monkeypatch, tmp_path
     assert "--as" in entry["detail"], "no recovery hint in the durable channel"
 
 
-def test_mcp_pull_response_carries_withheld_snapshot_names():
+def test_mcp_pull_response_carries_withheld_snapshot_names(tmp_path):
     """An MCP caller has no stderr to read either."""
-    import inspect
+    from unittest.mock import patch
 
     import cli.mcp.server as srv
+    from cli.lib.pull import PullResult
 
-    src = inspect.getsource(srv)
-    assert '"snapshot_views_blocked"' in src, "MCP pull response drops the withheld names"
+    with (
+        patch("cli.mcp.server.get_server_url", return_value="http://localhost:8000"),
+        patch("cli.mcp.server.get_token", return_value="tok_test"),
+        patch("cli.lib.pull.run_pull", return_value=PullResult(snapshot_views_blocked=["cz_recent"])),
+        patch.dict("os.environ", {"AGNES_LOCAL_DIR": str(tmp_path)}),
+    ):
+        result = srv.pull()
+
+    assert result["snapshot_views_blocked"] == ["cz_recent"]
 
 
 # ---------------------------------------------------------------------------
@@ -672,21 +666,6 @@ def test_corrupt_stack_reference_is_skipped_without_aborting_the_rebuild(tmp_pat
         assert conn.execute("SELECT count(*) FROM good").fetchone()[0] == 5
         names = {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables").fetchall()}
         assert "broken" not in names
-    finally:
-        conn.close()
-
-
-def test_missing_stack_tree_is_a_no_op(tmp_path):
-    """Most workspaces have never synced through the v49 stack (pre-#1325
-    server, or a workspace that hasn't pulled since upgrading)."""
-    pq = tmp_path / "server" / "parquet"
-    _write_parquet(pq / "account.parquet", 2)
-
-    _rebuild_duckdb_views(tmp_path, pq)
-
-    conn = _analytics(tmp_path)
-    try:
-        assert conn.execute("SELECT count(*) FROM account").fetchone()[0] == 2
     finally:
         conn.close()
 

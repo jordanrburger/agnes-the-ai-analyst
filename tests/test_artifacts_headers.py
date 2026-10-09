@@ -420,10 +420,18 @@ def test_every_other_reader_route_still_refuses_the_main_origin(reader_client):
         assert _fx.MAIN_URL not in _frame_ancestors(csp), path
 
 
-def test_embed_gate_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/embed-gate.js")
+@pytest.mark.parametrize(
+    ("name", "marker"),
+    [
+        pytest.param("embed-gate", "postMessage", id="embed-gate"),
+        pytest.param("visual-diff", "agnes-embed-scroll-to", id="visual-diff"),
+        pytest.param("embed-diff", "agnes-embed-diff", id="embed-diff"),
+    ],
+)
+def test_reader_static_script_is_served(reader_client, name, marker):
+    response = reader_client.get(f"/_static/{name}.js")
     assert response.status_code == 200
-    assert "postMessage" in response.text
+    assert marker in response.text
 
 
 # ---------------------------------------------------------------------------
@@ -530,18 +538,6 @@ def test_review_frame_vs_too_large_to_compare_still_scrolls_together(reader_clie
     body = reader_client.get(f"/p/{SHARE}/review/frame?v=2&vs=1").text
     assert "agnes-embed-diff" not in body.replace("embed-diff.js", "")
     assert '<script src="/_static/embed-diff.js"></script>' in body
-
-
-def test_visual_diff_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/visual-diff.js")
-    assert response.status_code == 200
-    assert "agnes-embed-scroll-to" in response.text
-
-
-def test_embed_diff_script_is_allowlisted(reader_client):
-    response = reader_client.get("/_static/embed-diff.js")
-    assert response.status_code == 200
-    assert "agnes-embed-diff" in response.text
 
 
 # ---------------------------------------------------------------------------

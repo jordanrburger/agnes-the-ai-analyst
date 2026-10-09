@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 
 import pytest
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
 
 def _skip_unless_pg(state_backend) -> None:
     if state_backend != "pg":

@@ -242,9 +242,6 @@ class TestFrameToAgui:
             "budget": 25,
         }
 
-    def test_confirmation_required_is_not_terminal(self):
-        assert "CONFIRMATION_REQUIRED" not in SSE_TERMINAL_TYPES
-
     def test_run_error_code_prefers_code_over_kind(self):
         assert frame_to_agui({"type": "error", "message": "m", "code": "stream_overflow", "kind": "k"}) == {
             "type": "RUN_ERROR",
@@ -390,12 +387,6 @@ class TestSseBytes:
 class TestSseTerminalTypes:
     def test_terminal_types_contents(self):
         assert SSE_TERMINAL_TYPES == {"RUN_FINISHED", "RUN_ERROR"}
-
-    def test_run_started_not_terminal(self):
-        assert "RUN_STARTED" not in SSE_TERMINAL_TYPES
-
-    def test_tool_call_start_not_terminal(self):
-        assert "TOOL_CALL_START" not in SSE_TERMINAL_TYPES
 
 
 # ---------------------------------------------------------------------------

@@ -19,8 +19,11 @@ no second ``<a>`` anywhere, which this file also pins directly (one
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
-from jinja2 import Environment
+import pytest
+
+from app.auth import access
 
 ROOT = Path(__file__).resolve().parents[1]
 RAIL_TEMPLATE = ROOT / "app/web/templates/_app_rail.html"
@@ -228,47 +231,30 @@ class TestTriggerPresentOnlyInTopbarMode:
 
 
 class TestActiveStateSurvivesHiding:
-    """Requirement 3: the trigger must show "you are here" for /chats,
-    /agents and /how-it-works once the real rows are tucked away — rendered server-side from
-    the same `_path` / `_on_agents` checks those rows already use, pinned
-    against the REAL template expression so the two cannot drift apart."""
+    @pytest.mark.parametrize(
+        ("path", "active"),
+        [
+            pytest.param("/chats", True, id="chats"),
+            pytest.param("/agents", True, id="agents"),
+            pytest.param("/agents/schedules", True, id="agents_subpaths"),
+            pytest.param("/library", False, id="not_active_elsewhere"),
+        ],
+    )
+    def test_trigger_is_on_for_the_tucked_destinations(self, seeded_app, monkeypatch, path, active):
+        monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+        seeded_app["client"].app.state.chat_config = SimpleNamespace(enabled=True)
 
-    EXPECTED_EXPR = "{% if _path.startswith('/chats') or _on_agents %} on{% endif %}"
+        resp = seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
 
-    def test_template_uses_this_exact_expression(self):
-        src = RAIL_TEMPLATE.read_text()
-        assert self.EXPECTED_EXPR in src, (
-            "the trigger's active-state expression in _app_rail.html changed — "
-            "update EXPECTED_EXPR here to match, deliberately"
-        )
-
-    def _render_class(self, **ctx) -> str:
-        env = Environment()
-        tmpl = env.from_string("rail-i rail-overflow-toggle" + self.EXPECTED_EXPR)
-        return tmpl.render(**ctx)
-
-    def test_active_on_chats(self):
-        cls = self._render_class(_path="/chats", _on_agents=False)
-        assert "on" in cls.split()
-
-    def test_active_on_chats_subpaths(self):
-        cls = self._render_class(_path="/chats/123", _on_agents=False)
-        assert "on" in cls.split()
-
-    def test_active_on_agents(self):
-        cls = self._render_class(_path="/agents", _on_agents=True)
-        assert "on" in cls.split()
-
-    def test_not_active_elsewhere(self):
-        cls = self._render_class(_path="/library", _on_agents=False)
-        assert "on" not in cls.split()
+        assert resp.status_code == 200, resp.text
+        tag = re.search(r'<button\b[^>]*id="rail-overflow-toggle"[^>]*>', resp.text)
+        assert tag, "the overflow trigger did not render"
+        classes = re.search(r'class="([^"]*)"', tag.group(0)).group(1).split()
+        assert ("on" in classes) is active
 
 
 class TestReusesSharedPopoverImplementation:
     """No second click/Escape/outside-click implementation."""
-
-    def test_module_exists(self):
-        assert RAIL_JS.exists(), "expected app/web/static/js/rail_topbar_overflow.js"
 
     def test_self_guards_on_topbar_being_active(self):
         src = RAIL_JS.read_text()

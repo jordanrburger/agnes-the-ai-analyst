@@ -102,11 +102,33 @@ class TestClearPendingForDocument:
         }
         clear_pending_for_document(document)  # must not raise
 
-    def test_unresolvable_dataset_is_a_noop_not_an_error(self, system_db):
-        # No table_registry row matches "ghost" — must not raise.
+    def _pg_path_clears(self, monkeypatch):
+        import src.repositories as repos
+
+        real = repos.table_registry_repo()
+        cleared = []
+
+        class _Recording:
+            def __getattr__(self, attr):
+                return getattr(real, attr)
+
+            def clear_semantic_draft_pending(self, table_id):
+                cleared.append(table_id)
+
+        recording = _Recording()
+        monkeypatch.setattr(repos, "use_pg", lambda: True)
+        monkeypatch.setattr(repos, "table_registry_repo", lambda: recording)
+        return cleared
+
+    def test_unresolvable_dataset_is_a_noop_not_an_error(self, system_db, monkeypatch):
+        self._register("orders")
+        cleared = self._pg_path_clears(monkeypatch)
         clear_pending_for_document(
             {"semantic_model": [{"name": "m", "datasets": [{"name": "ghost", "source": "ghost"}]}]}
         )
+        assert cleared == []
 
-    def test_empty_document_is_a_noop_not_an_error(self, system_db):
+    def test_empty_document_is_a_noop_not_an_error(self, system_db, monkeypatch):
+        cleared = self._pg_path_clears(monkeypatch)
         clear_pending_for_document({})
+        assert cleared == []

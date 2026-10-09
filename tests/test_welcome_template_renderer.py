@@ -277,52 +277,30 @@ _N = 200_000  # a repetition COUNT, not a character count -- most of the
 
 
 class TestSanitizeBannerHtmlIsLinear:
-    def test_many_unclosed_script_tags_stay_linear(self):
+    @pytest.mark.parametrize(
+        ("hostile", "expected"),
+        [
+            pytest.param("<script " * _N, "<script " * _N, id="many_unclosed_script_tags"),
+            pytest.param("<iframe " * _N, "<iframe " * _N, id="many_unclosed_iframe_tags"),
+            pytest.param(
+                "<script " * _N + "<script>evil()</script>tail",
+                "tail",
+                id="real_script_tag_after_many_unclosed_ones_is_still_caught",
+            ),
+            pytest.param(" " * _N, " " * _N, id="long_whitespace_run_with_no_on_event"),
+            pytest.param(
+                " " * _N + " onclick=x tail",
+                " tail",
+                id="real_event_handler_after_long_whitespace_run_is_still_caught",
+            ),
+        ],
+    )
+    def test_stays_linear(self, hostile, expected):
         started = time.monotonic()
-        result = _sanitize_banner_html("<script " * _N)
+        result = _sanitize_banner_html(hostile)
         elapsed = time.monotonic() - started
         assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == "<script " * _N
-
-    def test_many_unclosed_iframe_tags_stay_linear(self):
-        started = time.monotonic()
-        result = _sanitize_banner_html("<iframe " * _N)
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == "<iframe " * _N
-
-    def test_a_real_script_tag_after_many_unclosed_ones_is_still_caught_and_stays_linear(self):
-        # The first unclosed "<script " has no tag-nesting awareness, so its
-        # own (lazy, DOTALL) body extends all the way to the ONE real
-        # "</script>" at the very end, swallowing the real tag along with
-        # everything before it -- same as the old regex, confirmed at small
-        # scale. Not a design endorsement, just the behaviour to preserve.
-        started = time.monotonic()
-        result = _sanitize_banner_html("<script " * _N + "<script>evil()</script>tail")
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == "tail"
-
-    def test_a_long_run_of_whitespace_with_no_on_event_anywhere_stays_linear(self):
-        # `\s+on\w+...`'s OWN leading `\s+`, not just the `\w+` after "on":
-        # a long run of whitespace that never leads to "on" makes `.search()`
-        # retry the backtrack at every starting position within the run
-        # before giving up on each one -- quadratic, independent of `\w+`.
-        started = time.monotonic()
-        result = _sanitize_banner_html(" " * _N)
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == " " * _N
-
-    def test_a_real_event_handler_after_a_long_run_of_whitespace_is_still_caught_and_stays_linear(self):
-        # The N leading spaces and the pattern's own leading space are ONE
-        # continuous run, so `\s+` (greedy) consumes all of it in a single
-        # match together with "onclick=x" -- confirmed at small scale.
-        started = time.monotonic()
-        result = _sanitize_banner_html(" " * _N + " onclick=x tail")
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == " tail"
+        assert result == expected
 
 
 # ---------------------------------------------------------------------------

@@ -69,71 +69,27 @@ def test_flag_defaults_on_out_of_the_box(flag_env):
 class TestRouterLevelGuard:
     """`AGNES_AGENT_PROFILES_ENABLED=0` closes every agent router at once."""
 
-    def test_agents_admin_router(self, flag_env, monkeypatch):
+    @pytest.mark.parametrize(
+        ("method", "path_template", "body"),
+        [
+            pytest.param("GET", "/api/v1/agents", None, id="agents_admin_router"),
+            pytest.param("POST", "/api/v1/agents/{slug}/responses", {"input": "hi"}, id="agent_runtime_router"),
+            pytest.param("GET", "/api/v1/agents/{slug}/usage", None, id="agent_runtime_usage_route"),
+            pytest.param("POST", "/api/v1/agents/{slug}/sessions", {}, id="agent_sessions_router"),
+            pytest.param("GET", "/api/v1/sessions/{session_id}", None, id="agent_sessions_router_session_scoped_route"),
+            pytest.param("GET", "/api/v1/agents/{slug}/webhooks", None, id="agent_webhooks_router"),
+            pytest.param(
+                "POST", "/api/v1/sessions/{session_id}/memories", {"content": "remember this"}, id="agent_memory_router"
+            ),
+        ],
+    )
+    def test_router_is_closed_by_the_kill_switch(self, flag_env, monkeypatch, method, path_template, body):
         monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
         c = flag_env["client"]
-        resp = c.get("/api/v1/agents", headers=_auth(flag_env["owner_token"]))
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_runtime_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.post(
-            f"/api/v1/agents/{flag_env['slug']}/responses",
-            json={"input": "hi"},
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_runtime_usage_route(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.get(
-            f"/api/v1/agents/{flag_env['slug']}/usage",
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_sessions_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.post(
-            f"/api/v1/agents/{flag_env['slug']}/sessions",
-            json={},
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_sessions_router_session_scoped_route(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.get(
-            f"/api/v1/sessions/{flag_env['session_id']}",
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_webhooks_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.get(
-            f"/api/v1/agents/{flag_env['slug']}/webhooks",
-            headers=_auth(flag_env["owner_token"]),
-        )
-        assert resp.status_code == 403
-        assert resp.json()["detail"] == {"kind": "agent_profiles_disabled"}
-
-    def test_agent_memory_router(self, flag_env, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        c = flag_env["client"]
-        resp = c.post(
-            f"/api/v1/sessions/{flag_env['session_id']}/memories",
-            json={"content": "remember this"},
+        resp = c.request(
+            method,
+            path_template.format(slug=flag_env["slug"], session_id=flag_env["session_id"]),
+            json=body,
             headers=_auth(flag_env["owner_token"]),
         )
         assert resp.status_code == 403

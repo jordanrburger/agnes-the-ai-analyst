@@ -1720,7 +1720,10 @@ def test_maybe_continue_facts_extraction_is_a_noop_for_other_kinds(monkeypatch):
         "connectors.sharepoint.facts_extraction.maybe_continue_pass", lambda *a, **kw: touched.append(True)
     )
 
-    runtime_mod._maybe_continue_facts_extraction({"id": "job-1", "kind": "data-refresh"}, {"interrupted": True})
+    runtime_mod._maybe_continue_facts_extraction(
+        {"id": "job-1", "kind": "data-refresh", "payload_json": {"connection_id": "conn-1"}}, {"interrupted": True}
+    )
+    assert touched == []
 
 
 # corpus-extraction-shard also owns a row (2026-09-03 auto-parallel-crawl

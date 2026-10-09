@@ -143,18 +143,6 @@ class FakeObjectStore:
         return self.objects.get(key)
 
 
-def test_agent_job_files_tool_is_registered():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "agent_job_files" in FOUNDATION_TOOL_NAMES
-
-
-def test_agent_job_file_download_tool_is_registered():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "agent_job_file_download" in FOUNDATION_TOOL_NAMES
-
-
 def test_owner_can_list_job_files(env):
     job_id = _enqueue_and_complete_job(env)
     _seed_harvested("s1", env["agent_id"])

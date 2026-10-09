@@ -1705,12 +1705,6 @@ class TestReadPluginsRemoteStringSource:
         msg = " ".join(r.getMessage() for r in caplog.records)
         assert "escapes the marketplace clone" in msg
 
-    def test_dict_source_survives_ingest(self, clean_env):
-        from src.marketplace import read_plugins
-
-        self._write_manifest([{"name": "ext", "source": {"source": "github", "repo": "acme/ext"}}])
-        assert [p["name"] for p in read_plugins("shapemkt")] == ["ext"]
-
 
 class TestExternalPluginSourceClassifier:
     """``is_external_plugin_source`` decides catalog-entry vs rejection, so its

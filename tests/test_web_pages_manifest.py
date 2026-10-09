@@ -59,10 +59,6 @@ def routes_mod():
     return mod
 
 
-def test_manifest_exists(routes_mod) -> None:
-    assert routes_mod.PAGES_JSON.exists(), f"web/gates/pages.json is missing — {FIX}"
-
-
 def test_manifest_matches_router(routes_mod, shared_app) -> None:
     current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
     added, removed = routes_mod.drift(

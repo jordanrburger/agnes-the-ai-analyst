@@ -232,11 +232,15 @@ def test_mark_journey_swallows_failures(monkeypatch):
     mark_journey("analyst1", stack_setup_done=True)
 
 
-def test_no_user_is_a_no_op():
+def test_no_user_is_a_no_op(monkeypatch):
+    import src.repositories as repos
     from app.services.journey import mark_journey
 
+    calls = []
+    monkeypatch.setattr(repos, "user_journey_repo", lambda: calls.append("repo"))
     mark_journey(None, stack_setup_done=True)
     mark_journey("", stack_setup_done=True)
+    assert calls == []
 
 
 # --- "Create your first agent" (v116) -------------------------------------

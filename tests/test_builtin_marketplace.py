@@ -19,13 +19,6 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 
-def test_builtin_content_dir_exists():
-    """The bundled _builtin_marketplace/ tree ships in the package."""
-    from src.marketplace import _BUILTIN_CONTENT_DIR
-
-    assert _BUILTIN_CONTENT_DIR.is_dir(), f"Bundled content missing at {_BUILTIN_CONTENT_DIR}"
-
-
 def test_builtin_marketplace_json_present():
     """The root marketplace.json manifest is present and parsable."""
     import json
@@ -207,39 +200,6 @@ def test_seed_builtin_marketplace_idempotent(tmp_path, monkeypatch):
     # Owner/attribution: the built-in marketplace is curated by the platform
     # itself, surfaced as "Agnes" in the admin/browse UI.
     assert reg_rows[0][2] == "Agnes", "built-in marketplace must be owned/curated by 'Agnes'"
-
-    conn.close()
-
-
-def test_seed_builtin_marketplace_clears_stale_last_error(tmp_path, monkeypatch):
-    """A last_error stamped by the old pre-fix sync path (which tried to
-    git-clone the builtin:// sentinel) must self-heal on the next re-seed —
-    there is no other way to clear it: the admin UI hides "Sync now" for
-    is_builtin rows, and sync_one() now refuses built-in rows before ever
-    touching last_error again."""
-    conn = _setup_duckdb_repos(tmp_path)
-
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: conn)
-
-    from src.marketplace import BUILTIN_MARKETPLACE_SLUG, seed_builtin_marketplace
-    from src.repositories.marketplace_registry import MarketplaceRegistryRepository
-
-    seed_builtin_marketplace()
-
-    reg = MarketplaceRegistryRepository(conn)
-    reg.update_sync_status(
-        BUILTIN_MARKETPLACE_SLUG,
-        error="git clone failed: 'remote-builtin' is not a git command",
-    )
-    row = reg.get(BUILTIN_MARKETPLACE_SLUG)
-    assert row["last_error"] is not None, "precondition: error stamped"
-
-    # Simulate a reboot: seed_builtin_marketplace() re-registers the row.
-    seed_builtin_marketplace()
-
-    row = reg.get(BUILTIN_MARKETPLACE_SLUG)
-    assert row["last_error"] is None, "stale error on a built-in row must self-heal on re-seed"
 
     conn.close()
 

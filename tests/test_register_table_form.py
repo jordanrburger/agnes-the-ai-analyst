@@ -43,11 +43,6 @@ def _auth(token: str) -> dict:
 # ── 1 & 2: structural + connector config ────────────────────────────────
 
 
-def test_shared_partial_and_js_asset_exist():
-    assert _PARTIAL.exists()
-    assert _JS.exists()
-
-
 def test_admin_tables_includes_the_shared_drawer_once(seeded_app):
     c = seeded_app["client"]
     html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text

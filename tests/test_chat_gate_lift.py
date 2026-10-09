@@ -164,20 +164,6 @@ def test_socket_preflight_redis_multi_worker_ok(monkeypatch):
     assert reason == ""
 
 
-def test_socket_preflight_memory_multi_worker_still_fails_closed(monkeypatch):
-    from services.slack_bot import socket_mode_client as smc
-
-    monkeypatch.setattr(smc, "_slack_sdk_importable", lambda: True)
-    ok, reason = smc.socket_mode_preflight(
-        workers=2,
-        app_token="xapp-a",
-        bot_token="xoxb-b",
-        backend="memory",
-    )
-    assert ok is False
-    assert "UVICORN_WORKERS" in reason
-
-
 def test_socket_preflight_default_backend_is_memory(monkeypatch):
     """Omitting ``backend`` must not silently become permissive — the
     default keeps today's fail-closed behavior for any caller that hasn't

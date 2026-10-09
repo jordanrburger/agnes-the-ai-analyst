@@ -788,10 +788,17 @@ def test_facts_extraction_is_not_validated_as_a_jinja_template():
     literal system text. Validating it AS a template would reject a
     legitimate prompt: the output-format rules contain `{"id": ...}` braces
     a Jinja parser reads as syntax."""
+    from fastapi import HTTPException
+
     from app.api.prompts import _validate_template
 
+    content = 'Return {{"id": x} and {% not-a-tag per line.'
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_template("welcome", content)
+    assert exc_info.value.status_code == 400
+
     # No exception: a prompt full of JSON braces is legal content here.
-    _validate_template("facts-extraction", 'Emit {"id": "x", "type": "y"} per line.')
+    assert _validate_template("facts-extraction", content) is None
 
 
 def test_facts_extraction_prompt_is_not_git_bindable():

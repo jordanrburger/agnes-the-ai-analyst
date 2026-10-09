@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.utils import get_store_dir
 from src.db import close_system_db, get_system_db
+from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
 from src.repositories.users import UserRepository
 
 
@@ -2602,11 +2603,10 @@ class TestQuota:
 
 
 class TestQuarantineGates:
-    def test_owner_cannot_delete_quarantined(self, web_client):
-        """Owner trying to DELETE their own quarantined (blocked_llm)
-        entity must be refused — admin investigates first."""
+    @pytest.mark.parametrize("status", BLOCKING_SUBMISSION_STATUSES)
+    def test_owner_cannot_delete_quarantined(self, web_client, status):
         user_id, user_cookies = _create_user(web_client, "u@x.com")
-        entity_id, _sub_id = _seed_quarantined_entity(user_id, "u@x.com", "q1")
+        entity_id, _sub_id = _seed_quarantined_entity(user_id, "u@x.com", "q1", status=status)
 
         r = web_client.delete(
             f"/api/store/entities/{entity_id}",
@@ -3693,25 +3693,6 @@ class TestListPageFilterDropdowns:
         assert "js/components/ds_dropdown.js" in r.text
 
 
-def test_the_withdrawal_gate_reads_the_shared_status_list():
-    """Devin Review on #1263: two copies of "review rejected it" would drift.
-
-    `_entity_review_blocked` and `user_store_installs.list_for_user` both
-    decide from `BLOCKING_SUBMISSION_STATUSES`; the withdrawal gate must not
-    keep its own.
-    """
-    import inspect
-
-    from app.api import store
-    from src.repositories.store_submissions import BLOCKING_SUBMISSION_STATUSES
-
-    # One function answers it now, and both the endpoint and the detail page
-    # call it — see `entity_has_adverse_verdict`.
-    assert "BLOCKING_SUBMISSION_STATUSES" in inspect.getsource(store.entity_has_adverse_verdict)
-    assert "entity_has_adverse_verdict(" in inspect.getsource(store.delete_entity)
-    assert "blocked_llm" in BLOCKING_SUBMISSION_STATUSES
-
-
 class TestTheArchiveButtonAgreesWithTheEndpoint:
     """Devin Review on #1263: the API allowed the withdrawal, the page did not.
 
@@ -4338,8 +4319,7 @@ class TestFleaPluginDetailNameGoesThroughStoreDisplayName:
     end-to-end today: `store_entities.title` is NOT NULL and real archiving
     (`StoreEntitiesRepository.archive`) only ever renames `name`, never
     `title` — so this is a source-level regression pin on the template
-    itself, the same shape as `TestTheCorpusFilePreviewNoteNamesTheTotal`
-    above for the same reason (the call site is worth pinning regardless of
+    itself (the call site is worth pinning regardless of
     whether today's schema can currently produce a dirty value)."""
 
     def test_title_block_and_hero_both_apply_the_filter(self):

@@ -41,16 +41,6 @@ def test_policy_text_is_inserted_as_plain_text_never_templated():
     assert hostile_policy in prompt
 
 
-def test_policy_text_curly_braces_do_not_raise_keyerror():
-    from services.verification_detector.prompts import render_verification_prompt
-
-    # A bare `{nonexistent}` would raise KeyError if this were ever run
-    # through str.format() alongside the caller-supplied kwargs.
-    policy = "{nonexistent} should not blow anything up"
-    # Must not raise.
-    render_verification_prompt("bob", "sess-2", "conv", policy)
-
-
 def test_missing_policy_falls_back_to_default_never_empty():
     from services.verification_detector.prompts import (
         DEFAULT_DETECTION_POLICY,

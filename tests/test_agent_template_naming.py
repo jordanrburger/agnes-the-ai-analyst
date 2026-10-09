@@ -74,16 +74,19 @@ class TestRailCapabilityPicker:
 class TestContractUnchanged:
     """The rename must not have leaked past the display layer."""
 
-    def test_grant_projection_relabels_without_renaming_the_kind(self):
+    def test_grant_projection_relabels_without_renaming_the_kind(self, monkeypatch):
         """`/admin/access` groups by the raw `type`; only the heading changed."""
-        import inspect
-
         import app.resource_types as rt
 
-        body = inspect.getsource(rt)
-        assert '"agent": "Agent Templates"' in body
-        # The dict is still KEYED on the wire value.
-        assert '"agent":' in body
+        class _Repo:
+            def list(self, **kwargs):
+                return [{"id": "e1", "type": "agent", "name": "x"}], 1
+
+        monkeypatch.setattr("src.repositories.store_entities_repo", lambda: _Repo())
+        (block,) = rt._store_entity_blocks()
+        assert block["id"] == "store_agent"
+        assert block["name"] == "Agent Templates"
+        assert [item["resource_id"] for item in block["items"]] == ["e1"]
 
     def test_bundle_description_mentions_templates(self):
         from src.marketplace_filter import BUNDLE_DESCRIPTION

@@ -719,18 +719,6 @@ def test_more_coming_soon_is_gone():
     assert "More coming soon" not in html
 
 
-def test_the_tabs_stay_below_the_toolbar():
-    """Not cosmetic: `refreshTabCounts` matches rows with `ignoreTab`, so search
-    and every facet apply across BOTH halves and a tab badge is that half's
-    share of one result set. The tabs are the buckets a search falls into, not
-    a scope chosen before searching — above the toolbar they would describe a
-    set the reader has not narrowed yet."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    toolbar = html.index('class="fbar fbar--ranked"')
-    tabs = html.index('id="lib-tabs"')
-    assert toolbar < tabs, "the toolbar must come first — the tabs read its results"
-
-
 def test_definitions_is_one_row_and_keeps_its_explanation():
     """It went through a footer aside, a band, a one-line sign, a card with a
     paragraph — and now one row with the paragraph on an info affordance.

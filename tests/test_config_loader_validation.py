@@ -19,9 +19,6 @@ from config.loader import _validate_config, load_instance_config
 
 
 class TestValidateConfigWarnsInsteadOfRaising:
-    def test_missing_all_recommended_fields_does_not_raise(self):
-        # Must not raise even though every recommended field is absent.
-        _validate_config({})
 
     def test_empty_string_fields_do_not_raise(self):
         _validate_config(

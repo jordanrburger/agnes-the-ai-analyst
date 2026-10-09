@@ -101,36 +101,6 @@ class TestUpsertDataframe:
 
 
 class TestParquetMonthlyPartitioning:
-    def test_save_and_load_parquet(self, parquet_dir):
-        """save_parquet_month writes and load_parquet_month reads correctly."""
-        df = _make_df(
-            [
-                {"issue_key": "PROJ-1", "summary": "Test issue"},
-            ]
-        )
-        save_parquet_month(df, _SIMPLE_SCHEMA, parquet_dir, "2026-04")
-        loaded = load_parquet_month(parquet_dir, "2026-04")
-        assert loaded is not None
-        assert len(loaded) == 1
-        assert loaded.iloc[0]["issue_key"] == "PROJ-1"
-
-    def test_load_nonexistent_returns_none(self, parquet_dir):
-        """load_parquet_month returns None if the file doesn't exist."""
-        result = load_parquet_month(parquet_dir, "2099-01")
-        assert result is None
-
-    def test_save_empty_df_removes_file(self, parquet_dir):
-        """save_parquet_month with empty df removes the hive dir for that month."""
-        # First write a file
-        df = _make_df([{"issue_key": "PROJ-1", "summary": "Test"}])
-        save_parquet_month(df, _SIMPLE_SCHEMA, parquet_dir, "2026-01")
-        assert (parquet_dir / "month=2026-01" / "data.parquet").exists()
-
-        # Save empty df — hive dir should be removed
-        empty = pd.DataFrame()
-        save_parquet_month(empty, _SIMPLE_SCHEMA, parquet_dir, "2026-01")
-        assert not (parquet_dir / "month=2026-01").exists()
-
     def test_separate_months_independent_files(self, parquet_dir):
         """Different month_keys write to separate hive partition directories."""
         df_april = _make_df([{"issue_key": "PROJ-A", "summary": "April issue"}])

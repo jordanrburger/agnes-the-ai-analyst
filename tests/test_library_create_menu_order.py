@@ -21,19 +21,9 @@ def _library_html() -> str:
     return _LIBRARY.read_text(encoding="utf-8")
 
 
-def test_connect_a_source_opens_the_wizard_directly():
-    html = _library_html()
-    assert 'href="/admin/data-sources?add=1"' in html
-
-
 def test_the_old_mcp_source_label_is_gone():
     html = _library_html()
     assert "Connect an MCP source" not in html
-
-
-def test_the_tool_server_label_is_present():
-    html = _library_html()
-    assert "Connect a tool server" in html
 
 
 def test_source_and_tool_server_both_precede_new_data_package():

@@ -237,12 +237,6 @@ class TestExportAndValidateAreUserCommands:
 
 
 class TestAdminSemanticGroup:
-    def test_the_three_old_admin_groups_are_gone(self):
-        tree = _tree()
-        assert "admin semantic" in tree
-        for old in ("admin semantic-model", "admin semantic-source", "admin semantic-layer"):
-            assert old not in tree, f"{old} was removed after its one-release alias window"
-
     def test_admin_semantic_carries_every_promised_command(self):
         tree = _tree()
         for path in (
@@ -263,12 +257,6 @@ class TestAdminSemanticGroup:
             "admin semantic unmute",
         ):
             assert path in tree, f"missing {path}"
-
-    def test_list(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, [_MODEL_ROW])):
-            result = runner.invoke(app, ["admin", "semantic", "list", "--json"])
-        assert result.exit_code == 0
-        assert json.loads(result.stdout)[0]["slug"] == "retail"
 
     def test_delete_asks_before_destroying_and_calls_the_admin_endpoint(self):
         with patch("cli.commands.admin_semantic.api_delete", return_value=_resp(204)) as m:
@@ -368,75 +356,6 @@ class TestAdminSemanticGroup:
         assert m.call_args.args[0] == "/api/admin/semantic-layer/health"
 
 
-def _health_body(**overrides) -> dict:
-    body = {
-        "sources": [],
-        "orphaned_models": [],
-        "orphaned_table_bindings": [],
-        "invalid_models": [],
-        "metrics_missing_description": [],
-        "duplicate_metric_names": [],
-        "metrics_missing_relationships": [],
-        "coverage_summary": {"missing_count": 0, "partial_count": 0},
-        "mutes": [],
-    }
-    body.update(overrides)
-    return body
-
-
-class TestHealthRendersEveryKeyItIsGiven:
-    """`health` hardcodes one section per health-report key, so a key with no
-    section is swallowed in silence.
-
-    That makes the renderer the thing a move can quietly break: these pin the
-    `orphaned_table_bindings` section (Block 5 of #1707, PR #1717) against the
-    command that renders it, `cli/commands/admin_semantic.py`.
-    `tests/test_cli_semantic_model_health.py` covers the same section and the
-    per-source sections through the same `agnes admin semantic health` entry
-    point.
-    """
-
-    def test_a_clean_report_says_nothing_is_wrong(self):
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, _health_body())):
-            result = runner.invoke(app, ["admin", "semantic", "health"])
-        assert result.exit_code == 0
-        assert "No sync failures, disconnected models, or invalid documents." in result.output
-
-    def test_an_orphaned_metric_binding_names_the_missing_table(self):
-        body = _health_body(
-            orphaned_table_bindings=[
-                {"binding": "metric", "metric_id": "met1", "name": "revenue", "missing_tables": ["orders_gone"]}
-            ]
-        )
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-            result = runner.invoke(app, ["admin", "semantic", "health"])
-        assert result.exit_code == 0
-        assert "revenue" in result.output
-        assert "orders_gone" in result.output
-        # A clean report's headline must not also print for a dirty one.
-        assert "No sync failures, disconnected models, or invalid documents." not in result.output
-
-    def test_orphaned_columns_are_reported_with_the_table_id_and_count(self):
-        body = _health_body(
-            orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 12}]
-        )
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-            result = runner.invoke(app, ["admin", "semantic", "health"])
-        assert result.exit_code == 0
-        assert "orders_gone" in result.output
-        assert "12" in result.output
-
-    def test_json_passes_the_key_through_verbatim(self):
-        body = _health_body(
-            orphaned_table_bindings=[{"binding": "column", "table_id": "orders_gone", "column_count": 3}]
-        )
-        with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, body)):
-            result = runner.invoke(app, ["admin", "semantic", "health", "--json"])
-        assert result.exit_code == 0
-        assert "orphaned_table_bindings" in result.output
-        assert "orders_gone" in result.output
-
-
 # ---------------------------------------------------------------------------
 # 4b. `feedback` obeys the same placement rule as everything else
 # ---------------------------------------------------------------------------
@@ -459,11 +378,6 @@ class TestFeedbackPlacementFollowsAuthority:
         # Filing did NOT move: any signed-in caller may report a bad answer.
         assert "admin semantic feedback submit" not in tree
         assert tree["semantic-model feedback submit"].hidden is not True
-
-    def test_the_old_admin_paths_are_gone(self):
-        tree = _tree()
-        for path in ("semantic-model feedback list", "semantic-model feedback resolve"):
-            assert path not in tree, f"{path} was removed after its one-release alias window"
 
     def test_admin_feedback_list_reads_the_admin_endpoint(self):
         with patch("cli.commands.admin_semantic.api_get", return_value=_resp(200, {"items": []})) as m:

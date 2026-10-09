@@ -44,22 +44,69 @@ def _reset_coordination():
 # --- _strip_title ------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        ("Sales analysis", "Sales analysis"),
-        ("  Sales analysis  ", "Sales analysis"),
-        ('"Sales analysis"', "Sales analysis"),
-        ("'Sales analysis'", "Sales analysis"),
-        ("“Sales analysis”", "Sales analysis"),
-        ("Sales analysis.", "Sales analysis"),
-        ("Sales\nanalysis", "Sales analysis"),
-        ("", None),
-        ("   ", None),
-        ('""', None),
-    ],
-)
-def test_strip_title_normalizes(raw, expected):
+def _cases(name, rows):
+    return [pytest.param(raw, expected, id=f"{name}-{i}") for i, (raw, expected) in enumerate(rows)]
+
+
+_STRIP_TITLE_CASES = [
+    *_cases(
+        "normalizes",
+        [
+            ("Sales analysis", "Sales analysis"),
+            ("  Sales analysis  ", "Sales analysis"),
+            ('"Sales analysis"', "Sales analysis"),
+            ("'Sales analysis'", "Sales analysis"),
+            ("“Sales analysis”", "Sales analysis"),
+            ("Sales analysis.", "Sales analysis"),
+            ("Sales\nanalysis", "Sales analysis"),
+            ("", None),
+            ("   ", None),
+            ('""', None),
+        ],
+    ),
+    *_cases(
+        "rejects_answer_shaped_replies",
+        [
+            ("I don't have access to information about your stack or the plugins in it", None),
+            ("I'm sorry, I can't help with that", None),
+            ("Sure! Here's a summary of your revenue trends for the quarter", None),
+            ("Based on the data you shared, the answer is 42 across all regions", None),
+            ("Unfortunately that table is not registered on this instance", None),
+        ],
+    ),
+    *_cases(
+        "rejects_more_answer_shapes",
+        [
+            ("Unable to determine", None),
+            ("Semantic models not visible to me Semantic-layer-first skill", None),
+            ("No, I can't access SharePoint from here", None),
+            ("Not possible without file access", None),
+            ("Yes, here is the summary", None),
+            ("I've looked and there is nothing registered", None),
+            ("Let me check your workspace", None),
+            ("Happy to help with that", None),
+            ("Thanks for the context", None),
+            ("The files are not visible to me", None),
+        ],
+    ),
+    *_cases(
+        "keeps_titles_that_merely_start_like_answers",
+        [
+            ("No-code transformation setup", "No-code transformation setup"),
+            ("Notable churn drivers", "Notable churn drivers"),
+            ("Nordic sales review", "Nordic sales review"),
+            ("Yesterday's failed sync", "Yesterday's failed sync"),
+            ("Imports from SharePoint", "Imports from SharePoint"),
+            ("Title: Weekly revenue", "Weekly revenue"),
+            ("TITLE: Weekly revenue", "Weekly revenue"),
+        ],
+    ),
+    pytest.param("Title:", None, id="rejects_a_bare_title_cue"),
+]
+
+
+@pytest.mark.parametrize(("raw", "expected"), _STRIP_TITLE_CASES)
+def test_strip_title(raw, expected):
     assert auto_title._strip_title(raw) == expected
 
 
@@ -69,72 +116,6 @@ def test_strip_title_truncates_long_titles():
     assert out is not None
     assert len(out) <= auto_title._TITLE_MAX_CHARS
     assert out.endswith("…")
-
-
-def test_strip_title_rejects_answer_shaped_replies():
-    """Haiku sometimes ANSWERS the first message instead of titling it.
-
-    Observed in production: a chat whose first message was "What is currently
-    in my stack? Then remove the sl-toolkit plugin from it" — a turn that went
-    on to read the stack and perform the removal — was titled "I don't have
-    access to information about your stack or the…". The sidebar then reports
-    a refusal the conversation never made. No title beats a wrong one.
-    """
-    answers = [
-        "I don't have access to information about your stack or the plugins in it",
-        "I'm sorry, I can't help with that",
-        "Sure! Here's a summary of your revenue trends for the quarter",
-        "Based on the data you shared, the answer is 42 across all regions",
-        "Unfortunately that table is not registered on this instance",
-    ]
-    for raw in answers:
-        assert auto_title._strip_title(raw) is None, raw
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        # Both persisted as titles on a real instance before the wider guards.
-        "Unable to determine",
-        "Semantic models not visible to me Semantic-layer-first skill",
-        "No, I can't access SharePoint from here",
-        "Not possible without file access",
-        "Yes, here is the summary",
-        "I've looked and there is nothing registered",
-        "Let me check your workspace",
-        "Happy to help with that",
-        "Thanks for the context",
-        "The files are not visible to me",
-    ],
-)
-def test_strip_title_rejects_more_answer_shapes(raw):
-    """TCRD-290: an answer that does not START with a first-person opener
-    still is one — 'Unable to determine' and '… not visible to me' were both
-    stored as sidebar titles."""
-    assert auto_title._strip_title(raw) is None, raw
-
-
-@pytest.mark.parametrize(
-    "raw,expected",
-    [
-        # 'No'/'Yes'/'Not' are rejected only as standalone words.
-        ("No-code transformation setup", "No-code transformation setup"),
-        ("Notable churn drivers", "Notable churn drivers"),
-        ("Nordic sales review", "Nordic sales review"),
-        ("Yesterday's failed sync", "Yesterday's failed sync"),
-        # 'Imports' is not the 'im' opener.
-        ("Imports from SharePoint", "Imports from SharePoint"),
-        # The model sometimes echoes the request's trailing cue.
-        ("Title: Weekly revenue", "Weekly revenue"),
-        ("TITLE: Weekly revenue", "Weekly revenue"),
-    ],
-)
-def test_strip_title_keeps_titles_that_merely_start_like_answers(raw, expected):
-    assert auto_title._strip_title(raw) == expected
-
-
-def test_strip_title_rejects_a_bare_title_cue():
-    assert auto_title._strip_title("Title:") is None
 
 
 # --- TCRD-290: the message is data, never an instruction ----------------------

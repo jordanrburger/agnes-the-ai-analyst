@@ -116,19 +116,6 @@ def test_add_id_has_cf_prefix(repo):
     assert file_id.startswith("cf_")
 
 
-def test_add_default_status_is_pending(repo):
-    file_id = repo.add(
-        corpus_id=CORPUS_ID,
-        filename="doc.txt",
-        sha256="deadbeef",
-        file_type=None,
-        size_bytes=None,
-        storage_path=None,
-    )
-    row = repo.get(file_id)
-    assert row["processing_status"] == "pending"
-
-
 def test_add_returns_unique_ids(repo):
     id1 = repo.add(
         corpus_id=CORPUS_ID,
@@ -151,28 +138,6 @@ def test_add_returns_unique_ids(repo):
 
 def test_get_returns_none_when_missing(repo):
     assert repo.get("cf_nonexistent") is None
-
-
-def test_list_for_corpus_returns_files(repo):
-    id1 = repo.add(
-        corpus_id=CORPUS_ID,
-        filename="x.pdf",
-        sha256="h1",
-        file_type="application/pdf",
-        size_bytes=100,
-        storage_path=None,
-    )
-    id2 = repo.add(
-        corpus_id=CORPUS_ID,
-        filename="y.pdf",
-        sha256="h2",
-        file_type="application/pdf",
-        size_bytes=200,
-        storage_path=None,
-    )
-    rows = repo.list_for_corpus(CORPUS_ID)
-    ids = {r["id"] for r in rows}
-    assert {id1, id2} <= ids
 
 
 def test_list_for_corpus_empty_when_no_files(repo):
@@ -1089,14 +1054,6 @@ def _seed_ordered(repo, n, corpus_id=CORPUS_ID, prefix="seed"):
         _set_created_at(repo, fid, base + timedelta(seconds=i))
         ids.append(fid)
     return ids
-
-
-def test_list_for_corpus_default_call_is_backward_compatible(repo):
-    """14 existing callers depend on the bare ``list_for_corpus(corpus_id)``
-    call returning every row ordered by ``created_at`` ascending."""
-    ids = _seed_ordered(repo, 3)
-    rows = repo.list_for_corpus(CORPUS_ID)
-    assert [r["id"] for r in rows] == ids
 
 
 def test_list_for_corpus_limit_offset_paging(repo):

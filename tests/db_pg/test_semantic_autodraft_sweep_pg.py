@@ -36,6 +36,8 @@ from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL
 from app.chat.manager import ConcurrencyCapHit, set_current_chat_manager
 from app.chat.types import Surface
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

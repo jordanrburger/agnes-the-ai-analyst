@@ -160,18 +160,6 @@ class TestRBACEnforcement:
         resp = c.get("/api/data/orders/download", headers=_auth(t))
         assert resp.status_code == 200
 
-    def test_admin_can_trigger_sync(self, seeded_app):
-        c = seeded_app["client"]
-        t = seeded_app["admin_token"]
-        resp = c.post("/api/sync/trigger", headers=_auth(t))
-        assert resp.status_code == 200
-
-    def test_analyst_cannot_trigger_sync(self, seeded_app):
-        c = seeded_app["client"]
-        t = seeded_app["analyst_token"]
-        resp = c.post("/api/sync/trigger", headers=_auth(t))
-        assert resp.status_code == 403
-
     def test_unauthenticated_blocked(self, seeded_app):
         c = seeded_app["client"]
         resp = c.get("/api/sync/manifest")

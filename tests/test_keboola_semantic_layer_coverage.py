@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 def _register_keboola_table(bucket: str, source_table: str, name: str):
     from src.db import get_system_db
@@ -49,7 +51,17 @@ def _dataset_item(table_id, model_uuid="model-1"):
     }
 
 
-def _run(metrics, datasets=(), glossary=(), *, storage_project=("12345", "Demo"), master_project=("12345", "Demo")):
+def _run(
+    metrics,
+    datasets=(),
+    glossary=(),
+    *,
+    storage_project=("12345", "Demo"),
+    master_project=("12345", "Demo"),
+    bound_project_id=None,
+    master_is_master=None,
+    warnings_only=False,
+):
     """Run the coverage computation against a fake Metastore and fake token
     identities. Returns the single source entry."""
     from connectors.keboola import semantic_layer
@@ -65,7 +77,15 @@ def _run(metrics, datasets=(), glossary=(), *, storage_project=("12345", "Demo")
 
     def fake_identity(url, token):
         pair = master_project if token == "master-tok" else storage_project
-        return None if pair is None else {"id": pair[0], "name": pair[1]}
+        if pair is None:
+            return None
+        identity = {"id": pair[0], "name": pair[1]}
+        if token == "master-tok" and master_is_master is not None:
+            identity["is_master"] = master_is_master
+        return identity
+
+    fake_connections = MagicMock()
+    fake_connections.list.return_value = [{"id": "conn-1", "config": {"project_id": bound_project_id}}]
 
     with (
         patch.object(
@@ -82,9 +102,14 @@ def _run(metrics, datasets=(), glossary=(), *, storage_project=("12345", "Demo")
         ),
         patch.object(semantic_layer, "_connection_storage_token", return_value="storage-tok"),
         patch.object(semantic_layer, "_project_identity", side_effect=fake_identity),
-        patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
+        patch("src.repositories.source_connections_repo", return_value=fake_connections),
+        patch(
+            "connectors.keboola.metastore_client.MetastoreClient",
+            return_value=fake_metastore,
+            side_effect=AssertionError("the Metastore was contacted") if warnings_only else None,
+        ),
     ):
-        result = semantic_layer.compute_semantic_coverage()
+        result = semantic_layer.compute_semantic_coverage(warnings_only=warnings_only)
 
     assert len(result["sources"]) == 1
     return result["sources"][0]
@@ -296,28 +321,18 @@ class TestCoverageNoticesARefusedSync:
     misleading thing this page can say.
     """
 
-    def test_a_master_token_for_the_wrong_project_is_warned_about(self):
-        import inspect
+    def test_a_master_token_for_the_wrong_project_is_warned_about(self, e2e_env):
+        source = _run([], bound_project_id="999")
 
-        from connectors.keboola import semantic_layer
+        assert source["token_project_mismatch"] is True
+        assert _warning_codes(source) == {"master_token_project_mismatch"}
 
-        src = inspect.getsource(semantic_layer.compute_semantic_coverage)
-        assert 'config") or {}).get("project_id")' in src, "the recorded binding is never consulted"
-        assert "master_token_project_mismatch" in src
-        # …and it must set the same flag the page already renders on.
-        i = src.index("master_token_project_mismatch")
-        assert 'entry["token_project_mismatch"] = True' in src[:i]
+    def test_the_message_names_both_ways_out(self, e2e_env):
+        source = _run([], bound_project_id="999")
 
-    def test_the_message_names_both_ways_out(self):
-        import inspect
-
-        from connectors.keboola import semantic_layer
-
-        src = inspect.getsource(semantic_layer.compute_semantic_coverage)
-        i = src.index("master_token_project_mismatch")
-        msg = src[i : i + 700]
-        assert "unbind" in msg
-        assert "master token for the project it is bound to" in msg
+        message = next(w["message"] for w in source["warnings"] if w["code"] == "master_token_project_mismatch")
+        assert "unbind" in message
+        assert "master token for the project it is bound to" in message
 
 
 class TestCoverageAppliesTheSyncsMasterTokenPreflight:
@@ -330,57 +345,58 @@ class TestCoverageAppliesTheSyncsMasterTokenPreflight:
     """
 
     def test_identity_lookup_reports_master_ness(self):
-        import inspect
-
         from connectors.keboola import semantic_layer
 
-        src = inspect.getsource(semantic_layer._project_identity)
-        assert '"is_master"' in src, "the payload's isMasterToken is thrown away"
-        assert "verify_token()" in src, "…and it must stay one round-trip"
+        with patch("connectors.keboola.storage_api.KeboolaStorageClient") as client_cls:
+            client_cls.return_value.verify_token.return_value = {
+                "owner": {"id": 12345, "name": "Demo"},
+                "isMasterToken": True,
+            }
+            identity = semantic_layer._project_identity("https://connection.keboola.com", "tok")
 
-    def test_a_downgraded_token_is_warned_about(self):
-        import inspect
+        assert identity == {"id": 12345, "name": "Demo", "is_master": True}
+        assert client_cls.return_value.verify_token.call_count == 1
 
-        from connectors.keboola import semantic_layer
+    def test_a_downgraded_token_is_warned_about(self, e2e_env):
+        source = _run([], master_is_master=False)
 
-        src = inspect.getsource(semantic_layer.compute_semantic_coverage)
-        assert "master_token_downgraded" in src
-        i = src.index("master_token_downgraded")
-        assert "owner token again" in src[i : i + 600], "the warning must name the remedy"
+        message = next(w["message"] for w in source["warnings"] if w["code"] == "master_token_downgraded")
+        assert "owner token again" in message
 
-    def test_a_master_token_raises_no_such_warning(self):
-        """`is_master` absent (an older payload) must not read as downgraded."""
-        import inspect
-
-        from connectors.keboola import semantic_layer
-
-        src = inspect.getsource(semantic_layer.compute_semantic_coverage)
-        assert '.get("is_master") is False' in src, "a missing key would fire the warning"
+    def test_a_master_token_raises_no_such_warning(self, e2e_env):
+        assert "master_token_downgraded" not in _warning_codes(_run([], master_is_master=True))
+        assert "master_token_downgraded" not in _warning_codes(_run([]))
 
 
 class TestTheWarningStripDoesNotSweepEveryMetastore:
     """Devin Review on #1248: drawing one line of text pulled every project's
     whole semantic model, on every view of the Data sources page."""
 
-    def test_warnings_only_skips_the_metastore_enumeration(self):
-        import inspect
+    def test_warnings_only_skips_the_metastore_enumeration(self, e2e_env):
+        _register_keboola_table("in.c-example_source", "orders", "crm_orders")
+        source = _run(
+            [_metric_item("total_revenue", 'SUM("amount")', "in.c-example_source.orders")],
+            datasets=[_dataset_item("in.c-example_source.orders")],
+            bound_project_id="999",
+            warnings_only=True,
+        )
 
-        from connectors.keboola import semantic_layer
+        assert source["metrics"] == {"upstream": 0, "importable": 0}
+        assert _warning_codes(source) == {"master_token_project_mismatch"}
 
-        src = inspect.getsource(semantic_layer.compute_semantic_coverage)
-        i = src.index("if warnings_only:")
-        j = src.index("MetastoreClient(")
-        assert i < j, "the early exit must come before the Metastore is contacted"
-        assert "continue" in src[i : i + 120]
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [pytest.param("?warnings_only=true", True, id="flag_set"), pytest.param("", False, id="flag_absent")],
+    )
+    def test_the_endpoint_takes_the_flag(self, seeded_app, query, expected):
+        c, token = seeded_app["client"], seeded_app["admin_token"]
+        with patch(
+            "connectors.keboola.semantic_layer.compute_semantic_coverage", return_value={"sources": []}
+        ) as compute:
+            resp = c.get(f"/api/admin/semantic-layer/coverage{query}", headers={"Authorization": f"Bearer {token}"})
 
-    def test_the_endpoint_takes_the_flag(self):
-        import inspect
-
-        from app.api import keboola_semantic_layer_refresh as mod
-
-        src = inspect.getsource(mod.get_semantic_layer_coverage)
-        assert "warnings_only: bool = False" in src
-        assert "warnings_only=warnings_only" in src
+        assert resp.status_code == 200, resp.text
+        compute.assert_called_once_with(warnings_only=expected)
 
     def test_the_data_sources_page_asks_for_the_cheap_form(self):
         from pathlib import Path

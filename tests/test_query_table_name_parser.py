@@ -68,9 +68,6 @@ class TestQualifiedPathsAreKeptWhole:
         sql = 'SELECT a FROM bq."finance"."ledger" WHERE x = 1'
         assert _first_table_from_sql(sql) == "bq.finance.ledger"
 
-    def test_two_part_qualified_name_is_preserved(self):
-        assert _first_table_from_sql("SELECT a FROM analytics.orders") == "analytics.orders"
-
     def test_same_table_name_in_two_projects_stays_distinct(self):
         """The whole point: these are different tables and must not share a
         telemetry row."""
@@ -140,11 +137,6 @@ class TestOutputContract:
         out = _first_table_from_sql(f"SELECT 1 FROM {long_name}")
         assert out is not None
         assert len(out) <= 200
-
-    def test_no_surrounding_quotes_survive(self):
-        for sql in ['SELECT a FROM "orders"', "SELECT a FROM `orders`"]:
-            assert _first_table_from_sql(sql) == "orders"
-
 
 def test_paren_inside_a_string_literal_does_not_hide_the_table():
     """Walking left counting brackets used to read a `(` inside a quoted

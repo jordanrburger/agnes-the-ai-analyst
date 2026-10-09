@@ -212,10 +212,12 @@ def test_the_gallery_renders_from_the_shipped_builder_and_copy():
     assert "rate-limited" not in html and "Try again in a moment" not in html
 
 
-def test_the_gallery_is_dev_only():
+def test_the_gallery_is_dev_only(seeded_app, monkeypatch):
     """It renders whatever the copy module says, including states an operator
     should not be able to conjure on a live instance."""
-    router = (Path(__file__).resolve().parents[1] / "app" / "web" / "router.py").read_text(encoding="utf-8")
-    body = router[router.index('@router.get("/_debug/error-surfaces"') :][:2000]
-    assert "if not _is_debug():" in body
-    assert "raise HTTPException(status_code=404" in body
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    monkeypatch.delenv("DEBUG", raising=False)
+    assert client.get("/_debug/error-surfaces", headers=headers).status_code == 404
+    monkeypatch.setenv("DEBUG", "1")
+    assert client.get("/_debug/error-surfaces", headers=headers).status_code == 200

@@ -22,7 +22,10 @@ What must hold:
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -45,16 +48,184 @@ def builder_css() -> str:
     )
 
 
+_SCHED_FUNCTIONS = (
+    "loadSchedules",
+    "schedUrl",
+    "schedFetch",
+    "withOutcome",
+    "toggleSchedule",
+    "deleteSchedule",
+    "createSchedule",
+)
+
+_SCHED_STATE = ("schedules", "schedulesErr", "schedGen", "schedRunsAvailable", "schedForm")
+
+_SCHED_PRELUDE = r"""
+let pending = [], toasts = [], schedErrs = [];
+global.fetch = (url, opts) => new Promise((resolve, reject) => pending.push({ url, opts, resolve, reject }));
+global.window = { confirm: () => true, appToast: (t) => toasts.push(t.msg) };
+global.document = { querySelector: () => null };
+console.error = () => {};
+function cardOf(a) { return { ownership: { kind: 'mine' } }; }
+function refreshSchedulesRows() {}
+function renderBuilder() {}
+function blankSchedForm() { return { name: '', schedule: '', prompt: '', enabled: true, busy: false }; }
+function setSchedErr(msg) { schedErrs.push(msg); }
+function schedErrorMessage(d) { return (d && d.message) || 'failed'; }
+"""
+
+_SCHED_SCENARIOS = r"""
+const A = { slug: 'agent-a' }, B = { slug: 'agent-b' };
+const resp = (status, body) => ({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
+const flush = () => new Promise((r) => setImmediate(r));
+const ids = () => (Array.isArray(schedules) ? schedules.map((s) => s.id) : null);
+const form = () => ({ name: 'n', schedule: 'every 30m', prompt: 'p', enabled: true, busy: false });
+function reset() { schedules = null; schedulesErr = null; schedForm = null; pending = []; toasts = []; schedErrs = []; }
+async function loaded(agent, rows) { loadSchedules(agent); pending[pending.length - 1].resolve(resp(200, { data: rows })); await flush(); }
+async function twoLoads() {
+  loadSchedules(A);
+  loadSchedules(B);
+  pending[1].resolve(resp(200, { data: [{ id: 'b1' }] }));
+  await flush();
+}
+const out = {};
+(async () => {
+  reset();
+  loadSchedules({ slug: 'a b' });
+  out.url = pending[0].url;
+
+  reset();
+  await twoLoads();
+  pending[0].resolve(resp(200, { data: [{ id: 'a1' }] }));
+  await flush();
+  out.latest_wins = { ids: ids(), err: schedulesErr };
+
+  reset();
+  await twoLoads();
+  pending[0].resolve(resp(403, {}));
+  await flush();
+  out.stale_403 = { ids: ids(), err: schedulesErr };
+
+  reset();
+  let lateJson;
+  loadSchedules(A);
+  pending[0].resolve({ ok: true, status: 200, json: () => new Promise((r) => { lateJson = r; }) });
+  await flush();
+  loadSchedules(B);
+  pending[1].resolve(resp(200, { data: [{ id: 'b1' }] }));
+  await flush();
+  lateJson({ data: [{ id: 'a1' }] });
+  await flush();
+  out.stale_json = { ids: ids(), err: schedulesErr };
+
+  reset();
+  await twoLoads();
+  pending[0].reject(new Error('network down'));
+  await flush();
+  out.stale_reject = { ids: ids(), err: schedulesErr };
+
+  reset();
+  await loaded(A, [{ id: 's1', enabled: true }]);
+  toggleSchedule(A, 's1', {});
+  pending[1].resolve(resp(200, { id: 's1', enabled: false }));
+  await flush();
+  out.toggle_control = { rows: schedules, toasts };
+
+  reset();
+  await loaded(A, [{ id: 's1', enabled: true }]);
+  toggleSchedule(A, 's1', {});
+  loadSchedules(B);
+  pending[1].resolve(resp(200, { id: 's1', enabled: false }));
+  await flush();
+  pending[2].resolve(resp(200, { data: [{ id: 'b1' }] }));
+  await flush();
+  out.toggle_after_reset = { rows: schedules, toasts };
+
+  reset();
+  await loaded(A, [{ id: 's1' }]);
+  deleteSchedule(A, 's1');
+  pending[1].resolve(resp(204, null));
+  await flush();
+  out.delete_control = { rows: schedules, toasts };
+
+  reset();
+  await loaded(A, [{ id: 's1' }]);
+  deleteSchedule(A, 's1');
+  loadSchedules(B);
+  pending[1].resolve(resp(204, null));
+  await flush();
+  pending[2].resolve(resp(200, { data: [{ id: 'b1' }] }));
+  await flush();
+  out.delete_after_reset = { rows: schedules, toasts };
+
+  reset();
+  await loaded(A, [{ id: 'a1' }]);
+  schedForm = form();
+  createSchedule(A, {});
+  loadSchedules(B);
+  pending[2].resolve(resp(200, { data: [{ id: 'b1' }] }));
+  await flush();
+  pending[1].resolve(resp(201, { id: 'a2' }));
+  await flush();
+  out.create_stale_ok = { ids: ids(), sched_errs: schedErrs };
+
+  reset();
+  await loaded(A, [{ id: 'a1' }]);
+  schedForm = form();
+  createSchedule(A, {});
+  loadSchedules(B);
+  pending[2].resolve(resp(200, { data: [{ id: 'b1' }] }));
+  await flush();
+  pending[1].resolve(resp(400, { detail: { message: 'boom' } }));
+  await flush();
+  out.create_stale_err = { ids: ids(), sched_errs: schedErrs };
+
+  reset();
+  loadSchedules(A);
+  schedForm = form();
+  createSchedule(A, {});
+  pending[0].resolve(resp(200, { data: [{ id: 'a1' }] }));
+  await flush();
+  pending[1].resolve(resp(201, { id: 'a2' }));
+  await flush();
+  out.create_keeps_inflight_load = { ids: ids(), sched_errs: schedErrs };
+
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+
+
+def _sched_harness(markup: str) -> str:
+    state = []
+    for name in _SCHED_STATE:
+        decl = re.search(r"^  var " + name + r" = [^;\n]*;", markup, re.MULTILINE)
+        assert decl, f"module-scope `var {name}` not found"
+        state.append(decl.group(0))
+    funcs = []
+    for name in _SCHED_FUNCTIONS:
+        fn = re.search(r"^  function " + name + r"\(.*?\n  \}\n", markup, re.DOTALL | re.MULTILINE)
+        assert fn, f"{name} not found"
+        funcs.append(fn.group(0))
+    return "\n".join([_SCHED_PRELUDE, *state, *funcs, _SCHED_SCENARIOS])
+
+
+@pytest.fixture(scope="module")
+def schedules_run(markup, tmp_path_factory) -> dict:
+    node = shutil.which("node") or ("/opt/node22/bin/node" if Path("/opt/node22/bin/node").exists() else None)
+    if node is None:
+        pytest.skip("node is not installed")
+    harness = tmp_path_factory.mktemp("sched") / "harness.js"
+    harness.write_text(_sched_harness(markup), encoding="utf-8")
+    result = subprocess.run([node, str(harness)], capture_output=True, text=True, check=True, timeout=60)
+    return json.loads(result.stdout)
+
+
 class TestPanelExists:
     def test_schedules_is_a_builder_section(self, markup):
         assert re.search(r"section\('schedules',\s*\d+,\s*'Schedules'", markup)
 
-    def test_crud_rides_the_agent_schedules_api(self, markup):
-        assert "/api/v1/agents/" in markup
-        assert "/schedules" in markup
-        # Slug is user-influenced (derived from the agent name) — it must be
-        # URL-encoded on the way into the path.
-        assert "encodeURIComponent(a.slug)" in markup
+    def test_crud_rides_the_agent_schedules_api(self, schedules_run):
+        assert schedules_run["url"] == "/api/v1/agents/a%20b/schedules"
 
     def test_disabled_instance_is_named_not_generic(self, markup):
         """The 403 {"kind": "agent_profiles_disabled"} answer must say what is
@@ -179,55 +350,25 @@ class TestStaleResponsesCannotWriteAnotherAgentsRows:
     inside B's panel — and the two mutation callbacks must not assume it is
     still an array once a newer load reset it to null."""
 
-    def test_schedgen_counter_is_module_scope(self, markup):
-        assert re.search(r"^  var schedGen = 0;", markup, re.M), (
-            "no module-scope schedGen counter — nothing ties a schedules response to the agent it was issued for"
-        )
+    def test_load_takes_a_generation_token_at_entry(self, schedules_run):
+        assert schedules_run["latest_wins"] == {"ids": ["b1"], "err": None}
 
-    def test_load_takes_a_generation_token_at_entry(self, markup):
-        body = re.search(r"function loadSchedules\(a\)(.*?)\n  \}", markup, re.S)
-        assert body, "loadSchedules not found"
-        assert "var gen = ++schedGen;" in body.group(0), "loadSchedules does not claim a generation at entry"
-
-    def test_every_arm_of_the_load_drops_a_superseded_response(self, markup):
+    def test_every_arm_of_the_load_drops_a_superseded_response(self, schedules_run):
         """The response arm (ok / 403 / other), the json() continuation and the
         .catch arm each have to bail when a newer load has taken over."""
-        body = re.search(r"function loadSchedules\(a\)(.*?)\n  \}", markup, re.S)
-        assert body, "loadSchedules not found"
-        text = body.group(0)
-        assert text.count("gen !== schedGen") >= 3, (
-            "not every arm of loadSchedules checks the generation token "
-            f"(found {text.count('gen !== schedGen')} checks, expected >= 3)"
-        )
-        json_arm = re.search(r"if \(r\.ok\) return r\.json\(\)\.then\(function \(d\) \{(.*?)\}\)", text, re.S)
-        assert json_arm and "gen !== schedGen" in json_arm.group(1), (
-            "the ok arm assigns `schedules` without re-checking the token — "
-            "json() resolves a tick later, after a newer load may have started"
-        )
-        catch_arm = re.search(r"\.catch\(function \(e\) \{(.*?)\n      \}\)", text, re.S)
-        assert catch_arm and "gen !== schedGen" in catch_arm.group(1), (
-            "a superseded failure still writes schedulesErr over a live load"
-        )
+        assert schedules_run["stale_403"] == {"ids": ["b1"], "err": None}
+        assert schedules_run["stale_json"] == {"ids": ["b1"], "err": None}
+        assert schedules_run["stale_reject"] == {"ids": ["b1"], "err": None}
 
-    def test_toggle_does_not_map_over_a_reset_schedules(self, markup):
-        body = re.search(r"function toggleSchedule\(a, id, btn\)(.*?)\n  \}", markup, re.S)
-        assert body, "toggleSchedule not found"
-        assert "Array.isArray(schedules)" in body.group(0), (
-            "toggleSchedule maps over `schedules` in its .then — null after a "
-            "newer loadSchedules reset it, which throws into the catch arm and "
-            "shows 'Could not update the schedule' for a PATCH that succeeded"
-        )
+    def test_toggle_does_not_map_over_a_reset_schedules(self, schedules_run):
+        assert schedules_run["toggle_control"] == {"rows": [{"id": "s1", "enabled": False}], "toasts": []}
+        assert schedules_run["toggle_after_reset"] == {"rows": [{"id": "b1"}], "toasts": []}
 
-    def test_delete_does_not_filter_a_reset_schedules(self, markup):
-        body = re.search(r"function deleteSchedule\(a, id\)(.*?)\n  \}", markup, re.S)
-        assert body, "deleteSchedule not found"
-        assert "Array.isArray(schedules)" in body.group(0), (
-            "deleteSchedule filters `schedules` in its .then — null after a "
-            "newer loadSchedules reset it, which throws into the catch arm and "
-            "shows 'Could not delete the schedule' for a DELETE that succeeded"
-        )
+    def test_delete_does_not_filter_a_reset_schedules(self, schedules_run):
+        assert schedules_run["delete_control"] == {"rows": [], "toasts": []}
+        assert schedules_run["delete_after_reset"] == {"rows": [{"id": "b1"}], "toasts": []}
 
-    def test_create_reads_the_generation_and_drops_superseded_arms(self, markup):
+    def test_create_reads_the_generation_and_drops_superseded_arms(self, schedules_run):
         """createSchedule's POST can also settle after the panel moved on: the
         success arm pushed the created row into whatever array the panel
         renders NOW (coercing a fresh one over a mid-load null — agent A's row
@@ -235,22 +376,6 @@ class TestStaleResponsesCannotWriteAnotherAgentsRows:
         Both arms must drop a superseded continuation, reading the generation
         (without bumping it — a create is not a load and must not invalidate
         one in flight)."""
-        body = re.search(r"function createSchedule\(a, btn\)(.*?)\n  \}", markup, re.S)
-        assert body, "createSchedule not found"
-        text = body.group(0)
-        assert "var gen = schedGen;" in text, (
-            "createSchedule does not read the generation at entry — its continuations cannot tell they were superseded"
-        )
-        assert "var gen = ++schedGen;" not in text, (
-            "createSchedule must READ the generation, not claim a new one — "
-            "bumping it would make an in-flight load drop its own response"
-        )
-        assert text.count("gen !== schedGen") >= 2, (
-            "both the success arm and the error arm must drop a superseded "
-            f"continuation (found {text.count('gen !== schedGen')} checks, expected >= 2)"
-        )
-        assert "schedules || []" not in text, (
-            "the success arm coerces `schedules` — under the generation guard "
-            "a current-generation continuation always sees the owning array, "
-            "and coercion is exactly the write-into-the-wrong-agent bug"
-        )
+        assert schedules_run["create_stale_ok"] == {"ids": ["b1"], "sched_errs": [""]}
+        assert schedules_run["create_stale_err"] == {"ids": ["b1"], "sched_errs": [""]}
+        assert schedules_run["create_keeps_inflight_load"] == {"ids": ["a1", "a2"], "sched_errs": [""]}

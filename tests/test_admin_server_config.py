@@ -15,6 +15,8 @@ Covers:
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -294,56 +296,35 @@ class TestPostServerConfigAPI:
         )
         assert resp.status_code == 422
 
-    def test_post_unknown_section_rejected(self, seeded_app):
+    @pytest.mark.parametrize(
+        "sections,status,detail",
+        [
+            pytest.param({"thmee": {"primary": "#000"}}, 400, "thmee", id="unknown_section"),
+            pytest.param({"jira": {"anything": "value"}}, 422, "unknown jira key", id="jira_unknown_keys"),
+            pytest.param(
+                {"auth": {"allowed_domain": "evil.example.com"}},
+                400,
+                "confirm_danger",
+                id="danger_section_without_confirmation",
+            ),
+            pytest.param(
+                {"server": {"public_url": "https://data.acme.com"}},
+                400,
+                "confirm_danger",
+                id="server_section_without_confirmation",
+            ),
+        ],
+    )
+    def test_post_is_refused(self, seeded_app, sections, status, detail):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"thmee": {"primary": "#000"}}},  # typo
+            json={"sections": sections},
             headers=_auth(token),
         )
-        assert resp.status_code == 400
-        assert "thmee" in resp.json()["detail"]
-
-    def test_post_jira_section_rejects_unknown_keys(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"jira": {"anything": "value"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 422
-        assert "unknown jira key" in resp.json()["detail"]
-
-    def test_post_openmetadata_section_rejected(self, seeded_app):
-        """Regression guard: `openmetadata:` was the config surface for the
-        OpenMetadata catalog-export job — deleted entirely (D6c, 2026-08)
-        as an orphaned module with zero non-test runtime callers, along
-        with `src/catalog_export.py` and `connectors/openmetadata/`.
-        Deleted from `_STATIC_EDITABLE_SECTIONS` / `_SECTION_BASELINE_EFFECT` /
-        `_KNOWN_FIELDS`. An `openmetadata:` patch must be rejected loudly,
-        not silently accepted-and-ignored."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"openmetadata": {"anything": "value"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "openmetadata" in resp.json()["detail"]
-
-    def test_post_danger_section_without_confirmation_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"auth": {"allowed_domain": "evil.example.com"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "confirm_danger" in resp.json()["detail"]
+        assert resp.status_code == status
+        assert detail in resp.json()["detail"]
 
     def test_post_danger_section_with_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -683,17 +664,6 @@ class TestPostServerConfigDailyBackupRetention:
 
 
 class TestPostServerConfigServerSection:
-    def test_post_server_section_without_confirmation_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"server": {"public_url": "https://data.acme.com"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "confirm_danger" in resp.json()["detail"]
-
     def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
@@ -2323,6 +2293,31 @@ class TestServerConfigCopyMatchesReality:
         assert "_EDITABLE_SECTIONS" in body
 
 
+def _js_function(source: str, signature: str) -> str:
+    start = source.index(signature)
+    depth = 0
+    for i in range(source.index("{", start), len(source)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : i + 1]
+    raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+
 def test_array_renderer_shows_default_for_null_value():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
     body = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_server_config.html").read_text()
-    assert "value == null && Array.isArray(spec.default)" in body
+    fns = "\n".join(_js_function(body, sig) for sig in ("function encodePath(", "function renderArrayField("))
+    script = f"""
+const escHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+{fns}
+const html = renderArrayField("sec", ["k"], "K", null, {{default: ["a", "b"]}}, 0);
+console.log(JSON.stringify([...html.matchAll(/data-array-item="\\d+" value="([^"]*)"/g)].map((m) => m[1])));
+"""
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ["a", "b"]

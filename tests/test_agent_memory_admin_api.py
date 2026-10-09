@@ -342,13 +342,21 @@ def test_patch_approve_with_content_stores_the_edited_text(owner_client, env):
     assert resp.json()["content"] == "  New text  "
 
 
-def test_patch_content_with_another_action_is_refused(owner_client, env):
+@pytest.mark.parametrize(
+    ("action", "content", "code"),
+    [
+        pytest.param("archive", "x", "content_not_allowed", id="content_not_allowed"),
+        pytest.param("approve", "   ", "empty_content", id="empty_content"),
+        pytest.param("bogus", "x", "invalid_action", id="invalid_action"),
+    ],
+)
+def test_patch_is_refused(owner_client, env, action, content, code):
     memory_id = _create_memory(env["agent_id"], status="pending")
 
-    resp = _patch(owner_client, env, memory_id, {"action": "archive", "content": "x"})
+    resp = _patch(owner_client, env, memory_id, {"action": action, "content": content})
 
     assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "content_not_allowed"
+    assert resp.json()["detail"]["code"] == code
 
 
 def test_patch_approve_with_content_on_an_active_note_is_a_conflict(owner_client, env):
@@ -361,15 +369,6 @@ def test_patch_approve_with_content_on_an_active_note_is_a_conflict(owner_client
     from src.repositories import agent_memories_repo
 
     assert agent_memories_repo().get(memory_id)["content"] == "kept"
-
-
-def test_patch_approve_with_blank_content_is_refused(owner_client, env):
-    memory_id = _create_memory(env["agent_id"], status="pending")
-
-    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "   "})
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "empty_content"
 
 
 def test_patch_approve_with_over_long_content_is_refused(owner_client, env):
@@ -417,15 +416,6 @@ def test_patch_revert_of_a_pending_note_is_a_conflict(owner_client, env):
 
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "memory_not_active"
-
-
-def test_patch_unknown_action_with_content_is_still_invalid_action(owner_client, env):
-    memory_id = _create_memory(env["agent_id"], status="pending")
-
-    resp = _patch(owner_client, env, memory_id, {"action": "bogus", "content": "x"})
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "invalid_action"
 
 
 def test_a_revert_is_audited(owner_client, env):

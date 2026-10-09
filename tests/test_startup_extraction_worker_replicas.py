@@ -82,19 +82,6 @@ def test_main_tf_forwards_the_field():
     assert re.search(r"extraction_worker_replicas\s*=\s*each\.value\.extraction_worker_replicas", body)
 
 
-def test_tpl_resolves_the_replica_count_as_a_plain_int():
-    """No "auto" concept here (unlike the mem-limit fields) — replicas is a
-    plain operator-set count, resolved once and reused everywhere below."""
-    tpl = TPL.read_text()
-    assert 'RESOLVED_EXTRACTION_WORKER_REPLICAS="${extraction_worker_replicas}"' in tpl
-
-
-def test_tpl_writes_the_env_lines():
-    tpl = TPL.read_text()
-    assert "AGNES_EXTRACTION_WORKER_REPLICAS=$RESOLVED_EXTRACTION_WORKER_REPLICAS" in tpl
-    assert "AGNES_PG_MAX_CONNECTIONS=$AGNES_PG_MAX_CONNECTIONS" in tpl
-
-
 def test_tolerant_bring_up_carries_the_scale_flag():
     tpl = TPL.read_text()
     assert (

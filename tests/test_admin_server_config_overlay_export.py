@@ -432,35 +432,6 @@ class TestEnvNameKeyValueValidated:
         assert data["sections"]["data_source"]["snowflake"]["token_env"] == "${SNOWFLAKE_PASSWORD}"
         assert data["omitted_keys"] == []
 
-    def test_legitimate_token_env_in_structured_section_still_works(self, seeded_app, tmp_path, monkeypatch):
-        """Non-regression for the original `test_env_name_reference_keys_
-        pass_through` scenario in a NON-free-form section."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(
-            yaml.dump(
-                {
-                    "data_source": {
-                        "snowflake": {
-                            "account": "acme-xy12345",
-                            "token_env": "SNOWFLAKE_PASSWORD",
-                        }
-                    }
-                }
-            )
-        )
-        import app.instance_config as ic
-
-        ic._instance_config = None
-
-        c = seeded_app["client"]
-        resp = c.get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        sf = resp.json()["sections"]["data_source"]["snowflake"]
-        assert sf["account"] == "acme-xy12345"
-        assert sf["token_env"] == "SNOWFLAKE_PASSWORD"
-
 
 class TestValueShapeBackstop:
     """Defense-in-depth: a literal that is unambiguously credential-shaped

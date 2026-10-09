@@ -847,16 +847,6 @@ class TestSchedulerRegistration:
         assert endpoint == RUN_DUE
         assert method == "POST"
 
-    def test_build_jobs_does_not_raise_with_the_row_present(self, monkeypatch):
-        """Its `daily …` cadence must stay out of the tick-guard's smallest-
-        interval computation, same as the extraction row."""
-        _sched_env_clean(monkeypatch)
-        monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
-        from services.scheduler.__main__ import build_jobs
-
-        assert any(j[0] == RENEW_ROW for j in build_jobs())
-
-
 # ---------------------------------------------------------------------------
 # Config carry-forward — the erasure class this repo has already been bitten
 # by twice (scopes, extraction).

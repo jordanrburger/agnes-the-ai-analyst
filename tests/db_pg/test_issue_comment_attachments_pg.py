@@ -32,6 +32,9 @@ PNG = base64.b64decode(
 )
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 @pytest.fixture(autouse=True)
 def _push_secret(monkeypatch):
     monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", SECRET)
@@ -88,6 +91,7 @@ def _push(client, changes: list[dict]):
     )
 
 
+@PG_ONLY
 class TestReceiverValidation:
     """A malformed ref refuses the batch. It never lands half-applied."""
 
@@ -162,6 +166,7 @@ class TestReceiverValidation:
         assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
 
 
+@PG_ONLY
 class TestRefsAreStored:
     def test_a_ref_arrives_and_is_queued_for_fetch(self, state_backend, seeded_app_both):
         _pg_only(state_backend)
@@ -195,6 +200,7 @@ class TestRefsAreStored:
         assert len([p for p in issue_reports_repo().list_pending_attachments() if p["issue_id"] == row["id"]]) == 1
 
 
+@PG_ONLY
 class TestServe:
     """The route answers 404 for everything that is not a stored file."""
 
@@ -348,6 +354,7 @@ class TestServe:
         assert disposition == "inline; filename*=utf-8''a.pngX-Evil%3A%201"
 
 
+@PG_ONLY
 class TestFetchClassification:
     """A failed fetch must leave the file fetchable unless it truly cannot be."""
 
@@ -401,6 +408,7 @@ class TestFetchClassification:
         assert stored["fetch_error"] is None
 
 
+@PG_ONLY
 class TestFetchGuards:
     """What the fetch refuses before it ever makes a request."""
 

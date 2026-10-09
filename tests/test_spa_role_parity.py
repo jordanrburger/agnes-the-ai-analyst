@@ -39,6 +39,13 @@ _PARAM_RE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 _ROUTES = load_spa_routes()
 _ROLES = ("admin", "km_admin", "analyst", "viewer", "anonymous")
+_KNOWN_DIVERGENCES = {
+    ("/admin/store/submissions/{submission_id}", role): "no /_legacy twin is registered for this route"
+    for role in _ROLES
+} | {
+    ("/apps/detail/{slug}", role): "the SPA data_app lookup ignores access; the Jinja twin answers 403"
+    for role in ("km_admin", "analyst", "viewer")
+}
 
 
 @pytest.fixture(scope="module")
@@ -93,7 +100,51 @@ def _concrete_path(route) -> str:
     if route.entity == "semantic_model":
         slug = _seed_model()["slug"]
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
-    pytest.skip(f"no seed factory registered for entity {route.entity!r}")
+    if route.entity == "store_submission":
+        return route.path.replace(match.group(0), _mk_store_submission())
+    if route.entity == "recipe_by_slug":
+        return route.path.replace(match.group(0), _mk_recipe())
+    if route.entity == "data_app":
+        return route.path.replace(match.group(0), _mk_data_app())
+    pytest.fail(f"no seed factory for {route.entity!r} — add one")
+
+
+def _mk_store_submission() -> str:
+    from src.repositories import store_submissions_repo
+
+    return store_submissions_repo().create(
+        submitter_id="analyst1",
+        submitter_email="analyst@test.com",
+        type="skill",
+        name=f"parity-{uuid.uuid4().hex[:8]}",
+        version="v1",
+        status="pending_inline",
+    )
+
+
+def _mk_recipe() -> str:
+    from src.repositories import recipes_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    recipes_repo().create(
+        slug=slug,
+        title="Parity recipe",
+        description="probe",
+        icon=None,
+        color=None,
+        sql_template=None,
+        related_table_ids=None,
+        created_by="admin1",
+    )
+    return slug
+
+
+def _mk_data_app() -> str:
+    from src.repositories import data_apps_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    data_apps_repo().create(slug=slug, name="Parity app", owner_user_id="admin1")
+    return slug
 
 
 def _mk_mcp_source() -> str:
@@ -119,7 +170,9 @@ def _mk_mcp_source() -> str:
 
 @pytest.mark.parametrize("role", _ROLES)
 @pytest.mark.parametrize("route", [r for r in _ROUTES if r.legacy], ids=lambda r: r.path)
-def test_status_and_redirect_parity(_forced_spa_app, route, role):
+def test_status_and_redirect_parity(_forced_spa_app, route, role, request):
+    if (route.path, role) in _KNOWN_DIVERGENCES:
+        request.applymarker(pytest.mark.xfail(strict=True, reason=_KNOWN_DIVERGENCES[(route.path, role)]))
     seeded = _forced_spa_app
     client = seeded["client"]
     headers = _headers(seeded, role)

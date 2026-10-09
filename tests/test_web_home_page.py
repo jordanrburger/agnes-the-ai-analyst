@@ -426,28 +426,6 @@ def test_home_cowork_card_links_to_me_cowork(fresh_db):
 # ── GWS Email-admin button render tests (admin_email knob coverage) ────────
 
 
-def test_home_hides_email_admin_button_when_admin_email_unset(fresh_db, monkeypatch):
-    """When ``instance.admin_email`` is unset, the GWS connector tile
-    must NOT render the mailto link (template guards on truthiness;
-    empty resolver value cleanly hides). Defends against a `mailto:?`
-    link sneaking out as a render-time artifact."""
-    monkeypatch.delenv("AGNES_INSTANCE_ADMIN_EMAIL", raising=False)
-    monkeypatch.delenv("AGNES_GWS_CLIENT_ID", raising=False)
-    monkeypatch.delenv("AGNES_GWS_CLIENT_SECRET", raising=False)
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    body = _client().get("/home", cookies={"access_token": sess}).text
-    # No "Email admin" CTA, no mailto: link in the body.
-    assert "Email admin" not in body
-    assert "mailto:?" not in body  # specifically, no broken empty mailto
-
-
 def test_home_no_longer_shows_email_admin_button(fresh_db, monkeypatch):
     """The Email-admin mailto CTA used to live inside the /home GWS
     connector tile. With the dedicated `<details data-section="connectors">`

@@ -348,9 +348,11 @@ def test_the_saved_svg_does_not_depend_on_a_browser_to_show_its_labels():
     Re-rendering with `htmlLabels: false` lays the same diagram out with real
     `<text>`/`<tspan>`, i.e. core SVG every consumer implements."""
     js = _read(CHAT_JS)
-    dl = js[js.index("function downloadMermaidSvg") : js.index("function openMermaidLightbox")]
+    dl = _code_only(js[js.index("function downloadMermaidSvg") : js.index("function openMermaidLightbox")])
     assert "cfg.htmlLabels = false;" in dl
-    assert "htmlLabels: false" in dl, "flowchart carries its own htmlLabels switch"
+    assert "cfg.flowchart = Object.assign({}, cfg.flowchart, { htmlLabels: false });" in dl, (
+        "flowchart carries its own htmlLabels switch"
+    )
     assert ".catch(fallback)" in dl, "a failed re-render saves the on-screen markup rather than nothing"
     # The config no longer has to be restored afterwards — see
     # test_the_export_needs_no_restore_step for why serializing removed it.

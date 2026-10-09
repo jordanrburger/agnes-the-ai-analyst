@@ -193,14 +193,6 @@ def test_refresh_marketplace_no_clone_is_silent_noop_with_check(tmp_path, monkey
     assert recorder.calls == []
 
 
-def test_refresh_marketplace_no_clone_explains_in_manual_mode(tmp_path, monkeypatch, recorder):
-    use_clone(monkeypatch, tmp_path / "nonexistent" / "marketplace")
-    result = runner.invoke(refresh_marketplace_app, [])
-    assert result.exit_code == 0
-    assert "No marketplace clone" in _clean(result.output)
-    assert recorder.calls == []
-
-
 def test_no_clone_short_circuits_before_token_check(tmp_path, monkeypatch, recorder):
     """The no-clone no-op path must NOT require a token.
 
@@ -653,12 +645,6 @@ def test_manual_mode_does_not_emit_hook_json(
 
 
 # --- --bootstrap flag (initial install path) ------------------------------------
-
-
-def test_bootstrap_flag_appears_in_help():
-    result = runner.invoke(refresh_marketplace_app, ["--help"])
-    assert result.exit_code == 0
-    assert "--bootstrap" in _clean(result.output)
 
 
 def test_no_bootstrap_no_clone_is_noop_default(

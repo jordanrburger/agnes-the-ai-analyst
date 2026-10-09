@@ -12,6 +12,8 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from app.chat.config import load_chat_config
 from tests.test_chat_docker_provider import ARGV, ENV, _fake_client, _provider, _session_dir
 
@@ -28,21 +30,16 @@ def _spawned_image(tmp_path: Path, template: str | None, images: dict | None) ->
     return asyncio.run(_run())
 
 
-def test_a_mapped_template_runs_its_image(tmp_path: Path):
-    assert (
-        _spawned_image(tmp_path, "python-heavy", {"python-heavy": "agnes-chat-sandbox:heavy"})
-        == "agnes-chat-sandbox:heavy"
-    )
-
-
-def test_no_template_runs_the_default_image(tmp_path: Path):
-    assert _spawned_image(tmp_path, None, {"python-heavy": "agnes-chat-sandbox:heavy"}) == "agnes-chat-sandbox:dev"
-
-
-def test_an_unmapped_template_falls_back_to_the_default_image(tmp_path: Path):
-    # The template may be meant for the kai engine only; the native provider
-    # still has a sandbox to run, so it runs the default one.
-    assert _spawned_image(tmp_path, "gpu", {"python-heavy": "agnes-chat-sandbox:heavy"}) == "agnes-chat-sandbox:dev"
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        pytest.param("python-heavy", "agnes-chat-sandbox:heavy", id="mapped"),
+        pytest.param(None, "agnes-chat-sandbox:dev", id="none"),
+        pytest.param("gpu", "agnes-chat-sandbox:dev", id="unmapped"),
+    ],
+)
+def test_spawned_image(tmp_path: Path, template: str | None, expected: str):
+    assert _spawned_image(tmp_path, template, {"python-heavy": "agnes-chat-sandbox:heavy"}) == expected
 
 
 def test_chat_config_reads_the_image_map(tmp_path: Path):

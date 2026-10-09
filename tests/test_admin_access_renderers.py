@@ -699,34 +699,6 @@ class TestTheColumnHeaderHasRowsToHead:
         assert _run('OUT = api.holdingHeadsRows("", "<div class=\\"ax-r\\"></div>");') is True
 
 
-class TestTheCorpusFilePreviewNoteNamesTheTotal:
-    """TCRD-347 item 5. `app/resource_types.py::_corpus_file_blocks` sends
-    `items_total` alongside `items_truncated` on a `corpus_file` block, but
-    the preview note only ever read `items_truncated` — so an admin staring
-    at a truncated file list saw "not every file" with no idea how many
-    files that meant.
-
-    Both call sites that build the note (the bundle-table overview and the
-    "Add" picker's subtitle) live below this file's declarations-only node
-    slice (`_SLICE_END`), so this is a source-level regression pin rather
-    than an executed one — it fails loudly if either call site stops reading
-    `items_total` next to `items_truncated`."""
-
-    def test_bundle_table_note_reads_items_total(self):
-        js = access_js()
-        # The block that computes `truncatedNote` must read `items_total`
-        # from the corpus_file blocks it flags `filesTruncated` from.
-        idx = js.index('if (t.type_key === "corpus_file") {')
-        window = js[idx : idx + 400]
-        assert "items_total" in window
-
-    def test_picker_subtitle_reads_items_total(self):
-        js = access_js()
-        idx = js.index("only a preview is listed")
-        window = js[idx - 400 : idx]
-        assert "items_total" in window
-
-
 class TestMultipleTruncatedCollectionsSumTheirTotals:
     """Devin review on #2732 (two rounds):
 

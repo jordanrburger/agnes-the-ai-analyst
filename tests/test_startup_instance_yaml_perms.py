@@ -577,13 +577,6 @@ def test_every_applier_useradd_attempt_shares_the_pinned_uid_variable():
     )
 
 
-def test_the_chmod_still_runs_outside_the_create_branch():
-    """Moving it below the applier user must not move it INTO the create branch —
-    an already-existing 0644 file is the case that needs repairing."""
-    body = TPL.read_text()
-    assert 'chmod 600 "$INSTANCE_YAML"' not in _create_branch(body)
-
-
 def test_the_boot_refusal_is_not_defused_by_an_earlier_import(monkeypatch, tmp_path):
     """The guard must not depend on being the first read in the process.
 

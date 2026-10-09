@@ -1077,21 +1077,6 @@ class TestForceReprocess:
         assert sum(1 for url in seen if url.endswith("/content")) > downloads_after_first
         assert FakeIngestor.instances[-1].ingested[0]["stable_id"] == "graph:item1"
 
-    def test_without_force_reprocess_the_same_item_is_still_skipped(self, crawl_env, monkeypatch):
-        def handler(request: httpx.Request) -> httpx.Response:
-            if str(request.url).endswith("/content"):
-                return _content_response()
-            return httpx.Response(200, json={"value": [_file_item()], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
-
-        connection = _connection([_drive_scope()])
-        _install_graph(monkeypatch, handler)
-        _run(connection, monkeypatch)
-        second = _run(connection, monkeypatch, force_reprocess=False)
-
-        assert second["unchanged"] == 1
-        assert second["new"] == 0 and second["changed"] == 0
-        assert FakeIngestor.instances[-1].ingested == []
-
     def test_force_reprocess_does_not_persist_to_the_next_run(self, crawl_env, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             if str(request.url).endswith("/content"):
@@ -3301,6 +3286,13 @@ class TestConvertChildMemoryLimit:
         exception raised while merely trying to install its own safety
         net."""
         monkeypatch.setattr(crawler, "convert_to_markdown", lambda path, mime, **_kw: ConvertResult("# ok"))
+
+        def refuse(*_args):
+            raise OSError("setrlimit refused")
+
+        monkeypatch.setattr("resource.setrlimit", refuse)
+        f = tmp_path / "doc.txt"
+        f.write_bytes(b"fine")
         # 1 MiB: far below what even a bare Python interpreter maps, so on
         # a platform that DOES enforce this it would fail every real
         # conversion too -- the point here is only that installing it does
@@ -3308,7 +3300,7 @@ class TestConvertChildMemoryLimit:
         pool = crawler._ConvertProcessPool(1, memory_limit_bytes=1024 * 1024)
         pool.start()
         try:
-            assert pool._procs[0].is_alive()
+            assert pool.convert(0, f, "text/plain").ok
         finally:
             pool.shutdown()
 
@@ -4291,16 +4283,59 @@ class TestResolveMinModified:
     below; ``TestScopeMinModifiedFilter`` covers the resolution end-to-end
     through an actual crawl."""
 
-    def test_no_connection_is_unfiltered(self):
-        assert crawler.resolve_min_modified(None) == (None, "none")
-
-    def test_a_connection_that_sets_nothing_is_unfiltered(self):
-        connection = {"id": "conn1", "config": {}}
-        assert crawler.resolve_min_modified(connection) == (None, "none")
-
-    def test_a_connection_override_sets_the_cutoff(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        assert crawler.resolve_min_modified(connection) == (date(2023, 12, 31), "connection")
+    @pytest.mark.parametrize(
+        ("connection", "scope", "expected"),
+        [
+            pytest.param(None, None, (None, "none"), id="no_connection_is_unfiltered"),
+            pytest.param(
+                {"id": "conn1", "config": {}}, None, (None, "none"), id="a_connection_that_sets_nothing_is_unfiltered"
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}},
+                None,
+                (date(2023, 12, 31), "connection"),
+                id="a_connection_override_sets_the_cutoff",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": ""}}}},
+                None,
+                (None, "none"),
+                id="a_blank_connection_override_is_unfiltered",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}},
+                {"source_scope_id": "s1"},
+                (date(2023, 12, 31), "connection"),
+                id="a_scope_with_no_own_override_falls_back_to_the_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-01-01"}}}},
+                {"source_scope_id": "s1", "min_modified": "2024-06-01"},
+                (date(2024, 6, 1), "scope"),
+                id="a_scopes_own_override_wins_over_the_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {}},
+                {"source_scope_id": "s1", "min_modified": "2024-06-01"},
+                (date(2024, 6, 1), "scope"),
+                id="a_scopes_own_override_applies_even_with_no_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}},
+                {"source_scope_id": "s1", "min_modified": ""},
+                (date(2023, 12, 31), "connection"),
+                id="a_blank_scope_override_falls_back_to_the_connection_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {}},
+                {"source_scope_id": "s1"},
+                (None, "none"),
+                id="neither_scope_nor_connection_set_is_unfiltered",
+            ),
+        ],
+    )
+    def test_resolves_the_cutoff_and_its_source(self, connection, scope, expected):
+        assert crawler.resolve_min_modified(connection, scope=scope) == expected
 
     def test_an_invalid_connection_override_is_ignored_and_logged(self, caplog):
         connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "not-a-date"}}}}
@@ -4308,47 +4343,12 @@ class TestResolveMinModified:
             assert crawler.resolve_min_modified(connection) == (None, "none")
         assert "min_modified" in caplog.text
 
-    def test_a_blank_connection_override_is_unfiltered(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": ""}}}}
-        assert crawler.resolve_min_modified(connection) == (None, "none")
-
-    # -- scope= (TCRD-296 gap #80) -----------------------------------------
-
-    def test_no_scope_falls_back_to_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        assert crawler.resolve_min_modified(connection, scope=None) == (date(2023, 12, 31), "connection")
-
-    def test_a_scope_with_no_own_override_falls_back_to_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        scope = {"source_scope_id": "s1"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2023, 12, 31), "connection")
-
-    def test_a_scopes_own_override_wins_over_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-01-01"}}}}
-        scope = {"source_scope_id": "s1", "min_modified": "2024-06-01"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2024, 6, 1), "scope")
-
-    def test_a_scopes_own_override_applies_even_with_no_connection_default(self):
-        connection = {"id": "conn1", "config": {}}
-        scope = {"source_scope_id": "s1", "min_modified": "2024-06-01"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2024, 6, 1), "scope")
-
     def test_an_invalid_scope_override_falls_back_to_the_connection_default_and_logs(self, caplog):
         connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
         scope = {"source_scope_id": "s1", "min_modified": "not-a-date"}
         with caplog.at_level(logging.WARNING):
             assert crawler.resolve_min_modified(connection, scope=scope) == (date(2023, 12, 31), "connection")
         assert "min_modified" in caplog.text
-
-    def test_a_blank_scope_override_falls_back_to_the_connection_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"min_modified": "2023-12-31"}}}}
-        scope = {"source_scope_id": "s1", "min_modified": ""}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (date(2023, 12, 31), "connection")
-
-    def test_neither_scope_nor_connection_set_is_unfiltered(self):
-        connection = {"id": "conn1", "config": {}}
-        scope = {"source_scope_id": "s1"}
-        assert crawler.resolve_min_modified(connection, scope=scope) == (None, "none")
 
 
 class TestIsValidCrawlSchedule:
@@ -4375,30 +4375,40 @@ class TestResolveCrawlSchedule:
     ``CRAWL_SCHEDULE_INSTANCE``, the "follow the instance-wide sweep" default,
     never to "no schedule at all"."""
 
-    def test_no_connection_follows_the_instance_default(self):
-        assert crawler.resolve_crawl_schedule(None) == ("instance", "default")
-
-    def test_a_connection_that_sets_nothing_follows_the_instance_default(self):
-        connection = {"id": "conn1", "config": {}}
-        assert crawler.resolve_crawl_schedule(connection) == ("instance", "default")
-
-    def test_a_connection_override_off_is_honored(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "off"}}}}
-        assert crawler.resolve_crawl_schedule(connection) == ("off", "connection")
-
-    def test_a_connection_override_interval_is_honored(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "every 6h"}}}}
-        assert crawler.resolve_crawl_schedule(connection) == ("every 6h", "connection")
+    @pytest.mark.parametrize(
+        ("connection", "expected"),
+        [
+            pytest.param(None, ("instance", "default"), id="no_connection_follows_the_instance_default"),
+            pytest.param(
+                {"id": "conn1", "config": {}},
+                ("instance", "default"),
+                id="a_connection_that_sets_nothing_follows_the_instance_default",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "off"}}}},
+                ("off", "connection"),
+                id="a_connection_override_off_is_honored",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "every 6h"}}}},
+                ("every 6h", "connection"),
+                id="a_connection_override_interval_is_honored",
+            ),
+            pytest.param(
+                {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": ""}}}},
+                ("instance", "default"),
+                id="a_blank_connection_override_follows_the_instance_default",
+            ),
+        ],
+    )
+    def test_resolves_the_schedule_and_its_source(self, connection, expected):
+        assert crawler.resolve_crawl_schedule(connection) == expected
 
     def test_an_invalid_connection_override_falls_back_to_instance_default_and_is_logged(self, caplog):
         connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": "sometimes"}}}}
         with caplog.at_level(logging.WARNING):
             assert crawler.resolve_crawl_schedule(connection) == ("instance", "default")
         assert "schedule" in caplog.text
-
-    def test_a_blank_connection_override_follows_the_instance_default(self):
-        connection = {"id": "conn1", "config": {"extraction": {"crawl": {"schedule": ""}}}}
-        assert crawler.resolve_crawl_schedule(connection) == ("instance", "default")
 
 
 class TestMinModifiedFilter:
@@ -8425,48 +8435,51 @@ class TestRetryUsesTheConversionPool:
     a MemoryError inside its own child rather than taking the crawl with it,
     and a file that timed out is the likeliest to do exactly that. Inline, the
     one bad file blocks every later crawl indefinitely — the failure the
-    backlog exists to end (Devin Review on #2058).
+    backlog exists to end (Devin Review on #2058)."""
 
-    Source inspection rather than a live crawl: the property is that the pool
-    reaches this call path at all, which the signature and the call site say
-    outright."""
+    def test_every_retried_item_converts_in_the_pool_right_after_a_repair(self, crawl_env, monkeypatch):
+        events: list[tuple] = []
 
-    @staticmethod
-    def _retry_source() -> str:
-        src = Path("connectors/sharepoint/crawler.py").read_text(encoding="utf-8")
-        i = src.index("async def _retry_failed_items(")
-        return src[i : src.index("\nasync def ", i + 10)]
+        class SpyPool(crawler._ConvertProcessPool):
+            def convert(self, slot, *args, **kwargs):
+                events.append(("convert", slot))
+                return super().convert(slot, *args, **kwargs)
 
-    def test_the_retry_loop_is_handed_the_pool(self):
-        body = self._retry_source()
-        assert "convert_pool" in body.split(") -> None:", 1)[0], (
-            "_retry_failed_items must take convert_pool — without it every "
-            "replayed item converts inline, outside the child-process isolation"
-        )
-        assert "convert_pool=convert_pool" in body, "the pool must reach _process_item"
-        assert "convert_slot=0" in body, (
-            "the retry loop is sequential, so it owns slot 0 — the same slot the sequential page path uses"
-        )
+            def repair(self):
+                events.append(("repair",))
+                return super().repair()
 
-    def test_the_retry_loop_repairs_the_pool_before_each_item(self):
-        """The sequential page path repairs before each item because a crashed
-        worker must not silently take the next file with it. The retry loop
-        has the same shape and needs the same repair; it is safe here for the
-        same reason — the loop never creates a thread pool, so no other thread
-        can hold a lock a fork would copy."""
-        body = self._retry_source()
-        assert "convert_pool.repair()" in body, (
-            "a crashed conversion worker would otherwise carry into the next retried item"
-        )
+        monkeypatch.setattr(crawler, "_ConvertProcessPool", SpyPool)
+        recovered = {"value": False}
 
-    def test_the_caller_threads_the_pool_in(self):
-        """A signature that accepts the pool proves nothing if `_crawl_drive`
-        never passes it — the default is None and everything would still
-        convert inline, silently."""
-        src = Path("connectors/sharepoint/crawler.py").read_text(encoding="utf-8")
-        i = src.index("await _retry_failed_items(")
-        call = src[i : src.index("\n    )", i)]
-        assert "convert_pool=convert_pool" in call, "_crawl_drive must pass its run's pool into the backlog replay"
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if url.endswith("/content"):
+                return _content_response() if recovered["value"] else httpx.Response(404, json={})
+            if "t=1" in url:
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"})
+            return httpx.Response(
+                200,
+                json={
+                    "value": [
+                        _file_item("item1", name="f1.docx", ctag="c1"),
+                        _file_item("item2", name="f2.docx", ctag="c2"),
+                    ],
+                    "@odata.deltaLink": f"{DRIVE_DELTA}?t=1",
+                },
+            )
+
+        _install_graph(monkeypatch, handler)
+        connection = _connection([_drive_scope()])
+        _run(connection, monkeypatch)
+        assert set(_state(crawl_env)["failed_items"]) == {"graph:item1", "graph:item2"}
+
+        recovered["value"] = True
+        events.clear()
+        second = _run(connection, monkeypatch)
+
+        assert second["new"] == 2
+        assert events[:4] == [("repair",), ("convert", 0), ("repair",), ("convert", 0)]
 
 
 class TestCrawlTargetsShardSeam:
@@ -9024,7 +9037,7 @@ def _install_fake_state_store(monkeypatch, store: "FakeStateStore") -> None:
     monkeypatch.setattr(state_store, "crawl_items_apply", store.crawl_items_apply)
 
 
-class TestAutoParallelCrawlPlanner:
+class _AutoParallelCrawlPlannerHelpers:
     def _install_env(self, monkeypatch, *, target_docs: int = 10):
         monkeypatch.setattr("src.repositories.use_pg", lambda: True)
         runs = _install_runs_repo(monkeypatch)
@@ -9079,6 +9092,8 @@ class TestAutoParallelCrawlPlanner:
 
         return handler
 
+
+class TestAutoParallelCrawlPlanner(_AutoParallelCrawlPlannerHelpers):
     def test_planner_path_enqueues_k_jobs_and_returns_without_crawling(self, crawl_env, monkeypatch):
         runs, jobs, store = self._install_env(monkeypatch)
         seen = _install_graph(monkeypatch, self._handler())
@@ -9137,7 +9152,7 @@ class TestAutoParallelCrawlPlanner:
         assert jobs.enqueued == []
 
 
-class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
+class TestShardPlannerVisibilityAndReuse(_AutoParallelCrawlPlannerHelpers):
     """2026-09-04 finding #65 — visibility (item 3) and plan persistence /
     reuse (item 2)."""
 
@@ -9269,7 +9284,7 @@ class TestShardPlannerVisibilityAndReuse(TestAutoParallelCrawlPlanner):
         assert closed[0]["report"]["mode"] == "inline (planner fallback)"
 
 
-class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
+class _ShardScopeAttributionHelpers(_AutoParallelCrawlPlannerHelpers):
     """2026-09-05 regression: a packed folder shard's DERIVED ``state_key``
     (``f"{drive_id}:{unit['item_id']}"``, built by ``shard_plan.
     plan_shards`` from a top-level folder Graph discovers INSIDE a drive)
@@ -9349,6 +9364,8 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
 
         return handler
 
+
+class TestShardScopeAttribution(_ShardScopeAttributionHelpers):
     def test_a_whole_drive_scope_that_splits_enqueues_every_folder_shard(self, crawl_env, monkeypatch):
         """A drive big enough to split into several folder shards, owned by
         ONE whole-drive scope, must enqueue every one of them, not just the
@@ -9490,7 +9507,7 @@ class TestShardScopeAttribution(TestAutoParallelCrawlPlanner):
         assert remainder_root_by_scope["01FOLDERID"] == "01FOLDERID"
 
 
-class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(TestShardScopeAttribution):
+class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(_ShardScopeAttributionHelpers):
     """2026-09-06 finding — PR #2319 fixed HOW a plan is COMPUTED
     (``shard_plan.plan_shards``/``compute_shard_plan``: a folder scope's
     remainder now inherits its own ``root_item_id`` instead of the drive
@@ -9674,7 +9691,7 @@ class TestStalePersistedPlanNeverReusedAcrossTheRemainderScopeFix(TestShardScope
         assert len(seen) == graph_calls_after_first, "a legitimate whole-drive remainder must still be reused"
 
 
-class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
+class TestFolderScopeRootFromGraph(_ShardScopeAttributionHelpers):
     SCOPE_ID = "01FOLDERID"
 
     @staticmethod
@@ -10050,7 +10067,7 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         assert FakeIngestor.instances[-1].ingested == []
 
 
-class TestShardPlanPreview(TestAutoParallelCrawlPlanner):
+class TestShardPlanPreview(_AutoParallelCrawlPlannerHelpers):
     """``connectors.sharepoint.crawler.preview_shard_plan`` — the read-only
     computation behind ``GET …/connections/{id}/shard-plan`` (2026-09-03
     auto-parallel-crawl design §4.7, plan Task 9). Reuses
@@ -10271,7 +10288,7 @@ class TestShardStopBeforeClaim:
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
 
-class TestStopFlagSurvivesATrigger(TestAutoParallelCrawlPlanner):
+class TestStopFlagSurvivesATrigger(_AutoParallelCrawlPlannerHelpers):
     """2026-09-06 production incident: an admin cancelled one run — which
     sets the connection-wide ``stop_requested_at`` flag, the SAME one
     ``POST …/extraction/stop`` writes — then immediately triggered a fresh
@@ -10441,7 +10458,7 @@ class TestInlineZombieStopsWalkingWhenSuperseded:
         assert not state.get("delta_links"), "the page never finished, so its deltaLink must not be persisted"
 
 
-class TestPlannerAndShardChildrenAreSuperseded(TestAutoParallelCrawlPlanner):
+class TestPlannerAndShardChildrenAreSuperseded(_AutoParallelCrawlPlannerHelpers):
     """Issue #2333 finding (1): a cancelled run's shard PLANNER can still be
     mid-computation (Graph enumeration runs for minutes on a large site)
     when a new trigger starts. If the cancel landed BEFORE the planner

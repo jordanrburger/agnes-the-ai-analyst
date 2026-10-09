@@ -211,8 +211,13 @@ class TestOnePartialEveryChrome:
         """Some context builders skip `config` entirely; a missing key resolves
         to an empty dict, so the brand needs `default(…, true)` (plain
         `default()` only fires on undefined) or the slot renders as `{}`."""
-        body = (TEMPLATES / "_footer.html").read_text()
-        assert "config.INSTANCE_BRAND | default('Agnes', true)" in body
+        from app.web.router import templates
+
+        footer = templates.env.get_template("_footer.html")
+        for brand in ("", {}):
+            html = footer.render(config={"INSTANCE_BRAND": brand, "PRIVACY_POLICY_URL": "https://example.com/p"})
+            assert 'site-footer__brand">Agnes<' in html
+            assert "{}" not in html
 
 
 class TestPrivacyLink:

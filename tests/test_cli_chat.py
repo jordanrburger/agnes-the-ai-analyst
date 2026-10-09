@@ -1065,31 +1065,25 @@ class TestQuestionAnswerSerialization:
         "multiSelect": True,
     }
 
-    def test_single_pick_by_number_yields_the_label(self):
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param("2", "prod", id="single_pick_by_number_yields_the_label"),
+            pytest.param("1,3", "staging, dev", id="multi_select_joins_labels_with_comma_space"),
+            pytest.param("somewhere else", "somewhere else", id="free_text_is_used_verbatim"),
+            pytest.param("9", "9", id="an_out_of_range_number_is_free_text_not_a_silent_drop"),
+        ],
+    )
+    def test_answer_from_line(self, line, expected):
         from cli.commands.chat import _question_answer_from_line
 
-        assert _question_answer_from_line(self.QUESTION, "2") == "prod"
-
-    def test_multi_select_joins_labels_with_comma_space(self):
-        from cli.commands.chat import _question_answer_from_line
-
-        assert _question_answer_from_line(self.QUESTION, "1,3") == "staging, dev"
+        assert _question_answer_from_line(self.QUESTION, line) == expected
 
     def test_single_select_keeps_only_the_first_pick(self):
         from cli.commands.chat import _question_answer_from_line
 
         single = {**self.QUESTION, "multiSelect": False}
         assert _question_answer_from_line(single, "1,3") == "staging"
-
-    def test_free_text_is_used_verbatim(self):
-        from cli.commands.chat import _question_answer_from_line
-
-        assert _question_answer_from_line(self.QUESTION, "somewhere else") == "somewhere else"
-
-    def test_an_out_of_range_number_is_free_text_not_a_silent_drop(self):
-        from cli.commands.chat import _question_answer_from_line
-
-        assert _question_answer_from_line(self.QUESTION, "9") == "9"
 
     def test_an_empty_line_is_no_answer(self):
         from cli.commands.chat import _question_answer_from_line
@@ -2547,15 +2541,19 @@ class TestQuestionAnswerDeduplicationAndHint:
         "multiSelect": True,
     }
 
-    def test_a_repeated_pick_is_deduplicated(self):
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param("1,1", "staging", id="a_repeated_pick_is_deduplicated"),
+            pytest.param(
+                "1,2,1,3,2", "staging, prod, dev", id="repeated_and_distinct_picks_keep_first_occurrence_order"
+            ),
+        ],
+    )
+    def test_answer_from_line(self, line, expected):
         from cli.commands.chat import _question_answer_from_line
 
-        assert _question_answer_from_line(self.QUESTION, "1,1") == "staging"
-
-    def test_repeated_and_distinct_picks_keep_first_occurrence_order(self):
-        from cli.commands.chat import _question_answer_from_line
-
-        assert _question_answer_from_line(self.QUESTION, "1,2,1,3,2") == "staging, prod, dev"
+        assert _question_answer_from_line(self.QUESTION, line) == expected
 
     def test_single_select_dedup_is_moot_but_harmless(self):
         from cli.commands.chat import _question_answer_from_line

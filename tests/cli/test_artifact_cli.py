@@ -102,13 +102,20 @@ def test_create_requires_exactly_one_of_html_or_markdown(runner, api, tmp_path):
     assert "exactly one" in result.output
 
 
-def test_show_not_found_hints(runner, api):
+@pytest.mark.parametrize(
+    "command,path",
+    [
+        pytest.param("show", "/api/artifacts/nope", id="show"),
+        pytest.param("read", "/api/artifacts/nope/content", id="read"),
+    ],
+)
+def test_not_found_hints(runner, api, command, path):
     api.route(
         "GET",
-        "/api/artifacts/nope",
+        path,
         httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
     )
-    result = runner.invoke(app, ["artifact", "show", "nope"])
+    result = runner.invoke(app, ["artifact", command, "nope"])
     assert result.exit_code == 1
     assert "agnes artifact list" in result.output
 
@@ -362,11 +369,6 @@ def test_share_accepts_the_role_names(runner, api, role, stored):
     assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {"g1": stored}}
 
 
-def test_share_refuses_an_unknown_role(runner, api):
-    result = runner.invoke(app, ["artifact", "share", "p1", "--group", "g1", "--level", "owner"])
-    assert result.exit_code == 2
-
-
 def test_cli_share_user_adds_without_touching_groups(runner, api):
     api.route(
         "GET",
@@ -390,7 +392,14 @@ def test_cli_share_user_adds_without_touching_groups(runner, api):
     assert api.calls[-1][2]["json"] == {"users": [{"email": "a@x.com", "level": "read"}]}
 
 
-def test_cli_remove_user(runner, api):
+@pytest.mark.parametrize(
+    "stored,typed",
+    [
+        pytest.param("a@x.com", "a@x.com", id="same_case"),
+        pytest.param("bob@x.com", "Bob@x.com", id="other_case"),
+    ],
+)
+def test_cli_remove_user(runner, api, stored, typed):
     api.route(
         "GET",
         "/api/sharing/artifact/p1",
@@ -399,7 +408,7 @@ def test_cli_remove_user(runner, api):
             json={
                 "group_ids": [],
                 "levels": {},
-                "users": [{"user_id": "u1", "email": "a@x.com", "name": "A", "level": "read"}],
+                "users": [{"user_id": "u1", "email": stored, "name": "A", "level": "read"}],
             },
         ),
     )
@@ -408,7 +417,7 @@ def test_cli_remove_user(runner, api):
         "/api/sharing/artifact/p1",
         httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
     )
-    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "a@x.com"])
+    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", typed])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {"users": []}
 
@@ -425,31 +434,6 @@ def test_cli_remove_group_sends_remove_group_ids(runner, api):
     result = runner.invoke(app, ["artifact", "share", "p1", "--remove", "g9"])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {"group_ids": ["g1"], "levels": {}, "remove_group_ids": ["g9"]}
-
-
-def test_cli_remove_user_is_case_insensitive(runner, api):
-    """The existing grant is stored as ``a@x.com``; ``--remove-user
-    Bob@x.com``-style case must still find it (final-review finding B6)."""
-    api.route(
-        "GET",
-        "/api/sharing/artifact/p1",
-        httpx.Response(
-            200,
-            json={
-                "group_ids": [],
-                "levels": {},
-                "users": [{"user_id": "u1", "email": "bob@x.com", "name": "Bob", "level": "read"}],
-            },
-        ),
-    )
-    api.route(
-        "PUT",
-        "/api/sharing/artifact/p1",
-        httpx.Response(200, json={"group_ids": [], "levels": {}, "users": []}),
-    )
-    result = runner.invoke(app, ["artifact", "share", "p1", "--remove-user", "Bob@x.com"])
-    assert result.exit_code == 0, result.output
-    assert api.calls[-1][2]["json"] == {"users": []}
 
 
 def test_cli_share_user_re_level_different_case_does_not_duplicate(runner, api):
@@ -592,37 +576,27 @@ def test_update_require_head_sends_the_flag(runner, api, tmp_path):
     assert "require_head" not in api.calls[-1][2]["json"]
 
 
-def test_update_keeps_sets_or_clears_the_design_system(runner, api, tmp_path):
+@pytest.mark.parametrize(
+    "field,flag,clear_flag,value",
+    [
+        pytest.param("design_system", "--design-system", "--no-design-system", "house@2", id="design_system"),
+        pytest.param("writing_style", "--writing-style", "--no-writing-style", "agnes/plain@1", id="writing_style"),
+    ],
+)
+def test_update_keeps_sets_or_clears_the_ref(runner, api, tmp_path, field, flag, clear_flag, value):
     html = tmp_path / "r.html"
     html.write_text("<h1>hi</h1>")
     api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
     base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
     assert runner.invoke(app, base).exit_code == 0
-    assert "design_system" not in api.calls[-1][2]["json"]
-    assert runner.invoke(app, [*base, "--design-system", "house@2"]).exit_code == 0
-    assert api.calls[-1][2]["json"]["design_system"] == "house@2"
-    assert runner.invoke(app, [*base, "--no-design-system"]).exit_code == 0
+    assert field not in api.calls[-1][2]["json"]
+    assert runner.invoke(app, [*base, flag, value]).exit_code == 0
+    assert api.calls[-1][2]["json"][field] == value
+    assert runner.invoke(app, [*base, clear_flag]).exit_code == 0
     posted = api.calls[-1][2]["json"]
-    assert "design_system" in posted and posted["design_system"] is None
+    assert field in posted and posted[field] is None
     posts = sum(1 for call in api.calls if call[0] == "POST")
-    both = runner.invoke(app, [*base, "--design-system", "house@2", "--no-design-system"])
-    assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
-
-
-def test_update_keeps_sets_or_clears_the_writing_style(runner, api, tmp_path):
-    html = tmp_path / "r.html"
-    html.write_text("<h1>hi</h1>")
-    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
-    base = ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"]
-    assert runner.invoke(app, base).exit_code == 0
-    assert "writing_style" not in api.calls[-1][2]["json"]
-    assert runner.invoke(app, [*base, "--writing-style", "agnes/plain@1"]).exit_code == 0
-    assert api.calls[-1][2]["json"]["writing_style"] == "agnes/plain@1"
-    assert runner.invoke(app, [*base, "--no-writing-style"]).exit_code == 0
-    posted = api.calls[-1][2]["json"]
-    assert "writing_style" in posted and posted["writing_style"] is None
-    posts = sum(1 for call in api.calls if call[0] == "POST")
-    both = runner.invoke(app, [*base, "--writing-style", "agnes/plain@1", "--no-writing-style"])
+    both = runner.invoke(app, [*base, flag, value, clear_flag])
     assert both.exit_code == 2 and sum(1 for call in api.calls if call[0] == "POST") == posts
 
 
@@ -816,11 +790,6 @@ def test_admin_artifacts_audience_clear(runner, api):
     result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1", "--clear"])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["json"] == {"group_ids": None}
-
-
-def test_admin_artifacts_audience_refuses_groups_and_clear_together(runner, api):
-    result = runner.invoke(app, ["admin", "artifacts", "audience", "svc1", "--groups", "g1", "--clear"])
-    assert result.exit_code == 2
 
 
 # ---------------------------------------------------------------------------
@@ -1280,22 +1249,53 @@ def test_settings_without_flags_shows_the_current_settings(runner, api):
     assert not [c for c in api.calls if c[0] in ("PATCH", "PUT")]
 
 
-def test_settings_rejects_an_unknown_status(runner, api):
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "published"])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        pytest.param(["artifact", "settings", "p1", "--status", "published"], id="settings_unknown_status"),
+        pytest.param(["artifact", "settings", "p1", "--presentation", "everyone"], id="settings_unknown_presentation"),
+        pytest.param(["artifact", "settings", "p1", "--remind-days", "soon"], id="settings_remind_days_nonsense"),
+        pytest.param(["artifact", "share", "p1", "--group", "g1", "--level", "owner"], id="share_unknown_role"),
+        pytest.param(
+            ["admin", "artifacts", "audience", "svc1", "--groups", "g1", "--clear"],
+            id="admin_audience_groups_and_clear_together",
+        ),
+    ],
+)
+def test_usage_errors_exit_2_without_a_write(runner, api, argv):
+    result = runner.invoke(app, argv)
     assert result.exit_code == 2
+    assert not [c for c in api.calls if c[0] != "GET"]
 
 
-def test_settings_presentation_sets_the_mode(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "presentation": "start"}))
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "start"])
+@pytest.mark.parametrize(
+    "flags,expected_json",
+    [
+        pytest.param(["--presentation", "start"], {"presentation": "start"}, id="presentation_sets_the_mode"),
+        pytest.param(
+            ["--reader-menu-hide", ""], {"reader_menu_hidden": []}, id="reader_menu_hide_empty_string_clears_it"
+        ),
+        pytest.param(
+            ["--status", "final", "--expires", "2026-12-31"],
+            {"status": "final", "expires_at": "2026-12-31"},
+            id="expires_sets_the_date",
+        ),
+        pytest.param(["--expires", "none"], {"expires_at": None}, id="expires_none_clears"),
+        pytest.param(["--remind-agent", "none"], {"expiry_reminder_agent_id": None}, id="remind_agent_none_clears"),
+        pytest.param(["--chat-agent", "none"], {"chat_agent_id": None}, id="chat_agent_none_clears"),
+        pytest.param(
+            ["--remind-editors", "--remind-agent", "reminder-bot"],
+            {"expiry_remind_editors": True, "expiry_reminder_agent_id": "reminder-bot"},
+            id="remind_editors_and_agent",
+        ),
+    ],
+)
+def test_settings_flags_map_to_the_patch_body(runner, api, flags, expected_json):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", *flags])
     assert result.exit_code == 0, result.output
     patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"presentation": "start"}
-
-
-def test_settings_rejects_an_unknown_presentation(runner, api):
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--presentation", "everyone"])
-    assert result.exit_code == 2
+    assert patch_call[2]["json"] == expected_json
 
 
 def test_settings_reader_menu_hide_sends_a_comma_split_list(runner, api):
@@ -1311,14 +1311,6 @@ def test_settings_reader_menu_hide_sends_a_comma_split_list(runner, api):
     assert "reader_menu_hidden=['versions', 'markdown']" in result.output
 
 
-def test_settings_reader_menu_hide_empty_string_clears_it(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "reader_menu_hidden": []}))
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", ""])
-    assert result.exit_code == 0, result.output
-    patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"reader_menu_hidden": []}
-
-
 def test_settings_reader_menu_hide_unknown_key_surfaces_server_error(runner, api):
     api.route(
         "PATCH",
@@ -1329,22 +1321,6 @@ def test_settings_reader_menu_hide_unknown_key_surfaces_server_error(runner, api
     )
     result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", "bogus"])
     assert result.exit_code != 0
-
-
-def test_settings_expires_sets_the_date(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])
-    assert result.exit_code == 0, result.output
-    patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"status": "final", "expires_at": "2026-12-31"}
-
-
-def test_cli_expires_none_clears(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "expires_at": None}))
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--expires", "none"])
-    assert result.exit_code == 0, result.output
-    patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"expires_at": None}
 
 
 def test_settings_remind_days_number_off_and_default(runner, api):
@@ -1362,30 +1338,6 @@ def test_settings_remind_days_number_off_and_default(runner, api):
     assert next(c for c in reversed(api.calls) if c[0] == "PATCH")[2]["json"] == {"expiry_reminder_days": None}
 
 
-def test_settings_remind_days_rejects_nonsense(runner, api):
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-days", "soon"])
-    assert result.exit_code == 2
-
-
-def test_settings_remind_editors_and_agent(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
-    result = runner.invoke(
-        app,
-        ["artifact", "settings", "p1", "--remind-editors", "--remind-agent", "reminder-bot"],
-    )
-    assert result.exit_code == 0, result.output
-    patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"expiry_remind_editors": True, "expiry_reminder_agent_id": "reminder-bot"}
-
-
-def test_settings_remind_agent_none_clears(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--remind-agent", "none"])
-    assert result.exit_code == 0, result.output
-    patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"expiry_reminder_agent_id": None}
-
-
 def test_settings_chat_flags_and_agent(runner, api):
     """Ask Agnes (spec §5.2): `--chat/--no-chat` and `--chat-agent SLUG|id`
     ride the same PATCH; the agent lands as `chat_agent_id`."""
@@ -1400,14 +1352,6 @@ def test_settings_chat_flags_and_agent(runner, api):
     assert result.exit_code == 0, result.output
     patch_call = next(c for c in api.calls if c[0] == "PATCH")
     assert patch_call[2]["json"] == {"chat_enabled": False}
-
-
-def test_settings_chat_agent_none_clears(runner, api):
-    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
-    result = runner.invoke(app, ["artifact", "settings", "p1", "--chat-agent", "none"])
-    assert result.exit_code == 0, result.output
-    patch_call = next(c for c in api.calls if c[0] == "PATCH")
-    assert patch_call[2]["json"] == {"chat_agent_id": None}
 
 
 def test_settings_chat_questions_repeatable_and_clear(runner, api):
@@ -1708,17 +1652,6 @@ def test_read_sends_version_param_when_given(runner, api):
     result = runner.invoke(app, ["artifact", "read", "p1", "--version", "3"])
     assert result.exit_code == 0, result.output
     assert api.calls[-1][2]["params"]["version"] == 3
-
-
-def test_read_not_found_hints(runner, api):
-    api.route(
-        "GET",
-        "/api/artifacts/nope/content",
-        httpx.Response(404, json={"detail": {"error": "not_found", "message": "no such artifact"}}),
-    )
-    result = runner.invoke(app, ["artifact", "read", "nope"])
-    assert result.exit_code == 1
-    assert "agnes artifact list" in result.output
 
 
 def test_query_renders_table_with_header(runner, api):

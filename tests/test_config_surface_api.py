@@ -35,24 +35,6 @@ class TestConfigSurfaceAuth:
 
 
 class TestConfigSurfaceShape:
-    def test_top_level_keys_present(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        assert resp.status_code == 200
-        data = resp.json()
-        assert "knobs" in data
-        assert "initial_workspace" in data
-        assert "marketplaces" in data
-        assert "infra_repo_url" in data
-
-    def test_knobs_is_list(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        data = resp.json()
-        assert isinstance(data["knobs"], list)
-
     def test_knob_entry_shape(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -75,50 +57,6 @@ class TestConfigSurfaceShape:
         for knob in data["knobs"]:
             assert knob["source"] in valid_sources, f"knob {knob['resolver']} has invalid source={knob['source']!r}"
 
-    def test_marketplaces_is_list(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        data = resp.json()
-        assert isinstance(data["marketplaces"], list)
-
-    def test_initial_workspace_is_none_or_dict(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        data = resp.json()
-        iw = data["initial_workspace"]
-        assert iw is None or isinstance(iw, dict), f"initial_workspace must be null or dict, got {type(iw)}"
-        if isinstance(iw, dict):
-            assert "url" in iw
-            assert "branch" in iw
-            assert "last_sync_sha" in iw
-
-    def test_infra_repo_url_is_string(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        data = resp.json()
-        assert isinstance(data["infra_repo_url"], str)
-
-    def test_known_knob_present(self, seeded_app):
-        """get_home_route must appear in the knobs list."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        data = resp.json()
-        resolvers = {k["resolver"] for k in data["knobs"]}
-        assert "get_home_route" in resolvers
-
-    def test_infra_repo_url_knob_present(self, seeded_app):
-        """get_infra_repo_url must appear in the knobs list."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/config-surface", headers=_auth(token))
-        data = resp.json()
-        resolvers = {k["resolver"] for k in data["knobs"]}
-        assert "get_infra_repo_url" in resolvers
-
 
 class TestConfigSurfaceSourceResolution:
     def test_source_is_default_when_nothing_set(self, seeded_app):
@@ -132,8 +70,8 @@ class TestConfigSurfaceSourceResolution:
         data = resp.json()
         knob = next((k for k in data["knobs"] if k["resolver"] == "get_home_route"), None)
         assert knob is not None
-        # In the test environment with no yaml and no env override, source=default.
-        assert knob["source"] in ("default", "yaml")
+        assert knob["current_value"] == knob["default"]
+        assert knob["source"] == "default"
 
     def test_theme_on_a_clean_instance_reports_source_default(self, seeded_app):
         """The catalogued `default` must be what the resolver actually returns
@@ -209,7 +147,8 @@ class TestConfigSurfaceSourceResolution:
         knob = next((k for k in data["knobs"] if k["resolver"] == "get_infra_repo_url"), None)
         assert knob is not None
         assert knob["default"] == ""
-        assert knob["source"] in ("default", "yaml")
+        assert knob["current_value"] == knob["default"]
+        assert knob["source"] == "default"
 
     def test_infra_repo_url_round_trips_via_env(self, seeded_app):
         """AGNES_INFRA_REPO_URL env var reaches the endpoint as source=env."""
@@ -260,14 +199,6 @@ class TestFaviconKnob:
     it has to appear in the introspection catalogue — and it is the first knob
     whose resolver runs a static asset through `static_url()`, which adds a
     `?v=<mtime>` cache-buster no declared default can match."""
-
-    def test_favicon_knob_present(self, seeded_app):
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        data = c.get("/api/admin/config-surface", headers=_auth(token)).json()
-        resolvers = {k["resolver"] for k in data["knobs"]}
-        assert "get_instance_favicon" in resolvers, (
-            "favicon is documented in CONFIGURATION.md but missing from the catalogue"
-        )
 
     def test_unconfigured_favicon_does_not_report_as_yaml(self, seeded_app):
         """`_source_for` infers `yaml` from `current != default`, and the

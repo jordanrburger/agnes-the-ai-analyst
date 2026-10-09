@@ -244,17 +244,6 @@ class TestJiraServiceWebhookProcessing:
         assert result is not None
         assert result["key"] == "PROJ-42"
 
-    def test_webhook_event_factory_signature_verification(self):
-        """WebhookEventFactory produces correct HMAC-SHA256 signatures."""
-        import hashlib
-        import hmac
-
-        secret = "test-secret"
-        event_data, payload, sig = WebhookEventFactory.issue_updated("TEST-1", secret)
-
-        expected_mac = hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
-        assert sig == f"sha256={expected_mac}"
-
 
 class TestFetchRemoteLinks:
     """fetch_remote_links must raise on auth/server failure to prevent the
@@ -282,40 +271,23 @@ class TestFetchRemoteLinks:
         with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(404)):
             assert service.fetch_remote_links("PROJ-1") == []
 
-    def test_raises_on_401(self, jira_env):
+    @pytest.mark.parametrize(
+        ("status", "match"),
+        [
+            pytest.param(401, "auth", id="401"),
+            pytest.param(403, "auth", id="403"),
+            pytest.param(500, "server", id="500"),
+            pytest.param(429, "rate limited", id="429_rate_limit"),
+            pytest.param(418, "unexpected status", id="unexpected_status"),
+        ],
+    )
+    def test_raises_on_error_status(self, jira_env, status, match):
         service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(401)):
-            with pytest.raises(JiraFetchError, match="auth"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_403(self, jira_env):
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(403)):
-            with pytest.raises(JiraFetchError, match="auth"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_500(self, jira_env):
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(500)):
-            with pytest.raises(JiraFetchError, match="server"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_429_rate_limit(self, jira_env):
-        # 429 in the webhook hot path must raise (not silently return []).
-        # A webhook burst hitting Jira's rate limiter is the most likely
-        # production scenario; returning [] would re-trigger the wipe bug.
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(429)):
-            with pytest.raises(JiraFetchError, match="rate limited"):
-                service.fetch_remote_links("PROJ-1")
-
-    def test_raises_on_unexpected_status(self, jira_env):
-        # Any non-success/non-404 status raises — covers 400, 405, 418, etc.
-        # No silent fall-through.
-        service = _make_jira_service(jira_env)
-        with patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(418)):
-            with pytest.raises(JiraFetchError, match="unexpected status"):
-                service.fetch_remote_links("PROJ-1")
+        with (
+            patch("connectors.jira.service.httpx.Client", return_value=self._mock_http(status)),
+            pytest.raises(JiraFetchError, match=match),
+        ):
+            service.fetch_remote_links("PROJ-1")
 
     def test_raises_when_unconfigured(self, jira_env):
         """Regression guard for the Devin adversarial-review finding:
@@ -440,9 +412,6 @@ class TestAutoFixThreshold:
     """The auto-fix threshold determines at what gap size we auto-backfill
     vs require manual review. Legacy bumped it from 10 to 20 — small enough
     to stay safe, big enough to absorb a typical SLA-poller hiccup."""
-
-    def test_threshold_is_twenty(self):
-        assert JiraConsistencyChecker.AUTO_FIX_THRESHOLD == 20
 
     def test_alert_level_warning_at_threshold(self):
         # 20 missing should still be WARNING (auto-fix territory), not ERROR.

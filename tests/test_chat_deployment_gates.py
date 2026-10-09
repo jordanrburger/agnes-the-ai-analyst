@@ -7,8 +7,6 @@ Two gates verified here:
    tests/test_chat_gate_lift.py for the redis-backend case, where
    UVICORN_WORKERS > 1 (multi-worker/replica) is now ALLOWED because
    tickets/leases/replay/inbound/notifications are all coordination-backed.
-2. chat_manager absent  → POST /api/chat/sessions returns 503 with
-   kind == "chat_disabled".
 
 The multi-worker test uses a minimal app whose lifespan replicates only
 the UVICORN_WORKERS branch of app/main.py's CHAT-INIT block — avoiding
@@ -16,9 +14,6 @@ the full app.main lifespan (DuckDB, BQ config, …) while still
 exercising the exact code path under test, via
 ``app.main._chat_coordination_backend`` so a monkeypatch of that one
 function drives the mirrored branch exactly like the real lifespan would.
-
-The 503 test reuses the api_client_chat_disabled / logged_in_user
-fixtures defined in test_chat_api.py.
 """
 
 from __future__ import annotations
@@ -31,7 +26,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app.main as main_mod
-from tests.test_chat_api import api_client_chat_disabled, logged_in_user  # noqa: F401
 
 # ---------------------------------------------------------------------------
 # Helpers for test_multi_worker_disables_chat
@@ -90,13 +84,6 @@ def test_single_worker_enables_chat(monkeypatch):
 
     with TestClient(app):
         assert getattr(app.state, "chat_manager", None) is not None
-
-
-def test_disabled_returns_503(api_client_chat_disabled, logged_in_user):  # noqa: F811
-    """When chat_manager is absent, POST /api/chat/sessions returns 503."""
-    r = api_client_chat_disabled.post("/api/chat/sessions", json={"surface": "web"})
-    assert r.status_code == 503
-    assert r.json()["detail"]["kind"] == "chat_disabled"
 
 
 # ---------------------------------------------------------------------------

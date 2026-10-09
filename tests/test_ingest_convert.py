@@ -627,33 +627,43 @@ def test_legacy_office_temp_dir_is_removed_even_on_failure(tmp_path, monkeypatch
     assert not calls[0]["outdir"].exists()
 
 
-def test_missing_soffice_raises_missing_conversion_dependency(tmp_path, monkeypatch):
+_LIBREOFFICE_ROUTED_FILES = [
+    pytest.param("legacy.doc", "application/msword", b"legacy office bytes", id="doc"),
+    pytest.param(
+        "workbook.xlsb", "application/vnd.ms-excel.sheet.binary.macroenabled.12", b"xlsb binary bytes", id="xlsb"
+    ),
+]
+
+
+@pytest.mark.parametrize(("filename", "mime", "content"), _LIBREOFFICE_ROUTED_FILES)
+def test_missing_soffice_raises_missing_conversion_dependency(tmp_path, monkeypatch, filename, mime, content):
     import src.ingest.convert as convert_module
 
-    path = tmp_path / "legacy.doc"
-    path.write_bytes(b"legacy office bytes")
+    path = tmp_path / filename
+    path.write_bytes(content)
     monkeypatch.setattr(convert_module.shutil, "which", lambda cmd: None)
 
     with pytest.raises(MissingConversionDependency) as excinfo:
-        convert_to_markdown(path, "application/msword")
+        convert_to_markdown(path, mime)
 
-    assert excinfo.value.filename == "legacy.doc"
+    assert excinfo.value.filename == filename
     assert excinfo.value.package == "libreoffice"
     assert excinfo.value.engine == "libreoffice+markitdown"
     assert isinstance(excinfo.value, ConversionError)
 
 
-def test_libreoffice_non_zero_exit_raises_conversion_error(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("filename", "mime", "content"), _LIBREOFFICE_ROUTED_FILES)
+def test_libreoffice_non_zero_exit_raises_conversion_error(tmp_path, monkeypatch, filename, mime, content):
     import src.ingest.convert as convert_module
 
-    path = tmp_path / "legacy.doc"
-    path.write_bytes(b"legacy office bytes")
+    path = tmp_path / filename
+    path.write_bytes(content)
     _stub_soffice(monkeypatch, convert_module, returncode=1, produce_output=False)
 
     with pytest.raises(ConversionError) as excinfo:
-        convert_to_markdown(path, "application/msword")
+        convert_to_markdown(path, mime)
 
-    assert excinfo.value.filename == "legacy.doc"
+    assert excinfo.value.filename == filename
     assert excinfo.value.engine == "libreoffice+markitdown"
     assert not isinstance(excinfo.value, MissingConversionDependency)
 
@@ -705,42 +715,6 @@ def test_legacy_office_suffixes_are_exported_and_exact(monkeypatch):
     # both target the same OOXML sibling a plain .xls already does
     assert convert_module.LEGACY_OFFICE_TARGETS[".xlsb"] == "xlsx"
     assert convert_module.LEGACY_OFFICE_TARGETS[".xlsm"] == "xlsx"
-
-
-def test_missing_soffice_for_xlsb_raises_missing_conversion_dependency_not_a_crash(tmp_path, monkeypatch):
-    """.xlsb (openpyxl cannot read the binary container at all) must fail the
-    SAME attributable, retriable way the pre-2007 legacy formats already do
-    — never an uncaught crash — when LibreOffice is unavailable."""
-    import src.ingest.convert as convert_module
-
-    path = tmp_path / "workbook.xlsb"
-    path.write_bytes(b"xlsb binary bytes")
-    monkeypatch.setattr(convert_module.shutil, "which", lambda cmd: None)
-
-    with pytest.raises(MissingConversionDependency) as excinfo:
-        convert_to_markdown(path, "application/vnd.ms-excel.sheet.binary.macroenabled.12")
-
-    assert excinfo.value.filename == "workbook.xlsb"
-    assert excinfo.value.package == "libreoffice"
-    assert excinfo.value.engine == "libreoffice+markitdown"
-    assert isinstance(excinfo.value, ConversionError)
-
-
-def test_xlsb_libreoffice_failure_is_a_conversion_error_not_a_crash(tmp_path, monkeypatch):
-    """A non-zero LibreOffice exit on `.xlsb` is an ordinary, attributable
-    `ConversionError` (the crawler's `convert_failed`) — never a crash."""
-    import src.ingest.convert as convert_module
-
-    path = tmp_path / "workbook.xlsb"
-    path.write_bytes(b"xlsb binary bytes")
-    _stub_soffice(monkeypatch, convert_module, returncode=1, produce_output=False)
-
-    with pytest.raises(ConversionError) as excinfo:
-        convert_to_markdown(path, "application/vnd.ms-excel.sheet.binary.macroenabled.12")
-
-    assert excinfo.value.filename == "workbook.xlsb"
-    assert excinfo.value.engine == "libreoffice+markitdown"
-    assert not isinstance(excinfo.value, MissingConversionDependency)
 
 
 def test_other_suffixes_are_untouched_by_the_legacy_office_route(tmp_path):

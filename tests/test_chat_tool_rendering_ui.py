@@ -47,17 +47,6 @@ def test_next_actions_helper_exists_and_both_paths_use_it():
     assert "renderMarkdownSafe(stripSourcesFence(" not in js, "render paths must go through renderAnswerMarkdown now"
 
 
-def test_clipboard_strips_next_actions_but_keeps_sources():
-    """Suggestions are chrome — a copied transcript without them loses nothing.
-    Provenance is not chrome; the sources fence stays (see
-    tests/test_chat_sources_ui.py for the full rationale)."""
-    js = _read(CHAT_JS)
-    assert "attachMessageActions(currentAssistantArticle, stripNextActionsFence(content))" in js
-    assert 'attachMessageActions(tailArticle, stripNextActionsFence(m.content || ""))' in js
-    assert "attachMessageActions(currentAssistantArticle, stripSourcesFence" not in js
-    assert "attachMessageActions(tailArticle, stripSourcesFence" not in js
-
-
 def test_extract_next_actions_executable():
     js = _read(CHAT_JS)
     fn = js[js.index("const _NEXT_ACTIONS_OPEN_RE") : js.index("function renderAnswerMarkdown")]

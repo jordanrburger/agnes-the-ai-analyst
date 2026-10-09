@@ -30,54 +30,45 @@ from src.repositories.users import UserRepository
 
 
 class TestMockFlag:
-    def test_returns_parsed_list(self, monkeypatch):
-        monkeypatch.setenv(
-            "AGNES_MICROSOFT_GRAPH_MOCK_GROUPS",
-            "g-a|grp-a@example.com|Group A, g-b|grp-b@example.com|Group B , g-c|grp-c@example.com",
-        )
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param(
+                "g-a|grp-a@example.com|Group A, g-b|grp-b@example.com|Group B , g-c|grp-c@example.com",
+                [
+                    {"id": "g-a", "mail": "grp-a@example.com", "displayName": "Group A"},
+                    {"id": "g-b", "mail": "grp-b@example.com", "displayName": "Group B"},
+                    {"id": "g-c", "mail": "grp-c@example.com", "displayName": ""},
+                ],
+                id="returns_parsed_list",
+            ),
+            pytest.param("g-only-id", [{"id": "g-only-id", "mail": "", "displayName": ""}], id="id_only_entry"),
+            pytest.param(
+                "g-x||Display Only",
+                [{"id": "g-x", "mail": "", "displayName": "Display Only"}],
+                id="display_name_only_entry",
+            ),
+            pytest.param("", [], id="empty_value_returns_empty_list"),
+            pytest.param(
+                "g-a|a@x, , ,g-b|b@x,,",
+                [
+                    {"id": "g-a", "mail": "a@x", "displayName": ""},
+                    {"id": "g-b", "mail": "b@x", "displayName": ""},
+                ],
+                id="trailing_commas_are_skipped",
+            ),
+            pytest.param(
+                "|no-id@example.com,g-ok|ok@example.com",
+                [{"id": "g-ok", "mail": "ok@example.com", "displayName": ""}],
+                id="entry_with_no_id_is_skipped",
+            ),
+        ],
+    )
+    def test_returns_parsed_list(self, monkeypatch, raw, expected):
+        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", raw)
         from app.auth.microsoft_group_sync import fetch_user_groups
 
-        assert fetch_user_groups("any-token") == [
-            {"id": "g-a", "mail": "grp-a@example.com", "displayName": "Group A"},
-            {"id": "g-b", "mail": "grp-b@example.com", "displayName": "Group B"},
-            {"id": "g-c", "mail": "grp-c@example.com", "displayName": ""},
-        ]
-
-    def test_id_only_entry(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "g-only-id")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == [{"id": "g-only-id", "mail": "", "displayName": ""}]
-
-    def test_display_name_only_entry(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "g-x||Display Only")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == [{"id": "g-x", "mail": "", "displayName": "Display Only"}]
-
-    def test_empty_value_returns_empty_list(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any-token") == []
-
-    def test_trailing_commas_are_skipped(self, monkeypatch):
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "g-a|a@x, , ,g-b|b@x,,")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("tok") == [
-            {"id": "g-a", "mail": "a@x", "displayName": ""},
-            {"id": "g-b", "mail": "b@x", "displayName": ""},
-        ]
-
-    def test_entry_with_no_id_is_skipped(self, monkeypatch):
-        """The id is what group identity now hangs on — a mock entry that
-        omits it (leading ``|``) is dropped rather than mirrored under a
-        blank id."""
-        monkeypatch.setenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", "|no-id@example.com,g-ok|ok@example.com")
-        from app.auth.microsoft_group_sync import fetch_user_groups
-
-        assert fetch_user_groups("tok") == [{"id": "g-ok", "mail": "ok@example.com", "displayName": ""}]
+        assert fetch_user_groups("any-token") == expected
 
 
 # ---------------------------------------------------------------------------

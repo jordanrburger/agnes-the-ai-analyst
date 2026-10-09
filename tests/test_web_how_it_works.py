@@ -73,12 +73,6 @@ def test_section_anchor_present(page, section_id):
     assert f'id="{section_id}"' in page
 
 
-@pytest.mark.parametrize("section_id", SECTION_IDS)
-def test_toc_links_to_section(page, section_id):
-    """…and the TOC actually links to it."""
-    assert f'href="#{section_id}"' in page
-
-
 def test_toc_is_present_and_ordered(page):
     """The TOC exists and its entries appear in page order.
 

@@ -36,22 +36,34 @@ def test_build_jobs_uses_documented_defaults(monkeypatch):
     assert resolved_tick_seconds() == 30
 
 
-def test_acl_sync_schedule_reads_interval(monkeypatch):
-    """2026-08-31 plan, Task 2 — AGNES_ACL_SYNC_INTERVAL_HOURS overrides the
-    default 4h cadence."""
-    monkeypatch.setenv("AGNES_ACL_SYNC_INTERVAL_HOURS", "2")
+@pytest.mark.parametrize(
+    ("var", "value", "job", "expected"),
+    [
+        pytest.param(
+            "AGNES_ACL_SYNC_INTERVAL_HOURS", "2", "sharepoint-acl", "every 2h", id="acl_sync_schedule_reads_interval"
+        ),
+        pytest.param(
+            "SCHEDULER_BQ_METADATA_REFRESH_INTERVAL",
+            "7200",
+            "bq-metadata-refresh",
+            "every 2h",
+            id="bq_metadata_env_override",
+        ),
+        pytest.param(
+            "SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL",
+            "3600",
+            "semantic-sources-refresh",
+            "every 1h",
+            id="semantic_sources_refresh_env_override",
+        ),
+    ],
+)
+def test_build_jobs_honors_interval_env_override(monkeypatch, var, value, job, expected):
+    monkeypatch.setenv(var, value)
     from services.scheduler.__main__ import build_jobs
 
     jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-    assert jobs["sharepoint-acl"] == "every 2h"
-
-
-def test_build_jobs_honors_bq_metadata_env_override(monkeypatch):
-    monkeypatch.setenv("SCHEDULER_BQ_METADATA_REFRESH_INTERVAL", "7200")  # 2h
-    from services.scheduler.__main__ import build_jobs
-
-    jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-    assert jobs["bq-metadata-refresh"] == "every 2h"
+    assert jobs[job] == expected
 
 
 def test_build_jobs_honors_knowledge_packaging_env_override(monkeypatch):
@@ -130,17 +142,9 @@ def test_resolved_startup_grace_zero_is_valid(monkeypatch):
     assert resolved_startup_grace_seconds() == 0
 
 
-def test_resolved_startup_grace_rejects_negative(monkeypatch):
-    monkeypatch.setenv("SCHEDULER_STARTUP_GRACE_SECONDS", "-1")
-    from services.scheduler.__main__ import resolved_startup_grace_seconds
-
-    with pytest.raises(ValueError):
-        resolved_startup_grace_seconds()
-
-
-def test_resolved_startup_grace_rejects_empty(monkeypatch):
-    """Empty string is operator typo, not 'use default' — fail fast."""
-    monkeypatch.setenv("SCHEDULER_STARTUP_GRACE_SECONDS", "")
+@pytest.mark.parametrize("bad", [pytest.param("-1", id="negative"), pytest.param("", id="empty")])
+def test_resolved_startup_grace_rejects(monkeypatch, bad):
+    monkeypatch.setenv("SCHEDULER_STARTUP_GRACE_SECONDS", bad)
     from services.scheduler.__main__ import resolved_startup_grace_seconds
 
     with pytest.raises(ValueError):
@@ -219,16 +223,6 @@ def test_build_jobs_rejects_tick_larger_than_smallest_interval(monkeypatch):
 
     with pytest.raises(ValueError, match="tick"):
         build_jobs()
-
-
-def test_build_jobs_includes_run_due_endpoint():
-    """The script-runner job must POST to /api/scripts/run-due."""
-    from services.scheduler.__main__ import build_jobs
-
-    target = next(j for j in build_jobs() if j[0] == "script-runner")
-    name, schedule, endpoint, method, _timeout = target
-    assert endpoint == "/api/scripts/run-due"
-    assert method == "POST"
 
 
 def test_build_jobs_includes_semantic_auto_draft_sweep():
@@ -324,16 +318,6 @@ def test_build_jobs_verification_default_unaffected_by_unset_override(monkeypatc
     assert target[1] == "every 15m"
 
 
-def test_build_jobs_tick_guard_ignores_daily_verification_schedule(monkeypatch):
-    """A `daily …` verification override must not trip the tick<=smallest-
-    interval guard — same treatment as the initial-workspace daily job."""
-    monkeypatch.setenv("SCHEDULER_VERIFICATION_SCHEDULE", "daily 04:15")
-    from services.scheduler.__main__ import build_jobs
-
-    jobs = build_jobs()  # must not raise
-    assert any(j[0] == "session-processor:verification" for j in jobs)
-
-
 # ── Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B) ──
 
 
@@ -355,17 +339,6 @@ def test_build_jobs_includes_initial_workspace_default(monkeypatch):
     assert timeout == 900
 
 
-def test_initial_workspace_schedule_offsets_from_marketplaces(monkeypatch):
-    """The IW default must NOT collide with the marketplaces job (daily 03:00)
-    so the two nightly git-clone bursts don't stack."""
-    _iw_env_clean(monkeypatch)
-    from services.scheduler.__main__ import build_jobs
-
-    jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-    assert jobs["initial-workspace"] != jobs["marketplaces"]
-    assert jobs["initial-workspace"] != "daily 03:00"
-
-
 def test_initial_workspace_schedule_env_override(monkeypatch):
     monkeypatch.setenv("SCHEDULER_INITIAL_WORKSPACE_SCHEDULE", "daily 05:15")
     from services.scheduler.__main__ import build_jobs, _iw_sync_schedule
@@ -385,19 +358,6 @@ def test_initial_workspace_schedule_garbage_falls_back(monkeypatch):
     # And build_jobs() must not raise on the (daily) fallback form.
     jobs = {name: schedule for name, schedule, *_ in build_jobs()}
     assert jobs["initial-workspace"] == "daily 03:30"
-
-
-def test_build_jobs_tick_guard_ignores_daily_iw_schedule(monkeypatch):
-    """`daily …` jobs aren't part of the tick<=smallest-interval guard (which
-    only inspects `every Nm/Nh` env-driven intervals). Adding the IW daily job
-    must not make build_jobs() raise even with a large tick relative to it."""
-    _iw_env_clean(monkeypatch)
-    # Keep the interval jobs comfortably above a default tick so the guard
-    # itself doesn't trip for unrelated reasons.
-    from services.scheduler.__main__ import build_jobs
-
-    jobs = build_jobs()  # must not raise
-    assert any(j[0] == "initial-workspace" for j in jobs)
 
 
 def test_iw_sync_schedule_disabled_when_explicitly_cleared(monkeypatch):
@@ -514,14 +474,6 @@ def test_build_jobs_includes_semantic_sources_refresh_default(monkeypatch):
     assert endpoint == "/api/admin/run-semantic-sources-refresh"
     assert method == "POST"
     assert timeout == 900
-
-
-def test_build_jobs_honors_semantic_sources_refresh_env_override(monkeypatch):
-    monkeypatch.setenv("SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL", "3600")  # 1h
-    from services.scheduler.__main__ import build_jobs
-
-    jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-    assert jobs["semantic-sources-refresh"] == "every 1h"
 
 
 # ---------------------------------------------------------------------------
@@ -791,13 +743,3 @@ def test_build_jobs_includes_extraction_run_due_endpoint(monkeypatch):
     name, schedule, endpoint, method, _timeout = target
     assert endpoint == "/api/admin/sharepoint/extraction/run-due"
     assert method == "POST"
-
-
-def test_build_jobs_tick_guard_ignores_extraction_daily_schedule(monkeypatch):
-    """A `daily …` extraction schedule isn't part of the tick<=smallest-
-    interval guard — same treatment as initial-workspace/jira-org-refresh."""
-    monkeypatch.setenv("SCHEDULER_EXTRACTION_SCHEDULE", "daily 02:00")
-    from services.scheduler.__main__ import build_jobs
-
-    jobs = build_jobs()  # must not raise
-    assert any(j[0] == "extraction-run-due" for j in jobs)

@@ -20,6 +20,9 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 BAD_PNG = b"\xff\xd8\xff" + b"\x00" * 16  # JPEG magic, not PNG
 
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 

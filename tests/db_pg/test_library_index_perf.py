@@ -734,4 +734,5 @@ def test_library_facets_typeahead_is_bounded_and_rbac_scoped(tmp_path, monkeypat
     resp_analyst = client.get("/library/facets/client?limit=200", headers={"Authorization": f"Bearer {analyst_token}"})
     assert resp_analyst.status_code == 200, resp_analyst.text
     analyst_values = resp_analyst.json()["values"]
-    assert 0 < len(analyst_values) < len(values) or len(analyst_values) <= 200
+    assert analyst_values
+    assert all(int(v["label"].rsplit("-", 1)[1]) % N_FACET_COLLECTIONS < N_ANALYST_COLLECTIONS for v in analyst_values)

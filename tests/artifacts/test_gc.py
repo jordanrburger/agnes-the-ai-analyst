@@ -280,7 +280,7 @@ def test_finalize_refuses_a_reservation_expiry_already_claimed(repos, store):
     assert repos.get_version(pid, n) is None
 
 
-def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, store):
+def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, store, monkeypatch):
     """The keep set must be EVERY referenced bundle, not what one capped
     listing (1,000 systems) returns: a system past that page was treated as
     unreferenced and its live bundle deleted."""
@@ -307,10 +307,11 @@ def test_reconcile_keeps_every_design_system_bundle_past_a_listing_page(repos, s
     keys = [f"design-systems/ds_bulk_{g}/v1/bundle.json" for g in range(1, count + 1)]
     for key in keys:
         store.objects[key] = b"{}"
+    monkeypatch.setattr("src.artifacts.gc._object_age_seconds", lambda store, key: 10_000)
 
     out = reconcile(repo=repos, store=store, grace_seconds=900, design_systems_repo=_ds(repos))
 
-    assert out["unknown_deleted"] == 0
+    assert out == {"unknown_deleted": 0, "skipped_unknown_age": 0, "missing": []}
     assert all(key in store.objects for key in keys)
 
 

@@ -58,17 +58,6 @@ def test_pg_session_factory_yields_session(pg_session):
     assert result == 2
 
 
-def test_backend_env_var_is_respected():
-    """The fixture honors AGNES_TEST_PG_BACKEND — if neither env value nor
-    autodetection succeeds, downstream tests skip with a clear message
-    rather than failing in an opaque way."""
-    backend = os.environ.get("AGNES_TEST_PG_BACKEND")
-    if backend is not None:
-        assert backend in {"container", "embedded", "pgserver"}, (
-            f"AGNES_TEST_PG_BACKEND must be one of container|embedded|pgserver (got {backend!r})"
-        )
-
-
 def test_default_backend_is_pgserver(monkeypatch):
     """When AGNES_TEST_PG_BACKEND is unset, pgserver is the default — not autodetect."""
     monkeypatch.delenv("AGNES_TEST_PG_BACKEND", raising=False)

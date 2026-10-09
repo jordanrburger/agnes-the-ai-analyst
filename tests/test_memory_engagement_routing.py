@@ -110,8 +110,10 @@ def test_engagement_scoped_item_is_routed_never_dropped(tmp_path, monkeypatch):
     # Both still land as pending — routing never auto-approves or auto-rejects.
     assert engagement_item["status"] == "pending"
     assert general_item["status"] == "pending"
-    # Confidence is unaffected by scope — still the static per-detection_type lookup.
-    assert engagement_item["confidence"] == general_item["confidence"] or True  # different detection_type is fine
+    from services.corporate_memory.confidence import compute_confidence
+
+    assert engagement_item["confidence"] == compute_confidence("user_verification", "correction")
+    assert general_item["confidence"] == compute_confidence("user_verification", "unprompted_definition")
 
     domains_repo = MemoryDomainsRepository(conn)
     engagement_domains = {d["id"] for d in domains_repo.list_domains_of_item(engagement_item["id"])}

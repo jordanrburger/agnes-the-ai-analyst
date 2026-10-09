@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import pytest
 from mcp import StdioServerParameters
@@ -850,17 +851,16 @@ class TestCloseRace:
 
 
 class TestShutdownWiring:
-    def test_the_app_lifespan_closes_the_pool(self):
+    def test_the_app_lifespan_closes_the_pool(self, seeded_app_fresh, monkeypatch):
         """`close_all` is documented for process shutdown; nothing but tests
         called it, so a graceful stop left the subprocesses to process death."""
-        import inspect
+        close_all = AsyncMock()
+        monkeypatch.setattr(session_pool, "close_all", close_all)
 
-        import app.main as main
+        with seeded_app_fresh["client"]:
+            close_all.assert_not_awaited()
 
-        src = inspect.getsource(main.lifespan)
-        assert "session_pool" in src and "close_all" in src, (
-            "the FastAPI lifespan teardown does not drain the MCP session pool"
-        )
+        close_all.assert_awaited_once()
 
 
 class TestSwitch:
@@ -882,12 +882,6 @@ class TestSwitch:
         assert switch.kind == "bool"
         assert switch.default is True
         assert switch.config_keys == ("mcp", "session_pool")
-
-    def test_it_is_documented_for_operators(self):
-        from pathlib import Path
-
-        doc = (Path(__file__).resolve().parent.parent / "docs" / "feature-flags.md").read_text(encoding="utf-8")
-        assert "mcp_session_pool" in doc
 
     def test_the_config_key_is_honored_not_just_the_env_var(self, monkeypatch):
         """Proves the read goes through the registry: with no env var set, the

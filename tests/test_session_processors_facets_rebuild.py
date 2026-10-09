@@ -82,4 +82,9 @@ def test_turning_it_back_on_builds_again(cfg):
 
 
 def test_other_processors_are_untouched(cfg):
-    assert sp.get_processor("usage") is sp.get_processor("usage")
+    usage = sp.get_processor("usage")
+    first = sp.get_processor("facets")
+    cfg["cfg"] = {**cfg["cfg"], "model": "m2"}
+    assert sp.get_processor("facets") is not first
+    assert sp.get_processor("facets").tag == "m2/5"
+    assert sp.get_processor("usage") is usage

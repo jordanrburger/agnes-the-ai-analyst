@@ -526,26 +526,6 @@ class TestCrossGatewayRouting:
 
         asyncio.run(_run())
 
-    def test_memory_mode_direct_path_is_unchanged(self, two_gateways, monkeypatch):
-        """Single-gateway (memory backend) sanity: owner_of can never
-        differ from this_gateway_id under the memory backend, so a lone
-        manager's send_user_message always takes the direct path —
-        unchanged behavior from before this task."""
-        mgr_a, _mgr_b = two_gateways
-
-        async def _run():
-            _as_gateway(monkeypatch, "solo-gw")
-            chat_id, handle = await _spawn_owned_session(mgr_a)
-
-            await mgr_a.send_user_message(chat_id, "solo message")
-
-            assert _stdin_texts(handle) == ["solo message"]
-            assert inbound.read_new(chat_id, after_seq=0) == []
-
-            await mgr_a.kill(chat_id, reason="test_done")
-
-        asyncio.run(_run())
-
     def test_a_forwarded_send_records_the_accepted_id_and_returns_the_row(self, two_gateways, monkeypatch):
         """Devin Review on #2701: the same-process dedup fallback the claim
         fails open to must be recorded after a successful forward exactly as

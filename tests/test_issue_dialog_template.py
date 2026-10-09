@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 
 def _auth_client(seeded_app, token: str):
     client = seeded_app["client"]
@@ -34,31 +36,21 @@ class TestIssueReportingAvailableFlag:
     predicate behind ``can_report_issue``, unit-tested directly rather than
     through a full page render (see the module docstring)."""
 
-    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("switch_on", "is_pg", "expected"),
+        [
+            pytest.param(True, True, True, id="switch_on_postgres"),
+            pytest.param(False, True, False, id="switch_off_postgres"),
+            pytest.param(True, False, False, id="switch_on_duckdb"),
+            pytest.param(False, False, False, id="switch_off_duckdb"),
+        ],
+    )
+    def test_follows_switch_and_backend(self, monkeypatch, switch_on, is_pg, expected):
         from app.web.router import _issue_reporting_available
 
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _issue_reporting_available() is True
-
-    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
-        """OFF is the default (TCRD-396) — the feature shipped to every
-        instance, Cuesta included, with no way to withhold it."""
-        from app.web.router import _issue_reporting_available
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-        assert _issue_reporting_available() is False
-
-    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
-        """The switch alone is not enough — issue_reports/issue_comments are
-        a Postgres-only table pair (A3 ratchet), so opting in on DuckDB must
-        still show no button rather than one that 501s."""
-        from app.web.router import _issue_reporting_available
-
-        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
-        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-        assert _issue_reporting_available() is False
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch_on)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: is_pg)
+        assert _issue_reporting_available() is expected
 
     def test_false_when_use_pg_raises(self, monkeypatch):
         """A repo-factory error must not surface here — the gate is decoration

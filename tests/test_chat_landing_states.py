@@ -46,27 +46,17 @@ class TestTheAudience:
     agents" is a reader for whom every agent-shaped state is unreachable.
     """
 
-    def test_an_instance_admin_is_an_admin_whether_or_not_they_own_agents(self):
-        assert web_router._chat_landing_role(is_admin=True, owns_agents=False) == "admin"
-        assert web_router._chat_landing_role(is_admin=True, owns_agents=True) == "admin"
-
-    def test_a_non_admin_who_owns_an_agent_is_the_agent_owner(self):
-        assert web_router._chat_landing_role(is_admin=False, owns_agents=True) == "agent_owner"
-
-    def test_a_non_admin_who_owns_nothing_is_a_plain_user(self):
-        assert web_router._chat_landing_role(is_admin=False, owns_agents=False) == "user"
-
-    def test_an_admin_whose_authority_is_suppressed_reads_as_a_non_admin(self):
-        """View-as and paused elevation are not a fourth audience.
-
-        `is_user_admin()` returns EFFECTIVE authority — False for the subject of
-        an active view-as and for an admin who paused their own elevation — so
-        both resolve to one of the two audiences above and see what they are
-        previewing rather than what they could do. Nothing here needs a branch
-        for them; this pins that nothing grows one.
-        """
-        suppressed = web_router._chat_landing_role(is_admin=False, owns_agents=True)
-        assert suppressed == "agent_owner"
+    @pytest.mark.parametrize(
+        ("is_admin", "owns_agents", "expected"),
+        [
+            pytest.param(True, False, "admin", id="instance_admin_owning_nothing"),
+            pytest.param(True, True, "admin", id="instance_admin_owning_agents"),
+            pytest.param(False, True, "agent_owner", id="non_admin_who_owns_an_agent_is_the_agent_owner"),
+            pytest.param(False, False, "user", id="non_admin_who_owns_nothing_is_a_plain_user"),
+        ],
+    )
+    def test_role(self, is_admin, owns_agents, expected):
+        assert web_router._chat_landing_role(is_admin=is_admin, owns_agents=owns_agents) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -75,10 +65,35 @@ class TestTheAudience:
 
 
 class TestThePageState:
-    def test_an_admin_on_an_instance_with_nothing_registered_gets_the_setup_state(self):
+    @pytest.mark.parametrize(
+        ("role", "nothing_registered", "reachable_tables", "returning", "expected"),
+        [
+            pytest.param(
+                "admin", True, 0, True, "setup", id="admin_on_an_instance_with_nothing_registered_gets_the_setup_state"
+            ),
+            pytest.param(
+                "user", False, 12, False, "first", id="first_time_reader_with_data_in_reach_gets_the_introduction"
+            ),
+            pytest.param("user", False, 12, True, "returning", id="returning_reader_does_not"),
+            pytest.param(
+                "user",
+                False,
+                None,
+                True,
+                "returning",
+                id="count_that_could_not_be_established_is_not_evidence_of_emptiness",
+            ),
+        ],
+    )
+    def test_page_state(self, role, nothing_registered, reachable_tables, returning, expected):
         assert (
-            web_router._chat_landing_state(role="admin", nothing_registered=True, reachable_tables=0, returning=True)
-            == "setup"
+            web_router._chat_landing_state(
+                role=role,
+                nothing_registered=nothing_registered,
+                reachable_tables=reachable_tables,
+                returning=returning,
+            )
+            == expected
         )
 
     @pytest.mark.parametrize("role", ["user", "agent_owner"])
@@ -100,27 +115,6 @@ class TestThePageState:
         assert (
             web_router._chat_landing_state(role="admin", nothing_registered=False, reachable_tables=0, returning=True)
             != "no_reach"
-        )
-
-    def test_a_first_time_reader_with_data_in_reach_gets_the_introduction(self):
-        assert (
-            web_router._chat_landing_state(role="user", nothing_registered=False, reachable_tables=12, returning=False)
-            == "first"
-        )
-
-    def test_a_returning_reader_does_not(self):
-        assert (
-            web_router._chat_landing_state(role="user", nothing_registered=False, reachable_tables=12, returning=True)
-            == "returning"
-        )
-
-    def test_a_count_that_could_not_be_established_is_not_evidence_of_emptiness(self):
-        """`None` is "we could not tell", and a landing page that answers a
-        failed read by telling a member nothing is shared with them has turned
-        its own bug into their problem."""
-        assert (
-            web_router._chat_landing_state(role="user", nothing_registered=False, reachable_tables=None, returning=True)
-            == "returning"
         )
 
     def test_every_role_and_visit_combination_resolves_to_a_named_state(self):
@@ -158,65 +152,56 @@ class TestTheAgentState:
     this.
     """
 
-    def test_an_agent_that_declares_no_scope_is_unscoped(self):
-        assert web_router._chat_agent_state(declared=0, resolved=0, blocked=[], starters=[]) == "unscoped"
-
-    def test_an_agent_whose_declared_data_no_longer_resolves_is_not_merely_unfinished(self):
-        """ "Nothing was ever assigned" would send the owner looking for a step
-        they already did."""
-        assert web_router._chat_agent_state(declared=2, resolved=0, blocked=[], starters=[]) == "scope_gone"
-
-    def test_a_scope_of_packages_that_hold_nothing_is_scope_empty(self):
+    @pytest.mark.parametrize(
+        ("declared", "resolved", "blocked", "starters", "expected"),
+        [
+            pytest.param(0, 0, [], [], "unscoped", id="agent_that_declares_no_scope_is_unscoped"),
+            pytest.param(
+                2, 0, [], [], "scope_gone", id="agent_whose_declared_data_no_longer_resolves_is_not_merely_unfinished"
+            ),
+            pytest.param(
+                1, 1, [_item("no_tables")], [], "scope_empty", id="scope_of_packages_that_hold_nothing_is_scope_empty"
+            ),
+            pytest.param(
+                1,
+                1,
+                [_item("source_unreadable")],
+                [],
+                "all_blocked",
+                id="scope_whose_sources_cannot_be_read_is_degraded",
+            ),
+            pytest.param(
+                1,
+                1,
+                [_item("not_granted")],
+                [],
+                "all_revoked",
+                id="scope_the_reader_has_lost_their_grant_on_is_revoked",
+            ),
+            pytest.param(
+                2,
+                2,
+                [_item("not_granted"), _item("source_unreadable", "Web")],
+                [],
+                "all_blocked",
+                id="mixed_blocking_reasons_report_the_infrastructure_one",
+            ),
+            pytest.param(1, 1, [], [{"text": "q"}], "ready", id="scope_with_something_offerable_is_ready"),
+            pytest.param(1, 1, [], [], "unauthored", id="readable_data_with_no_authored_question_is_its_own_state"),
+            pytest.param(
+                2,
+                2,
+                [_item("source_unreadable", "Web")],
+                [{"text": "q"}],
+                "ready",
+                id="partly_blocked_is_still_ready_when_something_survives",
+            ),
+        ],
+    )
+    def test_agent_state(self, declared, resolved, blocked, starters, expected):
         assert (
-            web_router._chat_agent_state(declared=1, resolved=1, blocked=[_item("no_tables")], starters=[])
-            == "scope_empty"
-        )
-
-    def test_a_scope_whose_sources_cannot_be_read_is_degraded(self):
-        assert (
-            web_router._chat_agent_state(declared=1, resolved=1, blocked=[_item("source_unreadable")], starters=[])
-            == "all_blocked"
-        )
-
-    def test_a_scope_the_reader_has_lost_their_grant_on_is_revoked(self):
-        assert (
-            web_router._chat_agent_state(declared=1, resolved=1, blocked=[_item("not_granted")], starters=[])
-            == "all_revoked"
-        )
-
-    def test_mixed_blocking_reasons_report_the_infrastructure_one(self):
-        """A reader who has lost one grant AND whose other source is down is
-        told the general fact rather than a compound sentence naming both. The
-        specific single-cause lines exist because their action differs; with two
-        causes there is no single action to offer."""
-        assert (
-            web_router._chat_agent_state(
-                declared=2,
-                resolved=2,
-                blocked=[_item("not_granted"), _item("source_unreadable", "Web")],
-                starters=[],
-            )
-            == "all_blocked"
-        )
-
-    def test_a_scope_with_something_offerable_is_ready(self):
-        assert web_router._chat_agent_state(declared=1, resolved=1, blocked=[], starters=[{"text": "q"}]) == "ready"
-
-    def test_readable_data_with_no_authored_question_is_its_own_state(self):
-        """The one empty the reach line cannot explain — the reader can see the
-        package names and there is nothing under them. It is also the only one
-        an admin fixes by AUTHORING rather than by connecting."""
-        assert web_router._chat_agent_state(declared=1, resolved=1, blocked=[], starters=[]) == "unauthored"
-
-    def test_partly_blocked_is_still_ready_when_something_survives(self):
-        assert (
-            web_router._chat_agent_state(
-                declared=2,
-                resolved=2,
-                blocked=[_item("source_unreadable", "Web")],
-                starters=[{"text": "q"}],
-            )
-            == "ready"
+            web_router._chat_agent_state(declared=declared, resolved=resolved, blocked=blocked, starters=starters)
+            == expected
         )
 
 
@@ -1258,27 +1243,20 @@ class TestADelegatedGrantIsNotCalledUnreachable:
         assert block["starters"], "a package the runtime accepts lost its questions"
         assert block["state"] == "ready"
 
-    def test_a_self_granted_row_is_still_gated(self, reach):
-        """`granted_by` equal to the owner is not a distinct granter — it is
-        the same person the row is being narrowed against (SR-1)."""
+    @pytest.mark.parametrize(
+        "granted_by",
+        [
+            pytest.param("u1", id="self_granted_row_is_still_gated"),
+            pytest.param(None, id="row_with_no_granter_is_still_gated"),
+        ],
+    )
+    def test_a_row_without_a_distinct_granter_is_still_gated(self, reach, granted_by):
         out = reach(
             [self._row()],
             [PKG],
             status={"p1": "ready"},
             grants={"data_package": frozenset()},
-            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "u1"}]},
-        )
-        assert out["revenue"]["reach"][0]["status"] != "ready"
-
-    def test_a_row_with_no_granter_is_still_gated(self, reach):
-        """The DuckDB backend always reports `granted_by` as `None`, and a
-        builder-written scope has no granter either. Both must keep the gate."""
-        out = reach(
-            [self._row()],
-            [PKG],
-            status={"p1": "ready"},
-            grants={"data_package": frozenset()},
-            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": None}]},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": granted_by}]},
         )
         assert out["revenue"]["reach"][0]["status"] != "ready"
 

@@ -7,7 +7,12 @@ Static-source contract style, like ``test_chat_failed_send_keeps_draft.py``:
 no headless browser in CI.
 """
 
+import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 CHAT_JS = Path("app/web/static/js/chat.js")
 ONBOARDING_JS = Path("app/web/static/js/chat_onboarding.js")
@@ -90,10 +95,34 @@ class TestRenderMessageDedupesOnRowId:
     def test_the_id_is_stamped_where_the_lookup_can_find_it(self):
         assert "idCarrier.dataset.messageId = String(m.id);" in _js()
 
-    def test_the_server_actually_sends_the_id(self):
-        # The dedupe is vacuous if the history payload drops it.
-        api = Path("app/api/chat.py").read_text(encoding="utf-8")
-        assert '"id": m.id' in api
+    def test_the_server_actually_sends_the_id(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from fastapi.testclient import TestClient
+
+        from tests.test_chat_api import _make_app
+
+        client = TestClient(_make_app(chat_enabled=True))
+        c = client.post("/api/chat/sessions", json={"surface": "web"}).json()
+        repo = client.app.state.chat_repo
+        first = repo.append_message(session_id=c["id"], role="user", content="one")
+        second = repo.append_message(session_id=c["id"], role="assistant", content="two")
+
+        rows = client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+        assert [r["id"] for r in rows] == [first.id, second.id]
 
     def test_the_selector_value_is_escaped(self):
-        assert "function _attrValue(v) {" in _js()
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        fn = _slice(_js(), "function _attrValue(v) {", "\n}\n") + "\n}\n"
+        script = (
+            fn
+            + "const raw = 'a\"b\\\\c';"
+            + 'const sel = `[data-message-id="${_attrValue(raw)}"]`;'
+            + "process.stdout.write(JSON.stringify({escaped: _attrValue(raw), sel}));"
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        result = json.loads(out.stdout)
+        assert result["escaped"] == 'a\\"b\\\\c'
+        assert result["sel"] == '[data-message-id="a\\"b\\\\c"]'

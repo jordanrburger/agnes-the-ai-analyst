@@ -157,10 +157,19 @@ def test_retention_defaults_to_seven_days(monkeypatch):
     assert ducklake_snapshot_retention_days() == 7
 
 
-def test_retention_explicit_env_wins(monkeypatch):
+@pytest.mark.parametrize(
+    ("env_value", "expected"),
+    [
+        pytest.param("14", 14, id="explicit_env_wins"),
+        pytest.param("0", 0, id="zero_is_a_valid_override"),
+        pytest.param("-5", 7, id="negative_falls_back_to_default"),
+        pytest.param("not-a-number", 7, id="non_integer_falls_back_to_default"),
+    ],
+)
+def test_retention_env_value(monkeypatch, env_value, expected):
     monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: None)
-    monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", "14")
-    assert ducklake_snapshot_retention_days() == 14
+    monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", env_value)
+    assert ducklake_snapshot_retention_days() == expected
 
 
 def test_retention_explicit_yaml_wins(monkeypatch):
@@ -179,23 +188,3 @@ def test_retention_env_wins_over_yaml(monkeypatch):
     )
     monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", "3")
     assert ducklake_snapshot_retention_days() == 3
-
-
-def test_retention_zero_is_a_valid_override(monkeypatch):
-    """0 means 'no retention grace' — a deliberate operator choice, not a
-    typo to fall back from."""
-    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: None)
-    monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", "0")
-    assert ducklake_snapshot_retention_days() == 0
-
-
-def test_retention_negative_falls_back_to_default(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: None)
-    monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", "-5")
-    assert ducklake_snapshot_retention_days() == 7
-
-
-def test_retention_non_integer_falls_back_to_default(monkeypatch):
-    monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: None)
-    monkeypatch.setenv("AGNES_DUCKLAKE_SNAPSHOT_RETENTION_DAYS", "not-a-number")
-    assert ducklake_snapshot_retention_days() == 7

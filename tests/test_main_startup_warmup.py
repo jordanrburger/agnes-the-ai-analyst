@@ -2,26 +2,23 @@
 
 from unittest.mock import patch
 
+import pytest
 
-def test_startup_handler_calls_warmup_scheduler():
-    """A startup handler in app.main calls maybe_schedule_startup_warmup."""
-    from app.main import app
 
-    # FastAPI startup events live on app.router.on_startup OR are
-    # registered via lifespan. Either way, we should be able to verify
-    # the scheduler is called.
-    handlers = list(app.router.on_startup)
-    handler_names = [getattr(h, "__name__", "?") for h in handlers]
-    # Either: a named handler that calls warmup, OR a lifespan that does.
-    has_warmup = any("warm" in n.lower() for n in handler_names)
-    if not has_warmup:
-        # Lifespan path — check for the lifespan fn
-        lifespan = getattr(app.router, "lifespan_context", None)
-        assert lifespan is not None, (
-            "Expected a startup handler (or lifespan) that calls "
-            "cache_warmup.maybe_schedule_startup_warmup. "
-            f"Found on_startup: {handler_names}"
-        )
+@pytest.mark.parametrize(
+    ("worker_enabled", "expected_calls"),
+    [
+        pytest.param(True, 1, id="worker_role"),
+        pytest.param(False, 0, id="web_only_role"),
+    ],
+)
+def test_startup_handler_calls_warmup_scheduler(seeded_app_fresh, monkeypatch, worker_enabled, expected_calls):
+    from app.roles import Role
+
+    monkeypatch.setattr("app.roles.role_enabled", lambda role: worker_enabled or role is not Role.WORKER)
+    with patch("app.api.cache_warmup.maybe_schedule_startup_warmup") as spy, seeded_app_fresh["client"]:
+        pass
+    assert spy.call_count == expected_calls
 
 
 def test_health_check_succeeds_immediately(seeded_app):

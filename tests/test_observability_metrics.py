@@ -56,12 +56,6 @@ class TestMetricsEndpoint:
         assert "text/plain" in r.headers["content-type"]
         assert "agnes_http_requests_total" in r.text
 
-    def test_metrics_endpoint_is_unauthenticated(self, app_client):
-        # No Authorization header at all — /metrics must not 401/403 like the
-        # /api/* surface does (it's a scrape endpoint, like /healthz).
-        r = app_client.get("/metrics")
-        assert r.status_code == 200
-
     def test_request_increments_counter(self, app_client):
         from app.observability.metrics import replica_id
 

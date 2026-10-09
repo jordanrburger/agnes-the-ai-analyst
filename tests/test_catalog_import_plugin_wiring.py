@@ -50,20 +50,6 @@ def test_configured_plugin_admin_router_is_mounted(monkeypatch):
         reset_cache()
 
 
-def test_no_plugins_config_still_builds_app(monkeypatch):
-    _set_config(monkeypatch, {})  # no plugins block at all
-    try:
-        from app.main import create_app
-
-        app = create_app()
-        paths = set(app.openapi().get("paths", {}).keys())
-        assert "/api/health" in paths  # core app intact; default=[] path is a no-op
-    finally:
-        from app.instance_config import reset_cache
-
-        reset_cache()
-
-
 def test_template_directories_includes_plugin_dirs(tmp_path, monkeypatch):
     extra = tmp_path / "plugin_templates"
     extra.mkdir()

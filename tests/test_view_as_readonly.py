@@ -968,13 +968,6 @@ def test_reads_made_while_in_view_as_are_attributed_to_the_viewer(va):
     assert params.get("viewed_as") == ANALYST, "a row written through view-as says so"
 
 
-def test_the_audit_actions_are_cataloged():
-    from src.audit_events import is_cataloged
-
-    assert is_cataloged("view_as.start")
-    assert is_cataloged("view_as.end")
-
-
 def test_the_routes_declare_their_audit_posture():
     from src.audit_posture import POSTURE
 

@@ -482,7 +482,14 @@ def test_assistant_message_then_done_publishes_exactly_one_idle(manager):
     asyncio.run(_run())
 
 
-def test_error_then_done_publishes_idle_error(manager):
+@pytest.mark.parametrize(
+    ("frame", "outcome"),
+    [
+        pytest.param({"type": "error", "kind": "runner_failed"}, "error", id="error"),
+        pytest.param({"type": "confirmation_required", "reason": "tool_budget"}, "budget", id="budget"),
+    ],
+)
+def test_terminal_frame_labels_the_idle_outcome(manager, frame, outcome):
     import asyncio
 
     from app.chat.types import Surface
@@ -494,13 +501,8 @@ def test_error_then_done_publishes_idle_error(manager):
         await manager.send_user_message(s.id, "hello")
         seen = _subscribe("u@x")
 
-        await _run_pump(
-            manager,
-            live,
-            [{"type": "error", "kind": "runner_failed"}, {"type": "done"}],
-            until=lambda: not live.turn_in_flight,
-        )
-        assert _pairs(seen)[-1] == ("idle", "error")
+        await _run_pump(manager, live, [frame, {"type": "done"}], until=lambda: not live.turn_in_flight)
+        assert _pairs(seen)[-1] == ("idle", outcome)
 
     asyncio.run(_run())
 
@@ -524,29 +526,6 @@ def test_cancel_then_done_publishes_idle_cancelled(manager):
 
         await _run_pump(manager, live, [{"type": "done"}], until=lambda: not live.turn_in_flight)
         assert _pairs(seen) == [("idle", "cancelled")]
-
-    asyncio.run(_run())
-
-
-def test_budget_stall_labels_the_turn_end(manager):
-    import asyncio
-
-    from app.chat.types import Surface
-    from tests.chat_fakes import FakeWS
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        live = _attach_live(manager, s.id, "u@x", FakeWS())
-        await manager.send_user_message(s.id, "hello")
-        seen = _subscribe("u@x")
-
-        await _run_pump(
-            manager,
-            live,
-            [{"type": "confirmation_required", "reason": "tool_budget"}, {"type": "done"}],
-            until=lambda: not live.turn_in_flight,
-        )
-        assert _pairs(seen)[-1] == ("idle", "budget")
 
     asyncio.run(_run())
 

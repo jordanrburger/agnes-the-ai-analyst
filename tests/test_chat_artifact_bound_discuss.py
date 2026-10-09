@@ -627,18 +627,6 @@ def test_with_the_switch_on_every_conversation_gets_cards(manager, profile, cont
     assert manager._provider_resume_env(session)["AGNES_APPROVALS"] == "on"
 
 
-def test_the_engine_provider_denies_too_when_the_switch_is_off():
-    """The kai-agent provider reads the same env on resume: off ⇒ its handle
-    denies each approval request instead of parking it."""
-    import inspect
-
-    from app.chat import kai_engine_provider
-
-    src = inspect.getsource(kai_engine_provider)
-    assert 'approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off"' in src
-    assert 'self._post_approval(tool_call_id, "deny")' in src
-
-
 def test_delegation_is_refused_from_a_bound_discuss(manager, monkeypatch):
     import app.chat.manager as manager_mod
 

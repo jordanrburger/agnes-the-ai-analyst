@@ -593,19 +593,257 @@ def test_status_bar_css_byte_identical():
     assert embedded.strip() == css.strip(), "status-bar.css and status-bar.js's CSS constant have drifted"
 
 
+_PRESENTER_HARNESS = r"""
+const fs = require("fs");
+const MODEL = fs.readFileSync(process.argv[1], "utf8");
+const SRC = fs.readFileSync(process.argv[2], "utf8");
+const cfg = JSON.parse(process.argv[3]);
+const measures = [];
+class Style {
+  constructor(owner) { this.owner = owner; this.props = new Map(); }
+  get cssText() {
+    return Array.from(this.props.entries())
+      .map(([k, v]) => k + ": " + v.value + (v.priority ? " !important" : "") + ";")
+      .join(" ");
+  }
+  parse(text) {
+    this.props = new Map();
+    (text || "").split(";").forEach((decl) => {
+      const i = decl.indexOf(":");
+      if (i < 0) return;
+      let value = decl.slice(i + 1).trim();
+      let priority = "";
+      if (/!important$/.test(value)) { priority = "important"; value = value.replace(/\s*!important$/, ""); }
+      this.props.set(decl.slice(0, i).trim(), { value, priority });
+    });
+  }
+  getPropertyValue(k) { return this.props.has(k) ? this.props.get(k).value : ""; }
+  getPropertyPriority(k) { return this.props.has(k) ? this.props.get(k).priority : ""; }
+  setProperty(k, v, p) { this.props.set(k, { value: String(v), priority: p || "" }); this.owner.attrs.style = this.cssText; }
+  removeProperty(k) { this.props.delete(k); this.owner.attrs.style = this.cssText; }
+}
+class Text {
+  constructor(v) { this.nodeType = 3; this.nodeValue = v; this.parentNode = null; }
+  get textContent() { return this.nodeValue; }
+}
+class El {
+  constructor(tag) {
+    this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attrs = {}; this.childNodes = [];
+    this.parentNode = null; this.listeners = {}; this.hidden = false; this.disabled = false; this.type = "";
+    this.style = new Style(this); this.rect = null;
+    const self = this;
+    this.classList = {
+      list() { return (self.attrs["class"] || "").split(/\s+/).filter(Boolean); },
+      contains(c) { return this.list().indexOf(c) !== -1; },
+      add(c) { if (!this.contains(c)) self.attrs["class"] = this.list().concat([c]).join(" "); },
+      remove(c) { if (this.contains(c)) self.attrs["class"] = this.list().filter((x) => x !== c).join(" "); },
+    };
+  }
+  set className(v) { this.attrs["class"] = v; }
+  get className() { return this.attrs["class"] || ""; }
+  get firstChild() { return this.childNodes[0] || null; }
+  get textContent() { return this.childNodes.map((c) => c.textContent).join(""); }
+  set textContent(v) { this.childNodes.splice(0).forEach((c) => { c.parentNode = null; }); this.appendChild(new Text(String(v))); }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  getAttribute(k) { return this.hasAttribute(k) ? this.attrs[k] : null; }
+  setAttribute(k, v) { if (k === "style") this.style.parse(v); this.attrs[k] = String(v); }
+  removeAttribute(k) { if (k === "style") this.style.props = new Map(); delete this.attrs[k]; }
+  detach(node) { if (node.parentNode) { const kids = node.parentNode.childNodes; kids.splice(kids.indexOf(node), 1); node.parentNode = null; } }
+  appendChild(node) { this.detach(node); node.parentNode = this; this.childNodes.push(node); return node; }
+  insertBefore(node, ref) {
+    this.detach(node); node.parentNode = this;
+    const i = this.childNodes.indexOf(ref);
+    this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, node);
+    return node;
+  }
+  removeChild(node) { this.detach(node); return node; }
+  contains(node) { for (let n = node; n; n = n.parentNode) { if (n === this) return true; } return false; }
+  descendants() { return this.childNodes.filter((c) => c.nodeType === 1).flatMap((c) => [c].concat(c.descendants())); }
+  matches(sel) {
+    return sel.split(",").some((part) => {
+      const s = part.trim();
+      const attr = /^\[([a-z-]+)/.exec(s);
+      if (attr) return this.hasAttribute(attr[1]);
+      return this.tagName === s.toUpperCase();
+    });
+  }
+  querySelectorAll(sel) { return this.descendants().filter((d) => d.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter((x) => x !== f); }
+  focus() { document.activeElement = this; }
+  getBoundingClientRect() {
+    const base = this.rect || [0, 0, 100, 20];
+    let left = base[0], top = base[1], width = base[2], height = base[3];
+    measures.push({
+      id: this.attrs.id || null,
+      presenting: html.classList.contains("agnes-presenting"),
+      scrollY: window.scrollY,
+      hidden: document.querySelectorAll("[data-agnes-slide-hidden]").length,
+    });
+    const authorWins = this.style.getPropertyValue("transform") && this.style.getPropertyPriority("transform") !== "important";
+    if (this.hasAttribute("data-agnes-slide-scale") && !cfg.scaleBlocked && !authorWins) {
+      const s = parseFloat(this.style.getPropertyValue("--agnes-present-scale") || "1");
+      left += parseFloat(this.style.getPropertyValue("--agnes-present-tx") || "0");
+      top += parseFloat(this.style.getPropertyValue("--agnes-present-ty") || "0");
+      width *= s; height *= s;
+    }
+    top -= window.scrollY; left -= window.scrollX;
+    return { left, top, width, height, right: left + width, bottom: top + height };
+  }
+}
+function build(spec) {
+  if (typeof spec.text === "string") return new Text(spec.text);
+  const node = new El(spec.tag);
+  if (spec.id) node.setAttribute("id", spec.id);
+  if (spec.cls) node.setAttribute("class", spec.cls);
+  if (spec.style) node.setAttribute("style", spec.style);
+  Object.entries(spec.attrs || {}).forEach(([k, v]) => node.setAttribute(k, v));
+  node.rect = spec.rect || null;
+  (spec.kids || []).forEach((k) => node.appendChild(build(k)));
+  return node;
+}
+const html = new El("html");
+if (cfg.htmlClass !== undefined) html.setAttribute("class", cfg.htmlClass);
+const head = html.appendChild(new El("head"));
+const body = html.appendChild(build({ tag: "body", kids: cfg.body }));
+const script = new El("script");
+if (cfg.presentation) script.setAttribute("data-presentation", cfg.presentation);
+const docListeners = {};
+function on(map, t, f) { (map[t] = map[t] || []).push(f); }
+function off(map, t, f) { map[t] = (map[t] || []).filter((x) => x !== f); }
+function fire(map, ev) { (map[ev.type] || []).slice().forEach((f) => f(ev)); }
+global.document = {
+  currentScript: script, documentElement: html, head, body, readyState: "complete",
+  activeElement: body, fullscreenEnabled: false, fullscreenElement: null,
+  createElement: (t) => new El(t), createTextNode: (t) => new Text(t),
+  getElementById: (id) => html.descendants().find((d) => d.attrs.id === id) || null,
+  getElementsByTagName: (t) => html.descendants().filter((d) => d.tagName === t.toUpperCase()),
+  querySelectorAll: (sel) => html.querySelectorAll(sel),
+  addEventListener: (t, f) => on(docListeners, t, f),
+  removeEventListener: (t, f) => off(docListeners, t, f),
+};
+const winListeners = {};
+const timers = [];
+const urls = [];
+global.Event = class { constructor(type) { this.type = type; } };
+global.window = {
+  innerWidth: cfg.viewport[0], innerHeight: cfg.viewport[1], scrollX: 0, scrollY: cfg.scrollY || 0,
+  location: { pathname: "/p/abc", search: "", hash: cfg.hash || "" },
+  scrollTo(x, y) { this.scrollX = x; this.scrollY = y; },
+  setTimeout(f) { timers.push(f); return timers.length; },
+  clearTimeout(id) { if (id) timers[id - 1] = null; },
+  addEventListener: (t, f) => on(winListeners, t, f),
+  removeEventListener: (t, f) => off(winListeners, t, f),
+  dispatchEvent: (ev) => fire(winListeners, ev),
+};
+const docState = cfg.historyState === undefined ? null : cfg.historyState;
+global.history = {
+  state: docState,
+  replaceState(state, title, url) {
+    urls.push({ url, keptState: state === docState });
+    const i = url.indexOf("#");
+    window.location.hash = i < 0 ? "" : url.slice(i);
+  },
+};
+eval(MODEL);
+eval(SRC);
+function chromeButton(label) {
+  return body.querySelectorAll("button").find((b) => b.textContent === label);
+}
+function describe(node) { return node.attrs.id || (node.hasAttribute("data-agnes-slide-text") ? "text:" + node.textContent : node.tagName.toLowerCase()); }
+function snapshot() {
+  const chrome = body.querySelectorAll("[role]").find((d) => d.getAttribute("role") === "toolbar");
+  const counter = body.descendants().find((d) => d.className === "agnes-present-counter");
+  const fitted = {};
+  html.descendants().filter((d) => d.attrs.id).forEach((d) => {
+    fitted[d.attrs.id] = {
+      style: d.getAttribute("style"),
+      scaled: d.hasAttribute("data-agnes-slide-scale"),
+      scale: d.style.getPropertyValue("--agnes-present-scale") || null,
+      tx: d.style.getPropertyValue("--agnes-present-tx") || null,
+      ty: d.style.getPropertyValue("--agnes-present-ty") || null,
+    };
+  });
+  return {
+    presenting: html.classList.contains("agnes-presenting"),
+    scrolling: html.classList.contains("agnes-present-scroll"),
+    htmlClass: html.getAttribute("class"),
+    counter: counter ? counter.textContent : null,
+    chromeHidden: chrome ? chrome.hidden : null,
+    focused: document.activeElement && document.activeElement !== body ? document.activeElement.textContent : null,
+    hidden: html.querySelectorAll("[data-agnes-slide-hidden]").map(describe),
+    textSpans: html.querySelectorAll("[data-agnes-slide-text]").length,
+    bodyText: body.childNodes.filter((c) => c.nodeType === 3).map((c) => c.nodeValue),
+    hash: window.location.hash,
+    urls: urls.slice(),
+    fitted,
+    measures: measures.splice(0),
+  };
+}
+const snaps = [snapshot()];
+for (const step of cfg.steps || []) {
+  const [kind, a, b, c] = step;
+  if (kind === "hash") { window.location.hash = a; fire(winListeners, { type: "hashchange" }); }
+  else if (kind === "click") chromeButton(a).listeners.click.forEach((f) => f({}));
+  else if (kind === "present") fire(docListeners, { type: "agnes:present", detail: { slide: a } });
+  else if (kind === "key") fire(docListeners, { type: "keydown", key: a, shiftKey: false, target: document.activeElement, preventDefault() {} });
+  else if (kind === "mousemove") fire(docListeners, { type: "mousemove" });
+  else if (kind === "timers") timers.splice(0).forEach((f) => f && f());
+  else if (kind === "htmlClass") html.classList.add(a);
+  else if (kind === "style") document.getElementById(a).style.setProperty(b, c);
+  snaps.push(snapshot());
+}
+console.log(JSON.stringify(snaps));
+"""
+
+
+def _present(body, steps=(), viewport=(800, 600), **cfg):
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [
+            node,
+            "-e",
+            _PRESENTER_HARNESS,
+            str(STATIC / "slide-model.js"),
+            str(STATIC / "present.js"),
+            json.dumps({"body": body, "steps": [list(s) for s in steps], "viewport": list(viewport), **cfg}),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def _slides(*ids, rect=None):
+    return [
+        {"tag": "section", "id": i, "cls": "slide", "kids": [{"text": i}], **({"rect": rect} if rect else {})}
+        for i in ids
+    ]
+
+
 def test_present_js_skips_never_rendered_tags_when_building_slide_descriptors():
-    """A trailing ``<hr>`` followed by an appended ``<script>`` (or a
-    ``<style>``/``<template>``/``<noscript>`` anywhere in the document) must
-    not read as one more slide-model node — those elements never render
-    content (final-review finding B4). Not expressible through the DOM-free
-    ``slide-model.js`` node harness (it consumes descriptors, not a live
-    DOM), so pinned here as a grep on the DOM-walking code that builds them."""
-    js = _code(STATIC / "present.js")
-    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*script:\s*true", js)
-    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*style:\s*true", js)
-    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*template:\s*true", js)
-    assert re.search(r"SKIP_TAGS\s*=\s*\{[^}]*noscript:\s*true", js)
-    assert "if (SKIP_TAGS[tag0]) { return; }" in js
+    body = [
+        {"tag": "p", "kids": [{"text": "One"}]},
+        {"tag": "hr"},
+        {"tag": "p", "kids": [{"text": "Two"}]},
+        {"tag": "hr"},
+        {"tag": "script", "kids": [{"text": "window.x = 1;"}]},
+        {"tag": "style", "kids": [{"text": "p { color: red; }"}]},
+        {"tag": "template", "kids": [{"text": "later"}]},
+        {"tag": "noscript", "kids": [{"text": "no js"}]},
+    ]
+    (snap,) = _present(body, hash="#present")
+    assert snap["presenting"] is True
+    assert snap["counter"] == "1 / 2"
 
 
 def test_read_notice_button_is_marked_as_agnes_chrome():
@@ -618,37 +856,36 @@ def test_read_notice_button_is_marked_as_agnes_chrome():
 
 
 def test_present_js_reenters_on_hashchange():
-    """Setting ``#present``/``#present=N`` on an already-open page must
-    (re-)enter presentation mode, not just at initial load (final-review
-    finding B10)."""
-    js = _code(STATIC / "present.js")
-    assert re.search(r'addEventListener\("hashchange",\s*tryHashEntry\)', js)
+    loaded, entered, left, again = _present(
+        _slides("s1", "s2"), steps=[("hash", "#present=2"), ("click", "Exit"), ("hash", "#present")]
+    )
+    assert loaded["presenting"] is False
+    assert entered["presenting"] is True and entered["counter"] == "2 / 2"
+    assert left["presenting"] is False
+    assert again["presenting"] is True and again["counter"] == "1 / 2"
 
 
 def test_present_js_keeps_the_documents_history_state():
-    """Every URL change the presenter makes (slide change, exit) passes the
-    current ``history.state`` through, so a document that stores its own
-    state there does not lose it to presentation mode (PR #2961 review)."""
-    js = _code(STATIC / "present.js")
-    calls = re.findall(r"history\.replaceState\(([^,]+),", js)
-    assert calls, "present.js no longer changes the URL — update this test"
-    assert all(arg.strip() == "history.state" for arg in calls), calls
-    assert "pushState" not in js
+    *_, last = _present(
+        _slides("s1", "s2"),
+        steps=[("key", "ArrowRight"), ("click", "Exit")],
+        hash="#present",
+        historyState={"doc": 1},
+    )
+    assert [u["url"] for u in last["urls"]] == ["#present=1", "#present=2", "/p/abc"]
+    assert all(u["keptState"] for u in last["urls"]), last["urls"]
 
 
 def test_present_js_auto_starts_only_at_initial_load():
-    """``presentation="start"`` (fix round 2, spec §3 Entry) enters on load
-    exactly like ``#present``, but only the initial-load check -- never the
-    ``hashchange`` listener -- may act on it, so leaving the presentation
-    (which clears the hash via ``replaceState``, not a ``hashchange``) does
-    not re-enter until the page is reloaded."""
-    js = _code(STATIC / "present.js")
-    assert "data-presentation" in js
-    assert 'presentationMode === "start"' in js
-    initial = js.split("function tryInitialEntry() {", 1)[1].split("\n  }", 1)[0]
-    assert 'presentationMode === "start"' in initial
-    hash_only = js.split("function tryHashEntry() {", 1)[1].split("\n  }", 1)[0]
-    assert "presentationMode" not in hash_only
+    loaded, left, hash_moved = _present(
+        _slides("s1", "s2"), steps=[("click", "Exit"), ("hash", "#notes")], presentation="start"
+    )
+    assert loaded["presenting"] is True and loaded["counter"] == "1 / 2"
+    assert left["presenting"] is False
+    assert hash_moved["presenting"] is False
+
+    (available,) = _present(_slides("s1", "s2"), presentation="available")
+    assert available["presenting"] is False
 
 
 def test_menu_present_item_absent_when_presentation_is_off():
@@ -701,42 +938,39 @@ def test_present_toolbar_overlays_rather_than_reserving_body_padding():
 
 
 def test_present_fit_scales_against_the_full_viewport_and_centers():
-    """``fitElements`` used to reserve ``chromeEl.offsetHeight`` out of the
-    available height (so the toolbar shrank every slide that would otherwise
-    fit) and always anchored the scaled result at its own top-left corner,
-    leaving a blank strip at the bottom/right of a full-bleed slide (v3).
-    The fix fits against the whole viewport in both dimensions and computes a
-    shared translate that centers the scaled union instead."""
-    js = _code(STATIC / "present.js")
-    assert "chromeEl.offsetHeight" not in js
-    assert "window.innerHeight" in js
-    assert "window.innerWidth" in js
-    assert "--agnes-present-tx" in js
-    assert "--agnes-present-ty" in js
+    (snap,) = _present(_slides("s1", "s2", rect=[0, 0, 1000, 1200]), hash="#present")
+    assert snap["fitted"]["s1"]["scale"] == "0.5"
+    assert snap["fitted"]["s1"]["tx"] == "150px"
+    assert snap["fitted"]["s1"]["ty"] == "0px"
+    assert snap["scrolling"] is False
 
 
 def test_present_toolbar_auto_hides_and_reappears_on_activity():
-    """The toolbar auto-hides after ~2.5s of inactivity and reappears on
-    pointer movement, a key press, or focus landing on one of its own
-    controls — but never while it (or its open slide list) holds focus, and
-    never while the slide list is open (v3, real demo-deck regression)."""
-    js = _code(STATIC / "present.js")
-    assert re.search(r"HIDE_DELAY_MS\s*=\s*2500", js)
-    assert 'addEventListener("mousemove", onPointerActivity)' in js
-    assert 'addEventListener("pointermove", onPointerActivity)' in js
-    assert 'addEventListener("focusin", onChromeFocusIn)' in js
-    assert "function chromeHasFocus" in js
-    assert "if (chromeHasFocus()) { return; }" in js
-    assert "if (listEl && !listEl.hidden) { return; }" in js
+    _, idle, moved, _list_open, list_idle, _list_closed, tabbed, focus_idle = _present(
+        _slides("s1", "s2"),
+        steps=[
+            ("timers",),
+            ("mousemove",),
+            ("click", "Slides"),
+            ("timers",),
+            ("click", "Slides"),
+            ("key", "Tab"),
+            ("timers",),
+        ],
+        hash="#present",
+    )
+    assert idle["chromeHidden"] is True
+    assert moved["chromeHidden"] is False
+    assert list_idle["chromeHidden"] is False
+    assert tabbed["focused"] == "Prev"
+    assert focus_idle["chromeHidden"] is False
 
 
 def test_present_keydown_shows_toolbar_before_the_tab_trap_runs():
-    """A hidden toolbar must still be reachable by Tab: any key press shows
-    it again before ``trapTab`` looks for focusable controls, so an
-    auto-hidden toolbar never strands keyboard focus (v3)."""
-    js = _code(STATIC / "present.js")
-    keydown = js.split("function onKeydown(ev) {", 1)[1].split("\n  }", 1)[0]
-    assert "showToolbar();" in keydown.split('if (ev.key === "Tab")')[0]
+    _, idle, tabbed = _present(_slides("s1", "s2"), steps=[("timers",), ("key", "Tab")], hash="#present")
+    assert idle["chromeHidden"] is True
+    assert tabbed["chromeHidden"] is False
+    assert tabbed["focused"] == "Prev"
 
 
 def test_status_bar_static_file_registered():
@@ -1249,69 +1483,51 @@ def test_mark_user_grant_seen_skips_an_admin_view_as_open(monkeypatch):
 
 
 def test_present_js_explicit_path_hides_bare_sibling_text():
-    """Rule "explicit": a bare text node that is a sibling somewhere along the
-    path from the slide mark to the content root (``<body>Introduction<section
-    class="slide">A</section>...``) cannot be hidden by CSS, so it used to
-    stay visible on every slide (PR #2961 review). ``showExplicitPath`` wraps
-    each non-whitespace sibling text node in ``<span data-agnes-slide-text>``
-    and hides it like an element; ``unwrapBareDepthZeroText`` unwraps every
-    such span on exit, so the DOM is restored."""
-    js = _code(STATIC / "present.js")
-    body = js.split("function showExplicitPath(markEl) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "parent.childNodes" in body
-    assert "nodeType === 3" in body
-    assert "wrapTextNode(" in body
-    wrap = js.split("function wrapTextNode(textNode) {", 1)[1].split("\n  }\n", 1)[0]
-    assert 'setAttribute("data-agnes-slide-text", "")' in wrap
-    # whitespace-only text is left alone (it renders nothing)
-    assert re.search(r"/\\S/\.test\(", body)
+    body = [{"text": "Introduction"}, {"text": "  "}, *_slides("s1", "s2")]
+    shown, left = _present(body, steps=[("click", "Exit")], hash="#present=2")
+    assert shown["hidden"] == ["text:Introduction", "s1"]
+    assert shown["textSpans"] == 1
+    assert left["hidden"] == []
+    assert left["textSpans"] == 0
+    assert left["bodyText"] == ["Introduction", "  "]
 
 
 def test_present_js_exit_restores_the_original_hash():
-    """Entering from ``/p/abc#methodology`` and exiting must leave the reader
-    at ``#methodology``, not at a bare URL (PR #2961 review) — unless the
-    original hash was itself a ``#present`` fragment."""
-    js = _code(STATIC / "present.js")
-    enter_body = js.split("function enter(startAt) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "originalHash = window.location.hash" in enter_body
-    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "HASH_RE.test(originalHash)" in exit_body
-    assert re.search(r"window\.location\.search \+ restoredHash", exit_body)
+    _, entered, left = _present(_slides("s1", "s2"), steps=[("present", 1), ("click", "Exit")], hash="#methodology")
+    assert entered["hash"] == "#present=1"
+    assert left["hash"] == "#methodology"
+
+    _, from_fragment = _present(_slides("s1", "s2"), steps=[("click", "Exit")], hash="#present=2")
+    assert from_fragment["hash"] == ""
 
 
 def test_present_js_content_root_uses_the_model_and_descends_wrappers():
-    """``<main><article>…</article></main>`` used to count two candidates
-    and fall back to ``<body>`` — one slide (PR #2961 review, round 2). The
-    choice now goes through the DOM-free ``pickRootTag`` (article, then
-    main, then body) and then descends through single container wrappers
-    via ``singleContainerChild`` — both unit-tested in
-    tests/test_artifacts_slide_model.py."""
-    js = _code(STATIC / "present.js")
-    body = js.split("function pickContentRoot() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "AgnesSlideModel.pickRootTag(" in body
-    assert "AgnesSlideModel.singleContainerChild(" in body
-    assert "isChromeNode(" in body
-    assert re.search(r"while\s*\(", body)
+    sections = [
+        {"tag": "h2", "kids": [{"text": "A"}]},
+        {"tag": "p", "kids": [{"text": "a"}]},
+        {"tag": "h2", "kids": [{"text": "B"}]},
+        {"tag": "p", "kids": [{"text": "b"}]},
+    ]
+    (nested,) = _present([{"tag": "main", "kids": [{"tag": "article", "kids": sections}]}], hash="#present")
+    assert nested["counter"] == "1 / 2"
+
+    wrapped = [{"tag": "div", "cls": "page", "kids": [{"tag": "div", "kids": sections}]}]
+    (descended,) = _present(wrapped, hash="#present")
+    assert descended["counter"] == "1 / 2"
 
 
 def test_present_js_exit_removes_only_what_the_presenter_added():
-    """Exit used to overwrite ``<html class>`` and each scaled element's
-    ``style`` with entry-time snapshots, discarding whatever the author's
-    own script changed while presenting (PR #2961 review, round 2). It now
-    strips only the presenter's own class tokens (``classAttrWithout``) and
-    CSS custom properties (``removeProperty``), restoring the exact original
-    string only when nothing else changed."""
-    js = _code(STATIC / "present.js")
-    exit_body = js.split("function exit() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "AgnesSlideModel.classAttrWithout(" in exit_body
-    assert 'setAttribute("class", htmlOriginalClass)' not in exit_body
-    fit = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
-    for prop in ("--agnes-present-scale", "--agnes-present-tx", "--agnes-present-ty"):
-        assert f'removeProperty("{prop}")' in fit
-    # the snapshot is put back only when the author left the style alone
-    assert "t.cssText" in fit
-    apply = js.split("function applyHtmlClasses(scrolling) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "htmlOriginalClass" not in apply
+    body = [
+        {"tag": "section", "id": "s1", "cls": "slide", "style": "color: red", "rect": [0, 0, 1600, 1200]},
+        *_slides("s2"),
+    ]
+    _, presenting, left = _present(body, steps=[("htmlClass", "mine"), ("click", "Exit")], hash="#present", htmlClass="author")
+    assert presenting["fitted"]["s1"]["scaled"] is True
+    assert left["htmlClass"] == "author mine"
+    assert left["fitted"]["s1"] == {"style": "color: red", "scaled": False, "scale": None, "tx": None, "ty": None}
+
+    _, untouched = _present(_slides("s1", "s2"), steps=[("click", "Exit")], hash="#present")
+    assert untouched["htmlClass"] is None
 
 
 def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
@@ -1327,14 +1543,11 @@ def test_status_badge_text_delegates_to_the_rule_with_the_latest_expiry():
 
 
 def test_present_fit_anchors_an_overflowing_slide_to_the_top():
-    """A slide that still overflows at the scale floor is anchored to the top
-    (and scrolls), never centered — a centered overflow has a negative
-    vertical offset, which puts its top out of reach (PR #2961 review,
-    round 3). Horizontal centering is kept."""
-    js = _code(STATIC / "present.js")
-    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "var targetTop = height * scale > availableHeight ? 0 :" in fit
-    assert "var targetLeft = width * scale > availableWidth ? 0 :" in fit
+    (snap,) = _present(_slides("s1", "s2", rect=[0, 0, 400, 4000]), hash="#present")
+    assert snap["fitted"]["s1"]["scale"] == "0.3"
+    assert snap["fitted"]["s1"]["ty"] == "0px"
+    assert snap["fitted"]["s1"]["tx"] == "340px"
+    assert snap["scrolling"] is True
 
 
 def test_status_expiry_render_recomputes_the_body_padding():
@@ -1347,92 +1560,62 @@ def test_status_expiry_render_recomputes_the_body_padding():
 
 
 def test_present_fit_overrides_an_author_inline_transform_and_restores_it():
-    """An author's inline ``transform`` (or ``transform-origin``) on a slide
-    element beats the presenter's ``[data-agnes-slide-scale]`` stylesheet
-    rule, so an oversized slide stayed unscaled and, since nothing reported
-    it, unscrollable (PR #2961 review, round 4). ``fitElements`` now writes
-    its own transform inline with ``!important`` on such an element,
-    remembering the author's value; ``restoreFit`` puts that value back only
-    while the inline value is still the one the presenter wrote, so a live
-    author change made during the presentation survives."""
-    js = _code(STATIC / "present.js")
-    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "OVERRIDABLE_PROPS" in fit
-    assert "getPropertyValue(prop)" in fit
-    assert "writeTransform(entry, 0, 0, 1);" in fit
-    write = js.split("function writeTransform(entry, tx, ty, scale) {", 1)[1].split("\n  }\n", 1)[0]
-    assert 'el.style.setProperty(o.prop, own[o.prop], "important");' in write
-    assert "o.own = el.style.getPropertyValue(o.prop);" in write
-    restore = js.split("function restoreFit() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "getPropertyValue(o.prop) === o.own" in restore
-    assert "setProperty(o.prop, o.authorValue, o.authorPriority)" in restore
-    assert re.search(r'OVERRIDABLE_PROPS\s*=\s*\["transform",\s*"transform-origin"\]', js)
+    body = [
+        {"tag": "section", "id": "s1", "cls": "slide", "style": "transform: rotate(0deg)", "rect": [0, 0, 1600, 1200]},
+        *_slides("s2"),
+    ]
+    presenting, left = _present(body, steps=[("click", "Exit")], hash="#present")
+    assert "transform: translate(0px, 0px) scale(0.5) !important" in presenting["fitted"]["s1"]["style"]
+    assert presenting["scrolling"] is False
+    assert left["fitted"]["s1"]["style"] == "transform: rotate(0deg)"
+
+    *_, changed = _present(
+        body, steps=[("style", "s1", "transform", "rotate(5deg)"), ("click", "Exit")], hash="#present"
+    )
+    assert "transform: rotate(5deg);" in changed["fitted"]["s1"]["style"]
 
 
 def test_present_fit_scrolls_when_the_scale_did_not_take_effect():
-    """If scaling cannot be applied for any reason (an author animation,
-    a stylesheet the presenter cannot outrank), the slide is re-measured after
-    the scale is written and scrolling is enabled instead of leaving the
-    content clipped (PR #2961 review, round 4)."""
-    js = _code(STATIC / "present.js")
-    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert fit.rstrip().endswith("return unionOverflows(elsArray);")
-    assert "function unionOverflows(elsArray) {" in js
+    (blocked,) = _present(_slides("s1", "s2", rect=[0, 0, 1600, 1200]), hash="#present", scaleBlocked=True)
+    assert blocked["fitted"]["s1"]["scaled"] is True
+    assert blocked["scrolling"] is True
+
+    (applied,) = _present(_slides("s1", "s2", rect=[0, 0, 1600, 1200]), hash="#present")
+    assert applied["scrolling"] is False
 
 
 def test_present_show_applies_layout_before_measuring_the_slide():
-    """On first entry ``show()`` used to fit the slide BEFORE the
-    ``agnes-presenting`` class landed, so the hidden siblings (collapsed only
-    by that class) still took space and the page was still scrolled: the
-    slide was measured at its old position, then moved, keeping a stale
-    offset -- measured in Chromium at top -1200px (PR #2961 review, round 5).
-    The hidden markers, the class and the scroll reset now come first, and
-    the fit runs after them, through the same ``refitCurrent`` a resize uses."""
-    js = _code(STATIC / "present.js")
-    show = js.split("function show(i) {", 1)[1].split("\n  }\n", 1)[0]
-    order = [
-        show.index("showExplicitPath("),
-        show.index("applyHtmlClasses(false);"),
-        show.index("window.scrollTo(0, 0);"),
-        show.index("refitCurrent();"),
+    body = [{"text": "Intro"}, *_slides("s1", "s2", rect=[0, 2000, 400, 300])]
+    _, entered = _present(body, steps=[("hash", "#present=2")], scrollY=1500)
+    assert entered["measures"], entered
+    assert all(m["presenting"] and m["scrollY"] == 0 and m["hidden"] == 2 for m in entered["measures"]), entered[
+        "measures"
     ]
-    assert order == sorted(order)
-    assert "fitElements(" not in show
-    refit = js.split("function refitCurrent() {", 1)[1].split("\n  }\n", 1)[0]
-    assert refit.index("applyHtmlClasses(false);") < refit.index("fitElements(")
 
 
 def test_present_fit_scales_the_union_as_one_picture():
-    """Every kept element scales about its OWN top-left corner, so a single
-    shared translate left the gaps between stacked elements unscaled: a
-    heading-rule slide fitted at 0.58 rendered 820px tall in a 600px
-    viewport (PR #2961 review, round 5). Each element now gets its own
-    translate ``t_i = T - s*U - (1 - s)*o_i``, measured from its layout box
-    with the presenter's identity transform applied."""
-    js = _code(STATIC / "present.js")
-    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "var tx = targetLeft - scale * box.left - (1 - scale) * origins[i].left;" in fit
-    assert "var ty = targetTop - scale * box.top - (1 - scale) * origins[i].top;" in fit
-    assert fit.index("writeTransform(entry, 0, 0, 1);") < fit.index("var origins =")
+    body = [
+        {"tag": "h2", "id": "h-a", "kids": [{"text": "A"}], "rect": [0, 0, 800, 100]},
+        {"tag": "p", "id": "p-a", "kids": [{"text": "a"}], "rect": [0, 100, 800, 1100]},
+        {"tag": "h2", "id": "h-b", "kids": [{"text": "B"}]},
+        {"tag": "p", "id": "p-b", "kids": [{"text": "b"}]},
+    ]
+    (snap,) = _present(body, hash="#present")
+    assert snap["hidden"] == ["h-b", "p-b"]
+    heading, paragraph = snap["fitted"]["h-a"], snap["fitted"]["p-a"]
+    assert heading["scale"] == paragraph["scale"] == "0.5"
+    assert (heading["tx"], heading["ty"]) == ("200px", "0px")
+    assert (paragraph["tx"], paragraph["ty"]) == ("200px", "-50px")
+    assert snap["scrolling"] is False
 
 
 def test_present_overflow_checks_position_not_just_size():
-    """A slide that fits in size but sits partly off-screen (an offset
-    layout, an author ``translate``) is clipped all the same, so the
-    overflow check tests every edge against the viewport, and a union that
-    overflows that way is fitted rather than left alone (PR #2961 review,
-    round 5)."""
-    js = _code(STATIC / "present.js")
-    over = js.split("function unionOverflows(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    for edge in (
-        "box.top < -1",
-        "box.left < -1",
-        "box.bottom > window.innerHeight + 1",
-        "box.right > window.innerWidth + 1",
-    ):
-        assert edge in over
-    fit = js.split("function fitElements(elsArray) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (!unionOverflows(elsArray)) { return false; }" in fit
+    (offscreen,) = _present(_slides("s1", "s2", rect=[900, 0, 100, 100]), hash="#present")
+    assert offscreen["fitted"]["s1"]["scaled"] is True
+    assert offscreen["fitted"]["s1"]["tx"] == "-550px"
+
+    (inside,) = _present(_slides("s1", "s2", rect=[100, 100, 100, 100]), hash="#present")
+    assert inside["fitted"]["s1"]["scaled"] is False
 
 
 @pytest.mark.parametrize(("password", "offered"), [(None, True), ("hashed", False)])

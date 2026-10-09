@@ -548,6 +548,8 @@ class TestWarehouseShapedBindings:
         [pytest.param(*case[1:], id=case[0]) for case in _BINDS],
     )
     def test_the_metric_binds_to_the_registered_table(self, system_db, source_type, bucket, source_table, identifier):
+        from src.semantic.projection import resolve_dataset_table
+
         _register_table(source_type, bucket, source_table, "warehouse_orders")
 
         project_document(
@@ -561,25 +563,7 @@ class TestWarehouseShapedBindings:
         # Bound means RUNNABLE — a composed SELECT, not the bare fragment.
         assert row["sql"].startswith("SELECT ")
         assert "SUM(amount)" in row["sql"]
-
-    @pytest.mark.parametrize(
-        "source_type,bucket,source_table,identifier",
-        [pytest.param(*case[1:], id=case[0]) for case in _BINDS],
-    )
-    def test_the_dataset_resolves_to_the_registered_table_id(
-        self, system_db, source_type, bucket, source_table, identifier
-    ):
-        """The same shapes through the OTHER resolver — the one
-        ``column_metadata`` keys on and ``tables_without_semantic_coverage``
-        reads. The two must agree, or a table would count as covered while
-        its metric was skipped (or the reverse)."""
-        from src.semantic.projection import resolve_dataset_table
-
-        _register_table(source_type, bucket, source_table, "warehouse_orders")
-
-        resolved = resolve_dataset_table({"name": "orders", "source": identifier}, "ossie_git")
-
-        assert resolved == "warehouse_orders"
+        assert resolve_dataset_table({"name": "orders", "source": identifier}, "ossie_git") == "warehouse_orders"
 
     @pytest.mark.parametrize(
         "identifier",

@@ -130,13 +130,6 @@ class TestSchemaV8Migration:
         assert "domain" not in columns, "v49 dropped knowledge_items.domain scalar"
         conn.close()
 
-    def test_schema_version_matches_constant(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        from src.db import SCHEMA_VERSION, get_schema_version
-
-        assert get_schema_version(conn) == SCHEMA_VERSION
-        conn.close()
-
     def test_verification_evidence_table_exists(self, tmp_path, monkeypatch):
         conn = _fresh_db(tmp_path, monkeypatch)
         tables = {
@@ -387,13 +380,6 @@ class TestConfidenceScoring:
         c = apply_decay(0.90, created)
         assert c < 0.90
         assert c == pytest.approx(0.90 * (0.5 ** (2.0 / 12.0)), abs=0.01)
-
-    def test_decay_never_below_floor(self):
-        from services.corporate_memory.confidence import apply_decay
-
-        created = datetime.now(timezone.utc) - timedelta(days=3650)  # 10 years
-        c = apply_decay(0.50, created)
-        assert c >= 0.0
 
     def test_admin_mandate_decay_floor(self):
         from services.corporate_memory.confidence import apply_decay

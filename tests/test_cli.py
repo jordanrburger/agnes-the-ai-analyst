@@ -23,47 +23,25 @@ def tmp_config(tmp_path, monkeypatch):
 
 
 class TestCLIHelp:
-    def test_main_help(self):
-        result = runner.invoke(app, ["--help"])
+    @pytest.mark.parametrize(
+        ("argv", "expected"),
+        [
+            pytest.param([], "AI Harness CLI", id="main"),
+            pytest.param(["auth"], "login", id="auth"),
+            pytest.param(["pull"], "--dry-run", id="pull"),
+            pytest.param(["push"], "--transcript", id="push"),
+            pytest.param(["init"], "--server-url", id="init"),
+            pytest.param(["query"], "--scope", id="query"),
+            pytest.param(["admin"], "list-users", id="admin"),
+            pytest.param(["admin", "metadata-show"], "TABLE_ID", id="admin_metadata"),
+            pytest.param(["diagnose"], "--symptom", id="diagnose"),
+            pytest.param(["skills"], "Display a skill's content", id="skills"),
+        ],
+    )
+    def test_help_renders_through_the_main_app(self, argv, expected):
+        result = runner.invoke(app, [*argv, "--help"])
         assert result.exit_code == 0
-        assert "AI Harness CLI" in result.output
-
-    def test_auth_help(self):
-        result = runner.invoke(app, ["auth", "--help"])
-        assert result.exit_code == 0
-        assert "login" in result.output
-
-    def test_pull_help(self):
-        result = runner.invoke(app, ["pull", "--help"])
-        assert result.exit_code == 0
-
-    def test_push_help(self):
-        result = runner.invoke(app, ["push", "--help"])
-        assert result.exit_code == 0
-
-    def test_init_help(self):
-        result = runner.invoke(app, ["init", "--help"])
-        assert result.exit_code == 0
-
-    def test_query_help(self):
-        result = runner.invoke(app, ["query", "--help"])
-        assert result.exit_code == 0
-
-    def test_admin_help(self):
-        result = runner.invoke(app, ["admin", "--help"])
-        assert result.exit_code == 0
-
-    def test_admin_metadata_help(self):
-        result = runner.invoke(app, ["admin", "metadata-show", "--help"])
-        assert result.exit_code == 0
-
-    def test_diagnose_help(self):
-        result = runner.invoke(app, ["diagnose", "--help"])
-        assert result.exit_code == 0
-
-    def test_skills_help(self):
-        result = runner.invoke(app, ["skills", "--help"])
-        assert result.exit_code == 0
+        assert expected in result.output
 
 
 class TestCLIVersion:
@@ -101,6 +79,8 @@ class TestSkills:
     def test_show_nonexistent_skill(self):
         result = runner.invoke(app, ["skills", "show", "nonexistent"])
         assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Skill 'nonexistent' not found. Run: agnes skills list" in result.output
 
 
 class TestAuth:
@@ -291,6 +271,8 @@ class TestAdminCommands:
         with patch("cli.commands.admin.api_get", return_value=mock_resp):
             result = runner.invoke(app, ["admin", "list-tables"])
             assert result.exit_code == 1
+            assert isinstance(result.exception, SystemExit)
+            assert "Failed: Internal Server Error" in result.output
 
 
 class TestCatalogMetrics:

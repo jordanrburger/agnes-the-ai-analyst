@@ -57,15 +57,6 @@ class TestEnvLinesRemoved:
     def test_no_home_route_env_line(self):
         assert "AGNES_HOME_ROUTE" not in TPL_TEXT
 
-    def test_no_studio_enabled_env_line(self):
-        assert "AGNES_STUDIO_ENABLED" not in TPL_TEXT
-
-    def test_no_instance_theme_env_line(self):
-        assert "AGNES_INSTANCE_THEME" not in TPL_TEXT
-
-    def test_no_instance_experience_env_line(self):
-        assert "AGNES_INSTANCE_EXPERIENCE" not in TPL_TEXT
-
     def test_chat_provider_env_line_is_unaffected(self):
         """Explicitly OUT of scope: chat_provider pins deployment-provisioned
         backing (the kai-agent sidecar / apps-runner) — it stays an
@@ -208,26 +199,6 @@ class TestFirstBootSeedCarriesTheKnobs:
         # `experience` left the seed with the module field: the app ignores it.
         assert not re.search(r"experience\s*=", block)
         assert re.search(r"home_route\s*=\s*var\.home_route", block)
-
-    def test_instance_studio_map_local_exists(self):
-        """Seeded only when the operator departs from the app's own default.
-
-        The polarity inverted when the admin cleanup flipped `studio.enabled`
-        to false: the map used to be `? {} : {enabled = false}` and is now
-        `? {enabled = true} : {}`. The RULE is unchanged and is what this pins
-        — a non-customized instance's seed stays byte-for-byte unchanged, so
-        the block appears only for an operator who asked for something other
-        than the default. `tests/test_startup_studio_toggle.py` asserts the two
-        defaults agree, which is the half a regex here cannot see.
-        """
-        assert re.search(
-            r"instance_studio_map\s*=\s*var\.studio_enabled\s*\?\s*\{\s*enabled\s*=\s*true\s*\}\s*:\s*\{\}",
-            MAIN_TF_TEXT,
-        ), (
-            "instance_studio_map must omit the block entirely when studio_enabled "
-            "is false (the default) so a non-customized instance's seed stays "
-            "byte-for-byte unchanged"
-        )
 
     def test_instance_branding_map_merges_in_the_studio_block(self):
         m = re.search(r"instance_branding_map\s*=\s*\{.*?\n  \}\n", MAIN_TF_TEXT, re.DOTALL)

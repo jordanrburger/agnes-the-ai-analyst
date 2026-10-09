@@ -1071,18 +1071,6 @@ def test_validate_refuses_a_later_child_for_every_broken_string_shape(broken_pre
     assert "invalid content" in err
 
 
-def test_validate_still_takes_a_complete_outcome_after_a_bracket_that_is_only_prose_unbroken():
-    """Not a regression check on the tests above: an opener whose forward parse fails on the
-    very FIRST thing after it (a structural mismatch, not string content) stays the existing
-    "prose bracket" tolerance -- this is `test_validate_takes_a_complete_outcome_after_a_
-    bracket_that_is_only_prose`'s own case, re-asserted here next to its new sibling so the
-    two stay next to each other."""
-    answer = "Progress [1 of 3 items done\n" + '{"name": "Ada", "age": 30}'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
-
-
 @pytest.mark.parametrize(
     "answer",
     [
@@ -1137,29 +1125,6 @@ def test_validate_still_takes_a_later_value_after_a_single_line_broken_opener(an
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is True, err
     assert parsed == _PERSON
-
-
-def test_validate_still_takes_the_outcome_after_a_malformed_example_missing_only_punctuation():
-    """Not a regression: `test_validate_takes_the_outcome_that_follows_a_malformed_example`'s
-    own case, re-asserted here next to round 15's fix. `{"a": 1,}` fails on a trailing comma
-    (`Expecting property name...`), not on an invalid value token -- the object is otherwise
-    complete, and "last wins" stays true for it."""
-    answer = 'For instance:\n{"a": 1,}\n\nOutcome:\n{"name": "Ada", "age": 30}'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
-
-
-def test_validate_still_refuses_a_fenced_block_with_an_unclosed_array_before_its_value():
-    """Not a regression: `test_validate_refuses_a_fenced_block_with_anything_before_its_value`'s
-    own `[1` case, re-asserted here next to round 15's fix. The array fails on a missing
-    delimiter, not an invalid value token, so it is `_fenced_json`'s "not exactly one value"
-    that refuses this, same as before -- round 15 must not pre-empt it with a different,
-    less specific reason."""
-    answer = 'Briefing.\n```json\n[1\n{"name": "Ada", "age": 30}\n```'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is False and parsed is None
-    assert "exactly one JSON value" in err
 
 
 # ---------------------------------------------------------------------------

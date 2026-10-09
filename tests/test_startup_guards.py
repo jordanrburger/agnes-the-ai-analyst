@@ -159,19 +159,29 @@ def test_coordination_backend_env_override_wins_over_yaml(monkeypatch):
 # --- DuckLake analytics backend ------------------------------------------
 
 
-def test_legacy_analytics_backend_multiprocess_unaffected(monkeypatch):
-    """``analytics.backend=legacy`` (the default) must not add any new
-    requirement to the multi-process guard — the ducklake catalog check
-    only engages when the backend is actually ``ducklake``."""
+@pytest.mark.parametrize(
+    "backend,dsn",
+    [
+        pytest.param("legacy", "/data/analytics/catalog.ducklake", id="legacy-file"),
+        pytest.param("ducklake", "postgresql://agnes:pw@pg-host:5432/agnes_ducklake", id="ducklake-postgresql"),
+        pytest.param("ducklake", "postgres://agnes:pw@pg-host/agnes_ducklake", id="ducklake-postgres_scheme_alias"),
+        pytest.param(
+            "ducklake",
+            "postgresql+psycopg://agnes:pw@pg-host:5432/agnes_ducklake",
+            id="ducklake-sqlalchemy_driver_suffix",
+        ),
+    ],
+)
+def test_multiprocess_backend_and_dsn_pass(monkeypatch, backend, dsn):
     monkeypatch.setenv("AGNES_ROLE", "api")
     monkeypatch.setenv("JWT_SECRET_KEY", "x" * 32)
     monkeypatch.setenv("SESSION_SECRET", "y" * 32)
     reset_roles_cache()
     monkeypatch.setattr("app.startup_guards._use_pg", lambda: True)
     monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "redis")
-    monkeypatch.setattr("app.startup_guards._analytics_backend", lambda: "legacy")
-    monkeypatch.setattr("app.startup_guards._ducklake_catalog_dsn", lambda: "/data/analytics/catalog.ducklake")
-    validate_deployment()  # must not raise — legacy backend doesn't care about the (unused) file-catalog dsn
+    monkeypatch.setattr("app.startup_guards._analytics_backend", lambda: backend)
+    monkeypatch.setattr("app.startup_guards._ducklake_catalog_dsn", lambda: dsn)
+    validate_deployment()
 
 
 def test_ducklake_multiprocess_without_pg_dsn_refuses(monkeypatch):
@@ -185,58 +195,6 @@ def test_ducklake_multiprocess_without_pg_dsn_refuses(monkeypatch):
     monkeypatch.setattr("app.startup_guards._ducklake_catalog_dsn", lambda: "/data/analytics/catalog.ducklake")
     with pytest.raises(DeploymentConfigError, match="ducklake.catalog_dsn"):
         validate_deployment()
-
-
-def test_ducklake_multiprocess_with_pg_dsn_passes(monkeypatch):
-    monkeypatch.setenv("AGNES_ROLE", "api")
-    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 32)
-    monkeypatch.setenv("SESSION_SECRET", "y" * 32)
-    reset_roles_cache()
-    monkeypatch.setattr("app.startup_guards._use_pg", lambda: True)
-    monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "redis")
-    monkeypatch.setattr("app.startup_guards._analytics_backend", lambda: "ducklake")
-    monkeypatch.setattr(
-        "app.startup_guards._ducklake_catalog_dsn",
-        lambda: "postgresql://agnes:pw@pg-host:5432/agnes_ducklake",
-    )
-    validate_deployment()  # explicit PG catalog DSN satisfies the guard
-
-
-def test_ducklake_multiprocess_accepts_postgres_scheme_alias(monkeypatch):
-    """``postgres://`` (the libpq-recognized alias for ``postgresql://``)
-    must satisfy the guard too, not just the canonical scheme."""
-    monkeypatch.setenv("AGNES_ROLE", "api")
-    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 32)
-    monkeypatch.setenv("SESSION_SECRET", "y" * 32)
-    reset_roles_cache()
-    monkeypatch.setattr("app.startup_guards._use_pg", lambda: True)
-    monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "redis")
-    monkeypatch.setattr("app.startup_guards._analytics_backend", lambda: "ducklake")
-    monkeypatch.setattr(
-        "app.startup_guards._ducklake_catalog_dsn", lambda: "postgres://agnes:pw@pg-host/agnes_ducklake"
-    )
-    validate_deployment()
-
-
-def test_ducklake_multiprocess_accepts_sqlalchemy_driver_suffix(monkeypatch):
-    """``postgresql+psycopg://`` (the SQLAlchemy ``+driver`` form a copied
-    ``DATABASE_URL`` uses) must satisfy the guard — it uses the same
-    ``src.analytics_backend.is_postgres_dsn`` predicate as
-    ``src.ducklake_session``'s attach path, which already accepted this
-    form; a plain ``str.startswith(("postgresql://", "postgres://"))``
-    would have rejected it and blocked an otherwise-valid deployment."""
-    monkeypatch.setenv("AGNES_ROLE", "api")
-    monkeypatch.setenv("JWT_SECRET_KEY", "x" * 32)
-    monkeypatch.setenv("SESSION_SECRET", "y" * 32)
-    reset_roles_cache()
-    monkeypatch.setattr("app.startup_guards._use_pg", lambda: True)
-    monkeypatch.setattr("app.startup_guards._coordination_backend", lambda: "redis")
-    monkeypatch.setattr("app.startup_guards._analytics_backend", lambda: "ducklake")
-    monkeypatch.setattr(
-        "app.startup_guards._ducklake_catalog_dsn",
-        lambda: "postgresql+psycopg://agnes:pw@pg-host:5432/agnes_ducklake",
-    )
-    validate_deployment()
 
 
 def test_single_process_ducklake_file_catalog_passes_with_zero_config(monkeypatch):

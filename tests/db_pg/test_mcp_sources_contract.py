@@ -176,31 +176,26 @@ def test_delete_missing_id_is_idempotent(repo):
     assert repo.get("s1") is None
 
 
-def test_transport_validation_is_consistent(repo):
-    """Both backends must reject bad transport with the same shape (ValueError)."""
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param({"transport": "grpc", "command": "x"}, id="bad_transport"),
+        pytest.param({"transport": "stdio", "command": "x", "scope": "weird-scope"}, id="bad_scope"),
+        pytest.param({"transport": "stdio"}, id="stdio_no_command"),
+        pytest.param({"transport": "http"}, id="http_no_url"),
+        pytest.param(
+            {"transport": "http", "url": "https://x.example/mcp", "auth_method": "oauth", "scope": "shared"},
+            id="oauth_shared_scope",
+        ),
+        pytest.param(
+            {"transport": "stdio", "command": "x-mcp", "auth_method": "oauth", "scope": "per_user"},
+            id="oauth_stdio",
+        ),
+    ],
+)
+def test_invalid_upsert_is_rejected(repo, kwargs):
     with pytest.raises(ValueError):
-        repo.upsert(id="s1", name="x", transport="grpc", command="x")
-
-
-def test_scope_validation_is_consistent(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(
-            id="s1",
-            name="x",
-            transport="stdio",
-            command="x",
-            scope="weird-scope",  # type: ignore[arg-type]
-        )
-
-
-def test_stdio_without_command_rejected(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(id="s1", name="x", transport="stdio")
-
-
-def test_http_without_url_rejected(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(id="s1", name="x", transport="http")
+        repo.upsert(id="s1", name="x", **kwargs)
 
 
 def test_connect_hint_round_trips_on_both_backends(repo):
@@ -227,30 +222,6 @@ def test_connect_hint_omitted_is_null_on_both_backends(repo):
 # ---------------------------------------------------------------------------
 # auth_method='oauth' <-> scope='per_user' coupling (2026-07-30 spec §1)
 # ---------------------------------------------------------------------------
-
-
-def test_oauth_auth_method_requires_per_user_scope_on_both_backends(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(
-            id="s1",
-            name="x",
-            transport="http",
-            url="https://x.example/mcp",
-            auth_method="oauth",
-            scope="shared",
-        )
-
-
-def test_oauth_auth_method_rejects_stdio_transport_on_both_backends(repo):
-    with pytest.raises(ValueError):
-        repo.upsert(
-            id="s1",
-            name="x",
-            transport="stdio",
-            command="x-mcp",
-            auth_method="oauth",
-            scope="per_user",
-        )
 
 
 def test_oauth_auth_method_accepted_with_http_and_per_user_scope(repo):

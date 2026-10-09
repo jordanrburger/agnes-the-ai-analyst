@@ -563,9 +563,40 @@ class TestEverySurfaceSaysHowTheHitWasFound:
     """Devin Review on #1267: the label existed but three readers ignored it."""
 
     def test_the_cli_marks_a_name_match(self):
-        page = (ROOT / "cli" / "commands" / "search.py").read_text()
-        assert 'r.get("matched_on") == "filename"' in page
-        assert "matched by file name" in page
+        from unittest.mock import patch
+
+        from cli.commands.search import search_app
+        from tests._cli import CliRunner
+
+        body = {
+            "query": "quarterly-report",
+            "results": [
+                {
+                    "type": "chunk",
+                    "score": 0.9,
+                    "filename": "quarterly-report.md",
+                    "ordinal": 0,
+                    "text": "opening text of the file",
+                    "matched_on": "filename",
+                },
+                {
+                    "type": "chunk",
+                    "score": 0.8,
+                    "filename": "notes.md",
+                    "ordinal": 3,
+                    "text": "the quarterly-report is due",
+                    "matched_on": "body",
+                },
+            ],
+        }
+        with patch("cli.commands.search.api_get_json", return_value=body):
+            result = CliRunner().invoke(search_app, ["quarterly-report"])
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        marked = [line for line in lines if "(matched by file name)" in line]
+        assert len(marked) == 1
+        assert "quarterly-report.md" in marked[0]
+        assert any("notes.md" in line and "(matched by file name)" not in line for line in lines)
 
     def test_the_tool_descriptions_state_the_real_rule(self):
         for path in ("cli/mcp/server.py", "app/api/mcp/foundation_tools.py"):

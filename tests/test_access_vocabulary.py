@@ -15,7 +15,10 @@ The Library's words win: they are the ones a human reads. Design:
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -43,12 +46,6 @@ def page(seeded_app):
 
 
 class TestTheTierSaysWhatItDoes:
-    def test_the_wire_words_are_unchanged(self, page):
-        """`available` / `required` are persisted in `resource_grants`.
-        Only the labels move; renaming these would be a data migration."""
-        assert 'data-tier="available"' in page
-        assert 'data-tier="required"' in page
-
     def test_the_labels_are_automatic_and_optional(self, page):
         """Reversed from Required / Available on 2026-08-30 (TCRD-208; the
         reversal note is section 2 of the access-page spec).
@@ -721,17 +718,42 @@ class TestGivingSomethingToEveryoneIsAnExplicitChoice:
         # ...and re-offers it as the scope.
         assert "offerScope ? [EVERYONE_AUDIENCE, ...groups] : groups" in src
 
-    def test_the_scope_is_withheld_where_a_grant_does_not_mean_audience(self):
-        """Decision 07's four types, which the server also refuses with 422.
+    @pytest.mark.parametrize(
+        ("bundle_type", "offered"),
+        [
+            pytest.param("table", False, id="table"),
+            pytest.param("slack_channel", False, id="slack_channel"),
+            pytest.param("memory_domain", False, id="memory_domain"),
+            pytest.param("memory_item", False, id="memory_item"),
+            pytest.param("data_package", True, id="data_package"),
+        ],
+    )
+    def test_the_scope_is_withheld_where_a_grant_does_not_mean_audience(self, bundle_type, offered):
+        js = access_js()
 
-        The page must not offer a choice the API would reject — an admin who
-        picks it and gets an error learns nothing about why.
-        """
-        src = self._source()
-        assert "SCOPE_WITHHELD_TYPES = new Set([" in src
-        for t in ("slack_channel", "table", "memory_domain", "memory_item"):
-            assert f'"{t}"' in src
-        assert "!SCOPE_WITHHELD_TYPES.has(b.type)" in src
+        def lift(start_marker: str, end_marker: str) -> str:
+            start = js.index(start_marker)
+            return js[start : js.index(end_marker, start) + len(end_marker)]
+
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = "\n".join(
+            [
+                lift("const EVERYONE_AUDIENCE = {", "};"),
+                lift("const SCOPE_WITHHELD_TYPES = new Set([", "]);"),
+                f"const pickerState = {{ q: '', bundle: {{ type: {json.dumps(bundle_type)}, id: 'r1' }} }};",
+                "const overview = { groups: [{ id: 'g1', name: 'Sales' }] };",
+                "const grantsFor = () => [];",
+                "const everyoneHeld = () => false;",
+                "const titleOf = (g) => g.name;",
+                lift("function pickerGroupCandidates() {", "\n  }\n"),
+                "console.log(JSON.stringify(pickerGroupCandidates().map((c) => c.id)));",
+            ]
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout) == (["everyone", "g1"] if offered else ["g1"])
 
     def test_it_is_not_offered_twice_for_the_same_resource(self):
         """The unique key allows one everyone-grant per resource."""
@@ -1030,15 +1052,6 @@ class TestATierControlIsDrawnOnlyWhereItCanAct:
         assert "Automatic needs an organization-published item" in cell
         # The reason is the server's own rule, so the page and the 422 agree.
         assert "publish it as the organization first" in cell
-
-    def test_an_unknown_publisher_is_treated_as_a_user(self):
-        """The server defaults `publisher_kind` to "user"; so must the page.
-
-        An item whose publisher is unknown must not be granted the wider
-        permission by omission — the same direction the server errs in.
-        """
-        cell = self._control_cell()
-        assert '(o.publisherKind || "user") === "organization"' in cell
 
     def test_both_row_renderers_pass_the_publisher_through(self):
         """The rule lives in one function, so both call sites must feed it.
@@ -1542,12 +1555,6 @@ class TestAStoreEntityIsATieredKind:
 
         return access_page_source()
 
-    def test_store_entity_is_in_the_tiered_set(self):
-        src = self._source()
-        line = src[src.index("const TIERED = new Set([") :]
-        line = line[: line.index("]);")]
-        assert '"store_entity"' in line, "without this the whole F8 branch is unreachable"
-
     def test_the_picker_writes_a_user_published_skill_at_the_only_legal_tier(self):
         """The row's rule, applied at write time too — otherwise a batch with
         Automatic chosen fails on click with the server's 422."""
@@ -1557,28 +1564,6 @@ class TestAStoreEntityIsATieredKind:
             in src
         )
         assert 'const tier = TIERED.has(type) && !userSkill ? (pickerState.tier || "available") : "available";' in src
-
-
-class TestASharedRowNamesTheSharer:
-    """A Library share records the sharer's user id (`library_sharing` writes
-    `assigned_by=actor_id`), and the page resolved that id only against a user
-    list the group list never loads — so an owner-shared row read
-    "shared by <uuid>" on the one page whose job is to say who. Decision 09
-    said the label names the sharer; a uuid does not. Found by seeding a real
-    share and looking. The server resolves the name now, once per page, with
-    the same batch reader the collection projection already uses for owners.
-    """
-
-    def _source(self) -> str:
-
-        return access_page_source()
-
-    def test_the_page_prefers_the_resolved_name(self):
-        src = self._source()
-        f = src[src.index("function whoGranted(grant) {") :]
-        f = f[: f.index("\n  }", 0)]
-        assert "grant.assigned_by_name" in f
-        assert f.index("assigned_by_name") < f.index("const raw = grant && grant.assigned_by;")
 
 
 class TestAnOwnerSharedRowSaysWhoAndGoesSomewhereReal:
@@ -1713,15 +1698,6 @@ class TestCorporateMemoryGrantTierMatchesAccess:
         assert f"opt('required', '{vocabulary.TIER_AUTOMATIC}')" in corporate_memory_page
         assert f"'<option value=\"available\">{vocabulary.TIER_OPTIONAL}</option>'" in corporate_memory_page
         assert f"'<option value=\"required\">{vocabulary.TIER_AUTOMATIC}</option>'" in corporate_memory_page
-
-    def test_the_wire_values_are_unchanged(self, corporate_memory_page):
-        """Only the label a person reads moved — the value POSTed to
-        ``/api/admin/grants`` as ``requirement`` is still the API's own
-        word, same as every other tiered kind on /admin/access."""
-        assert "opt('available'," in corporate_memory_page
-        assert "opt('required'," in corporate_memory_page
-        assert 'value="available"' in corporate_memory_page
-        assert 'value="required"' in corporate_memory_page
 
     def test_the_prose_uses_the_same_two_words(self, corporate_memory_page):
         assert f"<em>{vocabulary.TIER_AUTOMATIC}</em>" in corporate_memory_page

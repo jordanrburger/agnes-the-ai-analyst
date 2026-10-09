@@ -311,17 +311,34 @@ def test_pg_catalog_close_reopen_cycle_is_clean(ducklake_pg_env):
 
 
 def test_pg_catalog_memory_caps_applied(ducklake_pg_env):
-    from src.ducklake_session import get_ducklake_read, get_ducklake_write
+    import duckdb
+
+    from src.ducklake_session import (
+        _DUCKLAKE_READ_MEMORY_LIMIT,
+        _DUCKLAKE_WRITE_MEMORY_LIMIT,
+        get_ducklake_read,
+        get_ducklake_write,
+    )
+
+    def _reported(limit: str) -> str:
+        probe = duckdb.connect(":memory:")
+        try:
+            probe.execute(f"SET memory_limit = '{limit}'")
+            return probe.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+        finally:
+            probe.close()
 
     r = get_ducklake_read()
     (mem_r,) = r.execute("SELECT current_setting('memory_limit')").fetchone()
-    assert mem_r
+    assert mem_r == _reported(_DUCKLAKE_READ_MEMORY_LIMIT)
     r.close()
 
     w = get_ducklake_write()
     (mem_w,) = w.execute("SELECT current_setting('memory_limit')").fetchone()
-    assert mem_w
+    assert mem_w == _reported(_DUCKLAKE_WRITE_MEMORY_LIMIT)
     w.close()
+
+    assert mem_r != mem_w
 
 
 def test_pg_dsn_to_libpq_round_trips_against_real_pgserver_dsn(ducklake_pg_env):

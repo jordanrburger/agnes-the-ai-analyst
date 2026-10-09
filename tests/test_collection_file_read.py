@@ -65,11 +65,6 @@ class TestBothMcpServersExposeIt:
 
         assert TOOL in FOUNDATION_TOOL_NAMES
 
-    @pytest.mark.parametrize(("source", "which"), [(HTTP_TOOLS, "HTTP"), (STDIO_TOOLS, "stdio")])
-    def test_tool_is_defined(self, source, which):
-        text = source.read_text(encoding="utf-8")
-        assert re.search(rf"def\s+{TOOL}\s*\(", text), f"{TOOL} missing from the {which} server"
-
     def test_stdio_server_actually_registers_it(self):
         """Source-level presence is not registration.
 

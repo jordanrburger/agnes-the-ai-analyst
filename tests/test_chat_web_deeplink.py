@@ -48,11 +48,3 @@ def test_no_param_renders_empty_hook(api_client: TestClient):
     r = api_client.get("/chat")
     assert r.status_code == 200
     assert 'data-initial-session=""' in r.text
-
-
-def test_unknown_session_id_does_not_404(api_client: TestClient):
-    # The route NEVER validates the id — ownership is enforced by the
-    # session-scoped endpoints the JS calls. Page always renders 200.
-    r = api_client.get("/chat?session=does-not-exist-or-forbidden")
-    assert r.status_code == 200
-    assert 'data-initial-session="does-not-exist-or-forbidden"' in r.text

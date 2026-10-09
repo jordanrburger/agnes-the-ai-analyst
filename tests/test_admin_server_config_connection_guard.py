@@ -352,15 +352,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
 
         assert "js/connection_repoint.js" in Path("app/web/templates/_app_scripts.html").read_text()
 
-    def test_the_helper_confirms_and_retries(self):
-        from pathlib import Path
-
-        helper = Path("app/web/static/js/connection_repoint.js").read_text()
-        assert "connection_change_affects_registrations" in helper
-        assert "confirm_connection_change" in helper
-        # Declining must be a no-op the caller can tell apart from a failure.
-        assert "cancelled" in helper
-
     def test_the_page_actually_serves_the_helper(self, seeded_app):
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])

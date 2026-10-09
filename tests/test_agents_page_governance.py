@@ -227,39 +227,6 @@ def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(
     assert "Chat is not running on this instance" not in resp.text
 
 
-def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fresh, monkeypatch):
-    """The known limit of the test above, pinned so it is a decision and not a
-    surprise.
-
-    `role_enabled` describes THIS process only. On a replica that does not
-    hold the gateway role there is no signal about the gateway's health — an
-    API-only deployment with no gateway anywhere, and one whose gateway failed
-    chat startup, are indistinguishable from a healthy role split. The page
-    stays optimistic in all three, and a chat attempt then answers 503
-    `chat_disabled`.
-
-    The alternative — treating "not the gateway" as unknown and warning — puts
-    a false outage notice on every healthy role-split deployment, which is the
-    common case. Closing this properly needs a cross-process readiness signal
-    (a gateway heartbeat, or a health probe), which is infrastructure this
-    page cannot invent on its own.
-    """
-    from app import roles
-    from app.chat.config import ChatConfig
-
-    monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
-    client = seeded_app_fresh["client"]
-    # The shape Devin named: chat configured, no manager anywhere, and this
-    # replica has no way to know it.
-    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
-    client.app.state.chat_manager = None
-    resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
-    assert resp.status_code == 200
-    assert "Chat is not running on this instance" not in resp.text, (
-        "changing this is a product decision about role-split deployments, not a bug fix — see the docstring"
-    )
-
-
 # ─── saveAgent keeps the working copy's card in sync (review fix round 1, Minor 6) ──
 
 

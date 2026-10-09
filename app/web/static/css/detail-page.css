@@ -2297,8 +2297,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
  * action. Hence: no filled button, no accent fill, no colour that means
  * "do this" — a labelled key chip, a hairline, and secondary buttons.
  *
- * Scoped to the paper theme like every other rule in this sheet
- * (tests/test_ui_layout_theme.py::test_detail_page_rules_are_scoped_to_theme):
+ * Scoped to the paper theme like every other rule in this sheet:
  * the editorial detail layout IS the paper look, and an unscoped rule here
  * would restyle the pre-redesign pages other instances are entitled to see
  * unchanged. Values are `--ds-*` only, so a future theme inherits it by

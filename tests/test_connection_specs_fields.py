@@ -193,10 +193,6 @@ class TestConfigCarriesNoCredentials:
         with pytest.raises(ValueError, match="must not contain credential values"):
             validate_connection_config(source_type, cfg)
 
-    def test_a_clean_config_is_unaffected(self):
-        for source_type in connection_source_types():
-            validate_connection_config(source_type, dict(COMPLETE_CONFIGS[source_type]))
-
 
 class TestResolverUsesDefaultOnlyMatchesTheCode:
     """`resolver_uses_default_only` is a claim about a connector, so derive

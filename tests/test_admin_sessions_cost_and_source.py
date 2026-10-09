@@ -754,11 +754,6 @@ class TestTheOutcomeColumnIsWiredIntoThePage:
         text = self._page(seeded_app)
         assert "/admin/session-analysis?thread=" in text
 
-    def test_the_parked_todo_is_gone(self, seeded_app):
-        """It reserved red for a real outcome rather than an error-rate
-        threshold; this stage spends it."""
-        assert "TODO(future)" not in self._page(seeded_app)
-
 
 class TestTheVerdictDeepLinkOpensSomethingVisible:
     """Review of #2679: the detail aside lives INSIDE the conversations

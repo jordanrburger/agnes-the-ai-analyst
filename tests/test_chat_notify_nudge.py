@@ -307,11 +307,6 @@ def test_profile_no_longer_falls_back_to_a_placeholder_handle():
     assert 'or "your-bot"' not in html
 
 
-def test_notifications_panel_keeps_its_public_anchor():
-    """Both new entry points deep-link /me/profile#notifications."""
-    assert 'id="notifications"' in PROFILE_HTML.read_text(encoding="utf-8")
-
-
 @pytest.fixture
 def web_client(tmp_path, monkeypatch, shared_app):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))

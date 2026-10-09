@@ -134,14 +134,6 @@ def test_check_invalidates_cache_when_installed_version_changed(tmp_config):
     assert info.latest == "2.1.0"
 
 
-def test_check_handles_network_failure_silently(tmp_config):
-    """A probe that errors out returns None; no exception leaks."""
-    from cli import update_check
-    with patch("cli.update_check._installed_version", return_value="2.0.0"):
-        with patch("cli.update_check._fetch_latest", return_value=None):
-            assert update_check.check("http://server.test:8000") is None
-
-
 def test_negative_cache_avoids_reprobe_on_repeated_failure(tmp_config):
     """Two consecutive check() calls after a failed probe must fire the
     network once — the second call hits the 5-minute negative cache."""
@@ -183,46 +175,22 @@ def test_negative_cache_expires_after_ttl(tmp_config):
     assert info.latest == "2.1.0"
 
 
-def test_is_outdated_false_when_same_version(tmp_config):
+@pytest.mark.parametrize(
+    ("installed", "latest", "download_url", "expected"),
+    [
+        pytest.param("2.0.0", "2.0.0", "…", False, id="same_version"),
+        pytest.param("2.0.0", None, None, False, id="latest_unknown"),
+        pytest.param("2.0.0", "2.1.0", "…", True, id="installed_older"),
+        pytest.param("2.1.0", "2.0.0", "…", False, id="installed_newer"),
+        pytest.param("2.1.0", "10.0.0", "…", True, id="pep440_newer_on_server"),
+        pytest.param("10.0.0", "2.1.0", "…", False, id="pep440_older_on_server"),
+        pytest.param("nightly-abc", "nightly-def", "…", False, id="unparseable"),
+    ],
+)
+def test_is_outdated(tmp_config, installed, latest, download_url, expected):
     from cli.update_check import UpdateInfo
-    info = UpdateInfo(installed="2.0.0", latest="2.0.0", download_url="…")
-    assert info.is_outdated() is False
-
-
-def test_is_outdated_false_when_latest_unknown(tmp_config):
-    from cli.update_check import UpdateInfo
-    info = UpdateInfo(installed="2.0.0", latest=None, download_url=None)
-    assert info.is_outdated() is False
-
-
-def test_is_outdated_true_when_installed_older(tmp_config):
-    from cli.update_check import UpdateInfo
-    info = UpdateInfo(installed="2.0.0", latest="2.1.0", download_url="…")
-    assert info.is_outdated() is True
-
-
-def test_is_outdated_false_when_installed_newer_than_server(tmp_config):
-    """After a server rollback the CLI may be ahead — don't prompt a downgrade."""
-    from cli.update_check import UpdateInfo
-    info = UpdateInfo(installed="2.1.0", latest="2.0.0", download_url="…")
-    assert info.is_outdated() is False
-
-
-def test_is_outdated_uses_pep440_comparison(tmp_config):
-    """`10.0.0 > 2.1.0` — must not be tripped by lexicographic string compare."""
-    from cli.update_check import UpdateInfo
-    newer_on_server = UpdateInfo(installed="2.1.0", latest="10.0.0", download_url="…")
-    older_on_server = UpdateInfo(installed="10.0.0", latest="2.1.0", download_url="…")
-    assert newer_on_server.is_outdated() is True
-    assert older_on_server.is_outdated() is False
-
-
-def test_is_outdated_false_for_unparseable_strings(tmp_config):
-    """Unparseable versions default to False — we'd rather miss an upgrade
-    hint than suggest a bogus downgrade."""
-    from cli.update_check import UpdateInfo
-    info = UpdateInfo(installed="nightly-abc", latest="nightly-def", download_url="…")
-    assert info.is_outdated() is False
+    info = UpdateInfo(installed=installed, latest=latest, download_url=download_url)
+    assert info.is_outdated() is expected
 
 
 def test_format_outdated_notice_drops_upgrade_line_when_no_download_url(tmp_config):

@@ -161,18 +161,9 @@ def test_an_unlock_cookie_for_another_artifact_does_not_transfer(locked_client, 
     assert locked_client.get(f"/p/{SHARE}").status_code == 401
 
 
-def test_a_manager_bypasses_the_password(
-    shared_app, seeded_app, artifacts_on, reader_state, locked, tmp_path, monkeypatch
-):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    locked["owner_user_id"] = "analyst1"
-    client = TestClient(shared_app, base_url=BASE_URL)
-    response = client.get(f"/p/{SHARE}", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"})
-    # The PAT resolver is what identifies the owner here; a session cookie
-    # cannot, by design (see reader_auth's docstring).
-    assert response.status_code in (200, 401)
-    if response.status_code == 401:
-        pytest.skip("PAT bearer auth needs a real PAT row; covered by the PG round trip")
+def test_a_manager_bypasses_the_password(signed_in_reader, locked):
+    locked.update(visibility="public", owner_user_id="analyst1")
+    assert signed_in_reader.get(f"/p/{SHARE}", headers={"Accept": "application/json"}).status_code == 200
 
 
 def test_unlock_of_an_unprotected_artifact_just_redirects(reader_client):

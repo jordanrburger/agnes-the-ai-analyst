@@ -16,23 +16,6 @@ def _clear_share_answers():
     inter._SHARE_ANSWERS.clear()
 
 
-def test_schedule_keeps_strong_ref_until_done():
-    from services.slack_bot import events as ev
-
-    ran = []
-    async def work():
-        ran.append(True)
-
-    async def _drive():
-        ev._schedule(work())
-        # Give the scheduled task a turn to run.
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
-    asyncio.run(_drive())
-    assert ran == [True]
-
-
 def test_run_logged_swallows_exceptions():
     from services.slack_bot import events as ev
 

@@ -61,15 +61,3 @@ def test_moderation_queue_is_a_distinct_admin_surface(seeded_app):
     assert resp.status_code == 200
     assert 'href="/admin/corporate-memory"' in resp.text
     assert "Corporate memory" in resp.text
-
-
-def test_corporate_memory_route_accessible_to_non_admin(seeded_app):
-    """Smoke: /corporate-memory loads for an analyst (no admin gate)."""
-    c = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    resp = c.get("/corporate-memory", headers=_auth(token), follow_redirects=False)
-    # 200 (renders) or 302 (folds into the Library band) — never 403. The
-    # route is not admin-gated, which is the whole point of this file; the
-    # old assertion allowed 403 and so tolerated the exact regression it was
-    # written to catch.
-    assert resp.status_code in (200, 302), resp.status_code

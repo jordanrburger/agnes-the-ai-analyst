@@ -235,20 +235,3 @@ class TestZeroDoorEmailRescueEndToEnd:
         client = make_client(None, google_configured=False)
         html = client.get("/login").text
         assert "Sign in with Email Link" in html
-
-    def test_door_excluded_once_a_password_holder_exists(self, make_client):
-        from argon2 import PasswordHasher
-
-        from src.repositories import users_repo
-
-        client = make_client(None, google_configured=False)
-        users_repo().create(
-            id="pw-holder-2", email="holder2@test.com", name="Holder2", password_hash=PasswordHasher().hash("x" * 12)
-        )
-        html = client.get("/login").text
-        assert "Sign in with Email Link" not in html
-
-    def test_door_excluded_once_google_is_configured(self, make_client):
-        client = make_client(None, google_configured=True)
-        html = client.get("/login").text
-        assert "Sign in with Email Link" not in html

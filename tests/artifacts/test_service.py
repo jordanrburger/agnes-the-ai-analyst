@@ -1383,11 +1383,10 @@ def test_export_markdown_returns_the_original_when_we_kept_one(svc):
 def test_export_markdown_converts_html_that_kept_no_source(svc):
     pub = _create(svc, content={"html": "<h1>Converted</h1><p>body</p>"})
     filename, content_type, body, kind = svc.export_markdown(pub["id"])
-    assert kind in ("converted", "none")
-    if kind == "converted":
-        assert filename.endswith(".md") and "Converted" in body
-    else:
-        assert filename.endswith(".html")
+    assert kind == "converted"
+    assert filename.endswith(".md")
+    assert body.startswith("# Converted")
+    assert "body" in body
     assert content_type
 
 

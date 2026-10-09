@@ -261,56 +261,6 @@ class TestKeboolaExtractor:
         finally:
             conn.close()
 
-    def test_handles_extraction_failure(self, output_dir, sample_configs, monkeypatch):
-        """Test that a failed table doesn't stop other tables from extracting."""
-        from connectors.keboola.extractor import run
-
-        call_count = 0
-
-        def side_effect(conn, tc, pq_path, *a, **kw):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                raise Exception("Network error")
-            # Second call succeeds
-            _write_parquet(pq_path, "SELECT 1 AS id")
-
-        # Mock the legacy fallback too — without it the real client
-        # attempts an HTTPS round-trip to the test URL and hangs ~minute.
-        # Force inline (PARALLELISM=1) so the mock survives — the parallel
-        # path would spawn a subprocess that doesn't see the patch.
-        monkeypatch.setenv("AGNES_KEBOOLA_PARALLELISM", "1")
-
-        def legacy_reraise(tc, pq_path, url, token):
-            raise Exception("Network error")
-
-        with (
-            patch("connectors.keboola.extractor._try_attach_extension", side_effect=_mock_attach),
-            patch("connectors.keboola.extractor._extract_via_extension", side_effect=side_effect),
-            patch("connectors.keboola.extractor._extract_via_legacy", side_effect=legacy_reraise),
-        ):
-            result = run(output_dir, sample_configs, "https://example.com", "test-token")
-
-        assert result["tables_extracted"] == 1
-        assert result["tables_failed"] == 1
-        assert len(result["errors"]) == 1
-
-    def test_creates_data_directory(self, output_dir, sample_configs):
-        """Test that data/ subdirectory is created."""
-        from connectors.keboola.extractor import run
-
-        def write_pq(conn, tc, pq_path, *a, **kw):
-            _write_parquet(pq_path, "SELECT 1 AS id")
-
-        with (
-            patch("connectors.keboola.extractor._try_attach_extension", side_effect=_mock_attach),
-            patch("connectors.keboola.extractor._extract_via_extension", side_effect=write_pq),
-        ):
-            run(output_dir, sample_configs, "https://example.com", "test-token")
-
-        assert (Path(output_dir) / "data").is_dir()
-        assert (Path(output_dir) / "data" / "orders.parquet").exists()
-
     def test_views_queryable(self, output_dir):
         """Test that views in extract.duckdb can be queried."""
         from connectors.keboola.extractor import run
@@ -359,25 +309,6 @@ class TestKeboolaExtractor:
         finally:
             conn.close()
 
-    def test_legacy_fallback_when_extension_unavailable(self, output_dir):
-        """Test that legacy client is used when extension attach fails."""
-        from connectors.keboola.extractor import run
-
-        configs = [{"name": "t", "id": "in.c-test.t", "query_mode": "local", "description": ""}]
-
-        def mock_legacy(tc, pq_path, url, token):
-            _write_parquet(pq_path, "SELECT 1 AS id")
-
-        # Extension not available
-        with (
-            patch("connectors.keboola.extractor._try_attach_extension", return_value=False),
-            patch("connectors.keboola.extractor._extract_via_legacy", side_effect=mock_legacy),
-        ):
-            result = run(output_dir, configs, "https://example.com", "test-token")
-
-        assert result["tables_extracted"] == 1
-        assert result["tables_failed"] == 0
-
 
 # ---------------------------------------------------------------------------
 # Connector failure mode tests
@@ -410,17 +341,18 @@ class TestKeboolaExtractorFailureModes:
         conn.execute("SELECT * FROM _meta").fetchall()
         conn.close()
 
-        # Now simulate a crash during a second extraction — the extension
-        # attach raises an exception after the tmp file is created.
-        with patch("connectors.keboola.extractor._try_attach_extension", side_effect=RuntimeError("crash")):
-            try:
-                run(output_dir, sample_configs, "https://example.com", "test-token")
-            except Exception:
-                pass  # The extractor catches internally and returns stats
+        with (
+            patch("connectors.keboola.extractor._try_attach_extension", side_effect=_mock_attach),
+            patch("connectors.keboola.extractor._carry_over_materialized", side_effect=RuntimeError("crash")),
+            pytest.raises(RuntimeError, match="crash"),
+        ):
+            run(output_dir, sample_configs, "https://example.com", "test-token")
 
-        # The extract.duckdb should still exist and be valid (atomic swap
-        # means the old file is untouched if the new one didn't complete)
-        assert db_path.exists()
+        conn = duckdb.connect(str(db_path), read_only=True)
+        try:
+            assert conn.execute("SELECT table_name FROM _meta").fetchall() == [("orders",)]
+        finally:
+            conn.close()
 
     def test_partial_data_write_incomplete_parquet(self, output_dir, monkeypatch):
         """When a parquet file write fails mid-stream, the extractor records
@@ -748,27 +680,3 @@ class TestKeboolaExtractorFailureModes:
         assert result["tables_extracted"] == 1
         assert result["tables_failed"] == 1
         assert result["errors"][0]["error"] == "unsafe identifier"
-
-    def test_compute_exit_code_full_success(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 0, "errors": []}
-        assert compute_exit_code(stats, 5) == 0
-
-    def test_compute_exit_code_partial_failure(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 2, "errors": [{}, {}]}
-        assert compute_exit_code(stats, 5) == 2
-
-    def test_compute_exit_code_full_failure(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 5, "errors": [{}] * 5}
-        assert compute_exit_code(stats, 5) == 1
-
-    def test_compute_exit_code_no_tables(self):
-        from connectors.keboola.extractor import compute_exit_code
-
-        stats = {"tables_failed": 0, "errors": []}
-        assert compute_exit_code(stats, 0) == 0

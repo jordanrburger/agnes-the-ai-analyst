@@ -20,6 +20,11 @@ What stays identical: the URL and the ``require_admin`` gate.
 
 from __future__ import annotations
 
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from tests import _ds_page_source
@@ -223,59 +228,168 @@ class TestTheHealthTab:
         assert "?tab=mute" in body
 
 
-class TestTheHealthTabLinksToTheModel:
-    """#2200 follow-up: the "N models" cell on `/admin/semantic-sources` now
-    opens the Models tab, but the health findings that name an INDIVIDUAL
-    model — a disconnected source, a document that failed validation — still
-    printed a bare slug. The reader most likely to want to actually open one
-    of these two findings is the admin staring at "why is this broken", and
-    `/semantic-layer/{slug}` already renders for both cases (an orphaned
-    row's document is unaffected; an invalid row's own `status`/
-    `validation_errors` render there instead of object counts) — the finding
-    just never linked to it.
+_HEALTH_DOM_SHIM = r"""
+function mk(tag) {
+  const node = { tag, className: "", children: [], style: {}, hidden: false, href: undefined };
+  Object.defineProperty(node, "textContent", {
+    get() { return node._text !== undefined ? node._text : node.children.map((c) => c.textContent).join(""); },
+    set(v) { node.children = []; node._text = String(v); },
+  });
+  Object.defineProperty(node, "innerHTML", {
+    get() { throw new Error("innerHTML read"); },
+    set(v) { throw new Error("innerHTML written"); },
+  });
+  node.appendChild = (child) => { if (node._text) node.children = [{ textContent: node._text, text: node._text }]; node._text = undefined; node.children.push(child); return child; };
+  return node;
+}
+const els = { "sl-health-body": mk("div"), "sl-health-empty": mk("div") };
+var document = {
+  createElement: mk,
+  createTextNode: (t) => ({ text: String(t), textContent: String(t) }),
+  getElementById: (id) => els[id],
+};
+function dump(n) {
+  if (n.tag === undefined) return { text: n.text };
+  return { tag: n.tag, cls: n.className, href: n.href, text: n.textContent, children: n.children.map(dump) };
+}
+"""
 
-    Client-rendered, so what is pinned is the shell it renders FROM, same
-    technique as the sibling classes above.
-    """
 
-    def _body(self, seeded_app) -> str:
-        return (
-            seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
+class TestTheHealthTabRendersUnderNode:
+    @staticmethod
+    def _render(report: dict) -> list[dict]:
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        text = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_semantic_layer.html").read_text()
+        start = text.index('const HEALTH_URL = "/api/admin/semantic-layer/health";')
+        end = text.index("async function hlLoad()")
+        script = (
+            _HEALTH_DOM_SHIM
+            + text[start:end]
+            + "\nhlRender("
+            + json.dumps(report)
+            + ');\nprocess.stdout.write(JSON.stringify(dump(els["sl-health-body"]).children));\n'
         )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
 
-    def test_the_orphaned_finding_links_to_the_model(self, seeded_app):
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Models whose source is gone"')[1].split("});")[0]
-        assert "hlModelLink(m.slug, m.model_id)" in section
+    @staticmethod
+    def _headline(rendered: list[dict]) -> str:
+        return rendered[0]["text"]
 
-    def test_the_invalid_finding_links_to_the_model(self, seeded_app):
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Documents that failed validation"')[1].split("});")[0]
-        assert "hlModelLink(m.slug, m.model_id)" in section
+    @staticmethod
+    def _section(rendered: list[dict], title: str) -> dict | None:
+        for child in rendered:
+            if child["children"] and child["children"][0]["text"].startswith(f"{title} ("):
+                return child
+        return None
 
-    def test_the_shared_link_builder_points_at_the_detail_page(self, seeded_app):
-        """One builder for both findings — `/semantic-layer/{slug}` lives
-        here once rather than being duplicated per section."""
-        body = self._body(seeded_app)
-        builder = body.split("function hlModelLink")[1].split("\nfunction ")[0]
-        assert '"/semantic-layer/"' in builder
+    @staticmethod
+    def _classes(node: dict) -> list[str]:
+        found = [node.get("cls") or ""]
+        for child in node.get("children", []):
+            found.extend(TestTheHealthTabRendersUnderNode._classes(child))
+        return found
 
-    def test_the_link_is_built_as_a_node_never_as_markup(self, seeded_app):
-        """The tab's own header comment: every string here is admin-supplied
-        or database-read, so nothing may go near `innerHTML` — the link must
-        be `createElement`/`href`, not a template string."""
-        body = self._body(seeded_app)
-        for title in ("Models whose source is gone", "Documents that failed validation"):
-            section = body.split(f'hlSection(container, "{title}"')[1].split("});")[0]
-            assert "innerHTML" not in section
+    @staticmethod
+    def _links(node: dict) -> list[str]:
+        found = [node["href"]] if node.get("tag") == "a" else []
+        for child in node.get("children", []):
+            found.extend(TestTheHealthTabRendersUnderNode._links(child))
+        return found
 
-    def test_a_finding_with_no_slug_renders_no_link(self, seeded_app):
-        """`slug` is optional on the wire; a link built from `undefined`
-        would 404 rather than silently doing nothing."""
-        body = self._body(seeded_app)
-        for title in ("Models whose source is gone", "Documents that failed validation"):
-            section = body.split(f'hlSection(container, "{title}"')[1].split("});")[0]
-            assert "m.slug" in section
+    def test_an_empty_report_reads_as_nothing_wrong(self):
+        assert self._headline(self._render({})) == "No sync failures, disconnected models, or invalid documents."
+
+    def test_a_source_that_synced_and_imported_nothing_is_reported_neutrally(self):
+        rendered = self._render(
+            {"sources": [{"source_id": "s1", "name": "Repo", "last_sync_status": "ok", "owned_model_count": 0}]}
+        )
+        section = self._section(rendered, "Sources that synced but imported nothing")
+        assert section is not None
+        assert section["children"][1]["text"] == "Repo — check this source's scope/config"
+        assert not any("danger" in c or "error" in c for c in self._classes(section))
+        assert self._headline(rendered) != "No sync failures, disconnected models, or invalid documents."
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param({"last_sync_status": None, "owned_model_count": 0}, id="never_synced"),
+            pytest.param({"last_sync_status": "ok", "owned_model_count": None}, id="unknown_count"),
+            pytest.param({"last_sync_status": "ok", "owned_model_count": 2}, id="owns_models"),
+        ],
+    )
+    def test_only_a_synced_source_that_owns_no_model_is_counted(self, source):
+        rendered = self._render({"sources": [{"source_id": "s1", "name": "Repo", **source}]})
+        assert self._section(rendered, "Sources that synced but imported nothing") is None
+        assert self._headline(rendered) == "No sync failures, disconnected models, or invalid documents."
+
+    def test_the_scope_is_named_as_text_never_as_markup(self):
+        rendered = self._render(
+            {
+                "sources": [
+                    {
+                        "source_id": "s1",
+                        "name": "Repo",
+                        "last_sync_status": "ok",
+                        "owned_model_count": 0,
+                        "scan_scope": "<b>main</b>",
+                    }
+                ]
+            }
+        )
+        item = self._section(rendered, "Sources that synced but imported nothing")["children"][1]["children"][0]
+        assert item["children"][1] == {"text": " (scanned <b>main</b>) — check this source's scope/config"}
+
+    def test_a_skipped_source_gets_its_own_neutral_section(self):
+        rendered = self._render(
+            {
+                "sources": [
+                    {
+                        "source_id": "s2",
+                        "name": "Warehouse",
+                        "last_sync_status": "skipped",
+                        "last_sync_error": "Databricks is not configured on this instance",
+                    }
+                ]
+            }
+        )
+        section = self._section(rendered, "Sources that are not syncing (skipped)")
+        assert section is not None
+        assert section["children"][1]["text"] == "Warehouse: Databricks is not configured on this instance"
+        assert self._section(rendered, "Sync failures") is None
+        assert not any("danger" in c or "error" in c for c in self._classes(section))
+        assert self._headline(rendered) != "No sync failures, disconnected models, or invalid documents."
+
+    @pytest.mark.parametrize(
+        ("key", "title", "extra"),
+        [
+            pytest.param("orphaned_models", "Models whose source is gone", {"source_ref": "gone"}, id="orphaned"),
+            pytest.param(
+                "invalid_models", "Documents that failed validation", {"validation_errors": ["bad"]}, id="invalid"
+            ),
+        ],
+    )
+    def test_a_model_finding_links_to_the_model(self, key, title, extra):
+        rendered = self._render({key: [{"slug": "sales model", "model_id": "m/1", **extra}]})
+        assert self._links(self._section(rendered, title)) == ["/semantic-layer/sales%20model?model_id=m%2F1"]
+
+    @pytest.mark.parametrize(
+        ("key", "title", "extra"),
+        [
+            pytest.param("orphaned_models", "Models whose source is gone", {"source_ref": "gone"}, id="orphaned"),
+            pytest.param(
+                "invalid_models", "Documents that failed validation", {"validation_errors": ["bad"]}, id="invalid"
+            ),
+        ],
+    )
+    def test_a_model_finding_with_no_slug_renders_no_link(self, key, title, extra):
+        rendered = self._render({key: [{"model_id": "m1", **extra}]})
+        section = self._section(rendered, title)
+        assert section is not None
+        assert self._links(section) == []
 
 
 class TestTheFeedbackTab:
@@ -629,104 +743,3 @@ def test_the_data_sources_page_shows_both_mismatch_codes():
     src = _ds_page_source.page_source()
     assert 'w.code === "master_token_project_mismatch"' in src
     assert 'w.code === "token_project_mismatch"' in src
-
-
-class TestTheHealthTabReportsSilentlyEmptySources:
-    """#1707: `hlRender` filtered `sources` on `last_sync_status === "error"`
-    alone, so a source that synced fine and imported nothing produced no
-    section AND still let the headline read "No sync failures, disconnected
-    models, or invalid documents."
-
-    The page renders client-side, so what is pinned here is the shell it
-    renders FROM — the section, the predicate, and the absence of error
-    styling on it.
-    """
-
-    def _body(self, seeded_app) -> str:
-        return (
-            seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
-        )
-
-    def test_the_report_has_its_own_section(self, seeded_app):
-        assert "Sources that synced but imported nothing" in self._body(seeded_app)
-
-    def test_the_section_reads_the_owned_model_count_field(self, seeded_app):
-        assert "owned_model_count" in self._body(seeded_app)
-
-    def test_the_finding_suppresses_the_nothing_is_wrong_headline(self, seeded_app):
-        """`nothingWrong` must account for it, or the page says everything is
-        fine while listing a finding right underneath."""
-        body = self._body(seeded_app)
-        nothing_wrong = body.split("const nothingWrong")[1].split(";")[0]
-        assert "emptySources" in nothing_wrong
-
-    def test_only_a_source_that_actually_synced_is_counted(self, seeded_app):
-        """A never-synced source has not imported nothing — it has not run."""
-        body = self._body(seeded_app)
-        predicate = body.split("const emptySources")[1].split(";")[0]
-        assert 'last_sync_status === "ok"' in predicate
-
-    def test_it_is_not_rendered_with_error_styling(self, seeded_app):
-        """Nothing failed; the fetch worked. It must not borrow the failure
-        vocabulary (design-system: no danger accent for an attention state)."""
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Sources that synced but imported nothing"')[1].split("});")[0]
-        assert "danger" not in section
-        assert "error" not in section
-
-    def test_the_finding_names_what_the_source_scanned(self, seeded_app):
-        """A17: "imported nothing" is the symptom; the scope is what the
-        admin can act on."""
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Sources that synced but imported nothing"')[1].split("});")[0]
-        assert "scan_scope" in section
-        assert "scanned ${s.scan_scope}" in section
-
-    def test_an_absent_scope_adds_nothing_to_the_finding(self, seeded_app):
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Sources that synced but imported nothing"')[1].split("});")[0]
-        assert 'typeof s.scan_scope === "string"' in section
-
-    def test_the_scope_is_rendered_as_text_never_as_markup(self, seeded_app):
-        """It is composed from admin-supplied config (a repo URL, a database
-        name), so it goes through createTextNode, never innerHTML."""
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Sources that synced but imported nothing"')[1].split("});")[0]
-        scoped_line = [line for line in section.splitlines() if "scanned ${s.scan_scope}" in line]
-        assert scoped_line, section
-        assert all("innerHTML" not in line for line in section.splitlines())
-
-
-class TestTheHealthTabReportsSkippedSources:
-    """The page twin of the CLI section: `hlRender` filtered `sources` on
-    `error` and `ok`+0 only, so a source the sweep permanently SKIPS (its
-    connector deconfigured) produced no section AND left the headline reading
-    "No sync failures, disconnected models, or invalid documents."
-
-    Client-rendered, so what is pinned is the shell it renders FROM.
-    """
-
-    def _body(self, seeded_app) -> str:
-        return (
-            seeded_app["client"].get("/admin/semantic-layer?tab=health", headers=_auth(seeded_app["admin_token"])).text
-        )
-
-    def test_the_report_has_its_own_section(self, seeded_app):
-        assert "Sources that are not syncing (skipped)" in self._body(seeded_app)
-
-    def test_the_section_selects_skipped_rows(self, seeded_app):
-        predicate = self._body(seeded_app).split("const skippedSources")[1].split(";")[0]
-        assert 'last_sync_status === "skipped"' in predicate
-
-    def test_the_finding_suppresses_the_nothing_is_wrong_headline(self, seeded_app):
-        nothing_wrong = self._body(seeded_app).split("const nothingWrong")[1].split(";")[0]
-        assert "skippedSources" in nothing_wrong
-
-    def test_it_is_not_rendered_with_error_styling(self, seeded_app):
-        """Nothing failed — the sweep declined to try — so it must not borrow
-        the failure vocabulary (design system: no danger accent for an
-        attention state)."""
-        body = self._body(seeded_app)
-        section = body.split('hlSection(container, "Sources that are not syncing (skipped)"')[1].split("});")[0]
-        assert "danger" not in section
-        assert "error" not in section.replace("last_sync_error", "")

@@ -1935,16 +1935,94 @@ def test_lifecycle_reminder_days_field_constrains_to_whole_days(web_client, owne
     assert 'step="1"' in remind_days_field
 
 
-def test_save_settings_js_rejects_fractional_reminder_days(monkeypatch):
-    """Devin 4113437190: ``parseInt`` truncates "1.5" to 1 instead of
-    rejecting it — the save handler must validate the whole string, not
-    coerce it."""
-    from pathlib import Path
+_LIFECYCLE_SAVE_HARNESS = r"""
+const fs = require("fs");
+const SRC = fs.readFileSync(process.argv[1], "utf8");
+const cfg = JSON.parse(process.argv[2]);
+class El {
+  constructor(tag, id) {
+    this.tagName = (tag || "div").toUpperCase(); this.id = id || ""; this.value = ""; this.checked = false;
+    this.disabled = false; this.hidden = false; this.textContent = ""; this.dataset = {}; this.children = [];
+    this.listeners = {}; this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+  }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  fire(t) { return Promise.all((this.listeners[t] || []).map((f) => f({ preventDefault() {} }))); }
+  appendChild(c) { this.children.push(c); return c; }
+  setAttribute() {}
+  getAttribute() { return null; }
+  focus() {}
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+}
+global.Node = El;
+const ids = {};
+for (const [id, value] of Object.entries(cfg.initial)) { ids[id] = new El("input", id); ids[id].value = value; }
+const saveBtn = (ids["pd-save-settings"] = new El("button", "pd-save-settings"));
+const page = new El("main"); page.dataset.pubId = "shr_1";
+global.document = {
+  getElementById: (id) => ids[id] || null,
+  querySelectorAll: () => [], querySelector: (sel) => (sel === ".artifact-detail-page" ? page : null),
+  createElement: (t) => new El(t), createTextNode: (t) => { const n = new El("#text"); n.textContent = t; return n; },
+  addEventListener() {}, body: new El("body"),
+};
+const alerts = [];
+global.window = {
+  setTimeout() { return 0; }, clearTimeout() {}, addEventListener() {},
+  location: { pathname: "/artifacts/shr_1", hash: "", reload() {} },
+  alertModal: (msg) => { alerts.push(msg); return Promise.resolve(); },
+};
+const requests = [];
+global.fetch = (url, opts) => {
+  requests.push({ url, method: (opts && opts.method) || "GET", body: opts && opts.body ? JSON.parse(opts.body) : null });
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+};
+eval(SRC);
+(async () => {
+  for (const [id, value] of Object.entries(cfg.edits)) ids[id].value = value;
+  await saveBtn.fire("click");
+  console.log(JSON.stringify({ patches: requests.filter((r) => r.method === "PATCH"), alerts }));
+})();
+"""
 
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    handler = js[js.index('$("pd-save-settings")') : js.index('$("pd-save-readers")')]
-    assert "parseInt(raw, 10)" not in handler
-    assert "/^\\d+$/.test(raw)" in handler
+_LIFECYCLE_INITIAL = {
+    "pd-status": "final",
+    "pd-expires": "2026-12-01",
+    "pd-remind-days": "",
+    "pd-remind-agent": "agent-slug",
+}
+
+
+def _run_lifecycle_save(edits):
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [
+            node,
+            "-e",
+            _LIFECYCLE_SAVE_HARNESS,
+            "app/web/static/js/artifacts.js",
+            json.dumps({"initial": _LIFECYCLE_INITIAL, "edits": edits}),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def test_save_settings_js_rejects_fractional_reminder_days():
+    refused = _run_lifecycle_save({"pd-remind-days": "1.5"})
+    assert refused["patches"] == []
+    assert len(refused["alerts"]) == 1
+
+    accepted = _run_lifecycle_save({"pd-remind-days": "7"})
+    assert [p["body"]["expiry_reminder_days"] for p in accepted["patches"]] == [7]
 
 
 def test_for_readers_panel_has_presentation_and_reader_menu(web_client, owner_headers, fake_service):
@@ -2227,54 +2305,159 @@ def test_access_panel_js_never_uses_innerhtml():
     assert "audience_exceeded" in panel and "group_not_shareable" in panel
 
 
-def test_save_sends_groups_and_people_in_one_put():
-    """A Save that changed both groups and people must not fire two
-    sequential PUTs to /api/sharing/artifact/<id> — a failed second request
-    would leave the first side's change applied and the other not. One PUT
-    carries group_ids/levels only if groups changed and users only if
-    people changed (review finding on PR #2961)."""
-    from pathlib import Path
+_ACCESS_SAVE_HARNESS = r"""
+const fs = require("fs");
+const SRC = fs.readFileSync(process.argv[1], "utf8");
+const cfg = JSON.parse(process.argv[2]);
+class El {
+  constructor(tag, id) {
+    this.tagName = (tag || "div").toUpperCase(); this.id = id || ""; this.value = ""; this.checked = false;
+    this.disabled = false; this.hidden = false; this.textContent = ""; this.dataset = {}; this.children = [];
+    this.parent = null; this.listeners = {}; this.attrs = {}; this.className = "";
+    this.classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+  }
+  get cells() { return this.children.filter((c) => c.tagName === "TD"); }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  fire(t) { return Promise.all((this.listeners[t] || []).map((f) => f({ preventDefault() {} }))); }
+  appendChild(c) { c.parent = this; this.children.push(c); return c; }
+  insertBefore(c, ref) { c.parent = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
+  replaceChildren() { this.children = []; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k]; }
+  focus() {}
+  descendants() { return this.children.flatMap((c) => [c].concat(c.descendants())); }
+  querySelectorAll(sel) {
+    const row = /^tr\[data-(people-user|access-group)\]$/.exec(sel);
+    if (row) {
+      const key = row[1] === "people-user" ? "peopleUser" : "accessGroup";
+      return this.children.filter((c) => c.tagName === "TR" && c.dataset[key] !== undefined);
+    }
+    const attr = /^\[([a-z-]+)\]$/.exec(sel);
+    if (attr) return this.descendants().filter((c) => c.attrs[attr[1]] !== undefined);
+    return this.descendants().filter((c) => c.tagName === sel.toUpperCase());
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+global.Node = El;
+const ids = {};
+function mk(tag, id) { return (ids[id] = new El(tag, id)); }
+const panel = mk("div", "pd-access-panel"); panel.dataset.editGroups = "true"; panel.dataset.reach = "private";
+const tbody = mk("tbody", "pd-access-tbody");
+const peopleTbody = mk("tbody", "pd-people-list");
+const saveBtn = mk("button", "pd-access-save");
+const accessErr = mk("p", "pd-access-err"); accessErr.hidden = true;
+function row(tbodyEl, data, levelAttr, removeAttr, level) {
+  const tr = new El("tr"); Object.assign(tr.dataset, data);
+  const name = new El("td"); tr.appendChild(name);
+  const levelCell = new El("td"); const sel = new El("select"); sel.setAttribute(levelAttr, ""); sel.value = level;
+  levelCell.appendChild(sel); tr.appendChild(levelCell);
+  const rmCell = new El("td"); const rm = new El("button"); rm.setAttribute(removeAttr, ""); rmCell.appendChild(rm); tr.appendChild(rmCell);
+  tbodyEl.appendChild(tr);
+  return tr;
+}
+const groupRows = {};
+for (const g of cfg.groups) {
+  const data = { accessGroup: g.id, accessName: g.id };
+  if (g.foreign) data.foreign = "true";
+  groupRows[g.id] = row(tbody, data, "data-access-level", "data-access-remove", g.level);
+}
+const personRows = {};
+for (const p of cfg.people) {
+  personRows[p.email] = row(peopleTbody, { peopleUser: p.email, peopleEmail: p.email, peopleName: p.email }, "data-people-level", "data-people-remove", p.level);
+}
+const page = new El("main"); page.dataset.pubId = "shr_1";
+global.document = {
+  getElementById: (id) => ids[id] || null,
+  querySelectorAll: () => [], querySelector: (sel) => (sel === ".artifact-detail-page" ? page : null),
+  createElement: (t) => new El(t), createTextNode: (t) => { const n = new El("#text"); n.textContent = t; return n; },
+  addEventListener() {}, body: new El("body"),
+};
+global.window = {
+  setTimeout() { return 0; }, clearTimeout() {}, addEventListener() {},
+  location: { pathname: "/artifacts/shr_1", hash: "", reload() {} },
+  alertModal: () => Promise.resolve(),
+};
+const requests = [];
+global.fetch = (url, opts) => {
+  const method = (opts && opts.method) || "GET";
+  requests.push({ url, method, body: opts && opts.body ? JSON.parse(opts.body) : null });
+  if (url === "/api/sharing/groups") return new Promise(() => {});
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+};
+eval(SRC);
+(async () => {
+  for (const [kind, key, value] of cfg.actions) {
+    if (kind === "groupLevel") { const sel = groupRows[key].querySelector("[data-access-level]"); sel.value = value; await sel.fire("change"); }
+    else if (kind === "removeGroup") await groupRows[key].querySelector("[data-access-remove]").fire("click");
+    else if (kind === "personLevel") { const sel = personRows[key].querySelector("[data-people-level]"); sel.value = value; await sel.fire("change"); }
+    else if (kind === "removePerson") await personRows[key].querySelector("[data-people-remove]").fire("click");
+  }
+  await saveBtn.fire("click");
+  console.log(JSON.stringify({
+    writes: requests.filter((r) => r.method !== "GET"),
+    error: accessErr.hidden ? null : accessErr.textContent,
+  }));
+})();
+"""
 
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    panel = js[js.index("(function accessPanel()") :]
-    panel = panel[: panel.index("\n    })();") + 10]
-    save = panel[panel.index('saveBtn.addEventListener("click"') :]
-    save = save[: save.index("\n      });") + 10]
-    # Only one PUT to the sharing endpoint inside the whole save handler.
-    assert save.count('putJSON("/api/sharing/artifact/') == 1
-    assert "groupsDirty || peopleDirty" in save
-    assert "if (groupsDirty) Object.assign(payload, sharePayload());" in save
-    assert "if (peopleDirty) Object.assign(payload, peoplePayload());" in save
+_SAVE_ROWS_GROUPS = [
+    {"id": "g-own", "level": "read"},
+    {"id": "g-admin", "level": "manage", "foreign": True},
+]
+_SAVE_ROWS_PEOPLE = [{"email": "a@example.com", "level": "read"}]
+
+
+def _run_access_save(actions):
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [
+            node,
+            "-e",
+            _ACCESS_SAVE_HARNESS,
+            "app/web/static/js/artifacts.js",
+            json.dumps({"groups": _SAVE_ROWS_GROUPS, "people": _SAVE_ROWS_PEOPLE, "actions": actions}),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def test_save_sends_groups_and_people_in_one_put():
+    both = _run_access_save([["groupLevel", "g-own", "contribute"], ["personLevel", "a@example.com", "manage"]])
+    assert both["writes"] == [
+        {
+            "url": "/api/sharing/artifact/shr_1",
+            "method": "PUT",
+            "body": {
+                "group_ids": ["g-own"],
+                "levels": {"g-own": "contribute"},
+                "users": [{"email": "a@example.com", "level": "manage"}],
+            },
+        }
+    ]
+
+    (people_only,) = _run_access_save([["personLevel", "a@example.com", "manage"]])["writes"]
+    assert people_only["body"] == {"users": [{"email": "a@example.com", "level": "manage"}]}
+
+    (groups_only,) = _run_access_save([["groupLevel", "g-own", "contribute"]])["writes"]
+    assert groups_only["body"] == {"group_ids": ["g-own"], "levels": {"g-own": "contribute"}}
 
 
 def test_removing_a_data_foreign_row_always_queues_remove_group_ids():
-    """Foreign rows are marked from the server-rendered `data-foreign`
-    attribute at setup time, not from the async `/api/sharing/groups`
-    fetch — so Remove always knows, even if that fetch is still pending or
-    has failed (PR #2969 review: the old fetch-driven lock left a Remove
-    click a no-op in that window)."""
-    from pathlib import Path
-
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    panel = js[js.index("(function accessPanel()") :]
-    panel = panel[: panel.index("\n    })();") + 10]
-    # Locking reads `data-foreign` directly and runs unconditionally at
-    # setup, before any fetch resolves.
-    lock = panel[panel.index("function lockForeignRows()") :]
-    lock = lock[: lock.index("\n      }") + 8]
-    assert 'tr.dataset.foreign !== "true"' in lock
-    assert "lockForeignRows();" in panel
-    # The fetch to /api/sharing/groups only feeds the picker now — it no
-    # longer calls lockForeignRows.
-    fetch_block = panel[panel.index('fetch("/api/sharing/groups"') :]
-    fetch_block = fetch_block[: fetch_block.index(".catch(") + 200]
-    assert "lockForeignRows(" not in fetch_block
-    assert "refreshOptions();" in fetch_block
-    # The Remove handler still keys off `accessLocked`, which
-    # `lockForeignRows` now sets from `data-foreign`.
-    wire = panel[panel.index("function wireRow(tr)") :]
-    wire = wire[: wire.index("\n      }") + 8]
-    assert 'if (tr.dataset.accessLocked === "true") removedForeign.add(tr.dataset.accessGroup);' in wire
+    result = _run_access_save([["removeGroup", "g-admin"]])
+    assert result["error"] is None
+    (put,) = result["writes"]
+    assert put["body"] == {"group_ids": ["g-own"], "levels": {}, "remove_group_ids": ["g-admin"]}
 
 
 # ---------------------------------------------------------------------------
@@ -2328,17 +2511,133 @@ def test_watching_filter_reaches_the_query_and_echoes_as_a_chip(
     assert '<input type="hidden" name="watching" value="1">' in text
 
 
-def test_list_toggle_script_reuses_the_default_channel():
-    from pathlib import Path
+_LIST_TOGGLE_HARNESS = r"""
+const fs = require("fs");
+const SRC = fs.readFileSync(process.argv[1], "utf8");
+const cfg = JSON.parse(process.argv[2]);
+class El {
+  constructor(tag) {
+    this.tagName = (tag || "div").toUpperCase(); this.value = ""; this.checked = false; this.disabled = false;
+    this.hidden = false; this.textContent = ""; this.title = ""; this.dataset = {}; this.children = [];
+    this.listeners = {}; this.attrs = {}; this.className = ""; this.found = {}; this.lists = {};
+    const classes = new Set(); this.classes = classes;
+    this.classList = {
+      add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains(c) { return classes.has(c); },
+      toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); },
+    };
+  }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  fire(t) { return Promise.all((this.listeners[t] || []).map((f) => f({ preventDefault() {}, target: null }))); }
+  appendChild(c) { this.children.push(c); return c; }
+  replaceChildren() { this.children = []; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  focus() {}
+  querySelector(sel) { return (this.found[sel] = this.found[sel] || new El("div")); }
+  querySelectorAll(sel) { return this.lists[sel] || []; }
+}
+global.Node = El;
+const btn = new El("button");
+btn.dataset.watchToggle = "shr_1"; btn.dataset.watchTitle = "Board pack";
+btn.setAttribute("aria-pressed", cfg.watching ? "true" : "false");
+const dlg = new El("div");
+const formRoot = dlg.querySelector("[data-aw-form]");
+formRoot.setAttribute("data-aw-mode", "watch");
+const version = new El("input"); version.value = "version";
+const comment = new El("input"); comment.value = "comment";
+formRoot.lists["[data-aw-events] input:checked"] = [version, comment];
+global.CSS = { escape: (s) => s };
+global.document = {
+  getElementById: (id) => (id === "aw-list-dialog" ? dlg : null),
+  querySelectorAll: (sel) => (sel.indexOf("[data-watch-toggle") === 0 ? [btn] : []),
+  querySelector: () => null,
+  createElement: (t) => new El(t),
+  addEventListener() {}, body: new El("body"),
+};
+global.window = { setTimeout() { return 0; }, addEventListener() {}, location: { pathname: "/artifacts", hash: "" } };
+global.setTimeout = () => 0;
+global.navigator = {};
+const requests = [];
+function reply(status, body) { return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) }); }
+global.fetch = (url, opts) => {
+  const method = (opts && opts.method) || "GET";
+  requests.push({ method, url, body: opts && opts.body ? JSON.parse(opts.body) : null });
+  if (url === "/api/artifacts/shr_1/watches" && method === "GET") return reply(200, { data: [{ id: "w1" }, { id: "w2" }] });
+  if (url === "/api/artifacts/shr_1/watches" && method === "POST") {
+    const named = opts.body && JSON.parse(opts.body).channel;
+    if (!named && !cfg.hasDefault) return reply(409, { detail: { error: "no_default_channel" } });
+    return reply(201, { id: "w9" });
+  }
+  if (url === "/api/me/artifact-watch-channels") {
+    return reply(200, { data: [{ id: "ch-1", name: "Mine", target_kind: "url", url: "https://example.com/hook", status: "active" }], default_channel_id: null, surface_status: {} });
+  }
+  return reply(200, { data: [] });
+};
+const tick = () => new Promise((r) => setImmediate(r));
+eval(SRC);
+(async () => {
+  await btn.fire("click");
+  for (let i = 0; i < 10; i++) await tick();
+  const opened = dlg.classList.contains("is-open");
+  if (opened && cfg.pick) {
+    formRoot.querySelector("#aw-channel").value = "ch-1";
+    await formRoot.querySelector("[data-aw-submit]").fire("click");
+    for (let i = 0; i < 10; i++) await tick();
+  }
+  console.log(JSON.stringify({
+    writes: requests.filter((r) => r.method !== "GET" && !r.url.startsWith("/api/v1/agents")),
+    dialogOpened: opened,
+    dialogOpen: dlg.classList.contains("is-open"),
+    pressed: btn.getAttribute("aria-pressed"),
+  }));
+})();
+"""
 
-    js = Path("app/web/static/js/artifact_watch.js").read_text(encoding="utf-8")
-    toggle = js.split("function listToggles()", 1)[1].split("function watchesPage()", 1)[0]
-    # A watch without a channel: the server uses the default …
-    assert 'api("POST", watchesUrl(id), { events: ["version", "comment"] })' in toggle
-    # … and only when there is none does the dialog ask, then remember the answer.
-    assert '"no_default_channel"' in toggle and "is_default: true" in toggle
-    # Watching → Watch removes every watch of the artifact.
-    assert 'api("DELETE", watchesUrl(id)' in toggle
+
+def _run_list_toggle(scenario):
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "-e", _LIST_TOGGLE_HARNESS, "app/web/static/js/artifact_watch.js", json.dumps(scenario)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(out.stdout)
+
+
+def test_list_toggle_script_reuses_the_default_channel():
+    with_default = _run_list_toggle({"watching": False, "hasDefault": True})
+    assert with_default["writes"] == [
+        {"method": "POST", "url": "/api/artifacts/shr_1/watches", "body": {"events": ["version", "comment"]}}
+    ]
+    assert with_default["dialogOpened"] is False
+    assert with_default["pressed"] == "true"
+
+    first_watch = _run_list_toggle({"watching": False, "hasDefault": False, "pick": True})
+    assert first_watch["dialogOpened"] is True
+    assert first_watch["writes"][1:] == [
+        {
+            "method": "POST",
+            "url": "/api/artifacts/shr_1/watches",
+            "body": {"channel": "ch-1", "events": ["version", "comment"]},
+        },
+        {"method": "PATCH", "url": "/api/me/artifact-watch-channels/ch-1", "body": {"is_default": True}},
+    ]
+    assert first_watch["pressed"] == "true"
+
+    stop = _run_list_toggle({"watching": True})
+    assert stop["writes"] == [
+        {"method": "DELETE", "url": "/api/artifacts/shr_1/watches/w1", "body": None},
+        {"method": "DELETE", "url": "/api/artifacts/shr_1/watches/w2", "body": None},
+    ]
+    assert stop["pressed"] == "false"
 
 
 def test_compare_side_by_side_scrolls_together(web_client, viewer_headers, fake_service):
@@ -2399,30 +2698,25 @@ def test_expiry_date_input_distinguishes_midnight_boundary_from_timed_expiry(sto
 
 
 def test_lifecycle_save_sends_the_agent_only_when_the_field_changed():
-    """The field shows the agent's slug while the row stores its id; re-
-    sending an untouched field would re-resolve (and could fail) on every
-    save, so it is compared against its value at page load."""
-    from pathlib import Path
+    (untouched,) = _run_lifecycle_save({})["patches"]
+    assert "expiry_reminder_agent_id" not in untouched["body"]
 
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    assert 'const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";' in js
-    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
-    save = save[: save.index("\n    });") + 8]
-    assert "raw !== remindAgentInitial" in save
+    (changed,) = _run_lifecycle_save({"pd-remind-agent": "other-agent"})["patches"]
+    assert changed["body"]["expiry_reminder_agent_id"] == "other-agent"
+
+    (cleared,) = _run_lifecycle_save({"pd-remind-agent": ""})["patches"]
+    assert cleared["body"]["expiry_reminder_agent_id"] is None
 
 
 def test_lifecycle_save_sends_expires_at_only_when_the_date_changed():
-    """Re-sending the rendered date would rewrite a timed expiry to a
-    midnight boundary on every Lifecycle save (PR #2961 review), so the
-    field is compared against its value at page load."""
-    from pathlib import Path
+    (untouched,) = _run_lifecycle_save({})["patches"]
+    assert "expires_at" not in untouched["body"]
 
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    assert 'const expiresInitial = expiresInput ? expiresInput.value : "";' in js
-    save = js[js.index('saveSettingsBtn.addEventListener("click"') :]
-    save = save[: save.index("\n    });") + 8]
-    assert "expiresInput.value !== expiresInitial" in save
-    assert "body.expires_at = expiresInput.value || null;" in save
+    (changed,) = _run_lifecycle_save({"pd-expires": "2027-01-31"})["patches"]
+    assert changed["body"]["expires_at"] == "2027-01-31"
+
+    (cleared,) = _run_lifecycle_save({"pd-expires": ""})["patches"]
+    assert cleared["body"]["expires_at"] is None
 
 
 def test_artifact_shared_with_includes_a_role_only_group(monkeypatch, fake_repo):

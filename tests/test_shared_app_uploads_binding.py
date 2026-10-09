@@ -41,15 +41,3 @@ def test_no_seeded_app_test_fetches_from_the_uploads_mount():
         "DATA_DIR was active when pytest first built the shared app, not to "
         "the test's own tmp_path, so the read misses. Use `seeded_app_fresh` / `seeded_app_both_fresh`."
     )
-
-
-def test_the_shared_fixture_docstring_still_names_the_binding():
-    """The docstring is the only place this constraint is explained. If the
-    fixture is rewritten and the explanation dropped, the next person re-learns
-    it from a mysteriously failing upload test."""
-    conftest = (TESTS / "conftest.py").read_text(encoding="utf-8")
-    block = conftest[conftest.index("def _shared_seeded_app") :]
-    block = block[: block.index("from app.main import create_app")]
-    assert "/uploads" in block
-    assert "session secret" in block
-    assert "seeded_app_fresh" in block

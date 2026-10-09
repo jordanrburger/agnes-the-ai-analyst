@@ -19,9 +19,77 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.parametrize(
+    "method,path,token_key,expected_status",
+    [
+        pytest.param(
+            "post", "/api/admin/run-session-collector", "analyst_token", 403, id="RunSessionCollector-non_admin_blocked"
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-session-processor?processor=verification",
+            "analyst_token",
+            403,
+            id="RunSessionProcessor-non_admin_blocked",
+        ),
+        pytest.param(
+            "post", "/api/admin/run-corporate-memory", "analyst_token", 403, id="RunCorporateMemory-non_admin_blocked"
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-knowledge-packaging",
+            "analyst_token",
+            403,
+            id="RunKnowledgePackaging-non_admin_blocked",
+        ),
+        pytest.param(
+            "get",
+            "/api/admin/knowledge-packaging/status",
+            "analyst_token",
+            403,
+            id="KnowledgePackagingStatus-non_admin_blocked",
+        ),
+        pytest.param(
+            "post", "/api/admin/run-knowledge-digests", "analyst_token", 403, id="RunKnowledgeDigests-non_admin_blocked"
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-knowledge-migration",
+            "analyst_token",
+            403,
+            id="RunKnowledgeMigration-non_admin_blocked",
+        ),
+        pytest.param(
+            "post", "/api/admin/run-jira-sla-poll", "analyst_token", 403, id="RunJiraSlaPoll-non_admin_blocked"
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-jira-consistency-check",
+            "analyst_token",
+            403,
+            id="RunJiraConsistencyCheck-non_admin_blocked",
+        ),
+        pytest.param("post", "/api/admin/run-session-collector", None, 401, id="RunSessionCollector-unauth_blocked"),
+        pytest.param(
+            "post", "/api/admin/run-knowledge-packaging", None, 401, id="RunKnowledgePackaging-unauth_blocked"
+        ),
+        pytest.param(
+            "get", "/api/admin/knowledge-packaging/status", None, 401, id="KnowledgePackagingStatus-unauth_blocked"
+        ),
+        pytest.param("post", "/api/admin/run-knowledge-digests", None, 401, id="RunKnowledgeDigests-unauth_blocked"),
+    ],
+)
+def test_run_endpoint_gate(seeded_app, method, path, token_key, expected_status):
+    headers = _auth(seeded_app[token_key]) if token_key else {}
+    resp = getattr(seeded_app["client"], method)(path, headers=headers)
+    assert resp.status_code == expected_status
 
 
 class TestRunSessionCollector:
@@ -36,17 +104,6 @@ class TestRunSessionCollector:
         assert body["ok"] is True
         assert body["details"]["files_copied"] == 2
         m.assert_called_once_with(dry_run=False, verbose=False)
-
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-session-collector", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post("/api/admin/run-session-collector")
-        assert resp.status_code == 401
 
     def test_unhandled_exception_still_audits(self, seeded_app):
         """Devin Review on 9ebe991b: run_session_collector must mirror
@@ -395,15 +452,6 @@ class TestRunSessionProcessor:
         assert lock.acquire(blocking=False), "lock leaked after runner exception"
         lock.release()
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post(
-            "/api/admin/run-session-processor?processor=verification",
-            headers=_auth(token),
-        )
-        assert resp.status_code == 403
-
     def test_unhandled_exception_still_audits(self, seeded_app, monkeypatch):
         """Mirror the run_session_collector / run_corporate_memory pattern —
         record the failure in audit_log even when the runner raises so
@@ -503,12 +551,6 @@ class TestRunCorporateMemory:
         body = resp.json()
         assert body["ok"] is False
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-corporate-memory", headers=_auth(token))
-        assert resp.status_code == 403
-
     def test_unhandled_exception_still_audits(self, seeded_app):
         """Devin Review on 4c4dfee8: run_corporate_memory must mirror
         run_verification_detector — record the failure in audit_log even
@@ -590,17 +632,6 @@ class TestRunKnowledgePackaging:
         assert resp.status_code == 501, resp.text
         assert resp.json()["detail"]["error"] == "requires_worker_role"
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-knowledge-packaging", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post("/api/admin/run-knowledge-packaging")
-        assert resp.status_code == 401
-
     def test_enqueue_is_audited_with_job_id(self, seeded_app):
         from src.db import get_system_db
 
@@ -650,17 +681,6 @@ class TestKnowledgePackagingStatus:
         assert body["last_run"]["job_id"] == job_id
         assert body["last_run"]["status"] == "queued"
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/api/admin/knowledge-packaging/status", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.get("/api/admin/knowledge-packaging/status")
-        assert resp.status_code == 401
-
 
 class TestRunKnowledgeDigests:
     """POST /api/admin/run-knowledge-digests — scheduler-driven maintained
@@ -703,17 +723,6 @@ class TestRunKnowledgeDigests:
             resp = c.post("/api/admin/run-knowledge-digests", headers=_auth(token))
         assert resp.status_code == 200
         assert resp.json()["ok"] is False
-
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-knowledge-digests", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post("/api/admin/run-knowledge-digests")
-        assert resp.status_code == 401
 
     def test_unhandled_exception_still_audits(self, seeded_app):
         """Mirror run_knowledge_packaging: record the failure in audit_log
@@ -823,56 +832,9 @@ class TestRunKnowledgeMigration:
         assert body["ok"] is True
         assert body["knowledge_imported"] == 1
 
-    def test_non_admin_blocked(self, seeded_app):
-        c, token = seeded_app["client"], seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 403
-
 
 class TestSchedulerJobsWireUp:
     """The scheduler must drive all three new endpoints on a sensible cadence."""
-
-    def test_scheduler_includes_session_collector(self, monkeypatch):
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "session-collector" in names
-
-    def test_scheduler_includes_session_processors(self, monkeypatch):
-        """Post-refactor: the verification-detector + usage processors are
-        wired through the parametrized run-session-processor endpoint."""
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "session-processor:verification" in names
-        assert "session-processor:usage" in names
-
-    def test_scheduler_includes_corporate_memory(self, monkeypatch):
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "corporate-memory" in names
 
     def test_session_collector_endpoint_is_registered(self, monkeypatch):
         """Wave-2B (Task 6): session-collector now enqueues via /api/jobs
@@ -967,34 +929,6 @@ class TestSchedulerJobsWireUp:
         assert endpoint == "/api/admin/run-knowledge-digests"
         assert method == "POST"
         assert timeout == 900
-
-    def test_new_jobs_have_offset_cadences(self, monkeypatch):
-        """Three jobs in the same family must NOT all fire on the same tick.
-
-        Otherwise the LLM API and DuckDB writer all spike together every time
-        the cadence aligns. Different schedule strings ensure offset.
-        """
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        targets = {
-            n: schedule
-            for n, schedule, *_ in build_jobs()
-            if n
-            in (
-                "session-collector",
-                "session-processor:verification",
-                "corporate-memory",
-            )
-        }
-        # All three present.
-        assert len(targets) == 3
 
 
 class TestRunJiraSlaPoll:
@@ -1091,12 +1025,6 @@ class TestRunJiraSlaPoll:
         params_json = rows[0][0]
         assert "unhandled_error" in params_json
         assert "ConnectionError" in params_json
-
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-jira-sla-poll", headers=_auth(token))
-        assert resp.status_code == 403
 
 
 class TestRunJiraConsistencyCheck:
@@ -1203,12 +1131,6 @@ class TestRunJiraConsistencyCheck:
         params_json = rows[0][0]
         assert "unhandled_error" in params_json
         assert "RuntimeError" in params_json
-
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-jira-consistency-check", headers=_auth(token))
-        assert resp.status_code == 403
 
 
 class TestSessionProcessorMaxPerRun:

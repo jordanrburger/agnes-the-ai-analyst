@@ -3,6 +3,8 @@
 
 from io import StringIO
 
+import pytest
+
 
 def test_progress_pct_capped_at_100_when_total_underestimates():
     """When bytes received exceed advertised total, the emitted
@@ -179,18 +181,6 @@ def test_a_corrupted_download_is_not_announced_as_complete():
     assert "integrity check failed" in output, output
 
 
-def test_the_caller_verdict_beats_a_complete_byte_count():
-    """Ordering: the explicit failure must be checked before the count."""
-    import inspect
-
-    from cli.lib.pull import _TextualProgress
-
-    src = inspect.getsource(_TextualProgress.finish)
-    assert src.index("self._failed") < src.index("if not bytes_"), (
-        "a fully-counted transfer would take the done branch before the failure is seen"
-    )
-
-
 def test_every_download_failure_path_tells_the_progress_printer():
     """A failure return that skips `fail_progress` prints a green line.
 
@@ -260,24 +250,28 @@ def test_a_clean_sync_folds_nothing():
     assert result.errors == []
 
 
-def test_the_fold_runs_before_every_exit_path():
-    """Placed after the `--json` branch it would miss the machine path; after
-    the `--quiet` branch it would miss the hook path."""
-    import inspect
+def _pull_with_one_stack_sync_error(monkeypatch, tmp_path, args):
+    from cli.commands.pull import pull_app
+    from cli.lib.pull_sync import SyncReport, TypeReport
+    from tests._cli import CliRunner
+    from tests.test_cli_pull_status_block import _mock_pull_result, _patch_run_pull
 
-    from cli.commands import pull as mod
-
-    src = inspect.getsource(mod)
-    fold = src.index("_fold_stack_sync_errors(result)\n")
-    assert fold < src.index("if as_json:")
-    assert fold < src.index("if quiet:")
+    report = SyncReport(data_packages=TypeReport(errors=[{"package": "finance", "error": "403"}]))
+    _patch_run_pull(monkeypatch, _mock_pull_result(report))
+    monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+    return CliRunner().invoke(pull_app, args)
 
 
-def test_the_block_does_not_also_print_them():
-    """Otherwise every stack-sync failure appears twice."""
-    import inspect
+def test_a_stack_sync_error_reaches_the_json_payload_and_the_exit_code(monkeypatch, tmp_path):
+    import json
 
-    from cli.commands.pull import _emit_stack_sync_block
+    result = _pull_with_one_stack_sync_error(monkeypatch, tmp_path, ["--json"])
+    assert result.exit_code == 1, result.output
+    assert {"stack": "data_packages", "package": "finance", "error": "403"} in json.loads(result.stdout)["errors"]
 
-    src = inspect.getsource(_emit_stack_sync_block)
-    assert "format_pull_error" not in src
+
+@pytest.mark.parametrize("args", [pytest.param(["--quiet"], id="quiet"), pytest.param([], id="interactive")])
+def test_a_stack_sync_error_is_printed_exactly_once_and_fails_the_pull(monkeypatch, tmp_path, args):
+    result = _pull_with_one_stack_sync_error(monkeypatch, tmp_path, args)
+    assert result.exit_code == 1, result.output
+    assert result.output.count("403") == 1, result.output

@@ -78,12 +78,27 @@ def test_fail_closed_wrapper_allows_wallet_tools(tmp_path):
     asyncio.run(_run())
 
 
-def test_wallet_mcp_server_registers_both_tools():
+def test_wallet_mcp_server_registers_both_tools(monkeypatch):
+    import claude_agent_sdk
+
+    real = claude_agent_sdk.create_sdk_mcp_server
+    recorded = {}
+
+    def recorder(name, *args, tools=None, **kwargs):
+        recorded["name"] = name
+        recorded["tools"] = list(tools or [])
+        return real(name, *args, tools=tools, **kwargs)
+
+    monkeypatch.setattr(claude_agent_sdk, "create_sdk_mcp_server", recorder)
     server = runner._wallet_mcp_server()
-    if server is None:
-        pytest.skip("installed claude-agent-sdk predates create_sdk_mcp_server/tool")
+    assert server is not None
     assert server["type"] == "sdk"
     assert server["name"] == "agnes-wallet"
+    assert recorded["name"] == "agnes-wallet"
+    expected = {"paid_fetch", "wallet_status", "wallet_discover"} | {name for name, *_ in runner._access_tool_specs()}
+    names = [t.name for t in recorded["tools"]]
+    assert len(names) == len(set(names))
+    assert set(names) == expected
 
 
 def _transport(monkeypatch, handler):

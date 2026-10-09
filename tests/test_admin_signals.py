@@ -209,30 +209,23 @@ class TestRuleTwoCountAndFilterShareAConstant:
     its count queried, so the dashboard can never disagree with the page it
     opens."""
 
-    def test_submission_href_filter_is_derived_not_retyped(self) -> None:
-        """The invariant is that ONE constant feeds both the count and the
-        href — asserted on the source, because the resolver returns None on an
-        empty instance and a runtime check would pass vacuously forever.
-
-        A hand-typed `?status=blocked_inline,blocked_llm,review_error` would
-        look identical today and drift the first time the review set changes.
-        """
-        src = Path("app/web/admin_signals.py").read_text(encoding="utf-8")
-        assert '",".join(_SUBMISSION_REVIEW_STATUSES)' in src, (
-            "the submissions href no longer derives its filter from the tuple its count queried"
-        )
-
-    def test_the_two_uses_of_the_review_set_agree(self) -> None:
-        """Runtime half of the pair, when the instance HAS submissions to
-        count. Vacuous on an empty DB by design — the source assertion above
-        is what holds then."""
+    def test_the_count_and_the_href_query_the_same_statuses(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from app.web.admin_signals import _SUBMISSION_REVIEW_STATUSES
 
+        recorded: list = []
+
+        class _Repo:
+            def list_for_admin(self, *, status=None, limit=None):
+                recorded.append(status)
+                return [], 3
+
+        monkeypatch.setattr("src.repositories.store_submissions_repo", lambda: _Repo())
         spec = next(s for s in ADMIN_SIGNALS if s.key == "store_submissions")
-        signal = _force_signal(spec)
-        if signal is None:
-            pytest.skip("no submissions in this instance — see the source guard above")
-        assert signal.href.split("?", 1)[1] == "status=" + ",".join(_SUBMISSION_REVIEW_STATUSES)
+        signal = spec.resolve()
+        assert signal is not None
+        assert signal.count == 3
+        assert recorded == [list(_SUBMISSION_REVIEW_STATUSES)]
+        assert signal.href.split("?", 1)[1] == "status=" + ",".join(recorded[0])
 
     def test_blocked_inline_is_not_dropped_from_the_review_set(self) -> None:
         """The Rescan-flow state. Dropping it silently undercounts the queue —

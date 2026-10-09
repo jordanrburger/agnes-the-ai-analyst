@@ -41,22 +41,6 @@ def test_marketplace_search_help():
         assert opt in out, f"missing option {opt!r}"
 
 
-def test_marketplace_detail_help():
-    r = runner.invoke(marketplace_app, ["detail", "--help"])
-    assert r.exit_code == 0
-    assert "--json" in _clean(r.output)
-
-
-def test_marketplace_add_help():
-    r = runner.invoke(marketplace_app, ["add", "--help"])
-    assert r.exit_code == 0
-
-
-def test_marketplace_remove_help():
-    r = runner.invoke(marketplace_app, ["remove", "--help"])
-    assert r.exit_code == 0
-
-
 # ---------------------------------------------------------------------------
 # search
 # ---------------------------------------------------------------------------

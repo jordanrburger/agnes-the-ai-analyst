@@ -19,40 +19,13 @@ def test_js_reads_initial_session_from_body_hook():
     assert "dataset.initialSession" in js
 
 
-def test_js_deep_link_is_one_shot_and_guarded():
-    js = _js()
-    # Guarded so a later sidebar refresh can't re-hijack the view, and
-    # consumed exactly once (set to null after use).
-    assert "_initialSessionId" in js
-    assert "!currentChatId" in js
-    assert "requestAnimationFrame" in js
-
-
-def test_js_deep_link_open_helper_defined():
-    js = _js()
-    assert "_maybeOpenInitialSession" in js
-
-
 # --- Surface badge (Slack pill) -----------------------------------------
-
-def test_js_badge_class_emitted_in_make_sidebar_item():
-    js = _js()
-    assert "cloud-chat-surface-badge" in js
-    # Both Slack surfaces trigger the pill; web does not.
-    assert "slack_dm" in js
-    assert "slack_thread" in js
-
 
 def test_js_badge_text_is_slack_not_icon():
     js = _js()
     # Text label, not a brand asset (design-system contract: no bundled
     # Slack icon). The pill's textContent is the literal "Slack".
     assert '"Slack"' in js or "'Slack'" in js
-
-
-def test_chat_css_has_surface_badge_rule():
-    css = CHAT_CSS.read_text(encoding="utf-8")
-    assert ".cloud-chat-surface-badge" in css
 
 
 def test_chat_css_surface_badge_uses_only_ds_tokens():

@@ -117,60 +117,20 @@ def test_long_engaged_conversation_counts_as_success():
     assert out.success_signal_source == "long_engaged"
 
 
-def test_long_but_frustrated_is_not_forced_to_success():
-    rec = _record(turn_count=16)
-    out = _reconcile(rec, _llm(task_succeeded=False, user_sentiment="frustrated"))
-    assert out.task_succeeded is False
-    assert out.success_signal_source == "llm_verdict"
-
-
-def test_frustrated_sentiment_alone_blocks_long_engaged():
-    # Isolates the sentiment guard: turn count and confidence both clear
-    # their Rule 4 thresholds and the verdict is not an explicit False (it's
-    # missing), so "frustrated" alone must be what disqualifies Rule 4.
-    rec = _record(turn_count=16)
+@pytest.mark.parametrize(
+    ("turn_count", "task_succeeded", "user_sentiment", "confidence"),
+    [
+        pytest.param(16, None, "frustrated", 0.8, id="frustrated"),
+        pytest.param(16, False, "neutral", 0.8, id="explicit_false"),
+        pytest.param(16, None, "neutral", 0.4, id="low_confidence"),
+        pytest.param(14, None, "neutral", 0.8, id="short_turns"),
+    ],
+)
+def test_a_single_disqualifier_blocks_long_engaged(turn_count, task_succeeded, user_sentiment, confidence):
+    rec = _record(turn_count=turn_count)
     out = _reconcile(
         rec,
-        _llm(task_succeeded=None, user_sentiment="frustrated", task_success_confidence=0.8),
-    )
-    assert out.task_succeeded is False
-    assert out.success_signal_source == "llm_verdict"
-
-
-def test_explicit_false_verdict_alone_blocks_long_engaged():
-    # Isolates the task_succeeded-is-not-False guard: turns and confidence
-    # both clear and sentiment is neutral, so an explicit False verdict alone
-    # must be what disqualifies Rule 4.
-    rec = _record(turn_count=16)
-    out = _reconcile(
-        rec,
-        _llm(task_succeeded=False, user_sentiment="neutral", task_success_confidence=0.8),
-    )
-    assert out.task_succeeded is False
-    assert out.success_signal_source == "llm_verdict"
-
-
-def test_low_confidence_alone_blocks_long_engaged():
-    # Isolates the confidence guard: turns clear the threshold, sentiment is
-    # neutral, and the verdict is missing (not an explicit False), so
-    # confidence below 0.5 alone must be what disqualifies Rule 4.
-    rec = _record(turn_count=16)
-    out = _reconcile(
-        rec,
-        _llm(task_succeeded=None, user_sentiment="neutral", task_success_confidence=0.4),
-    )
-    assert out.task_succeeded is False
-    assert out.success_signal_source == "llm_verdict"
-
-
-def test_short_turn_count_alone_blocks_long_engaged():
-    # Isolates the turn-count guard: confidence clears its threshold,
-    # sentiment is neutral, and the verdict is missing (not an explicit
-    # False), so turn_count below 15 alone must be what disqualifies Rule 4.
-    rec = _record(turn_count=14)
-    out = _reconcile(
-        rec,
-        _llm(task_succeeded=None, user_sentiment="neutral", task_success_confidence=0.8),
+        _llm(task_succeeded=task_succeeded, user_sentiment=user_sentiment, task_success_confidence=confidence),
     )
     assert out.task_succeeded is False
     assert out.success_signal_source == "llm_verdict"

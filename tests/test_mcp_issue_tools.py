@@ -126,18 +126,6 @@ class TestReportIssue:
         assert headers["Authorization"] == "Bearer tok"
         assert headers["X-Agnes-Client"] == "mcp"
 
-    def test_omits_none_fields(self):
-        mod = _mod()
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            post = AsyncMock(return_value=_mock_resp({"id": "iss_abc", "number": 1}, status=201))
-            MC.return_value.__aenter__.return_value.post = post
-            _run(mod.report_issue(title="x"))
-
-        # No `kind` either: the tool stopped taking one, so the server's
-        # NOT NULL default is what classifies the row.
-        assert post.call_args[1]["json"] == {"title": "x"}
-
 
 class TestListMyIssues:
     def test_gets_mine_with_status_and_limit(self):

@@ -81,4 +81,4 @@ def test_disk_info_size_formatting(cli_env, cli_app):
     runner = CliRunner()
     result = runner.invoke(cli_app, ["disk-info"])
     assert result.exit_code == 0
-    assert "MB" in result.stdout or "B" in result.stdout
+    assert "2.0 MB" in result.stdout

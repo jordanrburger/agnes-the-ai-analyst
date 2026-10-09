@@ -437,15 +437,17 @@ class TestOutboundGapStructuralUrl:
         assert self._names(support_config.outbound_gap()) == ["AGNES_SUPPORT_INTAKE_URL"]
         assert support_config.outbound_can_reach_tracker() is False
 
-    @pytest.mark.parametrize("url", ["https://h.example.com:bad/x", "https://h.example.com:99999/x"])
-    def test_a_malformed_port_is_a_gap(self, monkeypatch, config, url):
-        """The third drift, found by the Devin review on #2672.
-
-        `urlsplit` parses the authority lazily, so `hostname` is happy with
-        a port `httpx.URL` refuses outright (`InvalidURL: Invalid port`).
-        Reading `parts.port` is what validates it, and an unusable port
-        breaks every send while the diagnostic said `ok`.
-        """
+    @pytest.mark.parametrize(
+        "url",
+        [
+            pytest.param("https://h.example.com:bad/x", id="non_numeric_port"),
+            pytest.param("https://h.example.com:99999/x", id="out_of_range_port"),
+            pytest.param("https://", id="no_host"),
+            pytest.param("https:///path", id="no_host_with_path"),
+            pytest.param("https://:8443/x", id="no_host_with_port"),
+        ],
+    )
+    def test_an_unusable_url_is_a_gap(self, monkeypatch, config, url):
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", url)
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
         monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
@@ -457,20 +459,6 @@ class TestOutboundGapStructuralUrl:
         monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
         monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
         assert support_config.outbound_gap() == []
-
-    @pytest.mark.parametrize("url", ["https://", "https:///path", "https://:8443/x"])
-    def test_an_https_url_with_no_host_is_a_gap(self, monkeypatch, config, url):
-        """The second drift, found by the Devin review on #2672.
-
-        A prefix test called `https://` configured. The guarded transport
-        parses the URL and refuses it with `missing_host`, so every send
-        fails before reaching a tracker while both diagnostics said `ok` -
-        the same lie as the http case, one layer further in.
-        """
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_URL", url)
-        monkeypatch.setenv("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET)
-        monkeypatch.setenv("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01")
-        assert self._names(support_config.outbound_gap()) == ["AGNES_SUPPORT_INTAKE_URL"]
 
     def test_a_url_the_gap_accepts_is_one_the_whole_send_path_accepts(self, monkeypatch, config):
         """Pinned against the real refusals, not against a copy of their rules.
@@ -536,24 +524,14 @@ class TestOutboundIsUntouched:
     @pytest.mark.parametrize(
         "name,value",
         [
-            ("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x"),
-            ("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET),
-            ("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01"),
+            pytest.param("AGNES_SUPPORT_INTAKE_URL", "https://intake.example.com/x", id="intake_url"),
+            pytest.param("AGNES_SUPPORT_INTAKE_SECRET", LONG_SECRET, id="intake_secret"),
+            pytest.param("AGNES_SUPPORT_CUTOVER_AT", "2026-01-01", id="cutover_at"),
+            pytest.param("AGNES_SUPPORT_INTAKE_SECRET", "short", id="unusable_short_secret"),
+            pytest.param("AGNES_SUPPORT_CUTOVER_AT", "last tuesday", id="unusable_cutover_at"),
         ],
     )
-    def test_any_one_setting_makes_it_touched(self, monkeypatch, config, name, value):
-        monkeypatch.setenv(name, value)
-        assert support_config.outbound_is_untouched() is False
-
-    @pytest.mark.parametrize(
-        "name,value",
-        [
-            ("AGNES_SUPPORT_INTAKE_SECRET", "short"),
-            ("AGNES_SUPPORT_CUTOVER_AT", "last tuesday"),
-        ],
-    )
-    def test_an_unusable_value_is_touched_not_untouched(self, monkeypatch, config, name, value):
-        """The state the grading exists for: set, refused, and not a default."""
+    def test_a_set_value_is_touched(self, monkeypatch, config, name, value):
         monkeypatch.setenv(name, value)
         assert support_config.outbound_is_untouched() is False
 

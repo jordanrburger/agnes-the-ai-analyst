@@ -418,7 +418,7 @@ class TestSemanticSourceSync:
         with patch("cli.commands.admin_semantic.api_post", return_value=_resp(200, report)):
             result = runner.invoke(app, ["admin", "semantic", "source", "sync", "ss_1"])
         assert result.exit_code == 0
-        assert "written 2" in result.output.lower() or "2" in result.output
+        assert "written 2" in result.output and "unchanged 1" in result.output
 
     def test_sync_failure_reports_error(self):
         with patch(

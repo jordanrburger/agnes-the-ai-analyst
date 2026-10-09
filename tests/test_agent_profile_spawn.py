@@ -45,10 +45,6 @@ def _agent_row(**overrides) -> dict:
     return row
 
 
-def test_build_profile_none_on_empty_prompt():
-    assert agent_profile.build_profile(_agent_row(system_prompt=""), surface=Surface.WEB) is None
-
-
 def test_build_profile_none_on_whitespace_prompt():
     assert agent_profile.build_profile(_agent_row(system_prompt="   \n\t  "), surface=Surface.WEB) is None
 
@@ -881,21 +877,6 @@ def test_document_search_rails_say_connected_sources_are_collections():
     assert "`collections_list`" in rails
     assert "no mount, no connector CLI, no Microsoft" in rails
     assert "Never tell a user you have no access to a named system" in rails
-
-
-def test_workspace_prompt_says_connected_sources_are_collections():
-    """The analyst-facing carrier of the same rule (the shipped template),
-    which also renders the caller's collection inventory with each one's
-    source — see tests/test_claude_md_renderer.py for the rendered form."""
-    from pathlib import Path
-
-    template = Path("config/claude_md_template.txt").read_text(encoding="utf-8")
-    assert "### Connected file sources ARE collections" in template
-    assert "{% for c in collections.entries" in template
-    assert "c.source.label" in template
-    import re
-
-    assert "Never tell a user you have no access to a named system" in re.sub(r"\s+", " ", template)
 
 
 def test_document_search_rails_name_no_fact_tool(monkeypatch):

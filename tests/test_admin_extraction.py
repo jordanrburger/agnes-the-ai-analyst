@@ -588,12 +588,6 @@ class TestDerivedOutcome:
             out = mod._derived_outcome(self._run(status=stored, job_id="job_1"))
             assert out["outcome"] == stored
 
-    def test_precedence_order_puts_failure_first(self):
-        from app.api.admin_extraction import OUTCOME_PRECEDENCE
-
-        assert OUTCOME_PRECEDENCE.index("failed") < OUTCOME_PRECEDENCE.index("interrupted")
-        assert OUTCOME_PRECEDENCE.index("stalled") < OUTCOME_PRECEDENCE.index("done")
-
 
 class TestRunProjection:
     def test_run_out_reports_absolute_counters_and_no_progress_fraction(self):

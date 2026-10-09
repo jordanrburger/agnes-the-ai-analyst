@@ -189,17 +189,30 @@ def test_file_catalog_reader_and_writer_share_one_physical_connection():
     w.close()
 
 
+def _memory_limit_reported_for(limit: str) -> str:
+    import duckdb
+
+    ref = duckdb.connect()
+    try:
+        ref.execute(f"SET memory_limit='{limit}'")
+        return ref.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+    finally:
+        ref.close()
+
+
 def test_memory_caps_applied_to_reader_and_writer():
-    from src.ducklake_session import get_ducklake_read, get_ducklake_write
+    from src.ducklake_session import _DUCKLAKE_WRITE_MEMORY_LIMIT, get_ducklake_read, get_ducklake_write
 
     r = get_ducklake_read()
     (mem,) = r.execute("SELECT current_setting('memory_limit')").fetchone()
-    assert mem  # a budget was applied (exact string varies by DuckDB rounding)
+    assert mem == _memory_limit_reported_for(_DUCKLAKE_WRITE_MEMORY_LIMIT)
     r.close()
 
     w = get_ducklake_write()
     (mem_w,) = w.execute("SELECT current_setting('memory_limit')").fetchone()
-    assert mem_w
+    (threads_w,) = w.execute("SELECT current_setting('threads')").fetchone()
+    assert mem_w == _memory_limit_reported_for(_DUCKLAKE_WRITE_MEMORY_LIMIT)
+    assert int(threads_w) == 2
     w.close()
 
 

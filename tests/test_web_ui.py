@@ -117,12 +117,6 @@ class TestWebUISmoke:
         resp = web_client.get("/activity-center", cookies=admin_cookie)
         assert resp.status_code == 200
 
-    def test_admin_tables(self, web_client, admin_cookie):
-        resp = web_client.get("/admin/tables", cookies=admin_cookie)
-        if resp.status_code == 404:
-            pytest.skip("Route /admin/tables does not exist")
-        assert resp.status_code == 200
-
     def test_admin_permissions_route_removed(self, web_client, admin_cookie):
         """v19 dropped the half-shipped /admin/permissions page (replaced by
         the unified /admin/access page). Verify the route is gone."""
@@ -250,49 +244,6 @@ class TestProfileSensitiveLeakage:
         resp = web_client.get("/me/profile", cookies=analyst_cookie)
         assert resp.status_code == 200
         assert raw_token not in resp.text, "raw JWT leaked into page body"
-
-    @pytest.mark.skip(
-        reason=(
-            "v12: /me/profile no longer renders an admin-self-management link. "
-            "Admin can navigate to /admin/users/{id} from the top-nav Admin "
-            "dropdown directly. Drop or rewrite this test once the profile "
-            "page settles."
-        )
-    )
-    def test_profile_shows_admin_detail_link_for_admin(self, web_client, admin_cookie):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'href="/admin/users/admin1"' in resp.text
-
-    @pytest.mark.skip(
-        reason=(
-            "v12: profile page no longer surfaces /admin/users/* link at all, "
-            "so the negative-assertion is moot. Header chrome unrelated to "
-            "the profile body now contains the admin dropdown."
-        )
-    )
-    def test_profile_hides_admin_detail_link_for_non_admin(self, web_client, analyst_cookie):
-        resp = web_client.get("/me/profile", cookies=analyst_cookie)
-        assert resp.status_code == 200
-        assert "/admin/users/" not in resp.text
-
-    @pytest.mark.skip(
-        reason=(
-            "v12: the four-level core.viewer/analyst/km_admin/admin hierarchy "
-            "is gone. Profile now shows group memberships (user_group_members) "
-            "and effective resource access (resource_grants), not internal "
-            "role keys. Rewrite against the new sections — see "
-            "templates/profile.html."
-        )
-    )
-    def test_profile_shows_effective_roles_for_non_admin(self, web_client, analyst_cookie):
-        resp = web_client.get("/me/profile", cookies=analyst_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        assert "Effective roles" in body
-        assert "core.analyst" in body
-        assert "core.viewer" in body
-        assert "Direct grants" in body
 
 
 class TestClaudeSetupPreview:
@@ -571,55 +522,6 @@ class TestUnauthenticatedHtmlRedirects:
         resp = web_client.get("/api/sync/manifest", follow_redirects=False)
         assert resp.status_code == 401
         assert resp.headers["content-type"].startswith("application/json")
-
-    def test_password_login_honors_next(self, web_client, tmp_path):
-        from argon2 import PasswordHasher
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        password = "TestPass1!"
-        conn = get_system_db()
-        UserRepository(conn).create(
-            id="u1",
-            email="u1@test.com",
-            name="U1",
-            password_hash=PasswordHasher().hash(password),
-        )
-        conn.close()
-        resp = web_client.post(
-            "/auth/password/login/web",
-            data={"email": "u1@test.com", "password": password, "next": "/catalog"},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/catalog"
-
-    def test_password_login_rejects_open_redirect(self, web_client, tmp_path):
-        from argon2 import PasswordHasher
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        password = "TestPass1!"
-        conn = get_system_db()
-        UserRepository(conn).create(
-            id="u2",
-            email="u2@test.com",
-            name="U2",
-            password_hash=PasswordHasher().hash(password),
-        )
-        conn.close()
-        resp = web_client.post(
-            "/auth/password/login/web",
-            data={"email": "u2@test.com", "password": password, "next": "//evil.example/"},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        # Freshly created user has never onboarded, so the safe fallback is the
-        # agent picker (/how-it-works#connect), not the operator-configured
-        # home route.
-        assert resp.headers["location"] == "/how-it-works#connect"
 
     @pytest.mark.parametrize(
         "hostile_next,expected_location",

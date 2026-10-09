@@ -31,8 +31,13 @@ it. What this suite pins:
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 TEMPLATES = Path("app/web/templates")
 STATIC = Path("app/web/static")
@@ -44,6 +49,187 @@ COMPONENT_CSS = STATIC / "css" / "package_drawer.css"
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _fn(name: str) -> str:
+    src = COMPONENT.read_text(encoding="utf-8")
+    start = src.index(f"\n  function {name}(") + 1
+    return src[start : src.index("\n  }\n", start) + 4]
+
+
+def _var(name: str, closer: str) -> str:
+    src = COMPONENT.read_text(encoding="utf-8")
+    start = src.index(f"\n  var {name} = ") + 1
+    end = f"\n  {closer};\n"
+    return src[start : src.index(end, start) + len(end)]
+
+
+def _picker_change_handler() -> str:
+    src = COMPONENT.read_text(encoding="utf-8")
+    head = "els.picker.addEventListener('change', function (e) {"
+    start = src.index(head) + len(head)
+    return "function onChange(e) {" + src[start : src.index("\n    });\n", start)] + "\n}\n"
+
+
+def _node(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+_JS_EL = r"""
+function el(extra) {
+  return Object.assign({
+    value: '', textContent: '', hidden: false, disabled: false, title: '', checked: false,
+    focus: function () {}, getAttribute: function () { return null; },
+    closest: function () { return null; }, querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    classList: { contains: function () { return false; } },
+  }, extra || {});
+}
+"""
+
+_SETTLE = "for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));"
+
+_CREATE_ST = (
+    "{ mode: 'create', pkgId: null, tablesSelected: new Set(['t1', 't2']), tablesOriginal: new Set(),"
+    " grantsLoaded: false, grantsOriginal: new Map(), chipHost: null, skipShareWarning: true }"
+)
+_EDIT_ST = (
+    "{ mode: 'edit', pkgId: 'pkg-1', tablesSelected: new Set(['b', 'c']), tablesOriginal: new Set(['a', 'b']),"
+    " grantsLoaded: false, grantsOriginal: new Map() }"
+)
+
+
+def _run_submit(st: str, plan: dict, grants: list | None = None, after: str = "") -> dict:
+    harness = (
+        _JS_EL
+        + "var PKG_API = '/api/admin/data-packages';\n"
+        + "var GRANTS_API = '/api/admin/grants';\n"
+        + f"var plan = {json.dumps(plan)};\n"
+        + f"var grants = {json.dumps(grants or [])};\n"
+        + r"""
+var calls = [];
+function api(url, opts) {
+  var m = (opts && opts.method) || 'GET';
+  calls.push({ method: m, url: url, body: opts && opts.body ? JSON.parse(opts.body) : null });
+  var r = plan[m + ' ' + url];
+  return r === 'reject' ? Promise.reject(new Error('boom')) : Promise.resolve(r === undefined ? {} : r);
+}
+var failMsg = null, closed = 0, doneArgs = null;
+function fail(m) { failMsg = m; }
+function close() { closed += 1; }
+function discardDraft() {}
+function hydrateTables() {}
+function hydrateGrants() {}
+function questionLines() { return []; }
+function questionsProblem() { return null; }
+function chosenGrants() { return grants; }
+function record() { doneArgs = Array.prototype.slice.call(arguments); }
+var els = {
+  name: el({ value: 'Sales' }), slug: el({ value: 'sales' }), err: el(), submit: el(),
+  desc: el(), status: el({ value: 'prod' }), category: el(), questions: el(),
+};
+"""
+        + f"var st = {st};\nst.onCreated = record;\nst.onSaved = record;\n"
+        + _fn("slugify")
+        + _fn("submit")
+        + f"submit();\n{after}\n"
+        + "(async () => {\n"
+        + _SETTLE
+        + "\nprocess.stdout.write(JSON.stringify({ calls: calls, failMsg: failMsg, closed: closed, doneArgs: doneArgs }));\n"
+        + "})();\n"
+    )
+    return _node(harness)
+
+
+def _run_picker_change(selected: list, target: str, hidden: list | None = None) -> dict:
+    harness = (
+        _JS_EL
+        + "var window = {};\n"
+        + f"var hidden = {json.dumps(hidden or [])};\n"
+        + r"""
+var calls = [];
+function api(url) { calls.push(url); return Promise.resolve({}); }
+var absorbed = 0;
+function absorbTick() { absorbed += 1; }
+var els = { picker: el({ querySelector: function (sel) {
+  var m = /data-table-id="([^"]+)"/.exec(sel);
+  if (!m) return null;
+  var id = m[1];
+  return el({ closest: function () { return el({ hidden: hidden.indexOf(id) !== -1 }); } });
+} }) };
+function box(attrs, checked, isGroup) {
+  var b = el({
+    checked: checked,
+    getAttribute: function (k) { return attrs[k] || null; },
+    classList: { contains: function (c) { return isGroup && c === 'pdw-grp__box'; } },
+  });
+  b.closest = function () { return b; };
+  return b;
+}
+var st = { registry: [
+  { id: 't1', project: 'P', bucket: 'B' }, { id: 't2', project: 'P', bucket: 'B' },
+  { id: 't3', project: 'P', bucket: 'B' }, { id: 'u1', project: 'Q', bucket: 'C' },
+] };
+"""
+        + f"st.tablesSelected = new Set({json.dumps(selected)});\n"
+        + _fn("tableGroups")
+        + _fn("tablesUnder")
+        + _fn("cssEscape")
+        + _picker_change_handler()
+        + f"onChange({{ target: {target} }});\n"
+        + "process.stdout.write(JSON.stringify({ selected: Array.from(st.tablesSelected).sort(),"
+        + " calls: calls, absorbed: absorbed }));\n"
+    )
+    return _node(harness)
+
+
+def _run_hydrate(pkg_id: str | None, responses: dict) -> dict:
+    harness = (
+        _JS_EL
+        + "var PKG_API = '/api/admin/data-packages';\n"
+        + "var REGISTRY_API = '/api/admin/registry';\n"
+        + "var CONNECTIONS_API = '/api/admin/source-connections';\n"
+        + _var("SOURCE_LABELS", "}")
+        + _fn("sourceLabel")
+        + f"var responses = {json.dumps(responses)};\n"
+        + r"""
+var calls = [];
+function api(url) { calls.push(url); return Promise.resolve(responses[url]); }
+var rendered = 0;
+function renderTables() { rendered += 1; }
+function discardDraft() {}
+function applyDraft() {}
+function esc(s) { return String(s); }
+var els = { tables: el() };
+"""
+        + f"var st = {{ pkgId: {json.dumps(pkg_id)} }};\n"
+        + _fn("hydrateTables")
+        + f"hydrateTables({json.dumps(pkg_id)});\n"
+        + "(async () => {\n"
+        + _SETTLE
+        + "\nprocess.stdout.write(JSON.stringify({ calls: calls, registry: st.registry,"
+        + " original: Array.from(st.tablesOriginal || []), selected: Array.from(st.tablesSelected || []),"
+        + " rendered: rendered }));\n"
+        + "})();\n"
+    )
+    return _node(harness)
+
+
+def _picker_bar(registry: list) -> str:
+    harness = (
+        "var SORTS = [];\nfunction esc(s) { return String(s); }\n"
+        + _var("FACET_CATS", "]")
+        + _fn("facetValues")
+        + _fn("pickerBarHtml")
+        + f"var st = {{ registry: {json.dumps(registry)}, tablesSelected: new Set() }};\n"
+        + "process.stdout.write(JSON.stringify({ html: pickerBarHtml() }));\n"
+    )
+    return _node(harness)["html"]
 
 
 class TestTheComponentExists:
@@ -65,8 +251,8 @@ class TestTheComponentExists:
         what the chip and the toast used to show ('Data Package "undefined"
         created'). The component must hand the caller what it SENT plus the id.
         """
-        src = COMPONENT.read_text(encoding="utf-8")
-        assert "var pkg = { id: created.id, name: name, slug: slug };" in src
+        res = _run_submit(_CREATE_ST, {"POST /api/admin/data-packages": {"id": "pkg-9"}})
+        assert res["doneArgs"] == [{"id": "pkg-9", "name": "Sales", "slug": "sales"}, 0, 0]
 
     def test_the_undressed_controls_are_dressed_in_the_shared_sheet(self) -> None:
         css = DRAWER_CSS.read_text(encoding="utf-8")
@@ -109,16 +295,28 @@ class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:
 
 class TestThePackagePageReadsAndDoesNotWrite:
     def test_the_component_carries_an_edit_mode(self) -> None:
-        src = COMPONENT.read_text()
-        assert "'edit'" in src, "the drawer must branch on an edit mode"
-        assert "PUT" in src, "editing writes through PUT /api/admin/data-packages/{id}"
+        res = _run_submit(_EDIT_ST, {"PUT /api/admin/data-packages/pkg-1": {"id": "pkg-1", "name": "Sales"}})
+        first = res["calls"][0]
+        assert (first["method"], first["url"]) == ("PUT", "/api/admin/data-packages/pkg-1")
+        assert first["body"]["name"] == "Sales"
+        assert "slug" not in first["body"]
+        assert not any(c["url"] == "/api/admin/data-packages" for c in res["calls"])
+        assert res["doneArgs"] == [{"id": "pkg-1", "name": "Sales"}]
 
     def test_the_slug_is_not_editable_when_editing(self) -> None:
         """The slug is permanent — it is in URLs and in grants, and `PUT`
         carries no slug field, so an editable box would silently discard what
         the admin typed. The legacy modal disabled it for the same reason."""
-        src = COMPONENT.read_text()
-        assert "slug.disabled" in src
+        res = _node(
+            _JS_EL
+            + "var els = { title: el(), shellTitle: null, sub: el(), lede: el(), slug: el(), slugHint: el(),"
+            + " access: el(), tablesLabel: el(), submit: el() };\n"
+            + _fn("applyMode")
+            + "applyMode('edit'); var edit = els.slug.disabled;\n"
+            + "applyMode('create');\n"
+            + "process.stdout.write(JSON.stringify({ edit: edit, create: els.slug.disabled }));\n"
+        )
+        assert res == {"edit": True, "create": False}
 
     def test_the_builder_hands_back_the_lens_that_sent_it(self, seeded_app) -> None:
         """`?from=` is request input that lands in a `location.href`, so it is
@@ -152,10 +350,12 @@ class TestTheEditDrawerAlsoOwnsComposition:
     """
 
     def test_composition_is_in_the_drawer(self) -> None:
-        src = COMPONENT.read_text()
-        assert "pdw-tables" in src, "the drawer needs a table list"
-        assert "/tables" in src, "membership writes through the package tables endpoint"
-        assert "'DELETE'" in src, "and removes through it too"
+        res = _run_submit(_EDIT_ST, {})
+        writes = [(c["method"], c["url"], c["body"]) for c in res["calls"][1:]]
+        assert writes == [
+            ("POST", "/api/admin/data-packages/pkg-1/tables", {"table_id": "c"}),
+            ("DELETE", "/api/admin/data-packages/pkg-1/tables/a", None),
+        ]
 
     def test_the_table_list_is_offered_in_both_modes(self) -> None:
         """The picker used to be hidden on a create (`tablesField.hidden =
@@ -174,39 +374,63 @@ class TestTheEditDrawerAlsoOwnsComposition:
         """A create has no package to read members from, so `hydrateTables` is
         called with a null id and resolves an empty member set — the registry
         and the project-name lookup are the same two fetches either way."""
-        src = COMPONENT.read_text()
-        assert "hydrateTables(null)" in src
-        assert "Promise.resolve({ tables: [] })" in src
+        res = _run_hydrate(
+            None,
+            {
+                "/api/admin/registry": {"tables": [{"id": "t1", "source_type": "keboola"}]},
+                "/api/admin/source-connections": [],
+            },
+        )
+        assert res["calls"] == ["/api/admin/registry", "/api/admin/source-connections"]
+        assert res["original"] == [] and res["selected"] == []
+        assert [t["id"] for t in res["registry"]] == ["t1"]
+        assert res["rendered"] == 1
 
     def test_create_applies_membership_after_the_id_exists(self) -> None:
         """Ticks are collected before the POST and written after it answers —
         the same collect-then-apply order the group picks already used. The
         snapshot matters: `st` belongs to the open drawer and the writes land
         after it closes."""
-        src = COMPONENT.read_text()
-        assert "Array.from(st.tablesSelected)" in src, "the ticked set must be snapshotted"
-        assert "tableIds.map(" in src, "and applied once there is an id"
+        res = _run_submit(
+            _CREATE_ST, {"POST /api/admin/data-packages": {"id": "pkg-9"}}, after="st.tablesSelected.clear();"
+        )
+        assert [(c["method"], c["url"]) for c in res["calls"]] == [
+            ("POST", "/api/admin/data-packages"),
+            ("POST", "/api/admin/data-packages/pkg-9/tables"),
+            ("POST", "/api/admin/data-packages/pkg-9/tables"),
+        ]
+        assert [c["body"] for c in res["calls"][1:]] == [{"table_id": "t1"}, {"table_id": "t2"}]
 
     def test_grant_and_table_failures_are_counted_separately(self) -> None:
         """One merged number would be a worse message than either: a failed
         grant and a failed table send the admin to different places."""
-        src = COMPONENT.read_text()
-        assert "done(pkg, failures, tableFailures)" in src
+        res = _run_submit(
+            _CREATE_ST.replace("new Set(['t1', 't2'])", "new Set(['t1', 't2', 't3'])"),
+            {
+                "POST /api/admin/data-packages": {"id": "pkg-9"},
+                "POST /api/admin/grants": "reject",
+                "POST /api/admin/data-packages/pkg-9/tables": "reject",
+            },
+            grants=[{"group_id": "g1", "requirement": "available"}, {"group_id": "g2", "requirement": "required"}],
+        )
+        assert res["doneArgs"][1:] == [2, 3]
         caller = (TEMPLATES / "admin_tables.html").read_text(encoding="utf-8")
         assert "table(s) not added" in caller, "the only caller that shows the count must name it"
 
     def test_membership_is_applied_on_save_not_on_tick(self) -> None:
-        src = COMPONENT.read_text()
-        assert "tablesOriginal" in src and "tablesSelected" in src, (
-            "a diff needs both the loaded set and the edited one"
-        )
+        res = _run_picker_change(["t1"], "box({ 'data-table-id': 't2' }, true, false)")
+        assert res["selected"] == ["t1", "t2"]
+        assert res["calls"] == []
+        assert res["absorbed"] == 1
 
     def test_a_failed_table_change_does_not_report_a_failed_save(self) -> None:
         """The metadata PUT has already succeeded by the time membership is
         applied, so a failure there must name what did not happen rather than
         claim the save failed."""
-        src = COMPONENT.read_text()
-        assert "The other details were saved." in src
+        res = _run_submit(_EDIT_ST, {"POST /api/admin/data-packages/pkg-1/tables": "reject"})
+        assert "The other details were saved." in res["failMsg"]
+        assert res["doneArgs"] is None
+        assert res["closed"] == 0
 
 
 class TestTheTableListFollowsTheSourceStructure:
@@ -232,22 +456,34 @@ class TestTheTableListFollowsTheSourceStructure:
         """all / some / none. `indeterminate` is a property with no HTML
         attribute, so it cannot ride the markup and must be set after paint —
         a group that reads 'all' with one child unticked is a lie."""
-        src = COMPONENT.read_text()
-        assert "function tallyState" in src
-        assert "'some'" in src and "b.indeterminate = true;" in src
+        res = _node(
+            "var st = { tablesSelected: new Set(['t1']) };\n"
+            + _fn("tallyState")
+            + _fn("boxAttrs")
+            + "process.stdout.write(JSON.stringify({"
+            + " none: tallyState([{ id: 'x' }]), some: tallyState([{ id: 't1' }, { id: 'x' }]),"
+            + " all: tallyState([{ id: 't1' }]),"
+            + " noneAttrs: boxAttrs('none'), someAttrs: boxAttrs('some'), allAttrs: boxAttrs('all') }));\n"
+        )
+        assert (res["none"], res["some"], res["all"]) == ("none", "some", "all")
+        assert res["noneAttrs"] == ""
+        assert res["someAttrs"] == ' data-indeterminate="1"'
+        assert res["allAttrs"] == " checked"
+        assert "b.indeterminate = true;" in COMPONENT.read_text()
 
     def test_ticking_a_partly_selected_group_selects_the_rest(self) -> None:
         """`indeterminate` reads as unchecked to `.checked`, so a click on a
         partly-selected group must mean "select the rest", never "clear it"."""
-        src = COMPONENT.read_text()
-        assert "var want = box.checked;" in src
+        res = _run_picker_change(["t1"], "box({ 'data-project': 'P', 'data-bucket': 'B' }, true, true)")
+        assert res["selected"] == ["t1", "t2", "t3"]
+        assert res["absorbed"] == 1
 
     def test_a_group_tick_honours_the_search(self) -> None:
         """`tablesUnder` reads the FILTERED groups, so ticking a group while a
         search is active takes what the reader can see under it, not the whole
         registry."""
-        src = COMPONENT.read_text()
-        assert "function tablesUnder" in src and "tableGroups().forEach" in src
+        res = _run_picker_change(["t1"], "box({ 'data-project': 'P', 'data-bucket': 'B' }, true, true)", hidden=["t3"])
+        assert res["selected"] == ["t1", "t2"]
 
     def test_project_headings_are_names_not_enum_values(self) -> None:
         """A raw `bigquery` beside a real project's name reads as leaked data.
@@ -301,11 +537,17 @@ class TestThePickerKeptWhatTheRetiredDrawerHad:
         """Membership spans every OTHER package, so the client cannot derive
         it — and a filter that silently believes everything is unpackaged is
         worse than no filter."""
+        res = _run_hydrate(
+            "pkg-1",
+            {
+                "/api/admin/data-packages/pkg-1": {"tables": []},
+                "/api/admin/registry": {"tables": [{"id": "t1", "packaged": True}, {"id": "t2"}]},
+                "/api/admin/source-connections": [],
+            },
+        )
+        assert {t["id"]: t["packaged"] for t in res["registry"]} == {"t1": True, "t2": False}
         src = COMPONENT.read_text(encoding="utf-8")
-        assert "packaged: !!t.packaged" in src
-        # Rendered onto the row as the value the engine filters on.
         assert "var packaged = t.packaged ? 'packaged' : 'unpackaged';" in src
-        assert "value=\"unpackaged\"" in src, "the menu must offer the unpackaged half"
 
     def test_the_registry_endpoint_supplies_that_flag(self, seeded_app) -> None:
         c = seeded_app["client"]
@@ -318,18 +560,30 @@ class TestThePickerKeptWhatTheRetiredDrawerHad:
         """A table the registry no longer lists is still shown (a row you
         cannot see is a row you cannot remove) — and it is in THIS package by
         definition, so the fallback row must not claim otherwise."""
-        src = COMPONENT.read_text(encoding="utf-8")
-        fallback = src[src.index("st.registry.push({") : src.index("st.registry.push({") + 400]
-        assert "packaged: true" in fallback
+        res = _run_hydrate(
+            "pkg-1",
+            {
+                "/api/admin/data-packages/pkg-1": {"tables": [{"id": "gone"}]},
+                "/api/admin/registry": {"tables": [{"id": "t1"}]},
+                "/api/admin/source-connections": [],
+            },
+        )
+        by_id = {t["id"]: t for t in res["registry"]}
+        assert by_id["gone"]["packaged"] is True
+        assert res["selected"] == ["gone"]
 
     def test_the_toggle_is_offered_only_when_it_narrows_something(self) -> None:
         """On a fresh instance every row is unpackaged, and a control that
         hides nothing is a control that lies."""
-        src = COMPONENT.read_text(encoding="utf-8")
-        assert "unpackagedN > 0 && unpackagedN < total" in src
-        # …and the same rule for the categories: fewer than two values is a
-        # control that cannot change the list.
-        assert "return c.options.length > 1;" in src
+
+        def row(i: str, packaged: bool, source: str = "keboola") -> dict:
+            return {"id": i, "packaged": packaged, "source_type": source, "query_mode": "local", "project": "P"}
+
+        assert 'value="unpackaged"' not in _picker_bar([row("a", False), row("b", False)])
+        assert 'value="unpackaged"' not in _picker_bar([row("a", True), row("b", True)])
+        assert 'value="unpackaged"' in _picker_bar([row("a", True), row("b", False)])
+        assert 'data-cat="source"' not in _picker_bar([row("a", True), row("b", False)])
+        assert 'data-cat="source"' in _picker_bar([row("a", True), row("b", False, "bigquery")])
 
     def test_the_sorts_came_across_including_the_stale_first_one(self) -> None:
         src = COMPONENT.read_text(encoding="utf-8")

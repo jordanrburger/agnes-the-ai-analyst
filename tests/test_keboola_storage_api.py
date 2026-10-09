@@ -1706,15 +1706,6 @@ class TestEmptySlicedExport:
         assert list(slice_path.parent.glob("*.tmp")) == [], "staging temp survived the publish"
 
     @_BOTH_SITES
-    def test_zero_rows_upstream_is_not_an_error(self, tmp_path, run_site):
-        sess = _empty_manifest_session({"rowsCount": 0, "columns": ["id"]})
-        c = KeboolaStorageClient(url="https://kbc", token="t", session=sess)
-
-        artifact = run_site(c, tmp_path, "in.c-forms.answers")
-
-        assert artifact.exists()
-
-    @_BOTH_SITES
     def test_zero_rows_string_rows_count_is_still_empty_not_unknown(self, tmp_path, run_site):
         """Some stacks serialize `rowsCount` as a numeric string. `"0"` is
         still zero — not "unavailable"."""

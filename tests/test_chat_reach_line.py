@@ -434,10 +434,6 @@ class TestWhoseNameIsInTheCopy:
     second product to a reader who has only ever been shown one.
     """
 
-    def test_an_unbranded_instance_says_agnes(self):
-        got = paint(_block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]), is_admin=True)
-        assert got["marks"] == ["Agnes can't sign in to Support Ops right now"]
-
     def test_a_branded_instance_says_its_own_name(self):
         got = paint(
             _block("ready", [_pkg("Revenue Core", "ready"), _pkg("Support Ops", "source_unreadable")]),

@@ -220,6 +220,8 @@ def test_record_call_is_a_silent_noop_on_duckdb(monkeypatch):
     from src.observability import llm_ledger
 
     monkeypatch.setattr(repos, "use_pg", lambda: False)
+    calls = []
+    monkeypatch.setattr(repos, "llm_calls_repo", lambda: calls.append("repo"), raising=False)
     rec = build_record(
         kind="generation",
         context=LlmCallContext(),
@@ -231,7 +233,8 @@ def test_record_call_is_a_silent_noop_on_duckdb(monkeypatch):
         latency_ms=1,
         status="ok",
     )
-    llm_ledger.record_call(rec)  # no repo, no backend: never raises
+    llm_ledger.record_call(rec)
+    assert calls == []
 
 
 def test_record_call_inserts_one_row_when_the_repo_exists(monkeypatch):

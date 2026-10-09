@@ -61,7 +61,7 @@ def test_register_endpoint_does_not_persist_profile_after_sync(seeded_app):
             "bucket": "in.c-foo",
             "source_table": "y",
             "query_mode": "local",
-            "profile_after_sync": True,
+            "profile_after_sync": False,
         },
     )
     assert r.status_code == 201
@@ -74,6 +74,4 @@ def test_register_endpoint_does_not_persist_profile_after_sync(seeded_app):
     # If the value is in the response at all (legacy back-compat in the
     # GET serializer), it's the schema default, not the request value.
     # If the value is absent (deprecated and stripped), that's also fine.
-    if "profile_after_sync" in row:
-        # Whatever this is, it's the schema default, not request-driven.
-        assert row["profile_after_sync"] is True or row["profile_after_sync"] is None
+    assert row.get("profile_after_sync", True) is True

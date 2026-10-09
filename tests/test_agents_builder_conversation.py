@@ -49,8 +49,37 @@ def shell_js() -> str:
 
 
 class TestTheConversationWritesTheConfiguration:
-    def test_a_turn_posts_to_the_builder_endpoint(self, markup):
-        assert "/builder/turn" in markup
+    def test_a_turn_posts_to_the_builder_endpoint_with_the_pickers_candidates(self, markup):
+        fn = re.search(r"(  function sendOneShotTurn\(text, file\) \{.*?\n  \})\n", markup, re.DOTALL)
+        assert fn, "sendOneShotTurn not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = (
+            r"""
+var conv = [], convBusy = false, convErr = null, convDraft = '', EDITABLE = [];
+var calls = [];
+function current() { return { id: 'a/1' }; }
+function visibleText(text) { return text; }
+function deepCopy(v) { return v; }
+function renderConvPane() {}
+function agentPayload() { return { name: 'x' }; }
+function pluginCandidates() { return ['p1', 'p2']; }
+var BuilderShell = { turn: function (o) { calls.push(o); return new Promise(function () {}); } };
+"""
+            + fn.group(1)
+            + r"""
+sendOneShotTurn('hello', null);
+console.log(JSON.stringify(calls));
+"""
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        (call,) = json.loads(out.stdout.strip().splitlines()[-1])
+        assert call["url"] == "/api/agents/a%2F1/builder/turn"
+        assert call["body"]["plugin_candidates"] == ["p1", "p2"]
+        assert call["body"]["apply"] is False
+        assert call["body"]["history"] == []
 
     def test_a_turn_does_not_write_to_the_server(self, markup):
         """Editing is explicit: a turn returns its patch and the page merges it
@@ -104,9 +133,6 @@ class TestTheConversationWritesTheConfiguration:
         would show the model the same message twice."""
         assert "history: conv.slice(0, -1)" in markup
 
-    def test_capability_choices_are_confined_to_what_the_picker_offers(self, markup):
-        assert "plugin_candidates:" in markup
-
     def test_the_owner_can_still_edit_every_field_by_hand(self, markup):
         """The panel is never disabled while the assistant is talking — the
         conversation is an accelerator, not a gate."""
@@ -152,8 +178,30 @@ class TestPaneLifecycle:
     def test_only_the_changed_pane_rerenders(self, markup):
         """A full renderBuilder per streamed token would pull the caret out of
         whichever composer the owner is typing in."""
-        assert "function renderConvPane(" in markup
-        assert "function renderCfgPane(" in markup
+        block = re.search(
+            r"(  var preview = BuilderPreview\(\{.*?\n  \}\);)\n  var pv = preview\.state;", markup, re.DOTALL
+        )
+        assert block, "preview service construction not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = (
+            r"""
+var rendered = [], opts = null;
+function BuilderPreview(o) { opts = o; return { state: {} }; }
+function renderConvPane() { rendered.push('conv'); }
+function renderCfgPane() { rendered.push('cfg'); }
+function renderBuilder() { rendered.push('builder'); }
+"""
+            + block.group(1)
+            + r"""
+opts.onUpdate(); opts.onUpdate();
+console.log(JSON.stringify(rendered));
+"""
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout.strip().splitlines()[-1]) == ["conv", "conv"]
 
 
 class TestThePanelShowsOnlyWhatIsConnected:

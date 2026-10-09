@@ -176,7 +176,7 @@ class TestDelete:
                 app, ["admin", "data-package", "delete", "pkg_1", "--yes"]
             )
         assert result.exit_code == 0
-        m.assert_called_once()
+        m.assert_called_once_with("/api/admin/data-packages/pkg_1")
 
 
 class TestAddRemoveTable:
