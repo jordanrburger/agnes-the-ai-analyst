@@ -193,12 +193,31 @@ trail.
 
 ## Sharing an agent
 
-An agent shared with one of your groups appears in your own list at
-[Agents](/agents), marked with its owner. You can chat with it, but only the
-owner can change or delete it. Its **Chat** button opens [Chat](/chat) with
+An agent shared with one of your groups appears on [Agents](/agents) under
+**Shared with you**, apart from the agents you built. Each card names its
+owner and how it reached you (`Dana Novak · via Sales Ops`, or `shared with
+everyone`). You can chat with it, but only the owner can change or delete it,
+or dismiss its runs that are asking for attention, so a shared card has no
+menu. A draft someone else is still working on shows as
+**Draft · may still change**. Its **Chat** button opens [Chat](/chat) with
 the agent's name at the top. If the share was removed or the agent was
 deleted, Chat says "Agent unavailable or you lack access." and stays on your
 usual chat.
+
+Open a shared agent to see its **About** page. It is read-only and tells you:
+
+- **What it does**, and how it opens a conversation.
+- **What it answers with**: the data, skills, connections and memory it is
+  limited to, under its owner's access. Anything you cannot see yourself is
+  counted ("1 collection you can't see"), never named.
+- **Where it acts as the owner**: a connection that runs under the owner's
+  login says so, because what you change there is changed under their account.
+- **Which tools are not available to you**, and why.
+- **How it's instructed**, collapsed, in the owner's own words.
+
+**Preview** on that page runs the saved agent, and **Chat** starts a
+conversation. If the owner's account is deactivated the page warns that the
+agent may stop answering; ask an admin who should look after it.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
 the sharing status on the card, or from the builder header. Tick the groups

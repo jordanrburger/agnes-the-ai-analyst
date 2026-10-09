@@ -2592,15 +2592,31 @@ async def my_effective_access(
     # carrier group they have never been in.
     grants_rows = grants_reaching_user(user_id)
 
+    # Names come only for grants that reach THIS caller (`grants_rows` is
+    # already scoped to them), so a name never names something the caller
+    # cannot see. An item that no longer resolves keeps the id-only shape.
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
-    for gr in sorted(grants_rows, key=lambda r: (r["resource_type"], r["resource_id"], r["audience_name"])):
+    for gr in sorted(
+        grants_rows,
+        key=lambda r: (
+            r["resource_type"],
+            (display.get((r["resource_type"], r["resource_id"])) or {}).get("name") or r["resource_id"],
+            r["audience_name"],
+        ),
+    ):
         rt, rid = gr["resource_type"], gr["resource_id"]
         key = (rt, rid)
         if key not in grouped:
+            shown = display.get(key)
             grouped[key] = EffectiveAccessItem(
                 resource_type=rt,
                 resource_id=rid,
                 via_groups=[],
+                name=(shown or {}).get("name") or rid,
+                href=(shown or {}).get("href"),
+                unresolved=shown is None,
             )
         grouped[key].via_groups.append(_via(gr))
 

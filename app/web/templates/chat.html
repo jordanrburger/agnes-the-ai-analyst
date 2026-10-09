@@ -102,6 +102,10 @@
          Populated by chat.js (_syncAgentIdentity) from the agent bound at
          session creation; textContent, because the name is user-authored. #}
       <span id="chat-thread-agent" class="cloud-chat-thread-agent" hidden></span>
+      {# Second line for an agent someone else built: whose it is, which of the
+         reader's groups gave access, and a way to see how it is set up. Filled
+         by chat.js (_paintSharedAgentLine); empty and hidden for own agents. #}
+      <span id="chat-thread-agent-meta" class="cloud-chat-shared-line" hidden></span>
       <span id="chat-thread-memory" class="cloud-chat-thread-memory" hidden>{{ ds.icon('notebook') }}Memory off</span>
       {# "Files" — the way OUT for files the agent generated in the session
          workspace (#1611): a skill renders a .docx/.pptx into the sandbox and
@@ -583,6 +587,9 @@
          reader to take an infrastructure claim on faith at the exact moment
          they have no way to check it. A self-hosted product demonstrates that
          by being self-hosted. #}
+      {# Shared agent only (chat.js): whose access the answer uses. Replaces the
+         generic line above for someone else's agent. #}
+      <p class="cld-lede cld-trust" id="chat-trust" hidden></p>
       {% if not home_returning %}
       <p class="cld-lede" id="chat-lede" hidden>
         Ask in plain language. {{ instance_brand_short or 'Agnes' }} reads only what you can

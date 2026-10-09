@@ -7077,8 +7077,11 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 - /api/notifications
 - /api/notifications/unread-count
+- /api/notifications/{notification_id}
 - /api/notifications/{notification_id}/read
+- /api/notifications/{notification_id}/unread
 - /api/notifications/read-all
+- /api/notifications/seen
 
   The caller's own notification inbox: what happened, why they got it, and
   where to act. Only the caller's rows; no admin view of anyone else's inbox.
@@ -7090,12 +7093,14 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
   `GET /api/notifications?unread=true&limit=50&before=<cursor>&section=needs_you|updates`
   — `200 {items: [{id, kind, title, body, url, reason, target_type, target_id,
-  created_at, read_at, resolved_at, resolution, needs_you}], next_cursor}`,
+  created_at, read_at, resolved_at, resolution, resolved_by_you, needs_you}], next_cursor}`,
   most recent activity first (`coalesce(resolved_at, created_at) desc, id
   desc`, so a handled item sorts by when it was handled). `needs_you` is
   true while the item asks the caller to do something not done yet;
   `section=needs_you` lists only those, `section=updates` everything else.
-  `resolved_at`/`resolution` say when and how the work was handled. `limit` is 1-200; pass the previous page's `next_cursor` as
+  `resolved_at`/`resolution` say when and how the work was handled; when the
+  caller handled it, `resolved_by_you` is true and a resolution naming the
+  actor reads "... by you" instead of the caller's own name. `limit` is 1-200; pass the previous page's `next_cursor` as
   `before` (null on the last page; a malformed cursor is `400
   invalid_cursor`). `reason` is derived from `kind` ("You own this
   artifact", "You were mentioned", …). `url` is an in-app path or an
@@ -7107,8 +7112,15 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
   `GET /api/notifications/unread-count` — `200 {count, needs_you,
   needs_you_new, updates_unread}`: the bell's numbers. `needs_you` counts
-  open to-dos, `needs_you_new` the unread ones among them, `updates_unread`
-  unread updates; `count` is every unread, unhandled item.
+  open to-dos, `needs_you_new` the open to-dos that arrived or came back
+  after the caller last called `POST /api/notifications/seen` (every one
+  until the first call), whether read or not, `updates_unread` unread
+  updates; `count` is every unread, unhandled item.
+
+  `POST /api/notifications/seen` — `204` with no body: records that the
+  caller has just looked at the Inbox. Only `needs_you_new` moves; no item
+  becomes read. Idempotent, caller-scoped, no request body. Audited as
+  `notification.seen`. UI-only: no CLI command and no MCP tool.
 
   `POST /api/notifications/{notification_id}/read` — `200 {id, read: true}`;
   idempotent; `404 notification_not_found` for an id that is not the
@@ -7119,11 +7131,30 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
   request, only in `section` when given; items arriving meanwhile stay
   unread. Audited as `notification.read_all`.
 
+  `POST /api/notifications/{notification_id}/unread` — `200 {id, read:
+  false}`; idempotent; `404 notification_not_found` for an id that is not the
+  caller's. Audited as `notification.unread`.
+
+  `DELETE /api/notifications/{notification_id}` — `204` with no body;
+  `404 notification_not_found` for an id that is not the caller's; `409` with
+  a plain sentence when the item still waits on the caller (work that needs
+  them cannot be deleted until it is handled). Audited as
+  `notification.delete`.
+
+  `DELETE /api/notifications?section=updates&read=true` — `200 {deleted}`:
+  deletes every update the caller has already read; unread updates and work
+  that still needs them are kept. `section` must be `updates` and `read`
+  must be `true` (`422` / `400` otherwise). Audited as
+  `notification.delete_read`.
+
   Items are kept 90 days. CLI: `agnes notifications list [--unread]
   [--needs-you|--updates] [--limit N] [--before CURSOR] [--json]`,
-  `agnes notifications read <id>|--all [--needs-you|--updates]`. MCP:
+  `agnes notifications read <id>|--all [--needs-you|--updates]`,
+  `agnes notifications unread <id>`,
+  `agnes notifications delete <id>|--read --updates`. MCP:
   `notifications_list` (with `before` and `section`), `notification_mark_read`
-  (with `section` alongside `all`).
+  (with `section` alongside `all`), `notification_mark_unread`. Deleting has
+  no MCP tool.
 
 ### `/api/query` — Data queries
 
@@ -7658,7 +7689,7 @@ until the remediation-program's "one agent model" Track C1 folded it into
 this API (Task C1.1) and deleted the router (Task C1.2). `GET /api/v1/agents`
 and `GET /api/v1/agents/{agent_id}` are grant-aware (owner ∪ shared into one
 of the caller's groups via `/api/sharing/agent/{id}`); a grant conveys *use*
-only — mutations and token issuance stay owner-or-admin.
+only — mutations and token issuance stay owner-or-admin. For a caller who is neither owner nor admin, `knowledge`, `plugins` and `connections` come back empty, the row carries `attachments_withheld: true` (so `card.counts` and the empty lists don't read as a contradiction), `sign_in_modes` keeps only the connections the caller can see (whose login a connection uses is never hidden from someone who can use it), and the detail route omits `scope`. Attachment ids stay private; use `/reach` for names.
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
@@ -7692,7 +7723,7 @@ Every row returned by `GET`/`POST`/`PUT /api/v1/agents*` (list, detail,
 create, update) carries an additive `card` key — `app.agents_model.
 build_agent_card`'s projection of "what does this agent's status card show"
 (spec §5.7): `{status: "ready"|"draft", role, counts: {knowledge, tools,
-surfaces}, slug, ownership: {kind: "mine"|"shared"|"default", owner_name},
+surfaces}, slug, ownership: {kind: "mine"|"shared"|"default", owner_name} (a `shared` row also carries `owner_active`, `via_groups` and `via_everyone` — see below),
 management: {edit, delete}}`. `management.edit`/`.delete` are each `{available,
 location: "native"|"browser", reason, path}` — `location: "browser"` with
 `reason: "interactive_session_required"` for a PAT caller (the builder's
@@ -7708,8 +7739,15 @@ agent ready" for the web page, the REST API, and the CLI alike.
 
 `PUT /api/v1/agents/{agent_id}/scope` — replace an agent's resource-grant set. Each of `plugins_mode`/`connections_mode`/`tables_mode`/`memory_mode` is `'all'` (no narrowing on that axis — the agent's authority passes through as the owner's set) or `'selected'` (narrowed to the accompanying `agent_scope` rows for that axis, e.g. specific table/plugin/connection/memory-domain ids). **This is live-enforced, not advisory**: a `'selected'`-scoped agent's brokered requests are authorized against `(owner grants ∩ agent scope)` via a restricted `AgentPrincipal`, never the owner's full grants — see `docs/superpowers/specs/2026-07-25-agent-scope-live-enforcement-design.md`. An agent PAT is issuable only once every mode is `'selected'` (`403 agent_not_selected_mode` otherwise), so an issuable PAT is always a real restriction of its owner, never a copy of the owner's full authority. One item type is routing rather than authority: `('slack_channel', <channel_id>)` binds the channel's @mentions to this agent (the Slack surface creates the thread session with this agent's id, prefixes the first turn with a `[slack context: …]` header, and acks the mention with an 👀 reaction) — at most one non-deleted agent may hold a given channel (`409 slack_channel_taken`), and the binding grants no plugin/table/connection reach. **Trust model:** a binding is a deliberately shared surface — any channel member who passes the Slack gates (admin channel allowlist, identity binding, CHAT grant) invokes the agent, and the routed session is created AS THE AGENT'S OWNER end to end: session row, sandbox workspace/rails/personal override, and brokered authority (owner grants ∩ agent scope) all resolve from the owner, exactly like the agent's API runs — never from the mentioning user, whose identity only gates participation and rides along as sender attribution. Any gated member may continue a routed thread. A binding requires a non-passthrough agent (at least one scope mode 'selected'; `400 binding_requires_selected_scope` otherwise, and widening a bound agent to all-'all' is refused with `409 agent_has_slack_binding`) so routed turns always carry the enforced AgentPrincipal — never the owner's plain identity. Bind only channels where that is intended, and narrow the agent's scope accordingly.
 
+A `shared` ownership (a row the caller does not own) is `{kind: "shared", owner_name, owner_active, via_groups: [{id, name}], via_everyone}`. `via_groups` is the caller's own groups that hold an agent grant on the row, sorted by name, never the Everyone carrier; `via_everyone` is true when an Everyone-scoped grant exists; `owner_active` is false for a deactivated owner. These are display fields: a deactivated owner does not stop the agent, and nothing here changes who may run it.
+
+`GET /api/v1/agents/{agent_id}/reach` — what the agent can reach, phrased for the caller. Owner, grantee or admin (anyone else gets the usual `404 agent_not_found`). `200 {agent_id, owner_name, areas: [{area: "data"|"skills"|"connections"|"memory", open_ended, items: [{type, name}], hidden_count, hidden_label}], acts_as_owner: [{name}], acts_as_owner_hidden}`. It reuses the resolution behind `GET /api/admin/agents/{agent_id}/share-preview` (owner access intersected with the agent's scope). An item is named only if the caller could see it themselves (their own grants; an admin and the owner see every name); every other attached item is counted in `hidden_count` with a server-built `hidden_label` ("1 data package you can’t see") and never named, the same withholding rule as `tools_unavailable`. `open_ended` marks an area whose mode is `all` (everything the owner can reach; the listed items are capped). `acts_as_owner` lists the visible connections that run under the owner's login; `acts_as_owner_hidden` counts such connections the caller cannot see (never named; always 0 for the owner and admins). Connections whose sign-in the owner kept to themselves are omitted. Tables count as visible only through the caller's real table access (data packages), and a memory domain only when the caller holds a grant on it or can read at least one note in it. An area that cannot be resolved comes back with `items: []` rather than failing the call.
+
+When an agent grant for a named group takes effect (an approved share request, a grant on the Access page, an instant share by an admin), each active member of that group receives an `agent_shared_with_you` notification (`/agents?open=<id>`), except the owner, the person who did it, and anyone who could already use the agent through another grant. Everyone grants, removals and later group joins send nothing.
+
 - /api/v1/agents
 - /api/v1/agents/{agent_id}
+- /api/v1/agents/{agent_id}/reach
 - /api/v1/agents/{agent_id}/scope
 - /api/v1/agents/{agent_id}/tokens
 
@@ -8228,7 +8266,7 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 
 **Why a run ended.** Every run row, list and detail, also carries `end_reason`, `compactions` and `end_detail`. `end_reason` is derived on every read, never stored, and is `null` while the run is `queued` or `running`; otherwise one of `not_started` (`start_deadline_passed`), `waiting_for_input`, `cancelled`, `timed_out` (`wait_exhausted`), `budget_exhausted`, `max_turns`, `context_exhausted`, `error`, `output_truncated`, `refused`, `interrupted`, `background_wait` (the turn ended cleanly while background tasks the agent started were still running), `completed` or `unknown`. First match wins and server-side causes and failures outrank engine signals. `completed` needs affirmative terminal evidence from the engine (a result or finish event with a recognised normal stop); a premature end of stream, a missing terminal event or an unrecognised stop reason is `unknown`, and `completed` says the engine's turn terminated normally, not that the task succeeded. `compactions` is the number of context compactions the engine reported: `null` only for runs recorded before this existed or on a DuckDB-backed instance, `0` for a run whose final record counted none; the kai-agent engine's count comes from the `compacting` activity transitions of its stream. `end_detail` holds only closed vocabularies and counts: `engine`, `local_cause` (`human_input_timeout|cancel_requested|run_budget_exhausted|turn_crashed|turn_spend_fuse`; a turn paused by the engine's spend fuse is `budget_exhausted`), `result_subtype`, `stop_reason`, `terminal_reason`, `num_turns`, `is_error`, `api_error_status`, `context_exhausted`, `background_tasks_pending` (`null` when the engine does not track them) and `compactions_complete` (false when the run ended without a final count, so `compactions` is a lower bound). It never carries message text, tool names or engine error strings, and a session purge clears it (`compactions` stays, like the token columns). Recorded for chat turns on the non-API surfaces, `POST /agents/{slug}/responses` and worker runs on Postgres; the multi-turn session API and a DuckDB-backed instance record nothing and leave the fields `null`.
 
-`POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event.
+`POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge` — `200` (the updated run). Marks that a human has seen this run's question or failure. Deliberately does NOT change `status`: acknowledging is about the reader, not about rewriting what the run did, so a failed run stays failed and simply stops asking. Idempotent — a second call is not a second event. **Owner only** — the owner's session or PAT, or this agent's own agent PAT: a run asks its owner, so nobody else may say it has been seen. A grantee of a shared agent, admin included, gets `403 {"code": "agent_run_acknowledge_owner_only"}` for a run they started themselves and `404 {"code": "run_not_found"}` for anyone else's.
 
 `POST /api/v1/agents/{slug}/runs/{run_id}/outcome` — record what became of the run's work, days after it ran (autonomous-coding-agents design §G, the retrospective loop). Body `{result: "success"|"failure", kind: "pr_merged"|"pr_closed"|"reverted"|"reopened"|"custom", url?: http(s) URL, note?: str (≤2000 chars)}` → `200` (the updated run, as the detail read, plus `feedback_id` and `turn_id`). Writes two things: a `chat_message_feedback` row on the run's own LAST turn (the newest turn written inside the run's `[started_at, finished_at]` window — a chat-triggered run is one turn of a longer session, so the session's newest turn may belong to a later run) with `user_id="external:<run_id>:<kind>"`, `source="external_outcome"`, `verdict` `up`/`down`, `comment` = `note` (or the `url`), `external_ref` = `url` — which session analysis reconciles right after a person's own thumb and before everything inferred, through the existing late-feedback sweep with no LLM call (see `docs/session-analysis.md` → *Reconciliation*) — and `{"external_outcome": {kind, result, url, recorded_at}}` merged into `outcome_json` (the run's own outcome keys survive). Idempotent per `(run_id, kind)`: a re-report of the same kind updates the same row, even after the session grew a turn. **Owner only** — the owner's session or PAT, or this agent's own agent PAT; another agent's PAT is `403 agent_pat_wrong_agent`, a grantee who may run a shared agent is `403 agent_outcome_owner_only`, anyone else `404`. `409 {"code": "run_has_no_session"}` when the run never reached a conversation turn. `422` for a result/kind outside the vocabulary, a non-http(s) `url`, or an over-long `note`. Postgres app-state only (typed `501` on DuckDB). Audited as `agent.run_outcome.record` (kind, result, session — never the note or URL).
 

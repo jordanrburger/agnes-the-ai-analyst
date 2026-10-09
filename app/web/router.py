@@ -866,6 +866,19 @@ from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX, canonical_chrome_path, i
 templates.env.globals["chrome_path"] = canonical_chrome_path
 
 
+def _embedded_view(request: Any) -> dict[str, Any] | None:
+    from app.middleware.frame_embedding import embedded_page, pane_patterns
+
+    scope = getattr(request, "scope", None)
+    page = embedded_page(scope) if isinstance(scope, dict) else None
+    if page is None:
+        return None
+    return {"section": page.section, "pane": pane_patterns(page)}
+
+
+templates.env.globals["embedded_view"] = _embedded_view
+
+
 # The ONE default behind `library.show_unverified_trust`, read off the registry
 # rather than restated at each read site. Three callsites resolve this flag (the
 # Jinja global below plus /library and the store-item detail route), and each
@@ -2025,6 +2038,13 @@ async def me_activity_page(
 async def me_stats_redirect(request: Request):
     """Legacy redirect — ``/me/stats`` → ``/me/activity``."""
     return RedirectResponse(url="/me/activity", status_code=301)
+
+
+@router.get("/notifications", response_class=HTMLResponse)
+async def notifications_redirect(request: Request, user: dict = Depends(get_current_user)):
+    """Redirect the Notifications page's old address to the Inbox, keeping its query."""
+    query = request.url.query
+    return RedirectResponse(url="/inbox?" + query if query else "/inbox", status_code=308)
 
 
 @router.get("/activity", response_class=HTMLResponse)
@@ -7297,50 +7317,6 @@ async def marketplace_flea_agent_detail(
     )
 
 
-@router.get("/marketplace/format-guide", response_class=HTMLResponse)
-async def marketplace_format_guide(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Render docs/curated-marketplace-format.md as a logged-in HTML page.
-
-    The Markdown source is the canonical reference for upstream curators —
-    living it next to docs/ in the repo means it's also discoverable on the
-    public GitHub mirror, so an external maintainer can read it without
-    needing an Agnes account. The web rendering exists for the in-product
-    flow (link from /admin/marketplaces) and uses Python's ``markdown``
-    library with the standard extensions for fenced code + tables.
-
-    Auth: ``Depends(get_current_user)`` only — no admin requirement. The
-    audience is "anyone authoring or reviewing a curated marketplace,"
-    which is broader than admins and could include non-admin curators.
-    """
-    # markdown-it-py is already a transitive dep (rich → markdown-it-py),
-    # so no new pinning is needed. Commonmark preset + the table extension
-    # gives us fenced code blocks (rendered as <pre><code class="language-X">)
-    # and GFM-style tables — enough to render the format guide cleanly.
-    from pathlib import Path
-
-    from markdown_it import MarkdownIt
-
-    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "curated-marketplace-format.md"
-    try:
-        md_text = md_path.read_text(encoding="utf-8")
-    except OSError:
-        md_text = "# Format guide unavailable\n\nThe source markdown file is missing from this deployment."
-    rendered = MarkdownIt("commonmark", {"breaks": False}).enable("table").render(md_text)
-    ctx = _build_context(
-        request,
-        user=user,
-        rendered_html=rendered,
-    )
-    return templates.TemplateResponse(
-        request,
-        "marketplace_format_guide.html",
-        ctx,
-    )
-
-
 @router.get("/documentation/api", response_class=HTMLResponse)
 async def documentation_api(
     request: Request,
@@ -7348,8 +7324,7 @@ async def documentation_api(
 ):
     """Render docs/api-reference.md as a logged-in HTML page.
 
-    Same pattern and rationale as /marketplace/format-guide above: the
-    Markdown source lives in docs/ so it's readable on the GitHub mirror;
+    The Markdown source lives in docs/ so it's readable on the GitHub mirror;
     the web rendering is the in-product entry point (Admin menu →
     Documentation). Auth is ``get_current_user`` only — the audience is
     "anyone scripting against the API", which is broader than admins.

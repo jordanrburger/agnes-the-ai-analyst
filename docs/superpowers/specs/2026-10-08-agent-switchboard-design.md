@@ -51,11 +51,11 @@ On the DuckDB app-state backend every new route answers the typed
 ```
 incoming (To = switchboard)
   caller ID check ── fail ──> existing message, hang up
-  Gather(4 digits, silent) ──> /api/voice/twilio/extension
+  Gather(4 digits, prompt inside, DTMF barges in) ──> /api/voice/twilio/extension
       empty, not prompted ──> Gather with prompt
       empty, prompted      ──> goodbye
       not found            ──> "not found" + Gather with prompt, until a limit
-      agent found          ──> locked? ──> Gather(PIN, silent) ──> /api/voice/twilio/pin
+      agent found          ──> locked? ──> Gather(PIN, prompt inside, DTMF barges in) ──> /api/voice/twilio/pin
                                └── no ──> admit_call ──> <Connect><Stream>
 incoming (To = agent number)
   as today; a locked agent the caller may run goes through the PIN step first

@@ -12,8 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
 import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
 import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
+import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as McpConnectRouteImport } from './routes/mcp-connect'
-import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as SetupAdvancedRouteImport } from './routes/setup-advanced'
 import { Route as AdminChatRouteImport } from './routes/admin/chat'
 import { Route as AdminContributeSkillRouteImport } from './routes/admin/contribute-skill'
@@ -32,6 +32,7 @@ import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/d
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
+import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace/format-guide'
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
@@ -87,14 +88,14 @@ const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
   path: '/artifacts-preview',
   getParentRoute: () => rootRouteImport,
 } as any)
+const InboxRoute = InboxRouteImport.update({
+  id: '/inbox',
+  path: '/inbox',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const McpConnectRoute = McpConnectRouteImport.update({
   id: '/mcp-connect',
   path: '/mcp-connect',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const NotificationsRoute = NotificationsRouteImport.update({
-  id: '/notifications',
-  path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SetupAdvancedRoute = SetupAdvancedRouteImport.update({
@@ -186,6 +187,11 @@ const DocumentationIndexRoute = DocumentationIndexRouteImport.update({
 const DocumentationSlugRoute = DocumentationSlugRouteImport.update({
   id: '/documentation/$slug',
   path: '/documentation/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MarketplaceFormatGuideRoute = MarketplaceFormatGuideRouteImport.update({
+  id: '/marketplace/format-guide',
+  path: '/marketplace/format-guide',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MeConnectionsRoute = MeConnectionsRouteImport.update({
@@ -396,8 +402,8 @@ export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
-  '/notifications': typeof NotificationsRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/contribute-skill': typeof AdminContributeSkillRoute
@@ -414,6 +420,7 @@ export interface FileRoutesByFullPath {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -460,8 +467,8 @@ export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
-  '/notifications': typeof NotificationsRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/contribute-skill': typeof AdminContributeSkillRoute
@@ -478,6 +485,7 @@ export interface FileRoutesByTo {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -525,8 +533,8 @@ export interface FileRoutesById {
   '/artifacts-access': typeof ArtifactsAccessRoute
   '/artifacts-filters': typeof ArtifactsFiltersRoute
   '/artifacts-preview': typeof ArtifactsPreviewRoute
+  '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
-  '/notifications': typeof NotificationsRoute
   '/setup-advanced': typeof SetupAdvancedRoute
   '/admin/chat': typeof AdminChatRoute
   '/admin/contribute-skill': typeof AdminContributeSkillRoute
@@ -543,6 +551,7 @@ export interface FileRoutesById {
   '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
+  '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
@@ -591,8 +600,8 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
+    | '/inbox'
     | '/mcp-connect'
-    | '/notifications'
     | '/setup-advanced'
     | '/admin/chat'
     | '/admin/contribute-skill'
@@ -609,6 +618,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -655,8 +665,8 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
+    | '/inbox'
     | '/mcp-connect'
-    | '/notifications'
     | '/setup-advanced'
     | '/admin/chat'
     | '/admin/contribute-skill'
@@ -673,6 +683,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -719,8 +730,8 @@ export interface FileRouteTypes {
     | '/artifacts-access'
     | '/artifacts-filters'
     | '/artifacts-preview'
+    | '/inbox'
     | '/mcp-connect'
-    | '/notifications'
     | '/setup-advanced'
     | '/admin/chat'
     | '/admin/contribute-skill'
@@ -737,6 +748,7 @@ export interface FileRouteTypes {
     | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
+    | '/marketplace/format-guide'
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
@@ -784,8 +796,8 @@ export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
   ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
   ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
+  InboxRoute: typeof InboxRoute
   McpConnectRoute: typeof McpConnectRoute
-  NotificationsRoute: typeof NotificationsRoute
   SetupAdvancedRoute: typeof SetupAdvancedRoute
   AdminChatRoute: typeof AdminChatRoute
   AdminContributeSkillRoute: typeof AdminContributeSkillRoute
@@ -802,6 +814,7 @@ export interface RootRouteChildren {
   ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
+  MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
@@ -868,18 +881,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/inbox': {
+      id: '/inbox'
+      path: '/inbox'
+      fullPath: '/inbox'
+      preLoaderRoute: typeof InboxRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/mcp-connect': {
       id: '/mcp-connect'
       path: '/mcp-connect'
       fullPath: '/mcp-connect'
       preLoaderRoute: typeof McpConnectRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/notifications': {
-      id: '/notifications'
-      path: '/notifications'
-      fullPath: '/notifications'
-      preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/setup-advanced': {
@@ -1006,6 +1019,13 @@ declare module '@tanstack/react-router' {
       path: '/documentation/$slug'
       fullPath: '/documentation/$slug'
       preLoaderRoute: typeof DocumentationSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/marketplace/format-guide': {
+      id: '/marketplace/format-guide'
+      path: '/marketplace/format-guide'
+      fullPath: '/marketplace/format-guide'
+      preLoaderRoute: typeof MarketplaceFormatGuideRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/me/connections': {
@@ -1288,8 +1308,8 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
   ArtifactsFiltersRoute: ArtifactsFiltersRoute,
   ArtifactsPreviewRoute: ArtifactsPreviewRoute,
+  InboxRoute: InboxRoute,
   McpConnectRoute: McpConnectRoute,
-  NotificationsRoute: NotificationsRoute,
   SetupAdvancedRoute: SetupAdvancedRoute,
   AdminChatRoute: AdminChatRoute,
   AdminContributeSkillRoute: AdminContributeSkillRoute,
@@ -1306,6 +1326,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
+  MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,

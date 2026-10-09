@@ -132,7 +132,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
-from src.models.notifications import Notification
+from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -352,6 +352,7 @@ __all__ = [
     "MetricDefinition",
     "NewsTemplate",
     "Notification",
+    "NotificationInboxSeen",
     "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",

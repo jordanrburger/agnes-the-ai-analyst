@@ -540,7 +540,7 @@ def test_halted_wallet_replays_a_signed_purchase_without_resending(env, monkeypa
 
 def test_new_merchant_notice_names_the_origin_payee_and_first_agent(env, monkeypatch):
     from src.repositories import wallet_repo
-    from src.wallet.notices import deliver_pending
+    from src.wallet.notices import deliver_pending, render_notice
 
     session_id = _session()
     _mandate("ag_buyer", session_id)
@@ -553,10 +553,13 @@ def test_new_merchant_notice_names_the_origin_payee_and_first_agent(env, monkeyp
 
     new = [p for p in sent if p["kind"] == "merchant.new"]
     assert new
-    assert new[0]["title"] == "New Merchant paid"
-    assert MERCHANT_ORIGIN in new[0]["message"]
-    assert MERCHANT_PAY_TO.lower() in new[0]["message"].lower()
+    assert MERCHANT_ORIGIN in new[0]["title"]
+    assert new[0]["message"].startswith("New Merchant paid")
     assert "Buyer" in new[0]["message"]
+    notice = next(n for n in wallet_repo().list_notices() if n["kind"] == "merchant.new")
+    _, full = render_notice(notice["kind"], notice["payload"])
+    assert MERCHANT_ORIGIN in full
+    assert MERCHANT_PAY_TO.lower() in full.lower()
 
 
 def _kai_mcp_headers(session_id: str) -> dict:
