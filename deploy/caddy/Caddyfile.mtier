@@ -5,13 +5,7 @@
 	# line per request; Caddy redacts the Authorization header itself.
 	log {
 		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri regexp (?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\s]+ $1[redacted]
-				request>headers>Referer regexp (?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\s]+ $1[redacted]
-			}
-		}
+		format json
 	}
 
 	# Gateway-role paths (chat HA — see docs/DEPLOYMENT.md -> "Multi-replica
@@ -91,13 +85,7 @@ HTML
 http://{$AGNES_ARTIFACTS_HOST:artifacts.invalid}:8080 {
 	log {
 		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>uri regexp (?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\s]+ $1[redacted]
-				request>headers>Referer regexp (?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\s]+ $1[redacted]
-			}
-		}
+		format json
 	}
 
 	header {

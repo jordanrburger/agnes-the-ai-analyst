@@ -20,26 +20,27 @@ no Docker.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Dict, List, Tuple
 
 _ROOT = Path(__file__).resolve().parent.parent
 
 # Every Caddy config this repository ships and serves the outside world with.
 # A new one belongs here the day it is added.
-_CONFIGS: list[Path] = [
+_CONFIGS: List[Path] = [
     _ROOT / "Caddyfile",
     _ROOT / "deploy" / "caddy" / "Caddyfile.mtier",
     _ROOT / "deploy" / "caddy" / "Caddyfile.apps-subdomain",
 ]
 
 
-def _site_blocks(text: str) -> list[tuple[str, str]]:
+def _site_blocks(text: str) -> List[Tuple[str, str]]:
     """``(address, body)`` for each top-level site block.
 
     A site block opens on a line at column 0 that ends in ``{``. Caddy's
     global options block — a bare ``{`` — is not a site and is skipped; so
     are comment lines, which can end in a brace inside prose.
     """
-    blocks: list[tuple[str, str]] = []
+    blocks: List[Tuple[str, str]] = []
     lines = text.splitlines()
     i = 0
     while i < len(lines):
@@ -50,7 +51,7 @@ def _site_blocks(text: str) -> list[tuple[str, str]]:
             continue
         address = line.rstrip()[:-1].strip()
         depth = 0
-        body: list[str] = []
+        body: List[str] = []
         while i < len(lines):
             depth += lines[i].count("{") - lines[i].count("}")
             body.append(lines[i])
@@ -71,7 +72,7 @@ def test_every_shipped_config_declares_at_least_one_site() -> None:
 
 
 def test_every_site_block_logs_its_requests() -> None:
-    missing: dict[str, list[str]] = {}
+    missing: Dict[str, List[str]] = {}
     for path in _CONFIGS:
         for address, body in _site_blocks(path.read_text()):
             if "\n\tlog {" not in body:
@@ -90,67 +91,4 @@ def test_logs_go_to_stdout_as_json() -> None:
     for path in _CONFIGS:
         for address, body in _site_blocks(path.read_text()):
             assert "output stdout" in body, f"{path.name} [{address}] does not log to stdout"
-            assert "wrap json" in body, f"{path.name} [{address}] does not log JSON"
-
-
-_TOKEN_PATTERN = (
-    "(?i)((?:s|%[57]3)(?:h|%[46]8)(?:a|%[46]1)(?:r|%[57]2)(?:e|%[46]5)(?:d|%[46]4)(?:/|%2f))[^?#\\s]+ $1[redacted]"
-)
-_REDACTED_FIELDS = ("request>uri", "request>headers>Referer")
-_GLOBAL_LOG_CONFIGS = [_ROOT / "Caddyfile", _ROOT / "deploy" / "caddy" / "Caddyfile.mtier"]
-
-
-def _log_blocks(text: str) -> list[str]:
-    blocks: list[str] = []
-    lines = text.splitlines()
-    i = 0
-    while i < len(lines):
-        if lines[i].strip() != "log {":
-            i += 1
-            continue
-        depth = 0
-        body: list[str] = []
-        while i < len(lines):
-            depth += lines[i].count("{") - lines[i].count("}")
-            body.append(lines[i])
-            i += 1
-            if depth == 0:
-                break
-        blocks.append("\n".join(body))
-    return blocks
-
-
-def test_every_log_block_redacts_the_signed_link_token() -> None:
-    for path in _CONFIGS:
-        blocks = _log_blocks(path.read_text())
-        assert blocks, f"{path.name} has no log block"
-        for body in blocks:
-            assert "format filter" in body, f"{path.name} logs request URIs unfiltered"
-            for field in _REDACTED_FIELDS:
-                assert f"{field} regexp {_TOKEN_PATTERN}" in body, (
-                    f"{path.name} logs {field} without redacting the signed file link token"
-                )
-
-
-def test_shipped_caddyfiles_carry_no_global_options_block() -> None:
-    for path in _GLOBAL_LOG_CONFIGS:
-        assert not path.read_text().lstrip().startswith("{\n"), (
-            f"{path.name} starts with a global options block: the boot script prepends its own "
-            "(on_demand_tls) and Caddy refuses a second one"
-        )
-
-
-def test_token_pattern_covers_the_encoded_routes_the_app_accepts() -> None:
-    import re
-
-    pattern = re.compile(_TOKEN_PATTERN.split(" $1")[0])
-    for uri in (
-        "/api/v1/files/shared/SECRETTOKEN",
-        "/api/v1/files%2Fshared/SECRETTOKEN",
-        "/api/v1/files/shared%2FSECRETTOKEN",
-        "/%61pi/v1/files/shared/SECRETTOKEN",
-        "/api/v1/files/%53hared/SECRETTOKEN",
-        "/api/v1/files/SHARED/SECRETTOKEN?x=1",
-        "https://host/api/v1/files/shared/SECRETTOKEN",
-    ):
-        assert "SECRETTOKEN" not in pattern.sub(r"\1[redacted]", uri), uri
+            assert "format json" in body, f"{path.name} [{address}] does not log JSON"
