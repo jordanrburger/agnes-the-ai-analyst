@@ -1,5 +1,8 @@
 {
   "path": "/artifacts-filters",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Artifacts (search and filters)",

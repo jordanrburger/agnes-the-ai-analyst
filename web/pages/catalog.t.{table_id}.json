@@ -1,5 +1,8 @@
 {
   "path": "/catalog/t/{table_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

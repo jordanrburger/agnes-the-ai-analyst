@@ -1,5 +1,8 @@
 {
   "path": "/activity",
+  "status": {
+    "state": "jinja"
+  },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],

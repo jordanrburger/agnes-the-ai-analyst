@@ -1,5 +1,8 @@
 {
   "path": "/catalog/p/{slug}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

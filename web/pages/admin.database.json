@@ -1,5 +1,8 @@
 {
   "path": "/admin/database",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

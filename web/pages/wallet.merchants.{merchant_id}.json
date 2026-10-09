@@ -1,5 +1,8 @@
 {
   "path": "/wallet/merchants/{merchant_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet merchant",

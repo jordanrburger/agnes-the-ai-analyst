@@ -1,5 +1,8 @@
 {
   "path": "/admin/store/lint",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Store lint",

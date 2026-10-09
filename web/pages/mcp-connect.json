@@ -1,5 +1,8 @@
 {
   "path": "/mcp-connect",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

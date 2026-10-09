@@ -1,5 +1,8 @@
 {
   "path": "/admin/marketplaces",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

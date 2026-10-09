@@ -1,5 +1,8 @@
 {
   "path": "/admin/data-packages/{package_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Data package",

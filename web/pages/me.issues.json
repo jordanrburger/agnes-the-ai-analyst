@@ -1,5 +1,8 @@
 {
   "path": "/me/issues",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

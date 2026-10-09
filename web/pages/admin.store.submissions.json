@@ -1,5 +1,8 @@
 {
   "path": "/admin/store/submissions",
+  "status": {
+    "state": "staged"
+  },
   "route": {
     "spa": false,
     "title": "Submissions",

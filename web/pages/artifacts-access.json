@@ -1,5 +1,8 @@
 {
   "path": "/artifacts-access",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Request access",

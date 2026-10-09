@@ -1,5 +1,8 @@
 {
   "path": "/semantic-layer/{slug}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

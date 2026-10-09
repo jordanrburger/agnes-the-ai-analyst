@@ -1,5 +1,8 @@
 {
   "path": "/wallet/mandates/{mandate_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet mandate",

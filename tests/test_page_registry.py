@@ -101,3 +101,50 @@ def test_the_committed_registry_loads():
     assert len(routes_document()["routes"]) >= 57
     assert gate_document()["pages"]
     assert page_registry.PAGES_DIR.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        ({"state": "done"}, "state"),
+        ({"state": "blocked"}, "blocked"),
+        ({"state": "blocked", "blocked": "  "}, "blocked"),
+        ({"state": "building", "pr": "3132"}, "pr"),
+        ({"state": "flipped", "owner": "me"}, "owner"),
+    ],
+)
+def test_an_invalid_status_is_refused(tmp_path, status, message):
+    _write(tmp_path, {"path": "/a", "status": status})
+    with pytest.raises(ValueError, match=message):
+        load_fragments(tmp_path)
+
+
+def test_a_valid_status_loads(tmp_path):
+    _write(tmp_path, {"path": "/a", "status": {"state": "blocked", "pr": 12, "blocked": "Which tab is default?"}})
+    assert load_fragments(tmp_path)[0]["status"]["state"] == "blocked"
+
+
+def test_every_committed_page_carries_a_status():
+    for fragment in load_fragments():
+        if not fragment["path"].startswith("/_"):
+            assert "status" in fragment, (
+                f"{fragment['path']} has no status; give it one of {list(page_registry.STATES)}"
+            )
+
+
+def test_status_table_groups_pages_by_state():
+    from scripts.spa_status_table import render
+
+    table = render(
+        [
+            {"path": "/b", "route": {"spa": True}, "status": {"state": "flipped"}},
+            {"path": "/a", "route": {"spa": False}, "status": {"state": "jinja"}},
+            {"path": "/c", "route": {"spa": False}, "status": {"state": "blocked", "pr": 7, "blocked": "Why?"}},
+            {"path": "/untracked", "gate": {}},
+        ]
+    )
+    rows = [line for line in table.splitlines() if line.startswith("| `")]
+    assert [row.split("`")[1] for row in rows] == ["/c", "/a", "/b"]
+    assert "#7" in rows[0] and "Why?" in rows[0]
+    assert "/untracked" not in table
+    assert "flipped: 1" in table

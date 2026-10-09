@@ -1,5 +1,8 @@
 {
   "path": "/connections/{source_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Connection",

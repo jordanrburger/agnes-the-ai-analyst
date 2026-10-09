@@ -1,5 +1,8 @@
 {
   "path": "/admin/knowledge-digests",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Knowledge digests",

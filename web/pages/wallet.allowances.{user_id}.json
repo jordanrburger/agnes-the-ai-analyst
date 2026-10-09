@@ -1,5 +1,8 @@
 {
   "path": "/wallet/allowances/{user_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet person",

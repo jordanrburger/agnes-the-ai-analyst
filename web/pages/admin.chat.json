@@ -1,5 +1,8 @@
 {
   "path": "/admin/chat",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

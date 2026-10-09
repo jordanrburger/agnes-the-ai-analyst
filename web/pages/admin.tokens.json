@@ -1,5 +1,8 @@
 {
   "path": "/admin/tokens",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

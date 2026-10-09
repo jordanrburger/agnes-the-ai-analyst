@@ -1,5 +1,8 @@
 {
   "path": "/artifacts-preview",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Artifacts (new)",

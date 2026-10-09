@@ -1,5 +1,8 @@
 {
   "path": "/admin/studio",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

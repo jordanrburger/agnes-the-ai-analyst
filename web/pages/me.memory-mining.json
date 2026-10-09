@@ -1,5 +1,8 @@
 {
   "path": "/me/memory-mining",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

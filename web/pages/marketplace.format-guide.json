@@ -1,5 +1,8 @@
 {
   "path": "/marketplace/format-guide",
+  "status": {
+    "state": "jinja"
+  },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []

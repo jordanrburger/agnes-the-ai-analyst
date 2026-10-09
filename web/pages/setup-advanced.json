@@ -1,5 +1,8 @@
 {
   "path": "/setup-advanced",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

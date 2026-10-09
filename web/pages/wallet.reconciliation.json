@@ -1,5 +1,8 @@
 {
   "path": "/wallet/reconciliation",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet reconciliation",

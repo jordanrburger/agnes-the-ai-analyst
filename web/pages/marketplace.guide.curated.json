@@ -1,5 +1,8 @@
 {
   "path": "/marketplace/guide/curated",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

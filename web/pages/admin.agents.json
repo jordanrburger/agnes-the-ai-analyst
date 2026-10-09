@@ -1,5 +1,8 @@
 {
   "path": "/admin/agents",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Agents",

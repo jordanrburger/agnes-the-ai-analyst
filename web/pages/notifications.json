@@ -1,5 +1,8 @@
 {
   "path": "/notifications",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

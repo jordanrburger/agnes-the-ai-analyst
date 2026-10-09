@@ -1,5 +1,8 @@
 {
   "path": "/admin/mcp-sources/{source_id}",
+  "status": {
+    "state": "staged"
+  },
   "route": {
     "spa": false,
     "title": "MCP source",

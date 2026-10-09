@@ -1,5 +1,8 @@
 {
   "path": "/wallet/purchases/{purchase_id}",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet purchase",

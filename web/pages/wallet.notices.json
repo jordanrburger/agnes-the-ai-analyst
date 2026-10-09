@@ -1,5 +1,8 @@
 {
   "path": "/wallet/notices",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet notices",

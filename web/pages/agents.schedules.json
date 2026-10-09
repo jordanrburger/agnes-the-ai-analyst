@@ -1,5 +1,8 @@
 {
   "path": "/agents/schedules",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "legacy": false,

@@ -1,5 +1,8 @@
 {
   "path": "/wallet",
+  "status": {
+    "state": "flipped"
+  },
   "route": {
     "spa": true,
     "title": "Wallet",

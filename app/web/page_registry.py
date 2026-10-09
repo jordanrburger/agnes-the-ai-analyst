@@ -10,6 +10,8 @@ PAGES_DIR: Final = REPO_ROOT / "web" / "pages"
 GATE_CONFIG: Final = REPO_ROOT / "web" / "gates" / "config.json"
 FRAGMENT_KEYS: Final = frozenset({"path", "route", "gate", "mirror", "staged", "status"})
 _CONVERTER_RE: Final = re.compile(r"\{(\w+):\w+\}")
+STATES: Final = ("blocked", "building", "staged", "jinja", "flipped")
+_STATUS_KEYS: Final = frozenset({"state", "pr", "blocked"})
 
 
 def fragment_name(path: str) -> str:
@@ -38,8 +40,24 @@ def load_fragments(pages_dir: Path = PAGES_DIR) -> list[dict[str, Any]]:
         for key in FRAGMENT_KEYS - {"path"}:
             if key in data and not isinstance(data[key], dict):
                 raise ValueError(f"{file.name}: '{key}' must be an object")
+        if "status" in data:
+            _check_status(file.name, data["status"])
         fragments.append(data)
     return sorted(fragments, key=lambda f: _sort_key(f["path"]))
+
+
+def _check_status(name: str, status: dict[str, Any]) -> None:
+    unknown = sorted(set(status) - _STATUS_KEYS)
+    if unknown:
+        raise ValueError(f"{name}: unknown status field(s) {unknown}; status may carry {sorted(_STATUS_KEYS)}")
+    if status.get("state") not in STATES:
+        raise ValueError(f"{name}: status.state must be one of {list(STATES)}")
+    pr = status.get("pr")
+    if pr is not None and (type(pr) is not int or pr <= 0):
+        raise ValueError(f"{name}: status.pr must be a pull request number")
+    question = status.get("blocked")
+    if status["state"] == "blocked" and not (isinstance(question, str) and question.strip()):
+        raise ValueError(f"{name}: a blocked page names its open question in status.blocked")
 
 
 def routes_document(pages_dir: Path = PAGES_DIR) -> dict[str, Any]:
