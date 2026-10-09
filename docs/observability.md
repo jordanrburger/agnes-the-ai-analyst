@@ -688,8 +688,7 @@ when a reader sends a suggestion chip (props: `session_id`, `turn_id`, `text`,
 memory (props: `session_id`, `turn_id`, `text`, `source: memory`, `item_id`).
 The reader's own words are never recorded — only whether the chip text was
 edited before sending. Read them with `GET /api/admin/telemetry/next-actions`
-(`agnes admin telemetry next-actions`); the daily `next-action-mining` job turns
-the accepts into pending knowledge items. Both are Postgres-only (the signal
+(`agnes admin telemetry next-actions`). Both are Postgres-only (the signal
 keys on `turn_id`) and pruned by `retention.usage_events_days` like every
 usage event.
 

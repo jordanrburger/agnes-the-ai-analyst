@@ -2092,14 +2092,6 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
-def _run_next_action_mining(payload: dict) -> dict:
-    """``next-action-mining`` (spec 2026-09-16 §3) — lazy import, same
-    posture as ``_run_session_facets``."""
-    from app.worker.kinds_next_action_mining import run_next_action_mining
-
-    return run_next_action_mining(payload)
-
-
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a
@@ -2871,17 +2863,6 @@ def register_all_kinds() -> None:
         JobKind(
             name="client-session-projection",
             handler=_run_client_session_projection,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=300,
-        )
-    )
-    register_kind(
-        JobKind(
-            # spec 2026-09-16 §3: deterministic, no LLM; the handler no-ops on
-            # a DuckDB-backed instance, so registering unconditionally is safe.
-            name="next-action-mining",
-            handler=_run_next_action_mining,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

@@ -120,7 +120,6 @@ class TestRegisterAllKinds:
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",
-        "next-action-mining",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",

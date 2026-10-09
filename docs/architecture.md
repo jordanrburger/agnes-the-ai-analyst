@@ -726,9 +726,7 @@ chat draws under an answer are measured — sending one records a
 /api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
 knowledge item's *follow-ups* (typed catalog refs, `app/chat/
 next_actions_memory.py`) become a third, badged chip under an answer whose
-`sources` block cites one of them, and the daily `next-action-mining` worker
-job proposes new follow-ups into the review queue from what readers actually
-sent. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+`sources` block cites one of them. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
 
 ### Per-user session status stream
 

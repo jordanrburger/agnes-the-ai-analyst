@@ -73,16 +73,6 @@ def test_verification_dry_run_reports_disabled_under_v2(tmp_path, monkeypatch):
     extractor.extract_json.assert_not_called()
 
 
-def test_next_action_mining_does_not_write_legacy_items_under_v2(monkeypatch):
-    from app.worker import kinds_next_action_mining as mod
-
-    _memory_v2(monkeypatch, True)
-    monkeypatch.setattr(mod, "use_pg", lambda: True)
-    monkeypatch.setattr(mod, "usage_repo", _unreachable)
-    monkeypatch.setattr(mod, "knowledge_repo", _unreachable)
-    assert mod.run_next_action_mining({}) == {"skipped": "corporate_memory_v2"}
-
-
 @pytest.mark.parametrize("on", [True, False])
 def test_server_config_shows_the_legacy_section_only_while_v2_is_off(seeded_app, monkeypatch, on):
     _memory_v2(monkeypatch, on)
