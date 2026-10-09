@@ -192,7 +192,8 @@ need their own bump.
 ## Tests before push
 
 Run `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`
-before every push, plus `--lane impacted` or the test files you changed by path.
+before every push, plus `--lane impacted` or the test files you changed by path
+when you want the tests your diff touches.
 CI runs the smoke set and the impacted lane (or a stratified sample) on the PR
 and the full suite in the merge queue — running a broad suite
 locally too is what makes a merge cycle take hours, and the root `conftest.py`

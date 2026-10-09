@@ -24,7 +24,8 @@ PR descriptions and CHANGELOG stay English.
    when it pinned a detail, unless protected. Before claiming done, run the smoke lane — NOT a broad
    suite, which is CI's job on the PR and in the merge queue:
    `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`, plus
-   `--lane impacted` or the test files you changed by path. A broad local run (the fast lane, the
+   `--lane impacted` or the test files you changed by path when you want the
+   tests your diff touches. A broad local run (the fast lane, the
    whole suite, an impacted lane too broad to target) stops before collection;
    that stop is the answer, not an obstacle — push and let CI run it.
    `--broad-local` is only for reproducing a CI failure a narrower run will not show.

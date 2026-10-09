@@ -31,6 +31,7 @@ DOCS = "docs"
 IMPACTED = "impacted"
 SAMPLE = "sample"
 SAMPLE_TIME_SHARE = 0.30
+SAMPLE_MIN_SHARE = 0.15
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -282,17 +283,21 @@ def _sample_rank(head_sha: str, path: str) -> str:
 
 
 def sample_area(files: Iterable[str], weights: dict[str, float], head_sha: str) -> list[str]:
-    files = list(files)
-    target = SAMPLE_TIME_SHARE * sum(weights[path] for path in files)
+    ranked = sorted(files, key=lambda candidate: _sample_rank(head_sha, candidate))
+    total = sum(weights[path] for path in ranked)
+    target = SAMPLE_TIME_SHARE * total
     chosen: list[str] = []
     spent = 0.0
-    for path in sorted(files, key=lambda candidate: _sample_rank(head_sha, candidate)):
+    for path in ranked:
         if spent >= target:
             break
         if spent + weights[path] - target <= target - spent:
             chosen.append(path)
             spent += weights[path]
-    return chosen or [min(files, key=lambda path: (weights[path], _sample_rank(head_sha, path)))]
+    if spent < SAMPLE_MIN_SHARE * total or not chosen:
+        skipped = [path for path in ranked if path not in chosen]
+        chosen.append(min(skipped, key=lambda path: (weights[path], _sample_rank(head_sha, path))))
+    return chosen
 
 
 def stratified_sample(
@@ -314,16 +319,18 @@ def sample_scope(
     try:
         durations = json.loads((repo_dir / DURATIONS).read_text())
         sample, areas = stratified_sample(repo_dir, paths, head_sha, durations)
+        named, _ = select_for_paths(repo_dir, changed)
     except (OSError, ValueError, RuntimeError) as error:
         return FULL, [], f"{why}; the stratified sample failed: {error}"
     edited = [path for path in changed if is_test_path(path) and (repo_dir / path).is_file()]
-    tests = sorted({*sample, *edited, *smoke_tests(repo_dir)})
+    tests = sorted({*sample, *named, *edited, *smoke_tests(repo_dir)})
     share = recorded_time_share(repo_dir, set(tests))
     return (
         SAMPLE,
         tests,
         (
-            f"{why}; running a {SAMPLE_TIME_SHARE:.0%} sample of {len(areas)} areas plus the smoke set: "
+            f"{why}; running a {SAMPLE_TIME_SHARE:.0%} sample of {len(areas)} areas plus the smoke set "
+            f"and {len(named)} test files that name the changed paths: "
             f"{len(tests)} test files, ~{share:.0%} of the recorded runtime"
         ),
     )

@@ -9,7 +9,7 @@ touched three files paid for the full suite three or four times over. The
 dominant cost was never the assertions — it is that a test which creates a
 ``system.duckdb`` pays ~150 ms building the schema before its first line runs.
 
-``--lane fast`` is kept for reproducing CI failures. The fast lane keeps every test
+The fast lane keeps every test
 whose *recorded* runtime (setup + call + teardown, from ``.test_durations``) is
 below ``--lane-budget-ms``, which sits under that DuckDB-creation floor — so
 what survives is, by construction, the half of the suite that never builds a

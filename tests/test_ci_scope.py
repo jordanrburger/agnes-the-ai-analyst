@@ -11,10 +11,12 @@ from scripts.ci.ci_scope import (
     FULL,
     IMPACTED,
     SAMPLE,
+    SAMPLE_MIN_SHARE,
     decide,
     is_markdown_only_path,
     main,
     plan,
+    sample_area,
     string_literals,
     suite_groups,
 )
@@ -565,7 +567,7 @@ def _area_files(tests: list[str], area: str) -> list[str]:
     ("change", "billing", "users"),
     [
         ({"src/db.py": "SCHEMA = 2\n"}, 3, 3),
-        ({"config/users.yaml": "a: 1\n"}, 0, 3),
+        ({"config/users_limits.yaml": "a: 1\n"}, 0, 3),
         ({"migrations/versions/0001_x.py": "X = 1\n"}, 3, 3),
         ({"src/orders.py": "X = 2\n", "config/billing.yaml": "a: 1\n"}, 3, 0),
     ],
@@ -585,6 +587,28 @@ def test_a_sampled_diff_always_runs_the_test_files_it_changed(repo: Path, areas_
     scope, tests, _ = decide(repo, areas_base, head, impacted=True)
     assert scope == SAMPLE
     assert "tests/test_users_0.py" in tests
+
+
+def test_a_sampled_diff_runs_the_tests_of_other_areas_that_name_a_changed_file(repo: Path, areas_base: str) -> None:
+    start = _commit(repo, {"tests/test_admin_reads_config.py": 'PATH = "config/users.yaml"\n'}, "admin reads it")
+    head = _commit(repo, {"config/users.yaml": "a: 2\n"}, "config")
+    scope, tests, _ = decide(repo, start, head, impacted=True)
+    assert scope == SAMPLE
+    assert "tests/test_admin_reads_config.py" in tests
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[70.0, 30.0], [99.0, 1.0], [95.0, 1.0, 1.0, 1.0, 1.0, 1.0], [1.0] * 10, [5.0]],
+    ids=["two-files", "one-dominant", "dominant-and-tiny", "even", "single"],
+)
+@pytest.mark.parametrize("head", ["a" * 40, "b" * 40, "c" * 40])
+def test_an_area_sample_never_falls_far_below_its_share(weights: list[float], head: str) -> None:
+    files = [f"tests/test_area_{i}.py" for i in range(len(weights))]
+    weight_of = dict(zip(files, weights, strict=True))
+    chosen = sample_area(files, weight_of, head)
+    assert sum(weight_of[path] for path in chosen) >= SAMPLE_MIN_SHARE * sum(weights)
+    assert sample_area(files, weight_of, head) == chosen
 
 
 def test_an_empty_diff_on_a_pull_request_runs_the_smoke_set(repo: Path, impacted_base: str) -> None:
