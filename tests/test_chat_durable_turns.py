@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -1195,6 +1196,12 @@ def test_a_turn_that_was_never_submitted_is_not_executed_by_a_later_redelivery(t
         with pytest.raises(UserMessagePersistedButUndelivered):
             await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
         live.handle = real
+        stored = mgr._repo.list_recent_messages
+
+        def with_turn_ids(chat_id, limit=500):
+            return [replace(m, turn_id="t1") if m.role == "user" else m for m in stored(chat_id, limit=limit)]
+
+        mgr._repo.list_recent_messages = with_turn_ids
         with pytest.raises(TurnAlreadySettled):
             await mgr._durable.reserve(live, "t1", "u@x")
         await mgr._redeliver_pending_question(live)

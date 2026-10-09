@@ -6876,8 +6876,6 @@ function _fnv1a(str) {
  *  the renderer as `prefetched`, so the redraw never depends on a third request
  *  that could fail after the wipe and leave a blank panel where a perfectly
  *  good transcript had just been fetched (review on this change). */
-let _submitCounter = 0;
-
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
   const mark = _submitCounter;
@@ -7373,6 +7371,8 @@ function _scheduleQuiesceRetry(chatId, reason) {
     }
   }, delay);
 }
+
+let _submitCounter = 0;
 
 function applyTurnStateFrame(frame, attempt = 0) {
   const copy = TURN_OUTCOME_COPY[frame.outcome];
