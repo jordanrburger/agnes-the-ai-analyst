@@ -25,6 +25,8 @@
   const REACH_API = "/api/admin/groups/reach"; // distinct people a set of audiences reaches
   const MEMBER_SEARCH_API = "/api/admin/groups/member-search"; // which groups hold a matching person
   const OVERVIEW_API = "/api/admin/access-overview";
+  const SHARE_REQUESTS_API = "/api/admin/share-requests?status=pending&resource_type=agent&limit=500";
+  const SHARE_REQUESTS_PAGE = "/admin/agents/requests";
   const USERS_LIST_API = "/api/users";        // list + search + single user
   const ADMIN_USERS_API = "/api/admin/users"; // memberships + effective-access
   // Who is looking. Used only to withhold the view-as offer on the caller's
@@ -50,6 +52,7 @@
   const INVITE_DOMAINS = BOOT.invite_domains || [];
 
   let overview = null;   // {groups, grants, resources}
+  let pendingShares = [];
   let selectedGroup = null;
   //: "group" | "bundle" — which way the one list is read. Rides the URL so a
   //: link can hand someone the view that answers their question.
@@ -853,6 +856,79 @@
     return `<span class="ax-r__kd ds-kindtag" data-kind="${esc(k)}"${caveat}>${glyph}<span>${esc(kindWord(t))}</span></span>`;
   };
 
+  const alreadyHeld = (r) => ((overview && overview.grants) || []).some((g) =>
+    g.resource_type === "agent" && g.resource_id === r.resource_id && g.group_id === r.requested_group_id);
+  const stillWaiting = () => pendingShares.filter((r) => overview && !alreadyHeld(r) && itemOf("agent", r.resource_id));
+  const waitingForGroup = (gid) => stillWaiting().filter((r) => r.requested_group_id === gid);
+  const waitingForAgent = (aid) => stillWaiting().filter((r) => r.resource_id === aid);
+  const sharesWaiting = (n) => `${n} ${n === 1 ? "share" : "shares"} waiting`;
+  const waitingTag = (n) => (n
+    ? `<span class="ax-gs__wait">${sharesWaiting(n)}</span>`
+    : "");
+  const requestHref = (req) => `${SHARE_REQUESTS_PAGE}#request-${encodeURIComponent(req.id)}`;
+  const reviewLink = (req) => {
+    const target = overview && req.requested_group_id === everyoneGroupId()
+      ? "everyone" : req.requested_group_name;
+    return `<a class="ax-inherit" href="${requestHref(req)}" data-review-request="${esc(req.id)}"
+      data-review-agent="${esc(req.resource_id)}"
+      aria-label="${esc(`Review sharing ${req.resource_name} with ${target}`)}">Review →</a>`;
+  };
+  const waitingChip = (gid) => {
+    const n = waitingForGroup(gid).length;
+    return n
+      ? `<button type="button" class="ax-gs__wait" data-wait-jump="${esc(gid)}"
+          aria-label="${esc(sharesWaiting(n))}, show them">${n} waiting</button>`
+      : "";
+  };
+  const agoWords = (iso) => {
+    if (!iso) return "";
+    let str = String(iso).replace(" ", "T");
+    if (/T\d{2}:\d{2}/.test(str) && !/(Z|[+\-]\d{2}:?\d{2})$/.test(str)) str += "Z";
+    const t = new Date(str).getTime();
+    if (isNaN(t)) return "";
+    const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (min < 1) return "just now";
+    if (min < 60) return `${min} min ago`;
+    const hr = Math.round(min / 60);
+    if (hr < 24) return `${hr} ${hr === 1 ? "hour" : "hours"} ago`;
+    const day = Math.round(hr / 24);
+    if (day < 30) return `${day} ${day === 1 ? "day" : "days"} ago`;
+    return fmtDate(iso);
+  };
+  const askedLine = (req) => {
+    const who = esc(req.requested_by_name || req.requested_by_email);
+    const ago = agoWords(req.created_at);
+    return `Asked by ${who}${ago
+      ? ` · <span title="${esc(fmtDate(req.created_at))}">${esc(ago)}</span>` : ""}`;
+  };
+  async function loadPendingShares() {
+    let kept = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const seen = new Map();
+      let skip = 0;
+      let pages = 0;
+      let total = 0;
+      let failed = false;
+      try {
+        for (;;) {
+          const r = await fetch(`${SHARE_REQUESTS_API}&skip=${skip}`, { credentials: "include" });
+          if (!r.ok) { failed = true; break; }
+          const body = await r.json();
+          const page = Array.isArray(body && body.data) ? body.data : [];
+          total = (body && body.total) || 0;
+          pages++;
+          for (const row of page) seen.set(row.id, row);
+          skip += page.length;
+          if (!page.length || skip >= total) break;
+        }
+      } catch (_) { failed = true; }
+      if (failed) break;
+      kept = [...seen.values()];
+      if (pages === 1 && seen.size >= total) break;
+    }
+    pendingShares = kept;
+  }
+
   /* Who wrote this grant. Two writers, two shapes: the admin API records an
      email, the Library's owner-sharing path records a user id. Resolve both
      against the user list and fall back to whatever is stored — a raw value
@@ -928,6 +1004,8 @@
     }
     const holdsMatch = (g) => grantsFor(g.id).some((gr) =>
       (itemText.get(`${gr.resource_type}:${gr.resource_id}`) || "").includes(q));
+    const waitingMatch = (g) => waitingForGroup(g.id).some((r) =>
+      (itemText.get(`agent:${r.resource_id}`) || "").includes(q));
     const nameHit = (g) => hay(g).includes(q);
     /* …and the third question admins actually arrive with: "which groups is
        this person in?". The box has always PROMISED this — its placeholder
@@ -957,12 +1035,13 @@
        sense here — "show me the groups that hold something granted to
        everyone" — and it is what the count beside each option promises. */
     const kindHit = (g) => !anyFacetOn()
-      || grantsFor(g.id).some((x) => rowPassesFacets(x.resource_type, [x]));
+      || grantsFor(g.id).some((x) => rowPassesFacets(x.resource_type, [x]))
+      || waitingForGroup(g.id).some(() => rowPassesFacets("agent", []));
     /* The filter narrows the list it sits above, and in this view that list
        is GROUPS — so it shows the groups holding that kind, not just the
        rows inside a group somebody happens to have opened. Filtering rows
        nobody can see was the reason this control felt pointless here. */
-    const groups = (q ? all.filter((g) => nameHit(g) || holdsMatch(g) || memberHit(g)) : all).filter(kindHit);
+    const groups = (q ? all.filter((g) => nameHit(g) || holdsMatch(g) || waitingMatch(g) || memberHit(g)) : all).filter(kindHit);
     if (!groups.length) {
       // A miss says it is a miss. An admin sees every grant on the instance,
       // so "nothing matched" can never be a permission problem here — and
@@ -976,7 +1055,7 @@
     // "no such thing". The first match opens unless something already is.
     if (q && !groups.some((g) => g.id === selectedGroup)) {
       selectedGroup = groups[0].id;
-      resourceFilter = nameHit(groups[0]) ? "" : groupFilter.trim();
+      resourceFilter = nameHit(groups[0]) || (!holdsMatch(groups[0]) && waitingMatch(groups[0])) ? "" : groupFilter.trim();
     }
     paintCount(groups.length, all.length);
 
@@ -1032,10 +1111,13 @@
               <span class="ax-g__name">${esc(label)}</span>
               ${origin !== "custom" ? `<span class="ax-orig ax-orig--${esc(origin)}">${esc(origin.replace("_", " "))}</span>` : ""}
               <span class="ax-gs__reach">${esc(meta)}</span>
+              ${waitingChip(g.id)}
               ${q && !nameHit(g) ? `<span class="ax-gs__why">${
                 memberHit(g)
                   ? `matched ${esc(peopleFor(g).slice(0, 2).map((u) => u.name || u.email).join(", "))}`
-                  : "matched something it holds"}</span>` : ""}
+                  : !holdsMatch(g) && waitingMatch(g)
+                    ? "matched a waiting share"
+                    : "matched something it holds"}</span>` : ""}
             </span>
           </span>
           ${isEditable(g) ? `
@@ -1115,6 +1197,7 @@
               <span class="ax-g__name">Everyone</span>
               <span class="ax-orig ax-orig--system">audience</span>
               <span class="ax-gs__reach">every account · ${grants} granted</span>
+              ${waitingChip(cid)}
             </span>
             <span class="ax-gs__desc">Not a group — a scope. Anything here reaches every
               account, including anyone who joins later. Service accounts and Agnes's own
@@ -1579,12 +1662,12 @@
        `holdingHeadsRows`). */
     const setElsewhereRows = inSection("set_elsewhere");
     const setElsewhere = setElsewhereRows + inheritedLine;
-    const sectionLabel = (t, hint) =>
-      `<div class="ax-glist__label ax-gsect">${esc(t)}${
+    const sectionLabel = (t, hint, attrs = "") =>
+      `<div class="ax-glist__label ax-gsect"${attrs}>${esc(t)}${
         hint ? `<span class="ax-gsect__hint">${esc(hint)}</span>` : ""}</div>`;
     /* "Change here" is gone as a band. It sat BELOW the column header,
        which put a section heading inside the table it was meant to head,
-       and it named the section the "+ Add to this group" row already heads
+       and it named the section the "+ Grant access" row already heads
        — that row sits directly above the header, is the only thing on the
        page that writes a grant, and says what this section is by being
        there. "Set elsewhere" stays: it marks rows a revoke here cannot
@@ -1624,6 +1707,27 @@
       </div>`;
     }).join("");
 
+    const agentType = (overview.resources || []).find((t) => t.type_key === "agent")
+      || { type_key: "agent", type_display: "Agents" };
+    const waitingRows = waitingForGroup(selectedGroup)
+      .map((r) => `
+      <div class="ax-r ax-r--waiting" data-type="agent" data-rid="${esc(r.resource_id)}">
+        ${kindTag(agentType)}
+        <span class="ax-r__nm">${esc(r.resource_name)} <span class="ax-chip warn ax-chip--inline">Waiting</span>
+          <span class="ax-r__d">${askedLine(r)}</span>
+        </span>
+        <span class="ax-r__ctl"></span>
+        <span class="ax-r__rd ax-r__manage">${reviewLink(r)}</span>
+      </div>`).join("");
+
+    const waitingBlock = waitingRows
+      ? sectionLabel("Waiting for approval", scopeSelected
+          ? "Not granted yet. Each agent's owner asked to share it with every account."
+          : "Not granted yet. Each agent's owner asked to share it with this group.",
+          " data-waiting-block")
+        + waitingRows
+      : "";
+
     const sections = changeHere
       + (setElsewhere
         ? sectionLabel("Set elsewhere",
@@ -1645,7 +1749,7 @@
       <button type="button" class="ax-add" data-add-grant>
         <span class="ax-add__plus" aria-hidden="true">+</span>
         <span class="ax-add__body">
-          <span class="ax-add__label">${scopeSelected ? "Add for everyone" : "Add to this group"}</span>
+          <span class="ax-add__label">${scopeSelected ? "Add for everyone" : "Grant access"}</span>
         </span>
       </button>`;
 
@@ -1690,7 +1794,8 @@
        longer exists, and the "show everything" link beside it cleared a
        filter that was not set, which made it a no-op. Both are gone; the
        empty state now carries the action it is asking for. */
-    const table = sections ? `<div class="ax-table">${addRow}${colhd}${sections}</div>` : "";
+    const table = (sections || waitingBlock)
+      ? `<div class="ax-table">${waitingBlock}${addRow}${colhd}${sections}</div>` : "";
     const painted = table || (fq
       ? `<div class="ax-empty">Nothing matches “${esc(resourceFilter)}”.
          <button type="button" class="ax-linkbtn" data-clear-rfind>Show everything</button></div>`
@@ -1744,10 +1849,12 @@
      page has one way to refresh its model rather than five. */
   let _overviewFetchedAt = Date.now();
   async function refetchOverview() {
+    const pendingLoaded = loadPendingShares();
     try {
       const r = await fetch(OVERVIEW_API, { credentials: "include" });
       if (!r.ok) return false;
       overview = await r.json();
+      await pendingLoaded;
       _overviewFetchedAt = Date.now();
       return true;
     } catch (e) { return false; }
@@ -3161,6 +3268,34 @@
      reload. Cheap to skip on a quick alt-tab; the threshold is what keeps a
      busy admin's switching from becoming a request per glance. */
   const STALE_AFTER_MS = 30000;
+  document.addEventListener("click", (e) => {
+    const link = e.target instanceof Element ? e.target.closest("[data-review-request]") : null;
+    if (!link || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const island = document.querySelector('[data-agnes-island="share-request-review"]');
+    if (!island || island.dataset.ready !== "1") return;
+    e.preventDefault();
+    const host = link.closest("details[data-gs], details[data-bb]");
+    reviewFrom = host ? (host.hasAttribute("data-gs")
+      ? `details[data-gs="${cssEsc(host.getAttribute("data-gs"))}"] > summary`
+      : `details[data-bb="${cssEsc(host.getAttribute("data-bb"))}"] > summary`) : null;
+    document.dispatchEvent(new CustomEvent("agnes:share-request-open", {
+      detail: {
+        requestId: link.getAttribute("data-review-request"),
+        agentId: link.getAttribute("data-review-agent") || undefined,
+      },
+    }));
+  });
+  let reviewFrom = null;
+  document.addEventListener("agnes:share-requests-changed", async () => {
+    if (await refetchOverview()) await repaint();
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (active && active !== document.body && document.contains(active)) return;
+      const back = reviewFrom && document.querySelector(reviewFrom);
+      if (back) back.focus();
+    }, 0);
+  });
+
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState !== "visible") return;
     if (Date.now() - _overviewFetchedAt < STALE_AFTER_MS) return;
@@ -3444,12 +3579,35 @@
        that carry a decision under a wall of ids. So they come OUT of the
        list and collect behind one line at the foot, counted by kind. */
     const byName = (a, c) => String(itemName(a.i)).localeCompare(String(itemName(c.i)));
-    const nobody = rows.filter((r) => !r.held.length).sort(byName);
+    const waitsFirst = (r) => (r.t.type_key === "agent" && waitingForAgent(r.i.resource_id).length ? 0 : 1);
+    const nobody = rows.filter((r) => !r.held.length).sort((a, b) => waitsFirst(a) - waitsFirst(b) || byName(a, b));
     const held = rows.filter((r) => r.held.length).sort(byName);
 
     //: One row shape across both views. The columns differ (a group's list
     //: names things, a bundle's list names audiences) but the anatomy —
     //: label, subject, control, consequence — does not.
+    const waitingGroupRows = (r) => {
+      if (r.t.type_key !== "agent") return "";
+      const asks = waitingForAgent(r.i.resource_id);
+      if (!asks.length) return "";
+      const rows = asks.map((req) => {
+        const isEveryone = req.requested_group_id === everyoneGroupId();
+        const g = groupsById.get(req.requested_group_id);
+        const label = isEveryone ? "Everyone" : (g ? titleOf(g) : req.requested_group_name);
+        const detail = isEveryone
+          ? "every account, and anyone who joins"
+          : g ? memberLabel(g.member_count ?? 0) : "";
+        return `
+      <div class="ax-r ax-r--waiting" data-type="agent" data-rid="${esc(r.i.resource_id)}" data-gid="${esc(req.requested_group_id)}">
+        <span class="ax-r__nm ax-r__nm--g">${AgnesKindGlyph.groupTile()}<span title="${esc(label)}">${esc(label)}</span> <span class="ax-chip warn ax-chip--inline">Waiting</span></span>
+        <span class="ax-r__d">${detail ? `${esc(detail)}<span class="ax-r__sep"> · </span>` : ""}<span class="ax-r__who">${askedLine(req)}</span></span>
+        <span class="ax-r__ctl"></span>
+        <span class="ax-r__rd ax-r__manage">${reviewLink(req)}</span>
+      </div>`;
+      }).join("");
+      return `<div class="ax-glist__label ax-gsect">Waiting for approval<span class="ax-gsect__hint">Not granted yet. The owner asked to share it with these groups.</span></div>${rows}`;
+    };
+
     const groupRow = (r, grant) => {
       const tier = grant.requirement === "required" ? "required" : "available";
       const who = whoGranted(grant);
@@ -3552,6 +3710,7 @@
             <span class="ax-gs__line">
               <span class="ax-g__name">${esc(itemName(r.i))}</span>
               <span class="ax-gs__reach">${meta}</span>
+              ${r.t.type_key === "agent" ? waitingTag(waitingForAgent(r.i.resource_id).length) : ""}
             </span>
             ${r.i.description
               ? `<span class="ax-gs__desc">${esc(String(r.i.description).slice(0, 150))}</span>`
@@ -3570,7 +3729,10 @@
                change nothing, and nothing is offered. */
             const evGrant = r.held.find((g) => g.audience === "everyone");
             const tieredKind = TIERED.has(r.t.type_key);
-            if (evGrant && !tieredKind) return "";
+            if (evGrant && !tieredKind) {
+              const waiting = waitingGroupRows(r);
+              return waiting ? `<div class="ax-table">${waiting}</div>` : "";
+            }
             const evTier = evGrant ? ((evGrant.requirement || "available") === "required" ? WORDS.tier_automatic : WORDS.tier_optional) : "";
             const otherTier = evTier === WORDS.tier_automatic ? WORDS.tier_optional : WORDS.tier_automatic;
             const share = `
@@ -3619,6 +3781,7 @@
                         <span>Access tier <span class="ax-tip ax-colhd__key"><span class="ax-tip__btn" tabindex="0" role="img" aria-label="What Automatic and Optional mean" aria-describedby="ax-tierkey-body">i</span></span></span><span class="ax-colhd__u">Manage</span>
                       </div>
                       ${r.held.map((grant) => groupRow(r, grant)).join("")}
+                      ${waitingGroupRows(r)}
                     </div>`;
           })()}
         </div>
@@ -3647,7 +3810,7 @@
     // "2 data packages, 4 agents" — counted by kind, because "9 things" is
     // not a sentence anyone can act on.
     const tally = new Map();
-    for (const r of nobody) {
+    for (const r of [...nobody].sort(byName)) {
       const k = r.t.type_display;
       tally.set(k, (tally.get(k) || 0) + 1);
     }
@@ -3662,6 +3825,11 @@
             return `${n} ${esc(n === 1 ? word.replace(/s$/, "") : word)}`;
           }).join(", ")}.
           <span class="ax-nobody__hint">Authored, then never handed to anyone.</span>
+          ${(() => {
+            const n = nobody.filter((r) => r.t.type_key === "agent"
+              && waitingForAgent(r.i.resource_id).length).length;
+            return n ? `<span class="ax-gs__wait">${n} ${n === 1 ? "agent has" : "agents have"} a share waiting, listed first</span>` : "";
+          })()}
           <span class="ax-nobody__more">${nobodyOpen ? "Hide" : "Show them"}</span>
         </summary>
         <div>${nobodyOpen ? cappedRuns(nobody, "") : ""}</div>
@@ -4032,6 +4200,21 @@
       return;
     }
 
+    const waitJump = e.target.closest("[data-wait-jump]");
+    if (waitJump) {
+      e.preventDefault();
+      const gid = waitJump.dataset.waitJump;
+      if (selectedGroup !== gid) {
+        selectedGroup = gid;
+        rememberSelection(selectedGroup);
+        syncUrl({ push: true });
+        await repaint();
+      }
+      const block = document.querySelector(`[data-gsbody="${cssEsc(gid)}"] [data-waiting-block]`);
+      if (block && block.scrollIntoView) block.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+
     const nobodySum = e.target.closest("[data-nobody] > summary");
     if (nobodySum) {
       // Let <details> toggle natively; record which way, so the repaint after
@@ -4313,7 +4496,7 @@
       '<div class="ds-drawer__panel" role="dialog" aria-modal="true" aria-labelledby="pk-title">' +
       '  <div class="ds-drawer__head">' +
       '    <div class="ds-drawer__head-main">' +
-      '      <h2 class="ds-drawer__title" id="pk-title">Add to this group</h2>' +
+      '      <h2 class="ds-drawer__title" id="pk-title">Grant access</h2>' +
       '      <p class="ds-drawer__sub" data-pk="sub"></p>' +
       '    </div>' +
       '    <button type="button" class="ds-drawer__x" data-pk-close aria-label="Close">&times;</button>' +
@@ -5037,7 +5220,7 @@
     els.q.value = "";
     els.q.placeholder = "Search everything grantable…";
     els.root.querySelector("#pk-title").textContent =
-      scope === "everyone" ? "Add for everyone" : "Add to this group";
+      scope === "everyone" ? "Add for everyone" : "Grant access";
     // This picker offers every kind at once — tiered and untiered — so it
     // cannot promise the tier either. The row that lands says which it got.
     els.sub.textContent = scope === "everyone"
@@ -5896,6 +6079,7 @@
     : fn());
 
   bootWhenReady(async function boot() {
+    const pendingLoaded = loadPendingShares();
     try {
       const r = await fetch(OVERVIEW_API, { credentials: "include" });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -5976,6 +6160,9 @@
     }
     renderPick();
     await repaint();
+    pendingLoaded.then(() => {
+      if (pendingShares.length && viewMode !== "person") repaintView();
+    });
     /* A `?resource=` arrival has narrowed the list to one row; put that row
        where the reader is looking. Without this the journey from a "via
        Everyone →" link ends correctly and invisibly: Everyone selected, the

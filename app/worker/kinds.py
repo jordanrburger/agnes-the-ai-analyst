@@ -2050,6 +2050,12 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
+def _run_corporate_memory_improve(payload: dict) -> dict:
+    from app.worker.kinds_corporate_memory import run_corporate_memory_improve
+
+    return run_corporate_memory_improve(payload)
+
+
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a
@@ -2812,6 +2818,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="client-session-projection",
             handler=_run_client_session_projection,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="corporate-memory-improve",
+            handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,

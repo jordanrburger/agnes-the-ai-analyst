@@ -430,7 +430,7 @@ def _skipped(reason: str) -> dict:
     return {"status": "skipped", "reason": reason, "processed": 0}
 
 
-def _resolve_ai_config(model: str | None) -> dict | None:
+def resolve_ai_config(model: str | None) -> dict | None:
     """The ``ai:`` config to hand ``create_extractor_from_env_or_config``.
 
     Mirrors ``services/session_processors/facets.py::build_facets_processor``
@@ -486,7 +486,7 @@ def run_session_facets(payload: dict) -> dict:
 
     from connectors.llm import create_extractor_from_env_or_config
 
-    ai_config = _resolve_ai_config(cfg["model"])
+    ai_config = resolve_ai_config(cfg["model"])
     # Tolerated, not fatal. Reconciling late feedback reads and writes
     # Postgres and makes no model call at all, so an instance that has facet
     # rows and has since lost its provider credentials must still apply a new

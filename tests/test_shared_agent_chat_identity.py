@@ -212,7 +212,7 @@ class TestChatIdentity:
         src = CHAT_JS.read_text(encoding="utf-8")
         script = "\n".join(
             [
-                "let _agentsCache = []; let _runnableAgents = []; const paths = [];",
+                "let _agentsCache = []; let _runnableAgents = []; let _knownAgents = []; let _sharedAgentReachGen = 0; const paths = [];",
                 f"async function api(path) {{ paths.push(path); return {{ data: {json.dumps(AGENT_ROWS)} }}; }}",
                 _slice(src, "async function _refreshAgents()"),
                 _slice(src, "function _agentById(id)"),
@@ -220,7 +220,8 @@ class TestChatIdentity:
                 "  await _refreshAgents();",
                 "  const shared = _agentById('shr');",
                 "  console.log(JSON.stringify({ paths, picker: _agentsCache.map(a => a.id),",
-                "    shared: shared && shared.name, draft: _agentById('drf') }));",
+                "    shared: shared && shared.name, draft: (_agentById('drf') || {}).name,",
+                "    runnable: _runnableAgents.map(a => a.id) }));",
                 "})();",
             ]
         )
@@ -228,7 +229,9 @@ class TestChatIdentity:
         assert got["paths"] == ["/api/v1/agents?runnable=true"]
         assert got["picker"] == ["d", "own"]
         assert got["shared"] == "Pricing Desk"
-        assert got["draft"] is None
+        # a shared draft stays out of the picker lists but identity can find it
+        assert got["draft"] == "Half Built"
+        assert "drf" not in got["runnable"]
 
     def _hero(self, agent: dict | None) -> dict:
         src = CHAT_JS.read_text(encoding="utf-8")
@@ -244,6 +247,9 @@ class TestChatIdentity:
                 "const _paintReach = (_el, block) => calls.reach.push(block ? 'painted' : 'null');",
                 "const _paintSkills = (_el, data) => calls.skills.push(data);",
                 "const _syncAgentSelect = () => {};",
+                "const _paintSharedAgentLine = () => false;",
+                "const _paintTrustLine = () => {};",
+                "const _paintPausedComposer = () => {};",
                 "const AGENT_CANNOT_REACH_DATA = new Set();",
                 "const updateDashboardSuggestions = (_s, starters) => { calls.starters = starters.map(s => s.text); };",
                 _slice(src, "function _renderAgentHero("),

@@ -2,7 +2,9 @@ import { ESLint } from 'eslint'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import baseline from '../design-system-baseline.json'
-import manifest from '../spa-routes.json'
+import { routeRecords } from '../gates/lib/pageRegistry'
+
+const manifest = { routes: routeRecords() }
 
 const WEB = join(__dirname, '..')
 const NATIVE_ELEMENT_CEILING: Record<string, number> = {

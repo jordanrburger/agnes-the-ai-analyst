@@ -54,7 +54,7 @@ PR descriptions and CHANGELOG stay English.
    in docs, PRs and commits.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues.
-8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page with a `web/spa-routes.json` entry is React instead: compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (`web/mirrors.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
+8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page with a `route` record in its `web/pages/<page>.json` fragment is React instead: compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
 9. **On-prem parity.** The same code runs on the managed cloud fleet and on a
    customer's own infrastructure. Do not add a dependency on a cloud
    provider's own service (Secret Manager, a native GCS/S3/Blob client, a
@@ -80,6 +80,13 @@ PR descriptions and CHANGELOG stay English.
     next door, check it against `CLAUDE.md` and the paved-path table in
     `REVIEW.md` → *Paved paths*; a neighbour that breaks a rule is the thing
     to migrate, not the pattern to copy.
+13. **The C4 model follows the code.** Read the component you change in
+    `docs/c4/MODEL.md` (or `python3 scripts/c4.py show <id>`) first. A new
+    capability, a new call into another component, datastore or outside
+    system, a new process or a new outside system updates `docs/c4/` in the
+    same change (rules: `docs/c4/README.md`); then
+    `python3 scripts/c4.py generate` and commit the DSL with `MODEL.md` and
+    `DIAGRAMS.md`.
 
 ## Routing — load the matching playbook
 
@@ -98,7 +105,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
 sides for an existing pair) · migration (Alembic-only new / both ladders for
-an existing pair) · CHANGELOG fragment added? · tests run + result · next step.
+an existing pair) · CHANGELOG fragment added? · C4 model updated? · tests run + result · next step.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3
 freeze; go PG-only instead. If you could not keep an EXISTING pair in sync,

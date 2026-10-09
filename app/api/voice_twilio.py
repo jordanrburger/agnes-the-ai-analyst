@@ -300,13 +300,24 @@ def _gather(
     )
 
 
-def _gather_extension(ctx: _Ctx, *, started: int, seq: int, language: str, texts: tuple[str, ...]) -> str:
-    query: dict[str, str | int] = {"t": started, "g": seq, "p": int(bool(texts))}
+def _gather_extension(
+    ctx: _Ctx, *, started: int, seq: int, language: str, texts: tuple[str, ...], reprompted: bool = True
+) -> str:
+    query: dict[str, str | int] = {"t": started, "g": seq, "p": int(reprompted)}
     return _gather(ctx, EXTENSION_PATH, query, language, texts, num_digits=EXTENSION_DIGITS)
 
 
-def _gather_pin(ctx: _Ctx, *, agent_id: str, started: int, seq: int, language: str, texts: tuple[str, ...]) -> str:
-    query: dict[str, str | int] = {"agent": agent_id, "t": started, "g": seq, "p": int(bool(texts))}
+def _gather_pin(
+    ctx: _Ctx,
+    *,
+    agent_id: str,
+    started: int,
+    seq: int,
+    language: str,
+    texts: tuple[str, ...],
+    reprompted: bool = True,
+) -> str:
+    query: dict[str, str | int] = {"agent": agent_id, "t": started, "g": seq, "p": int(reprompted)}
     return _gather(ctx, PIN_PATH, query, language, texts, finish_on_key="#")
 
 
@@ -359,7 +370,18 @@ def _pin_gate(
             reason=reason,
             language=language,
         )
-    twiml = _gather_pin(ctx, agent_id=str(agent["id"]), started=started, seq=seq, language=language, texts=texts)
+    reprompted = bool(texts)
+    if not texts:
+        texts = (_text("pin_prompt", language),)
+    twiml = _gather_pin(
+        ctx,
+        agent_id=str(agent["id"]),
+        started=started,
+        seq=seq,
+        language=language,
+        texts=texts,
+        reprompted=reprompted,
+    )
     return _Outcome(twiml, "pin_requested")
 
 
@@ -381,7 +403,10 @@ def _switchboard(ctx: _Ctx) -> _Outcome:
     now = datetime.now(UTC)
     if extension_limit_reached(ctx.call_sid, caller, now):
         return _Outcome(_goodbye("too_many_codes", language), "too_many_codes", user_id=user_id)
-    twiml = _gather_extension(ctx, started=int(now.timestamp()), seq=1, language=language, texts=())
+    prompt = (_text("switchboard_prompt", language),)
+    twiml = _gather_extension(
+        ctx, started=int(now.timestamp()), seq=1, language=language, texts=prompt, reprompted=False
+    )
     return _Outcome(twiml, "switchboard", user_id=user_id)
 
 

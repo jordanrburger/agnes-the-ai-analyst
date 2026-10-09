@@ -77,7 +77,7 @@ def test_corp_memory_review_period_still_marked_not_wired(seeded_app):
     token = seeded_app["admin_token"]
     r = c.get("/api/admin/server-config", headers=_auth(token))
     fields = r.json()["known_fields"]["corporate_memory"]
-    assert "#1971" in fields["review_period_months"]["hint"]
+    assert "Not yet wired" in fields["review_period_months"]["hint"]
 
 
 def test_corp_memory_extraction_model_is_the_only_extraction_field(seeded_app):

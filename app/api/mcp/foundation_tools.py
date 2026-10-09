@@ -6904,7 +6904,7 @@ def register_foundation_tools(
         Args:
             kind:            Registered job kind (e.g. "data-refresh",
                              "marketplaces-sync", "session-collector",
-                             "corporate-memory", "jira-refresh").
+                             "jira-refresh").
             payload:         Job-specific payload dict. Defaults to empty.
             idempotency_key: Dedup key — if a queued/running job already has
                              this key, that job is returned unchanged instead

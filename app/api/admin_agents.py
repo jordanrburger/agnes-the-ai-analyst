@@ -41,7 +41,13 @@ from pydantic import BaseModel
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
 from app.resource_types import ResourceType
-from app.services.admin_agents_inventory import AdminAgentsInventory, build_inventory
+from app.services.agent_share_preview import SharePreview, build_share_preview
+from app.services.admin_agents_inventory import (
+    AdminAgentsInventory,
+    AgentShareHistory,
+    build_inventory,
+    build_share_history,
+)
 from src.agent_tool_preflight import ToolsetOut, resolve_agent_toolset
 from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, agents_repo, resource_grants_repo, users_repo
@@ -62,6 +68,45 @@ def admin_list_agents(user: dict = Depends(require_admin)) -> Dict[str, Any]:
     """Every agent on the instance, whoever owns it, with its owner's state,
     reach, sharing and live token count — the inventory /admin/agents renders."""
     return build_inventory()
+
+
+@router.get("/{agent_id}/sharing-history", response_model=AgentShareHistory)
+def admin_agent_sharing_history(agent_id: str, user: dict = Depends(require_admin)) -> Dict[str, Any]:
+    """Who asked to share this agent with which group, who approved, declined
+    or removed it, and why — newest first. Backs the agent panel on
+    /admin/agents."""
+    if agents_repo().get_by_id(agent_id) is None:
+        raise HTTPException(status_code=404, detail="agent_not_found")
+    return build_share_history(agent_id)
+
+
+@router.get("/{agent_id}/share-preview", response_model=SharePreview)
+def admin_agent_share_preview(
+    agent_id: str,
+    group_id: str = Query(..., min_length=1),
+    show_all: bool = Query(False, alias="all", description="List every row of an open-ended area, not the first 50."),
+    user: dict = Depends(require_admin),
+) -> Dict[str, Any]:
+    """What an admin approves by letting one group use this agent: the data
+    packages, collections, memory domains, skills and connections the group
+    would reach through the owner's access, with what is inside them, what
+    the group already holds, and what acts as the owner or can change data.
+    `group_id` is a group id, or the Everyone carrier / `everyone` sentinel."""
+    from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
+    from src.repositories import user_groups_repo
+
+    agent = agents_repo().get_by_id(agent_id)
+    if not agent or agent.get("deleted_at") is not None:
+        raise HTTPException(status_code=404, detail="agent_not_found")
+    is_everyone = group_id == EVERYONE_TARGET_ID or group_id == carrier_group_id()
+    if is_everyone:
+        group_name = EVERYONE_TARGET_LABEL
+    else:
+        group = user_groups_repo().get(group_id)
+        if not group:
+            raise HTTPException(status_code=404, detail="group_not_found")
+        group_name = group.get("name") or group_id
+    return build_share_preview(agent, group_id, group_name, is_everyone, show_all)
 
 
 def _load_live_agent(agent_id: str) -> Dict[str, Any]:

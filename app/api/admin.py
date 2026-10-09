@@ -3388,7 +3388,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 90,
             "hint": (
                 "How many days to keep web_journey_samples rows (client-measured "
-                "web-chat journey timings, #2951) before the daily retention-prune "
+                "web-chat journey timings) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
             ),
@@ -4477,8 +4477,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "row, curation is /admin/marketplaces, and verification has its own "
                 "store.verification_enabled — so the hub was a landing page for "
                 "links the column already carries. Hides UI only: the store APIs "
-                "and /api/admin/share-requests* keep serving, so a queued agent "
-                "share stays decidable by API."
+                "and /api/admin/share-requests* keep serving, and a queued agent "
+                "share is decided on /admin/agents either way."
             ),
         },
         "claude_http_mcp": {
@@ -4519,7 +4519,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_reports_enabled", False),
             "hint": (
                 'The "Report a problem" rail/user-menu entry, its dialog, '
-                "/me/issues and /admin/issues (TCRD-396). OFF by default: the "
+                "/me/issues and /admin/issues. OFF by default: the "
                 "feature shipped ahead of an agreed support channel and reached "
                 "every instance with no way to withhold it. Also requires a "
                 "Postgres-backed instance (issue_reports/issue_comments are a "
@@ -4561,7 +4561,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "allow_query_param_token", False),
             "hint": (
                 "Accept an MCP access token in the `?token=` query string as "
-                "well as the Authorization header. OFF by default (#1656 audit "
+                "well as the Authorization header. OFF by default (audit "
                 "follow-up) — a URL travels through proxy logs, browser history "
                 "and Referer headers (CWE-598). Turn it on only for a client "
                 "that genuinely cannot set the Authorization header; every "
@@ -4612,7 +4612,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Enforce the scheme/literal-IP half of the url policy every time an "
                 "http/sse MCP source is dialed with a credential, not only when it is "
-                "configured (#1216). On by default. A source listed as would_refuse in "
+                "configured. On by default. A source listed as would_refuse in "
                 "the url_policy_verdict column of the MCP source list fails at call "
                 "time; fix its url. Private, loopback and hostname urls are not "
                 "affected. Turning this off restores the unenforced behaviour."
@@ -5308,7 +5308,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "optional channel at all (admin_curated's voting is a "
                 "feedback signal for admins, not a distribution trigger); "
                 "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced (#1573) at "
+                "who has personally upvoted it. Enforced at "
                 "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
                 "writes, and the sync-manifest md5 — all three call the same "
                 "predicate (select_distributable_items in app/api/memory.py)."
@@ -5340,7 +5340,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 6,
             "hint": (
                 "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired (#1971) — no scheduled "
+                "re-review (months). Not yet wired — no scheduled "
                 "job reads this value or moves items to an expired state "
                 "yet; real item expiry is a standalone future feature."
             ),
@@ -7349,7 +7349,7 @@ class RegisterTableRequest(BaseModel):
             "Only applies to source_type='bigquery'. When set, overrides "
             "the legacy bucket+source_table path construction. Use this "
             "to register a table whose BQ dataset name differs from the "
-            "Agnes ``bucket`` label (issue #343)."
+            "Agnes ``bucket`` label."
         ),
     )
     # v74 (#607) — distribution flag decoupled from query_mode. When true the
@@ -8135,7 +8135,7 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     if "*" in (req.source_table or "") or "*" in (req.bucket or ""):
         raise HTTPException(
             status_code=400,
-            detail="bigquery: wildcard / sharded tables are not supported (see #108 M3+)",
+            detail="bigquery: wildcard / sharded tables are not supported",
         )
     # Strict identifier on the DuckDB view name. CRITICAL: validate the RAW
     # name (the value that ``register_table`` actually persists to

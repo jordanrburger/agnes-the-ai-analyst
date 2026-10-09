@@ -110,9 +110,19 @@ def test_the_owner_reads_the_tools_by_slug(seeded_app):
 
 def test_an_engine_that_is_not_checked_says_so(seeded_app, monkeypatch):
     env = _seed(seeded_app)
-    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "other")
     body = env["client"].get(f"/api/v1/agents/{env['slug']}/tools", headers=env["owner"]).json()
     assert body["check"] == "not_supported" and body["tools"] == []
+
+
+def test_the_docker_engine_reports_its_real_tools_and_that_every_one_asks_approval(seeded_app, monkeypatch):
+    env = _seed(seeded_app)
+    monkeypatch.setattr("src.agent_tool_preflight.current_engine", lambda: "docker")
+    body = env["client"].get(f"/api/v1/agents/{env['slug']}/tools", headers=env["owner"]).json()
+    assert body["check"] == "ok" and body["engine"] == "docker"
+    assert [(t["tool_id"], t["status"], t["asks_approval"]) for t in body["tools"]] == [
+        (env["tool_id"], "available", True)
+    ]
 
 
 def test_an_unknown_surface_is_refused(seeded_app):

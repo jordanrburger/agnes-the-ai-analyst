@@ -119,6 +119,7 @@ class TestRegisterAllKinds:
         "artifacts-refresh",
         "session-facets",
         "client-session-projection",
+        "corporate-memory-improve",
         "support-sync",
         "session-topics-assign",
         "session-topics-fit",

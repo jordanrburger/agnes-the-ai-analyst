@@ -556,6 +556,19 @@ def _session_facets_schedule(corpus: str) -> "str | None":
     return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
 
 
+def _corporate_memory_improve_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-improve row")
+        return None
+    return _seconds_to_schedule(3600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted on DuckDB).
@@ -879,6 +892,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-facets": {
         "kind": "session-facets",
         "idempotency_key": "session-facets",
+    },
+    "corporate-memory-improve": {
+        "kind": "corporate-memory-improve",
+        "idempotency_key": "corporate-memory-improve",
     },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
@@ -1378,6 +1395,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-facets"],
+            )
+        )
+
+    improve_sched = _corporate_memory_improve_schedule()
+    if improve_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-improve",
+                improve_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-improve"],
             )
         )
 

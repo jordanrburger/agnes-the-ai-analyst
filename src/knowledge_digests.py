@@ -228,6 +228,7 @@ def run_digest_pass() -> Dict[str, Any]:
     """
     from app.instance_config import get_value
 
+    pass_start = time.monotonic()
     summary: Dict[str, Any] = {"generated": [], "skipped": [], "stale": [], "errors": []}
     repo = _repo()
     digests = repo.list()
@@ -268,8 +269,12 @@ def run_digest_pass() -> Dict[str, Any]:
     timeout_seconds = get_value("digests", "llm", "timeout_seconds", default=_DEFAULT_TIMEOUT_SECONDS)
     max_tokens = get_value("digests", "llm", "max_tokens", default=_DEFAULT_MAX_TOKENS)
 
-    pass_start = time.monotonic()
     generations_this_pass = 0
+
+    def pass_budget_left() -> float | None:
+        if not timeout_seconds:
+            return None
+        return timeout_seconds - (time.monotonic() - pass_start)
 
     for d in needs_generation:
         slug = d.get("slug") or d["id"]
@@ -280,7 +285,8 @@ def run_digest_pass() -> Dict[str, Any]:
                 summary["stale"].append({"slug": slug, "reason": reason})
                 continue
 
-            if timeout_seconds and (time.monotonic() - pass_start) > timeout_seconds:
+            remaining = pass_budget_left()
+            if remaining is not None and remaining <= 0:
                 reason = "deferred: pass deadline exceeded"
                 repo.mark_stale(d["id"], reason=reason)
                 summary["stale"].append({"slug": slug, "reason": reason})
@@ -288,6 +294,12 @@ def run_digest_pass() -> Dict[str, Any]:
 
             fp = fingerprints[d["id"]]
             prompt = _build_prompt(d)
+            remaining = pass_budget_left()
+            if remaining is not None and remaining <= 0:
+                reason = "deferred: pass deadline exceeded"
+                repo.mark_stale(d["id"], reason=reason)
+                summary["stale"].append({"slug": slug, "reason": reason})
+                continue
             generations_this_pass += 1
             from src.observability.llm_context import llm_context
 
@@ -297,6 +309,7 @@ def run_digest_pass() -> Dict[str, Any]:
                     max_tokens=max_tokens,
                     json_schema=_JSON_SCHEMA,
                     schema_name="knowledge_digest",
+                    timeout_s=remaining,
                 )
             markdown = (result or {}).get("markdown") or ""
             if not markdown.strip():

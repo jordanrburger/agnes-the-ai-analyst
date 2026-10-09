@@ -155,6 +155,8 @@ function _syncFoldCommentNote() {}
 function api() { return Promise.resolve({ skills: [{ name: "agnes" }, { name: "x402" }], commands: [] }); }
 function startNewChatFromGesture() { calls.push("NEW_CHAT"); }
 async function submitUserMessage(t) { calls.push("SUBMIT:" + t); }
+function _selectedAgent() { return null; }
+function _agentPaused() { return false; }
 function state() {
   return {
     value: ta.value,

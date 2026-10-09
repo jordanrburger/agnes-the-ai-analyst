@@ -67,7 +67,7 @@ test.describe('structure: React page matches its Jinja mirror', () => {
   // non-zero. One always-present, explicitly-skipped placeholder keeps that invocation green
   // until the first route flips.
   if (pairs.length === 0) {
-    test('no spa:true route in web/spa-routes.json yet', () => {
+    test('no spa:true route in web/pages yet', () => {
       test.skip(
         true,
         'nothing has been flipped to React — see web/gates/parity.spec.ts for the same guard',
@@ -81,7 +81,7 @@ test.describe('structure: React page matches its Jinja mirror', () => {
     }) => {
       expect(
         entry,
-        `${route.path} is spa:true but not in web/gates/pages.json — run scripts/list_web_routes.py --write`,
+        `${route.path} is spa:true but has no gate record in web/pages — run scripts/list_web_routes.py --write`,
       ).toBeDefined()
       test.skip(Boolean(entry!.skip), entry!.skip)
 

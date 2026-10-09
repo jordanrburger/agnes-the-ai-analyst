@@ -1,0 +1,11 @@
+{
+  "path": "/first-time-setup",
+  "status": {
+    "state": "jinja"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "The setup wizard renders only on an instance with zero users; LOCAL_DEV_MODE=1 seeds the dev admin at startup, so it always redirects to /login. Unblocked only by a gate server with no dev user — which is what makes every other page renderable."
+  }
+}
