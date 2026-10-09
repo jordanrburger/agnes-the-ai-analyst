@@ -1514,14 +1514,14 @@ async def create_grant(
     if not fresh:
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
     if rt == ResourceType.AGENT:
-        try:
-            granted_group = fresh.get("group_id") or group_id
-            if not approve_pending_for_grant(
-                rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
-            ):
+        granted_group = fresh.get("group_id") or group_id
+        if not approve_pending_for_grant(
+            rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
+        ):
+            try:
                 record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
-        except Exception:
-            logger.warning("access: could not close the share request for agent %s", payload.resource_id, exc_info=True)
+            except Exception:
+                logger.warning("access: could not record the share event for agent %s", payload.resource_id, exc_info=True)
     return _grant_to_response(fresh)
 
 

@@ -33,6 +33,8 @@ from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
+_PENDING_PAGE = 500
+
 
 class AdminAgentReach(BaseModel):
     kind: Literal["all", "narrowed"]
@@ -398,7 +400,14 @@ def build_inventory() -> Dict[str, Any]:
             owner_by_agent = {str(r["id"]): r.get("owner_user_id") for r in raw_rows}
             sr_repo = share_requests_repo()
             pending_total = sr_repo.count_pending_for_live_resources("agent")
-            pending_rows, _ = sr_repo.list_for_admin(status=["pending"], resource_type="agent", limit=500)
+            pending_rows: list[dict[str, Any]] = []
+            while True:
+                page, _ = sr_repo.list_for_admin(
+                    status=["pending"], resource_type="agent", limit=_PENDING_PAGE, skip=len(pending_rows)
+                )
+                pending_rows.extend(page)
+                if len(page) < _PENDING_PAGE:
+                    break
             granted_pairs = {
                 (agent_id, share["group_id"]) for agent_id, shares in grants_by_agent.items() for share in shares
             }

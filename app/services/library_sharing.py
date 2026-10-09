@@ -503,13 +503,28 @@ def approve_pending_for_grant(
     row = repo.get_pending(resource_type, resource_id, group_id)
     if row is None:
         return False
+    from app.api.share_requests_admin import _stale_reason
+
+    if _stale_reason(row):
+        declined = repo.decide(
+            row["id"],
+            status="rejected",
+            decided_by=actor_id,
+            note="Closed automatically: the request no longer applied when access was granted",
+        )
+        if declined is not None:
+            _audit_request_closed(actor_id, "share_request.rejected", declined, via=via)
+        return False
     decided = repo.decide(row["id"], status="approved", decided_by=actor_id)
     if decided is None:
         return False
     _audit_request_closed(actor_id, "share_request.approved", decided, via=via)
     from app.services.agent_share_notify import notify_decision
 
-    notify_decision(decided)
+    try:
+        notify_decision(decided)
+    except Exception:
+        logger.warning("share request %s approved but the notification failed", decided["id"], exc_info=True)
     return True
 
 

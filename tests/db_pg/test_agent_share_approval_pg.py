@@ -1298,3 +1298,58 @@ def test_owner_single_agent_get_and_put_keep_the_sharing_summary(tmp_path, monke
     assert saved["card"]["sharing"]["pending"] == ["c6-group"]
     grantee = client.get(f"/api/v1/agents/{agent_id}", headers=_auth(admin_token)).json()
     assert grantee["card"].get("sharing", {}) is not None
+
+
+def test_access_page_grant_does_not_approve_a_stale_request(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import user_group_members_repo
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    user_group_members_repo().remove_member("owner1", env["group_id"])
+
+    granted = client.post(
+        "/api/admin/grants",
+        json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+        headers=_auth(admin_token),
+    )
+    assert granted.status_code in (200, 201), granted.text
+
+    history = client.get(
+        f"/api/admin/share-requests?resource_type=agent&resource_id={agent_id}", headers=_auth(admin_token)
+    ).json()["data"]
+    assert [h["status"] for h in history] == ["rejected"]
+    assert "approved" not in [h["status"] for h in history]
+
+
+def test_access_page_grant_surfaces_a_failure_to_close_the_request(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr("app.api.share_requests_admin._stale_reason", _boom)
+    with pytest.raises(RuntimeError, match="db down"):
+        client.post(
+            "/api/admin/grants",
+            json={"group_id": env["group_id"], "resource_type": "agent", "resource_id": agent_id},
+            headers=_auth(admin_token),
+        )
+    pending = client.get("/api/admin/share-requests?status=pending", headers=_auth(admin_token)).json()
+    assert len(pending["data"]) == 1
+
+
+def test_inventory_lists_every_pending_request_beyond_one_page(tmp_path, monkeypatch, pg_engine):
+    import app.services.admin_agents_inventory as inv
+
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    env = _make_owner_and_group()
+    agent_id = _queue_request(client, env, env["group_id"])
+    other_id = _queue_request(client, env, env["group_id"])
+    monkeypatch.setattr(inv, "_PENDING_PAGE", 1)
+    inventory = client.get("/api/admin/agents", headers=_auth(admin_token)).json()
+    listed = {s["request_id"] for r in inventory["rows"] for s in r["pending_shares"]}
+    assert len(listed) == 2 == inventory["pending_total"]
+    assert {agent_id, other_id} == {r["id"] for r in inventory["rows"] if r["pending_shares"]}

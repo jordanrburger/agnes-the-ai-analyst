@@ -212,6 +212,7 @@ export function RequestReview({
   const gone = item ? ownerIsGone(item.row) : false
   const data = preview.data
   const listData = fullPreview?.data ?? data
+  const unverified = !gone && data?.severity === 'blocked'
   const severity: Severity | null = gone
     ? 'blocked'
     : (data?.severity ?? item?.request.severity ?? null)
@@ -246,6 +247,14 @@ export function RequestReview({
           <small>The agent can’t answer anyone until someone takes it over. Decline it.</small>
         </div>
       </div>
+    ) : unverified ? (
+      <div className="rd-block" data-testid="review-unverified">
+        <UserX aria-hidden />
+        <div>
+          <b>Couldn’t check what this agent can reach.</b>
+          <small>Try again in a moment. It can’t be approved until it has been checked.</small>
+        </div>
+      </div>
     ) : null
     const theirs = listData && !everyone ? alreadyTheirs(listData) : []
     const unchecked = listData ? uncheckedItems(listData) : []
@@ -254,7 +263,7 @@ export function RequestReview({
     body = (
       <>
         {blockBox ?? lowBox ?? <ApprovalLines lines={summaryLines(item, data)} people={item} />}
-        {!gone && <ApprovalScope owner={owner} />}
+        {!gone && !unverified && <ApprovalScope owner={owner} />}
         {preview.isPending && !lowBox && !gone && (
           <div className="rd-wait">
             <StateView state="loading" message="Loading what it can use…" />
@@ -266,7 +275,7 @@ export function RequestReview({
             The details couldn’t be loaded, so this is the short version.
           </div>
         )}
-        {data && !lowBox && !gone && (
+        {data && !lowBox && !gone && !unverified && (
           <NewList
             key={item.request.request_id}
             preview={data}
@@ -395,7 +404,7 @@ export function RequestReview({
               >
                 Decline…
               </Button>
-              {!gone && (
+              {!gone && !unverified && (
                 <Button
                   type="button"
                   variant="primary"
