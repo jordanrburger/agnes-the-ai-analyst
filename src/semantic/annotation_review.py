@@ -80,6 +80,16 @@ def _checked_text(op: str, text: Any, document_json: dict) -> str:
     return cleaned
 
 
+def volatile_counts_for(payload: dict[str, Any], text: Any) -> list[dict]:
+    from src.repositories import semantic_model_repo
+
+    row = semantic_model_repo().get(str(payload.get("model_id") or "")) or {}
+    document = row.get("document_json")
+    cleaned = " ".join(str(text or "").split())
+    nouns = nouns_from_document(document if isinstance(document, dict) else {})
+    return [c.to_dict() for c in find_volatile_counts(cleaned, nouns)]
+
+
 def _dry_run(document_json: dict, address: Address, op: str, text: str) -> None:
     try:
         write_text(copy.deepcopy(document_json), address, op, text)

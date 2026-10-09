@@ -628,3 +628,19 @@ def test_a_misspelled_retire_field_is_rejected_and_the_item_stays_active(api):
     response = api["client"].post(f"/api/memory/items/{item_id}/retire", json={"notes": "x"}, headers=api["admin"])
     assert response.status_code == 422, response.text
     assert memory_items_repo().get(item_id)["status"] == "active"
+
+
+def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    proposal = api["propose"]()
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+    c = api["client"]
+    one = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"])
+    assert (one.status_code, one.json()["detail"]["error"]) == (403, "not_a_curator")
+    listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["curator"])
+    assert (listed.status_code, listed.json()["detail"]["error"]) == (403, "not_a_curator")
+    assert c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
+        "proposals"
+    ][0]["id"] == proposal["id"]

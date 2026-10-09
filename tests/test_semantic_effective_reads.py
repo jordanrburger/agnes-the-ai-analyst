@@ -16,6 +16,7 @@ RAW_READERS: dict[tuple[str, str], str] = {
     ("app/web/semantic_layer_view.py", "projected_metric_ids"): "metric ids only; annotations never change names",
     ("src/semantic/annotation_review.py", "_source_owned_model"): "checks the stored row exists, is valid and is owned by a source",
     ("src/semantic/annotation_review.py", "decide_locked"): "an annotation's base is the source's own text, never the effective text",
+    ("src/semantic/annotation_review.py", "volatile_counts_for"): "re-derives the volatile-count check decide_locked ran on the stored document",
     ("src/semantic/cache_render.py", "render_semantic_cache"): "receives rows its callers made effective",
     ("src/semantic/coverage.py", "_metrics_missing_relationships"): "health check over the document's structure, not its text",
     ("src/semantic/projection.py", "_sibling_column_claims"): "prune scoping over stored documents",

@@ -1045,6 +1045,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An approved proposal retired a semantic annotation.",
     ),
+    "semantic_finding.submit": AuditEvent(
+        "semantic_finding.submit",
+        "mutation",
+        "An admin submitted a semantic-layer finding as an improvement proposal.",
+    ),
+    "semantic_finding.reject": AuditEvent(
+        "semantic_finding.reject",
+        "mutation",
+        "A reviewer rejected a semantic-layer finding; no annotation changed.",
+    ),
+    "semantic_annotations.browse": AuditEvent(
+        "semantic_annotations.browse",
+        "read",
+        "An admin listed or opened semantic annotations, with the source text each was drafted against.",
+    ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
         "mutation",
