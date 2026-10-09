@@ -92,7 +92,7 @@ def _open(access_repo, key=None, renew=None):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=key or uuid.uuid4().hex,
         fingerprint=_fingerprint(renew),
         amount_atomic=USD,

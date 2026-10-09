@@ -246,7 +246,7 @@ def _access_purchase(env, body):
     cred, _ = wallet_access_repo().open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="owner1",
+        manager_user_id="owner1",
         idempotency_key=uuid.uuid4().hex,
         fingerprint=uuid.uuid4().hex,
         amount_atomic=USD,
