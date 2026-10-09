@@ -181,3 +181,26 @@ def test_shared_spend_counts_against_the_owners_allowance(repo, shared, account)
             sa.text("SELECT COALESCE(sum(amount_atomic), 0) FROM wallet_purchases WHERE funding_user_id = 'u1'")
         ).scalar_one()
     assert used == 250_000
+
+
+class FailingSign:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def mark_signed(self, *args, **kwargs):
+        raise RuntimeError("deadlock detected")
+
+
+def test_a_failing_mark_signed_releases_the_reservation(repo, shared, account):
+    service = _service(repo, FakeMerchant(), account)
+    service._repo_override = FailingSign(repo)
+    with pytest.raises(RuntimeError):
+        asyncio.run(service.purchase(_spender_of(), _request()))
+    with repo._engine.connect() as conn:
+        row = conn.execute(
+            sa.text("SELECT state, refusal FROM wallet_purchases WHERE spent_by_user_id = 'u2'")
+        ).one()
+    assert (row.state, row.refusal) == ("released", "sign_failed")

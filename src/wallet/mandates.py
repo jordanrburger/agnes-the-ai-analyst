@@ -122,7 +122,11 @@ def _resolve_spender_user(ref: str) -> dict:
 
 
 def validate_spenders(
-    funding_user: dict, agent_id: str, session_id: str | None, refs: list[tuple[str, str]]
+    funding_user: dict,
+    agent_id: str,
+    session_id: str | None,
+    refs: list[tuple[str, str]],
+    held: frozenset[tuple[str, str]] = frozenset(),
 ) -> list[tuple[str, str]]:
     from src.repositories import user_groups_repo
     from src.wallet.runnable import can_run_agent
@@ -141,12 +145,18 @@ def validate_spenders(
     for kind, ident in refs:
         if kind not in SPENDER_TYPES:
             raise MandateRefused("invalid_spender", 422, "a spender is a user or a group")
+        if (kind, ident) in held:
+            resolved.add((kind, ident))
+            continue
         if kind == "group":
             if user_groups_repo().get(ident) is None:
                 raise MandateRefused("spender_group_not_found", 422, "no group matches a spender entry")
             resolved.add(("group", ident))
             continue
         person = _resolve_spender_user(ident)
+        if ("user", person["id"]) in held:
+            resolved.add(("user", person["id"]))
+            continue
         if person["id"] == funding_user["id"]:
             raise MandateRefused("spender_is_owner", 422, "the owner already spends from their own budget")
         if not bool(person.get("active", True)) or not can_run_agent(person["id"], agent_id):
@@ -334,11 +344,12 @@ def update_mandate_for(
     if status != "active":
         raise MandateRefused("mandate_not_active", 409, f"the mandate is {status}")
     now = datetime.now(UTC)
+    held = frozenset((row["principal_type"], row["principal_id"]) for row in repo.spenders_of(mandate_id))
     try:
         resolved_spenders = (
             None
             if spenders is None
-            else validate_spenders(funding_user, current["agent_id"], current["session_id"], spenders)
+            else validate_spenders(funding_user, current["agent_id"], current["session_id"], spenders, held)
         )
         values = _edited_values(current, changes, now)
         if not values and resolved_spenders is None:
@@ -350,7 +361,6 @@ def update_mandate_for(
     widening = _is_widening(current, values)
     adds_spender = False
     if resolved_spenders is not None:
-        held = {(row["principal_type"], row["principal_id"]) for row in repo.spenders_of(mandate_id)}
         adds_spender = bool(set(resolved_spenders) - held)
     if widening or adds_spender:
         _check_authority(funding_user, current["agent_id"])

@@ -500,7 +500,7 @@ def create_mandate(body: MandateCreateBody, user: dict = Depends(require_human_c
         )
     except MandateRefused as exc:
         raise _refusal(exc) from None
-    view = mandate_view(row)
+    view = with_spenders([mandate_view(row)])[0]
     log_safe(
         user_id=user["id"],
         action="wallet.mandate.create",
@@ -513,9 +513,10 @@ def create_mandate(body: MandateCreateBody, user: dict = Depends(require_human_c
             "period": row["period"],
             "expires_at": row["expires_at"].isoformat(),
             "per_purchase_cap_usd": view["per_purchase_cap_usd"],
+            "spenders": sorted(f"{x['type']}:{x['id']}" for x in view["spenders"]),
         },
     )
-    return with_spenders([view])[0]
+    return view
 
 
 def _mandate_changes(body: MandateUpdateBody) -> dict:

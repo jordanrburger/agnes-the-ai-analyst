@@ -19,7 +19,7 @@ from src.net.ssrf_safe_client import SSRFRejected, build_async_client
 from src.wallet import access_adapters
 from src.wallet.access_network import credential_scope
 from src.wallet.chain import ChainUnavailable
-from src.wallet.funding import FundingDecision, resolve_funding
+from src.wallet.funding import NO_FUNDING, FundingDecision, resolve_funding
 from src.wallet.limits import ReservationSettings, first_violation, month_bounds, per_purchase_checks
 from src.wallet.merchants import canonical_origin, check_payee, manifest_facts
 from src.wallet.networks import BASE_SEPOLIA, Network, network_for
@@ -63,6 +63,7 @@ STRIPPED_HEADERS = frozenset(
 )
 MERCHANT_NOTICE_RECIPIENTS = {"grant": "wallet"}
 SIGNING_UNAVAILABLE = "signing_unavailable"
+SIGN_FAILED = "sign_failed"
 SWITCHED_NOTICE = (
     "Your own Spending Mandate for this agent has expired or was revoked; this purchase was paid from"
     " {payer}'s shared budget."
@@ -83,6 +84,7 @@ class Spender:
     agent_id: str
     session_id: str | None
     spender_user_id: str
+    funding: FundingDecision | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -558,9 +560,12 @@ class WalletService:
             raise WalletRefused(Refusal.wallet_frozen)
         if wallet["scan_halted_reason"]:
             raise WalletRefused(Refusal.wallet_halted)
-        decision = await asyncio.to_thread(
-            resolve_funding, repo, spender.agent_id, spender.session_id, spender.spender_user_id, started
-        )
+        if spender.funding is not None:
+            decision = await asyncio.to_thread(self._pinned_decision, repo, spender, started)
+        else:
+            decision = await asyncio.to_thread(
+                resolve_funding, repo, spender.agent_id, spender.session_id, spender.spender_user_id, started
+            )
         mandate = decision.mandate
         if mandate is None:
             raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
@@ -671,6 +676,21 @@ class WalletService:
                 repo, client, row, prepared, header, valid_before, _merchant_view(merchant), access
             )
             return replace(delivered, funding=funding)
+
+    @staticmethod
+    def _pinned_decision(repo: Any, spender: Spender, now: datetime) -> FundingDecision:
+        pinned = spender.funding
+        assert pinned is not None and pinned.mandate is not None
+        fresh = repo.get_mandate(pinned.mandate["id"])
+        if (
+            fresh is None
+            or fresh["status"] != "active"
+            or fresh["expires_at"] <= now
+            or fresh["agent_id"] != spender.agent_id
+            or fresh["funding_user_id"] != pinned.payer_user_id
+        ):
+            return NO_FUNDING
+        return replace(pinned, mandate=fresh)
 
     async def _require_runnable(self, spender: Spender) -> None:
         from src.wallet.runnable import can_run_agent
@@ -836,11 +856,21 @@ class WalletService:
             "header_name": header[0],
             "header_value": header[1],
         }
-        ok = await asyncio.to_thread(
-            lambda: repo.mark_signed(
-                row["id"], signer.address, authorization, auth.nonce, valid_before, now=self._clock(), **access_fence
+        try:
+            ok = await asyncio.to_thread(
+                lambda: repo.mark_signed(
+                    row["id"],
+                    signer.address,
+                    authorization,
+                    auth.nonce,
+                    valid_before,
+                    now=self._clock(),
+                    **access_fence,
+                )
             )
-        )
+        except Exception:
+            await asyncio.to_thread(repo.mark_released, row["id"], SIGN_FAILED)
+            raise
         if not ok:
             return None
         return header, valid_before

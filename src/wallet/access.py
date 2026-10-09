@@ -27,7 +27,15 @@ from src.wallet.access_provision import (
 )
 from src.wallet.funding import FundingDecision, resolve_funding
 from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
-from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint, funding_view
+from src.wallet.service import (
+    SWITCHED_NOTICE,
+    PurchaseQuote,
+    PurchaseRequest,
+    Spender,
+    access_fingerprint,
+    funding_view,
+    stored_funding_view,
+)
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 if TYPE_CHECKING:
@@ -137,6 +145,7 @@ def _open(
     amount_atomic: int,
     fingerprint: str,
     payer_user_id: str,
+    mandate_id: str | None,
 ) -> tuple[dict[str, Any], bool]:
     try:
         return wallet_access_repo().open_operation(
@@ -144,6 +153,7 @@ def _open(
             buying_agent_id=spender.agent_id,
             manager_user_id=spender.spender_user_id,
             payer_user_id=payer_user_id,
+            mandate_id=mandate_id,
             spent_by_user_id=spender.spender_user_id,
             idempotency_key=req.idempotency_key,
             fingerprint=fingerprint,
@@ -234,6 +244,7 @@ def _build_view(
         tools=[tool.exposed_name for tool in adapter.tools],
         mutating_tools=[tool.exposed_name for tool in adapter.tools if tool.mutating],
         is_manager=is_manager(access, caller),
+        funding=None,
     )
 
 
@@ -294,9 +305,12 @@ async def buy_access(
         group_ids=spec.group_ids,
     )
     payer_user_id = decision.payer_user_id if decision is not None else spender.spender_user_id
+    mandate_id = decision.mandate["id"] if decision is not None and decision.mandate else None
     credential, created = await asyncio.to_thread(
-        _open, adapter, spender, req, spec, amount_atomic, fingerprint, str(payer_user_id)
+        _open, adapter, spender, req, spec, amount_atomic, fingerprint, str(payer_user_id), mandate_id
     )
+    if decision is not None:
+        spender = replace(spender, funding=decision)
     if not created:
         return await _replay(credential, caller, service, inner), False
     token = credential["operation_token"]
@@ -322,8 +336,21 @@ async def buy_access(
     if decision is not None:
         from app.api.wallet_refs import FundingView
 
-        view = view.model_copy(update={"funding": FundingView(**funding_view(decision, wallet_repo()))})
+        stored = await asyncio.to_thread(_stored_funding, credential["id"], decision)
+        view = view.model_copy(update={"funding": FundingView(**stored)})
     return view, True
+
+
+def _stored_funding(credential_id: str, decision: FundingDecision) -> dict[str, Any]:
+    repo = wallet_repo()
+    purchase = repo.purchase_for_credential(credential_id)
+    if purchase is None:
+        return funding_view(decision, repo)
+    view = stored_funding_view(purchase, repo)
+    if view["source"] == "shared" and decision.switched_from is not None:
+        view["switched_from"] = decision.switched_from
+        view["notice"] = SWITCHED_NOTICE.format(payer=view.get("payer_name") or "the agent owner")
+    return view
 
 
 def _copy_usable(credential: dict[str, Any], now: datetime) -> bool:

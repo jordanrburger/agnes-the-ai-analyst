@@ -550,6 +550,19 @@ def _apply_spender_diff(
 def _shared_spend_refusal(conn: Connection, mandate: dict[str, Any], spender_id: str, payer_id: str) -> Refusal | None:
     if mandate["session_id"] is not None:
         return Refusal.no_active_mandate
+    listed = _spender_pairs(conn, mandate["id"])
+    if ("user", spender_id) not in listed:
+        groups = [ident for kind, ident in listed if kind == "group"]
+        if not groups:
+            return Refusal.no_active_mandate
+        member = conn.execute(
+            sa.text(
+                "SELECT 1 FROM user_group_members WHERE user_id = :u AND group_id = ANY(:groups) LIMIT 1 FOR SHARE"
+            ),
+            {"u": spender_id, "groups": groups},
+        ).first()
+        if member is None:
+            return Refusal.no_active_mandate
     active = conn.execute(
         sa.text("SELECT id FROM users WHERE id IN :ids AND active ORDER BY id FOR SHARE").bindparams(
             sa.bindparam("ids", expanding=True)
@@ -563,17 +576,7 @@ def _shared_spend_refusal(conn: Connection, mandate: dict[str, Any], spender_id:
     ).first()
     if agent is None or agent.deleted_at is not None or agent.owner_user_id != payer_id:
         return Refusal.no_active_mandate
-    listed = _spender_pairs(conn, mandate["id"])
-    if ("user", spender_id) in listed:
-        return None
-    groups = [ident for kind, ident in listed if kind == "group"]
-    if not groups:
-        return Refusal.no_active_mandate
-    member = conn.execute(
-        sa.text("SELECT 1 FROM user_group_members WHERE user_id = :u AND group_id = ANY(:groups) LIMIT 1 FOR SHARE"),
-        {"u": spender_id, "groups": groups},
-    ).first()
-    return None if member is not None else Refusal.no_active_mandate
+    return None
 
 
 _OPEN_PURCHASES_SQL = (

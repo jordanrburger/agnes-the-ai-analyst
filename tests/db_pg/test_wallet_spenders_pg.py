@@ -207,6 +207,21 @@ def test_a_failure_inside_the_edit_leaves_terms_spenders_and_revision_unchanged(
     assert people.spenders_of(mandate["id"]) == []
 
 
+def test_removing_one_spender_succeeds_after_another_lost_access(people, wallet, monkeypatch):
+    from src.wallet.mandates import update_mandate_for
+
+    mandate = _setup(people, wallet)
+    _share(people, mandate, [("user", "u2"), ("user", "u3")])
+    monkeypatch.setattr("src.wallet.runnable.can_run_agent", lambda user_id, agent_id: user_id != "u3")
+    monkeypatch.setattr("src.repositories.wallet_repo", lambda: people)
+    monkeypatch.setattr("src.wallet.mandates._agent_owner_id", lambda agent_id: "u1")
+    owner = {"id": "u1", "email": "u1@example.com"}
+    revision = people.get_mandate(mandate["id"])["revision"]
+    updated = update_mandate_for(owner, mandate["id"], revision, {}, [("user", "u3")])
+    assert updated["revision"] == revision + 1
+    assert [s["principal_id"] for s in people.spenders_of(mandate["id"])] == ["u3"]
+
+
 def test_an_unchanged_spender_set_without_terms_is_no_change(people, wallet):
     from src.repositories.wallet_pg import MandateNoChange
 
@@ -233,6 +248,66 @@ def test_a_membership_deletion_in_flight_makes_the_sign_wait_and_then_refuse(peo
     thread.join(30)
     assert outcome == [False]
     assert _released(people, row) == ("released", "no_active_mandate")
+
+
+def test_user_deletion_and_a_sign_in_flight_take_their_locks_in_one_order(people, wallet, merchant):
+    from src.repositories.users_pg import UsersPgRepository
+
+    mandate = _setup(people, wallet)
+    _share(people, mandate, [("group", "g1")])
+    row = _reserve_as(people, wallet, mandate, merchant)
+    holder = people._engine.connect()
+    tx = holder.begin()
+    holder.execute(
+        sa.text("SELECT 1 FROM user_group_members WHERE user_id = 'u2' AND group_id = 'g1' FOR SHARE")
+    ).all()
+    errors: list[BaseException] = []
+
+    def delete() -> None:
+        try:
+            UsersPgRepository(people._engine).delete("u2")
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=delete)
+    thread.start()
+    _wait_until_blocked(people._engine)
+    holder.execute(sa.text("SELECT 1 FROM users WHERE id IN ('u1', 'u2') ORDER BY id FOR SHARE")).all()
+    tx.commit()
+    holder.close()
+    thread.join(30)
+    assert errors == []
+    assert _sign(people, row) is False
+    assert _released(people, row) == ("released", "no_active_mandate")
+
+
+def test_a_sign_racing_the_real_user_deletion_never_deadlocks_or_strands_the_reservation(people, wallet, merchant):
+    from src.repositories.users_pg import UsersPgRepository
+
+    mandate = _setup(people, wallet)
+    _share(people, mandate, [("group", "g1")])
+    row = _reserve_as(people, wallet, mandate, merchant)
+    results: list[object] = []
+
+    def sign() -> None:
+        try:
+            results.append(_sign(people, row))
+        except BaseException as exc:
+            results.append(exc)
+
+    def delete() -> None:
+        try:
+            UsersPgRepository(people._engine).delete("u2")
+        except BaseException as exc:
+            results.append(exc)
+
+    threads = [threading.Thread(target=sign), threading.Thread(target=delete)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    assert all(not isinstance(r, BaseException) for r in results), results
+    assert _state(people, row["id"]).state in ("signed", "released")
 
 
 def test_a_sign_in_flight_makes_the_membership_deletion_wait(people, wallet, merchant):

@@ -598,3 +598,61 @@ def test_access_bought_from_a_shared_budget_belongs_to_the_spender_and_records_t
         "u2",
         standing["id"],
     )
+
+
+def test_access_purchase_never_switches_payer_when_the_own_mandate_lapses_between_the_steps(
+    repo, access_repo, account, world, monkeypatch
+):
+    from src.wallet.service import WalletService
+
+    with repo._engine.begin() as conn:
+        for uid in ("u1", "u2"):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name, active) VALUES (:i, :e, :n, TRUE)"),
+                {"i": uid, "e": f"{uid}@example.com", "n": f"Name {uid}"},
+            )
+        conn.execute(
+            sa.text("INSERT INTO agents (id, owner_user_id, name, slug) VALUES ('a1', 'u1', 'Agent', 'agent')")
+        )
+    standing = _mandate(repo, world["wallet"], None)
+    repo.update_mandate(
+        standing["id"],
+        funding_user_id="u1",
+        expected_revision=1,
+        values={},
+        now=datetime.now(UTC),
+        widening=False,
+        spenders=[("user", "u2")],
+    )
+    repo.upsert_allowance("u2", 10 * USD, 100 * USD, False, "admin")
+    own = repo.create_mandate(
+        wallet_id=world["wallet"]["id"],
+        funding_user_id="u2",
+        agent_id="a1",
+        session_id=None,
+        task="own",
+        amount_atomic=5 * USD,
+        period="none",
+        per_purchase_cap_atomic=None,
+        expires_at=datetime.now(UTC) + timedelta(days=1),
+    )
+    monkeypatch.setattr("src.wallet.runnable.can_run_agent", lambda user_id, agent_id: True)
+
+    class RevokeBeforePurchase(WalletService):
+        async def purchase(self, spender, req, capture=None):
+            if not req.quote_only:
+                repo.revoke_mandate(own["id"], "u2")
+            return await super().purchase(spender, req, capture)
+
+    caller = _caller(user_id="u2", funding="u2", session_id="s9")
+    before = _counts(repo)
+
+    code = _refused(lambda: _buy(_service(repo, account, cls=RevokeBeforePurchase), caller=caller))
+
+    assert code is Refusal.no_active_mandate
+    with repo._engine.connect() as conn:
+        owner_rows = conn.execute(
+            sa.text("SELECT count(*) FROM wallet_purchases WHERE funding_user_id = 'u1'")
+        ).scalar_one()
+    assert owner_rows == 0
+    assert _counts(repo)["wallet_purchases"] == before["wallet_purchases"]

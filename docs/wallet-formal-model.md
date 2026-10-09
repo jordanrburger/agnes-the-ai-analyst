@@ -147,6 +147,14 @@ reverted.
 - Wallets sharing an address (a re-used retired key) and the per-sibling
   journaling of chain events; scan halts, chain-id mismatch, reorgs and
   `AuthorizationCanceled`.
+- The user and group-membership row locks of `reserve_purchase` and `mark_signed`
+  for a shared purchase: the model has the single `listed` bit and no lock for them,
+  so `NoLockCycle` does not cover them. Their order (memberships, then users, then
+  the agent row, after the wallet, allowance and mandate locks) follows the actual
+  writer `users_pg.delete` (memberships, then the user) and is pinned by a PG test
+  that runs the real deletion writer against a sign, not by TLC. A failure of
+  `mark_signed` (a deadlock abort included) releases the reservation with
+  `sign_failed`.
 - Several funding users, several merchants and same-origin merchant rows (the
   merchant lock is one lock).
 - Purchase-row locks: every write to `wallet_purchases` is a single

@@ -69,7 +69,8 @@ purchase is then refused before it is signed.
 
 Authority is checked again at reservation and at signing. At `mark_signed`, in
 the signing transaction, the mandate row is locked `FOR UPDATE` (which orders
-every list edit), the payer and spender rows are locked `FOR SHARE` and must be
+every list edit), the spender's membership rows, then the payer and spender user rows, are locked
+`FOR SHARE` (the order of `users_pg.delete`: memberships, then the user) and the users must be
 active, the payer must still own the agent, and a group entry needs a
 `user_group_members` row for the spender read `FOR SHARE`; every membership
 writer is a `DELETE`, which conflicts with that lock, so a removal committed
