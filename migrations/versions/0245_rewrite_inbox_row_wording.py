@@ -1,7 +1,7 @@
 """Inbox: rewrite rows written as one sentence into the name-plus-event shape.
 
-Revision ID: 0237_rewrite_inbox_row_wording
-Revises: 0236_notification_inbox_seen
+Revision ID: 0245_rewrite_inbox_row_wording
+Revises: 0244_notification_inbox_seen
 Create Date: 2026-10-08
 """
 
@@ -14,8 +14,8 @@ from datetime import date, datetime
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0237_rewrite_inbox_row_wording"
-down_revision: str | Sequence[str] | None = "0236_notification_inbox_seen"
+revision: str = "0245_rewrite_inbox_row_wording"
+down_revision: str | Sequence[str] | None = "0244_notification_inbox_seen"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
