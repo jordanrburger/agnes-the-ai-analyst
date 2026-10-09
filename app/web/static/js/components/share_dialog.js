@@ -1,38 +1,3 @@
-/* =====================================================================
- * share_dialog.js — the ONE owner-facing sharing dialog.
- *
- * Groups come from GET /api/sharing/groups (the caller's memberships +
- * Everyone); the current state from GET /api/sharing/{type}/{id}; saving
- * is one idempotent PUT of the desired group set. The server preserves
- * grants to groups the caller can't share into, so an owner can never
- * revoke an admin's grant from here.
- *
- * Layout: a search to ADD a group on top, then "Who can use it" — only the
- * groups that have it, are waiting for approval, were declined, or are
- * about to be added — each with its own status and actions (Remove,
- * Withdraw, Ask again, Dismiss, Undo). Nothing changes until Save, and the
- * footer says what Save will do. A list of every group as checkboxes read
- * as a form to fill in and did not scale past a dozen groups.
- *
- * Two ways in:
- *
- *   1. Declarative — any element carrying `data-share-open` plus
- *      `data-share-type` / `data-share-id` / `data-share-title` opens the
- *      dialog on click. When that element is a visibility badge
- *      (`.detail-vis`, `.lib-vis`) it is re-rendered from the saved state,
- *      so the badge the caller clicked IS both the control and the
- *      read-out.
- *
- *   2. Programmatic — window.openShareDialog({resourceType, resourceId,
- *      title, note, onSaved}). `onSaved(state, trigger)` opts out of the
- *      default badge refresh, which is what the Library table needs: a
- *      row carries more sharing-derived state than its badge (the sort
- *      label, the ownership facet) and owns updating all of it.
- *
- * The dialog markup is built once, lazily, and appended to <body>; there
- * is no per-page copy to keep in sync. Chrome lives in
- * css/share_dialog.css.
- * ===================================================================== */
 (function () {
   'use strict';
 
@@ -56,7 +21,7 @@
   var els = null;          // built lazily on first open
   var groupsCache = null;  // /api/sharing/groups is per-caller, not per-item
   var current = null;      // {resourceType, resourceId, title, onSaved, trigger}
-  var model = null;        // what the dialog shows and what Save will write
+  var model = null;
 
   function build() {
     if (els) return els;
@@ -122,7 +87,6 @@
     root.querySelectorAll('[data-share-close]').forEach(function (b) {
       b.addEventListener('click', requestClose);
     });
-    // Modal: Tab cycles inside the card.
     root.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab') return;
       var f = Array.prototype.filter.call(
@@ -135,13 +99,7 @@
     });
     els.save.addEventListener('click', save);
     els.search.addEventListener('input', function () { activeOption = -1; renderOptions(true); });
-    // Clicks inside the list (its scrollbar, the "no match" line) keep the
-    // search focused, so its blur doesn't close the list mid-scroll.
     els.options.addEventListener('mousedown', function (e) { e.preventDefault(); });
-    // Not on focus: the dialog focuses the search when it opens, and a list
-    // dropping over "Who can use it" before the caller has read it hides the
-    // very state they came to see. Clicking into the field, typing or the
-    // down arrow opens it.
     els.search.addEventListener('click', function () { renderOptions(true); });
     els.search.addEventListener('blur', function () { setTimeout(function () { renderOptions(false); }, 120); });
     els.search.addEventListener('keydown', onSearchKey);
@@ -150,11 +108,10 @@
 
   // Closing returns focus to whatever opened the dialog — the badge, which is
   // where a keyboard caller was and where the state they just changed is shown.
-  /* Cancel, the backdrop and Escape all land here. With changes staged, ask
-     first: building a list row by row is more to lose than one checkbox. */
   function requestClose() {
     if (!els || els.root.hidden) return;
-    if (!model || !changeSummary(model).dirty || els.save.dataset.busy) { close(); return; }
+    if (els.save.dataset.busy) return;
+    if (!model || !changeSummary(model).dirty) { close(); return; }
     var ask = typeof window.confirmModal === 'function'
       ? window.confirmModal({ title: 'Discard your changes?', message: "Nothing is saved yet. If you close now, the changes you made here are lost.",
           confirmText: 'Discard', cancelText: 'Keep editing', danger: true })
@@ -172,20 +129,12 @@
   function showErr(msg) { els.err.textContent = msg; els.err.hidden = false; }
 
   function loadGroups() {
-    if (groupsCache) return Promise.resolve(groupsCache);
     return fetch('/api/sharing/groups', { credentials: 'same-origin' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (gs) { groupsCache = gs || []; return groupsCache; });
   }
 
-  /* The React island (web/src/islands/share-dialog) is THE dialog wherever
-     its bundle loaded; this file then only hands it the request and runs the
-     page's own callbacks when it answers. Without the island — a missing
-     build — the dialog below is the fallback (ADR-FE-7 rule 4). */
   var islandOpen = null;
-  // The island mounts into this element; every page that loads this file
-  // gets one, so a page only adds the island's script tags. It runs before
-  // the island's module script (both deferred, this one first).
   (function ensureIslandMount() {
     if (document.querySelector('[data-agnes-island="share-dialog"]')) return;
     var el = document.createElement('div');
@@ -231,7 +180,6 @@
     if (!isIslandRequest(e)) return;
     var back = islandOpen.trigger;
     islandOpen = null;
-    // After the island's modal has unmounted and done its own focus restore.
     setTimeout(function () {
       if (back && back.isConnected && typeof back.focus === 'function') back.focus();
     }, 60);
@@ -272,7 +220,6 @@
       fetch('/api/sharing/' + type + '/' + id, { credentials: 'same-origin' })
         .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
     ]).then(function (out) {
-      // A later open (another item) owns the dialog now; drop this answer.
       if (current !== opts) return;
       var groups = out[0];
       var state = out[1] || {};
@@ -291,12 +238,9 @@
       els.body.hidden = false;
       els.listLabel.textContent = isAgentType(opts) ? 'Who can use it' : 'Who can see it';
       els.scope.textContent = "You can share with groups you're in. Need another team? Ask an admin.";
-      // Sharing is limited to the caller's own groups for every type; an
-      // admin can share into any group, so they get no hint.
       els.scope.hidden = !!opts.isAdmin || !!state.is_admin;
       setNoteLines(isAgentType(opts) ? agentNoteLines(opts) : [opts.note]);
       render();
-      // The search IS how a group gets added, so land the caller on it.
       els.search.focus();
     }).catch(function (e) {
       if (current !== opts) return;
@@ -316,10 +260,6 @@
   function isAgentType(opts) { return !!opts && opts.resourceType === 'agent'; }
   function toSet(ids) { var s = {}; (ids || []).forEach(function (g) { s[g] = true; }); return s; }
 
-  /* Everything the dialog shows, as plain data: what is true now (`granted`,
-     `pending`, `declined`, `locked`) and what Save would change (`removed`,
-     `added`, `levels`). Kept separate from the DOM so `buildRows` and
-     `changeSummary` are pure. */
   function newModel(opts, groups, state) {
     var shareable = {};
     groups.forEach(function (g) { shareable[g.id] = g; });
@@ -335,16 +275,12 @@
       approval: !!opts.approvalRequired,
       artifact: opts.resourceType === 'artifact',
       groups: groups,
-      granted: onlyShareable(state.group_ids),
+      granted: onlyShareable((state.group_ids || []).concat(Object.keys(state.levels || {})).filter(function (g, i, all) { return all.indexOf(g) === i; })),
       pending: onlyShareable(state.pending_group_ids),
       declined: isAgentType(opts) ? (state.declined || []).slice() : [],
       locked: locked,
       levelsAtOpen: state.levels || {},
-      // Artifacts can also be shared with people one by one; while any are,
-      // the item is never "only you", whatever the groups say.
       people: (state.users || []).length,
-      // An artifact's own audience setting ("everyone" / "public_link") reaches
-      // people without any group grant; it is shown, not edited, here.
       audience: opts.resourceType === 'artifact' ? (state.audience || null) : null,
       removed: {},
       added: [],
@@ -359,10 +295,6 @@
     return null;
   }
 
-  /* The rows of "Who can use it", newest intent first: groups about to be
-     added, then waiting, declined, those that have it, and admin-added ones
-     the caller can't change. Each row says its state in words, not colour
-     alone, and lists only the actions that make sense for it. */
   function buildRows(m) {
     var rows = [];
     var declinedBy = {};
@@ -377,8 +309,6 @@
           ? (everyone ? 'Every account, now and later · an admin takes a closer look at this one' : 'An admin reviews it after you save')
           : (everyone ? 'Every account, including people who join later' : 'Gets access when you save'),
         level: m.artifact && !everyone ? (m.levels[id] || 'read') : null,
-        // Asking again keeps the admin's reason in view: it is what the
-        // owner is answering.
         quote: again && declinedBy[id].note ? String(declinedBy[id].note).trim() : '',
         actions: [{ act: 'undo-add', label: again ? 'Undo' : 'Remove' }],
       });
@@ -402,7 +332,6 @@
         meta: who + (d.decided_at ? ' on ' + fmtDate(d.decided_at) : ''),
         quote: d.note ? String(d.note).trim() : '',
         noReason: !d.note,
-        // Asking again needs a group the owner can still share into.
         actions: (groupName(m, d.group_id) ? [{ act: 'ask', label: 'Ask again' }] : [])
           .concat([{ act: 'dismiss', label: 'Dismiss', quiet: true }]),
       });
@@ -442,9 +371,6 @@
     return false;
   }
 
-  /* What Save would do, counted: groups asked about (agents needing
-     approval), given access (everything else), access removed and requests
-     withdrawn, and access levels changed (artifacts). */
   function changes(m) {
     var removedGranted = m.granted.filter(function (g) { return m.removed[g]; });
     var withdrawn = m.pending.filter(function (g) { return m.removed[g]; });
@@ -462,7 +388,6 @@
 
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
-  /* The footer sentence and the Save button's label, from the same counts. */
   function changeSummary(m) {
     var c = changes(m);
     var parts = [];
@@ -533,8 +458,6 @@
     name.className = 'share-dialog__name';
     name.textContent = r.name;
     line.appendChild(name);
-    // An artifact group that has it says how much through its level
-    // (Reader / Commenter / Editor); a "Can see" pill beside it would repeat it.
     if (!(r.level && r.kind === 'granted')) {
       var badge = document.createElement('span');
       badge.className = 'badge' + (r.tone === 'neutral' ? '' : ' badge--' + r.tone) + ' share-dialog__status';
@@ -550,8 +473,6 @@
     }
     var q = null;
     if (r.quote) {
-      // A sibling of the row's columns, not inside the name column, so a
-      // long reason uses the full width under the name AND the actions.
       q = document.createElement('blockquote');
       q.className = 'share-dialog__quote';
       q.textContent = r.quote;
@@ -611,14 +532,12 @@
     else if (kind === 'ask') model.added.push(r.id);
     else if (kind === 'dismiss') { dismissDecline(current, r.id, btn); return; }
     render();
-    // Keep the keyboard where it was: the same row's first action.
     var again = els.rows.querySelector('[data-group-id="' + cssEscape(r.id) + '"] button');
     (again || els.rows.querySelector('button') || els.search).focus();
   }
 
   function cssEscape(s) { return window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/"/g, '\\"'); }
 
-  /* The search: every shareable group not already listed, Everyone first. */
   function availableGroups(m, query) {
     var listed = toSet(m.granted.concat(m.pending, m.added, m.locked.map(function (l) { return l.id; }),
       m.declined.map(function (d) { return d.group_id; })));
@@ -661,8 +580,6 @@
       }
       li.appendChild(ico);
       li.appendChild(txt);
-      // mousedown, not click: the search keeps focus, so its blur doesn't
-      // close the list before the pick lands.
       li.addEventListener('mousedown', function (e) { e.preventDefault(); addGroup(g.id); });
       els.options.appendChild(li);
     });
@@ -703,7 +620,6 @@
       var pick = list[activeOption >= 0 ? activeOption : 0];
       if (pick && (activeOption >= 0 || list.length === 1 || els.search.value.trim())) addGroup(pick.id);
     } else if (e.key === 'Escape' && !els.options.hidden) {
-      // First Escape closes the list; the next one closes the dialog.
       e.stopPropagation();
       activeOption = -1;
       renderOptions(false);
@@ -798,9 +714,6 @@
     });
   }
 
-  /* The PUT body: every shareable group that should end up with it or keep
-     waiting. Locked (admin-added) groups are left out on purpose — the
-     server preserves grants outside the caller's shareable set. */
   function desiredGroupIds(m) {
     var keep = function (g) { return !m.removed[g]; };
     var ids = m.granted.filter(keep).concat(m.pending.filter(keep), m.added);
@@ -817,8 +730,6 @@
     els.save.disabled = true;
     els.save.dataset.busy = '1';
     els.save.textContent = 'Saving…';
-    // Nothing edits the list while it is being saved; an edit now would not
-    // be in this PUT and would vanish when the dialog closes.
     els.body.inert = true;
     els.err.hidden = true;
     var opts = current;
@@ -827,10 +738,6 @@
     (groupsCache || []).forEach(function (g) { names[g.id] = g.name; });
     var nameOf = function (id) { return names[id] || 'this group'; };
     var body = { group_ids: ids };
-    // Artifacts only: `levels` for every kept group above plain "read" — a
-    // group being removed carries no level, so un-sharing also clears any
-    // contribute/manage grant it held (server "reconcile to this end
-    // state" contract, app/api/sharing.py::_apply_artifact_levels).
     if (opts.resourceType === 'artifact') {
       var levels = {};
       ids.forEach(function (g) {

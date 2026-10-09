@@ -27,10 +27,6 @@ import {
   type Tone,
 } from './model'
 
-/* The Share dialog for agents and every Library item: a search to add a
-   group, "Who can use it" with per-row actions, and a footer that says what
-   Save will do. Nothing is written until Save. */
-
 const C = {
   text: 'var(--ds-text-primary)',
   textSecondary: 'var(--ds-text-secondary)',
@@ -87,7 +83,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
       if (error || !data) throw new Error('groups')
       return data as ShareGroup[]
     },
-    staleTime: 60_000,
+    staleTime: 0,
   })
   const state = useQuery({
     queryKey: ['share-dialog', 'state', type, id],
@@ -115,8 +111,6 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
   const listRef = useRef<HTMLUListElement | null>(null)
   const focusAfter = useRef<string | null>(null)
 
-  // The picker re-mounts to clear itself after a pick; keep the caller in it
-  // so several groups can be added in a row.
   useEffect(() => {
     if (pickerKey > 0) document.getElementById('share-dialog-search')?.focus()
   }, [pickerKey])
@@ -173,8 +167,6 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
   const save = async (confirmBroadShare = false) => {
     if (!model) return
     const ids = desiredGroupIds(model)
-    // Artifacts: a level for every kept group above plain "read"; a removed
-    // group carries none, so un-sharing also clears its level.
     const levels = model.artifact
       ? Object.fromEntries(
           ids
@@ -199,7 +191,6 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
       const detail = data.detail as { error?: string; hint?: string } | undefined
-      // Data apps can ask for confirmation of a broad share (structured 409).
       if (
         type === 'data_app' &&
         res.status === 409 &&
@@ -251,7 +242,6 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
           size="medium"
           className="share-dialog-react"
           onEscapeKeyDown={(e) => {
-            // The Combobox closes its own list first; a dirty dialog asks.
             if (summary?.dirty) {
               e.preventDefault()
               requestClose()

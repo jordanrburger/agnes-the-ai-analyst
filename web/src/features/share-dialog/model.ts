@@ -1,13 +1,3 @@
-/* What the Share dialog shows and what Save will write, as plain data.
- *
- * The dialog is a search to ADD a group, then "Who can use it": only the
- * groups that have it, are waiting for approval, were declined, are about to
- * be added, or that the caller can't change. Nothing changes until Save, and
- * the footer says what Save will do. Kept free of React so the rules are
- * tested on their own. The legacy fallback (app/web/static/js/components/
- * share_dialog.js) implements the same rules for pages whose island bundle is
- * missing. */
-
 export type ShareLevel = 'read' | 'contribute' | 'manage'
 
 export interface ShareGroup {
@@ -82,16 +72,14 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     approval: !!opts.approvalRequired,
     artifact,
     groups,
-    granted: onlyShareable(state.group_ids),
+    granted: onlyShareable([
+      ...new Set([...(state.group_ids ?? []), ...Object.keys(state.levels ?? {})]),
+    ]),
     pending: onlyShareable(state.pending_group_ids),
     declined: agent ? [...(state.declined ?? [])] : [],
     locked,
     levelsAtOpen: { ...(state.levels ?? {}) },
-    // Artifacts can also be shared with people one by one; while any are,
-    // the item is never "only you", whatever the groups say.
     people: (state.users ?? []).length,
-    // An artifact's own audience setting reaches people without any group
-    // grant; it is shown, not edited, here.
     audience: artifact ? (state.audience ?? null) : null,
     removed: {},
     added: [],
@@ -130,10 +118,6 @@ function row(r: Partial<Row> & Pick<Row, 'id' | 'kind' | 'name' | 'status' | 'to
   return { meta: '', quote: '', noReason: false, removing: false, level: null, actions: [], ...r }
 }
 
-/* The rows of "Who can use it", newest intent first: groups about to be
-   added, then waiting, declined, those that have it, and the ones the caller
-   can't change. Each row says its state in words, not colour alone, and
-   lists only the actions that make sense for it. */
 export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => iso): Row[] {
   const rows: Row[] = []
   const declinedBy = new Map(m.declined.map((d) => [d.group_id, d]))
@@ -155,8 +139,6 @@ export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => 
             ? 'Every account, including people who join later'
             : 'Gets access when you save',
         level: m.artifact && !everyone ? m.levels[id] || 'read' : null,
-        // Asking again keeps the admin's reason in view: it is what the owner
-        // is answering.
         quote: again?.note ? again.note.trim() : '',
         actions: [{ act: 'undo-add', label: again ? 'Undo' : 'Remove' }],
       }),
@@ -193,7 +175,6 @@ export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => 
         meta: who + (d.decided_at ? ` on ${fmtDate(d.decided_at)}` : ''),
         quote: d.note ? d.note.trim() : '',
         noReason: !d.note,
-        // Asking again needs a group the owner can still share into.
         actions: [
           ...(groupName(m, d.group_id) ? [{ act: 'ask' as const, label: 'Ask again' }] : []),
           { act: 'dismiss' as const, label: 'Dismiss', quiet: true },
@@ -290,9 +271,6 @@ export function joinNames(list: string[]): string {
   return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`
 }
 
-/* The PUT body's groups: every shareable group that should end up with it or
-   keep waiting. Locked groups are left out on purpose — the server preserves
-   grants outside the caller's shareable set. */
 export function desiredGroupIds(m: Model): string[] {
   const keep = (g: string) => !m.removed[g]
   return [...new Set([...m.granted.filter(keep), ...m.pending.filter(keep), ...m.added])]
@@ -304,7 +282,6 @@ export interface Summary {
   saveLabel: string
 }
 
-/* The footer sentence and the Save button's label, from the same counts. */
 export function changeSummary(m: Model): Summary {
   const c = changes(m)
   const everyoneAdded = m.added.some((g) => isEveryoneId(m, g))
@@ -331,7 +308,6 @@ export function changeSummary(m: Model): Summary {
   }
 }
 
-/* The search: every shareable group not already listed, Everyone first. */
 export function availableGroups(m: Model, query: string): ShareGroup[] {
   const listed = new Set([
     ...m.granted,
@@ -364,8 +340,6 @@ export function addGroup(m: Model, id: string): Model {
 
 export function noteLines(opts: OpenRequest): { text: string; warn?: boolean }[] {
   if (opts.resourceType !== 'agent') return opts.note ? [{ text: opts.note }] : []
-  // One short paragraph, read before choosing groups: what members get and
-  // whose access the agent answers with.
   const lines: { text: string; warn?: boolean }[] = [
     {
       text:
@@ -381,7 +355,6 @@ export function noteLines(opts: OpenRequest): { text: string; warn?: boolean }[]
   return lines
 }
 
-/* Agents: a save error says what to do, never a raw code (SA-13). */
 export function friendlySaveError(status: number, detail: unknown): string {
   const code =
     typeof detail === 'string'
@@ -398,7 +371,6 @@ export function friendlySaveError(status: number, detail: unknown): string {
   return "Sharing couldn't be saved. Try again."
 }
 
-/* The toast after a save names the outcome (SA-18). */
 export function savedToast(
   opts: OpenRequest,
   queued: boolean,

@@ -10,7 +10,6 @@ browser. Manual check for the dialog: open Share on an agent in each state
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import tempfile
 from pathlib import Path

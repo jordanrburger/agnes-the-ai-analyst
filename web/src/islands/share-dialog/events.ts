@@ -1,7 +1,3 @@
-/* The DOM-event contract between share_dialog.js (the host, on every Jinja
-   page that shares something) and this island (ADR-FE-7 rule 2). The host
-   keeps its callbacks (onSaved, badge refresh, focus return) and reacts to
-   SAVED / CLOSED / DECLINES_SEEN; the island never reads page globals. */
 export const OPEN = 'agnes:share-dialog-open'
 export const SAVED = 'agnes:share-dialog-saved'
 export const CLOSED = 'agnes:share-dialog-closed'

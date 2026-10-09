@@ -694,9 +694,6 @@ def test_share_state_names_groups_an_admin_added_that_the_owner_cannot_pick(seed
 
 
 def test_share_state_lists_locked_groups_for_every_type(seeded_app):
-    # The Share dialog shows groups the caller can't change for any item, so
-    # an item shared with another team never reads as "only you". An admin
-    # can share into every group, so none are locked for them.
     tok = seeded_app["admin_token"]
     col = _create_collection(seeded_app, "Plain Deck", tok)
     state = seeded_app["client"].get(f"/api/sharing/collection/{col['id']}", headers=_auth(tok)).json()

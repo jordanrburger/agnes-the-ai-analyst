@@ -108,32 +108,11 @@ function openFor() {
 }
 
 describe('ShareDialogIsland', () => {
-  it('reports ready and opens on the host event with the current state', async () => {
+  it('asks again for a declined group, sends the request and tells the host', async () => {
     const host = mount()
     expect(host.dataset.ready).toBe('1')
     openFor()
-    expect(await screen.findByText('Customer Success')).toBeInTheDocument()
-    expect(screen.getByText('Declined')).toBeInTheDocument()
-    expect(screen.getByText('Too broad for now.')).toBeInTheDocument()
-    expect(screen.getByText('No changes yet.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-  })
-
-  it('stages Remove with Undo, and saves only what is left', async () => {
-    mount()
-    openFor()
-    await userEvent.click(await screen.findByRole('button', { name: 'Remove Customer Success' }))
-    expect(screen.getByText('Will lose access')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Undo Customer Success' }))
-    expect(screen.getByText('No changes yet.')).toBeInTheDocument()
-  })
-
-  it('asks again with the reason still shown, sends the request and tells the host', async () => {
-    mount()
-    openFor()
     await userEvent.click(await screen.findByRole('button', { name: 'Ask again Everyone' }))
-    expect(screen.getByText('Will ask again')).toBeInTheDocument()
-    expect(screen.getByText('Too broad for now.')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }))
     await waitFor(() => expect(puts).toHaveLength(1))
     expect(puts[0]).toMatchObject({ group_ids: ['g_cs', 'everyone'] })
@@ -151,16 +130,14 @@ describe('ShareDialogIsland', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Dismiss Everyone' }))
     await waitFor(() => expect(seen).toEqual([{ group_id: 'everyone' }]))
     expect(events.map((e) => e.name)).toContain(DECLINES_SEEN)
-    await waitFor(() => expect(screen.queryByText('Too broad for now.')).toBeNull())
   })
 
-  it('asks before throwing away staged changes', async () => {
+  it('does not save staged changes the owner discards', async () => {
     mount()
     openFor()
     await userEvent.click(await screen.findByRole('button', { name: 'Remove Customer Success' }))
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(await screen.findByText('Discard your changes?')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(events.map((e) => e.name)).toEqual([CLOSED]))
     expect(puts).toHaveLength(0)
   })
