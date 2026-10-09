@@ -6244,6 +6244,7 @@ function _paintTrustLine(host, agent) {
   const reach = _agentReach.get(agent.id);
   const retryUnresolved = !!reach && reach.unresolved && Date.now() - reach.at > 60000;
   if ((!reach || reach.gen !== _agentReachGen || retryUnresolved) && !_agentReachPending.has(agent.id)) {
+    if (retryUnresolved) reach.at = Date.now();
     _agentReachPending.add(agent.id);
     const gen = _agentReachGen;
     fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })

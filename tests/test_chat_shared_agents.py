@@ -450,6 +450,13 @@ class TestTrustLine:
         got = _trust(_shared("s1", "Pipeline digest"), unresolved=int(time.time() * 1000) - 120000)
         assert got["hidden"] is True and got["refetching"] is True
 
+    def test_a_failed_retry_waits_before_trying_again(self):
+        src = _src()
+        start = src.index("function _paintTrustLine(host, agent) {")
+        body = src[start : src.index("if (!reach || reach.unresolved)", start)]
+        assert "if (retryUnresolved) reach.at = Date.now();" in body
+        assert body.index("reach.at = Date.now()") < body.index("_agentReachPending.add(agent.id)")
+
     def test_deactivated_owner_says_paused(self):
         agent = _shared("s1", "Pipeline digest", ownership={"owner_active": False})
         got = _trust(agent)
