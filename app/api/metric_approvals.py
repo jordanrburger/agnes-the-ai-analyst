@@ -1,8 +1,8 @@
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api.metrics import _first_inaccessible_table
@@ -73,6 +73,26 @@ class ApprovalBlock(BaseModel):
     scope: str | None = None
 
 
+class ApprovalCapabilities(BaseModel):
+    can_manage: bool
+    can_assign_owner: bool
+
+
+class MetricApprovalRow(BaseModel):
+    metric_id: str
+    name: str | None = None
+    display_name: str | None = None
+    category: str | None = None
+    table_name: str | None = None
+    approval: ApprovalBlock
+    capabilities: ApprovalCapabilities
+
+
+class MetricApprovalList(BaseModel):
+    metrics: list[MetricApprovalRow]
+    count: int
+
+
 class ApprovalFinding(BaseModel):
     path: str
     code: str
@@ -138,6 +158,87 @@ def _resolve_owner(reference: str) -> dict[str, Any]:
     if row is None or row.get("active") is False:
         raise _coded(404, "owner_not_found", "no active user matches that email or id")
     return row
+
+
+def _has_person_credential(request: Request, user: Any) -> bool:
+    try:
+        require_person_credential(request, user)
+    except HTTPException:
+        return False
+    return True
+
+
+def _needs_attention(block: dict[str, Any], caller_id: str | None, is_admin: bool) -> bool:
+    owner = block["owner"]
+    if block["state"] == "lapsed":
+        return True
+    if owner is None:
+        return is_admin
+    return block["state"] == "none" and owner["user_id"] == caller_id
+
+
+def _matches_state(state: str, block: dict[str, Any], caller_id: str | None, is_admin: bool) -> bool:
+    if state == "all":
+        return True
+    if state == "unassigned":
+        return block["owner"] is None
+    if state == "attention":
+        return _needs_attention(block, caller_id, is_admin)
+    return block["state"] == state
+
+
+@router.get("/api/metric-approvals", response_model=MetricApprovalList)
+def list_metric_approvals(
+    request: Request,
+    owner: Literal["mine", "all"] = "mine",
+    state: Literal["all", "approved", "lapsed", "none", "unassigned", "attention"] = "all",
+    metric_id: str | None = None,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """List the metrics the caller can read with their approval state and what the caller may do to each.
+
+    ``owner=mine`` (default) keeps metrics the caller owns; ``owner=all`` every readable metric.
+    ``state`` narrows by approval state; ``attention`` is lapsed approvals plus metrics the caller
+    owns that were never approved (admins also see unassigned ones). Ownership never grants table
+    access: a metric on a table the caller cannot read is omitted.
+    """
+    owners = {row["metric_id"]: row for row in metric_owners_repo().list_all()}
+    active: dict[str, list[dict[str, Any]]] = {}
+    for approval in metric_approvals_repo().list_all_active():
+        active.setdefault(approval["metric_id"], []).append(approval)
+    accessible = get_accessible_tables(user, conn)
+    allowed = None if accessible is None else set(accessible)
+    person = _has_person_credential(request, user)
+    caller_id = user.get("id") if isinstance(user, dict) else None
+    admin = not isinstance(user, PRINCIPAL_TYPES) and is_admin_session(user)
+    rows: list[dict[str, Any]] = []
+    for metric in metric_repo().list():
+        if metric_id is not None and metric["id"] != metric_id:
+            continue
+        if _first_inaccessible_table(metric, allowed) is not None:
+            continue
+        metric_owner = owners.get(metric["id"])
+        if owner == "mine" and (metric_owner is None or metric_owner["owner_user_id"] != caller_id):
+            continue
+        block = evaluate_approval(metric, active.get(metric["id"], []), metric_owner)
+        if not _matches_state(state, block, caller_id, admin):
+            continue
+        rows.append(
+            {
+                "metric_id": metric["id"],
+                "name": metric.get("name"),
+                "display_name": metric.get("display_name"),
+                "category": metric.get("category"),
+                "table_name": metric.get("table_name"),
+                "approval": block,
+                "capabilities": {
+                    "can_manage": person and can_manage_approval(user, metric_owner),
+                    "can_assign_owner": person and admin,
+                },
+            }
+        )
+    return {"metrics": rows, "count": len(rows)}
 
 
 @router.put(

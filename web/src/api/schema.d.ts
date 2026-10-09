@@ -20793,6 +20793,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metric-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Metric Approvals
+         * @description List the metrics the caller can read with their approval state and what the caller may do to each.
+         *
+         *     ``owner=mine`` (default) keeps metrics the caller owns; ``owner=all`` every readable metric.
+         *     ``state`` narrows by approval state; ``attention`` is lapsed approvals plus metrics the caller
+         *     owns that were never approved (admins also see unassigned ones). Ownership never grants table
+         *     access: a metric on a table the caller cannot read is omitted.
+         */
+        get: operations["list_metric_approvals_api_metric_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metric-approvals/{metric_id}": {
         parameters: {
             query?: never;
@@ -31034,6 +31059,13 @@ export interface components {
             /** Max Age S */
             max_age_s: number;
         };
+        /** ApprovalCapabilities */
+        ApprovalCapabilities: {
+            /** Can Assign Owner */
+            can_assign_owner: boolean;
+            /** Can Manage */
+            can_manage: boolean;
+        };
         /**
          * ApprovalDecisionBody
          * @description `POST /api/v1/sessions/{id}/approvals/{request_id}`.
@@ -40823,6 +40855,28 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** MetricApprovalList */
+        MetricApprovalList: {
+            /** Count */
+            count: number;
+            /** Metrics */
+            metrics: components["schemas"]["MetricApprovalRow"][];
+        };
+        /** MetricApprovalRow */
+        MetricApprovalRow: {
+            approval: components["schemas"]["ApprovalBlock"];
+            capabilities: components["schemas"]["ApprovalCapabilities"];
+            /** Category */
+            category?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Metric Id */
+            metric_id: string;
+            /** Name */
+            name?: string | null;
+            /** Table Name */
+            table_name?: string | null;
         };
         /** MetricCreate */
         MetricCreate: {
@@ -88420,6 +88474,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoteCountsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_metric_approvals_api_metric_approvals_get: {
+        parameters: {
+            query?: {
+                owner?: "mine" | "all";
+                state?: "all" | "approved" | "lapsed" | "none" | "unassigned" | "attention";
+                metric_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricApprovalList"];
                 };
             };
             /** @description Not authenticated */

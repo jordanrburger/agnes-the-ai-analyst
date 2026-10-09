@@ -736,6 +736,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # never to invent.
     "metrics_list",
     "metric_get",
+    "metric_approvals_list",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -2257,6 +2258,35 @@ def register_foundation_tools(
         quoted = "/".join(_path_segment(part) for part in metric_id.lstrip("/").split("/"))
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def metric_approvals_list(owner: str = "mine", state: str = "all") -> dict:
+        """List metrics with their approval state (RBAC-filtered, read-only).
+
+        Each row carries the metric `metric_id`, its `approval` block (`state`
+        is `approved`, `lapsed` or `none`, plus `owner`, `approved_by`,
+        `approved_at` and the approved `contract`) and `capabilities`. You
+        cannot approve or revoke from here; an owner or an admin does that on
+        the Metric approvals page.
+
+        Args:
+            owner: ``mine`` (default) for metrics the caller owns, or ``all``
+                   for every metric the caller can read.
+            state: ``all`` (default), ``approved``, ``lapsed``, ``none``,
+                   ``unassigned`` or ``attention``.
+
+        Mirrors ``GET /api/metric-approvals`` and
+        ``agnes admin metrics approvals``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/metric-approvals",
+                headers=headers_fn(),
+                params={"owner": owner, "state": state},
+                timeout=30,
+            )
             _raise_for_status_with_detail(r)
             return r.json()
 

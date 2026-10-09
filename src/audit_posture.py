@@ -1796,6 +1796,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.metrics --
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
+    "GET /api/metric-approvals": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     # -- app.api.my_stack --
     "GET /api/my-stack": "exempt:self",
@@ -2641,6 +2642,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
+    "metric_approvals_list": "exempt:ui_support",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",

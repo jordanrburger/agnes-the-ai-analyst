@@ -30,6 +30,24 @@ class MetricOwnersPgRepository:
             )
         return dict(row) if row else None
 
+    def list_all(self) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        """
+                        SELECT o.metric_id, o.owner_user_id, u.email AS owner_email,
+                               o.assigned_by, o.assigned_at
+                        FROM metric_owners o
+                        LEFT JOIN users u ON u.id = o.owner_user_id
+                        """
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def set(self, metric_id: str, owner_user_id: str, assigned_by: str | None) -> dict[str, Any]:
         with self._engine.begin() as conn:
             conn.execute(

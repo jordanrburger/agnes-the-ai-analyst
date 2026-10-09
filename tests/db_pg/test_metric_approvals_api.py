@@ -223,3 +223,47 @@ def test_deleting_and_recreating_a_metric_drops_its_old_sign_off(approvals_env):
     shown = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()
     assert shown["approval"]["state"] == "none"
     assert shown["approval"]["owner"] is None
+
+
+def _listed(client, token, **params):
+    response = client.get("/api/metric-approvals", params=params, headers=_h(token))
+    assert response.status_code == 200
+    return {row["metric_id"]: row for row in response.json()["metrics"]}
+
+
+def test_list_filters_by_owner_and_state(approvals_env):
+    client, admin_token, _ = approvals_env
+    from src.repositories import metric_repo
+
+    create_metric(metric_repo(), id="ops/tickets", name="tickets", category="ops", table_name=None, expression=None)
+    _assign_owner(client, admin_token)
+    assert set(_listed(client, admin_token)) == {METRIC_ID}
+    assert set(_listed(client, admin_token, owner="all")) == {METRIC_ID, "ops/tickets"}
+    assert set(_listed(client, admin_token, owner="all", state="unassigned")) == {"ops/tickets"}
+    assert set(_listed(client, admin_token, state="none")) == {METRIC_ID}
+    assert set(_listed(client, admin_token, state="attention")) == {METRIC_ID, "ops/tickets"}
+    assert _approve(client, admin_token).status_code == 200
+    assert _listed(client, admin_token, state="approved")[METRIC_ID]["approval"]["state"] == "approved"
+    assert set(_listed(client, admin_token, state="attention")) == {"ops/tickets"}
+    create_metric(metric_repo(), expression="SUM(amount * 2)")
+    assert _listed(client, admin_token, state="lapsed")[METRIC_ID]["approval"]["state"] == "lapsed"
+
+
+def test_readable_non_owner_sees_rows_read_only(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    from src.repositories import metric_repo
+
+    create_metric(metric_repo(), id="ops/tickets", name="tickets", category="ops", table_name=None, expression=None)
+    admin_rows = _listed(client, admin_token, owner="all")
+    assert admin_rows["ops/tickets"]["capabilities"] == {"can_manage": True, "can_assign_owner": True}
+    rows = _listed(client, analyst_token, owner="all")
+    assert rows["ops/tickets"]["capabilities"] == {"can_manage": False, "can_assign_owner": False}
+    assert _listed(client, analyst_token) == {}
+
+
+def test_owner_without_table_access_does_not_see_the_metric(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    assert _assign_owner(client, admin_token, "analyst@test.com").status_code == 200
+    assert _listed(client, analyst_token) == {}
+    assert METRIC_ID not in _listed(client, analyst_token, owner="all")
+    assert METRIC_ID in _listed(client, admin_token, owner="all")

@@ -415,6 +415,7 @@ class TestToolRegistration:
             # are plain HTTP self-calls, and the stdio set is closed.
             "metrics_list",
             "metric_get",
+            "metric_approvals_list",
             # Open semantic-layer contract (Task 12) — read-only search + get
             # over canonical Ossie semantic models, RBAC-filtered on the
             # linked Data Package's grant. Triple-surface with GET

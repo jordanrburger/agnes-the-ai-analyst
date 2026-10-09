@@ -324,6 +324,33 @@ def metric_owner(
     typer.echo(f"{metric_id} is now owned by {data['owner'].get('email') or data['owner']['user_id']}.")
 
 
+@admin_metrics_app.command("approvals")
+def metric_approvals(
+    owner: str = typer.Option("mine", "--owner", help="mine (default) or all readable metrics"),
+    state: str = typer.Option(
+        "all", "--state", help="all, approved, lapsed, none, unassigned or attention (needs a look)"
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the rows as JSON"),
+):
+    """List metrics with their approval state and who can manage them."""
+    resp = api_get("/api/metric-approvals", params={"owner": owner, "state": state})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        return
+    for row in data["metrics"]:
+        approval = row["approval"]
+        owner_ref = approval.get("owner") or {}
+        typer.echo(
+            f"{row['metric_id']:40s} {approval['state']:9s} "
+            f"{owner_ref.get('email') or 'no owner':30s} "
+            f"{'manage' if row['capabilities']['can_manage'] else 'read-only'}"
+        )
+    typer.echo(f"\n{data['count']} metric(s)")
+
+
 @admin_metrics_app.command("approval-preview")
 def metric_approval_preview(
     metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),

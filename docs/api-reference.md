@@ -7119,6 +7119,7 @@ Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 - /api/metrics
 - /api/metrics/{metric_id}
+- /api/metric-approvals
 - /api/metric-approvals/{metric_id}
 - /api/metric-approvals/{metric_id}/preview
 - /api/metric-approvals/{metric_id}/revoke
@@ -7147,6 +7148,13 @@ profiled columns (`unknown_column`); a table with no column metadata yet is not
 eligible (`columns_unknown`). Approval mutations need a person's own session or
 personal access token; sandbox and agent credentials get 403.
 
+- `GET /api/metric-approvals` lists the metrics the caller can read (a metric on a
+  table the caller cannot reach is omitted; owning a metric never grants table
+  access), each with its `approval` block and `capabilities`: `can_manage` (the
+  owner or an admin, with a person's own credential) and `can_assign_owner`
+  (admin). `owner=mine` (default) or `all` and `state=approved|lapsed|none|unassigned|attention`
+  narrow it; `attention` is lapsed approvals plus metrics the caller owns that
+  were never approved, and for admins unassigned ones. `metric_id` returns one row.
 - `GET /api/metric-approvals/{metric_id}/preview` (owner or admin) returns a
   contract prefilled from the metric row, its `definition_hash`, the
   `metric_definition_hash` of the row alone, `eligible`/`findings`, the metric's
