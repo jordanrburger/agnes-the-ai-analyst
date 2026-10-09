@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import html
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from markdown_it import MarkdownIt
 
 from scripts.c4 import file_reader, load_workspace
 
@@ -114,6 +117,32 @@ def test_a_dangling_reference_fails(toy: Path) -> None:
 def test_an_invalid_identifier_fails(toy: Path) -> None:
     write_model(toy, toy_model().replace("beta = component", "bad.id = component"))
     assert_check_fails(toy, "'bad.id' is not a valid identifier")
+
+
+def test_an_unknown_auto_layout_direction_fails(toy: Path) -> None:
+    write_model(toy, toy_model().replace("autoLayout\n", "autoLayout sideways\n"))
+    assert_check_fails(toy, "autoLayout [tb|bt|lr|rl]")
+
+
+def rendered_text(markdown: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", MarkdownIt("commonmark").render(markdown)))
+
+
+def test_model_text_survives_markdown_rendering(toy: Path) -> None:
+    description = "serves /apps/<slug> & data/*.parquet from _meta rows"
+    label = "proxies /apps/<slug> for *every* __init__ caller"
+    model = toy_model(relationships=f'alpha -> beta "{label}" "HTTP"').replace('"does alpha"', f'"{description}"')
+    write_model(toy, model)
+    generate(toy)
+    model_text = rendered_text((toy / "docs" / "c4" / "MODEL.md").read_text(encoding="utf-8"))
+    assert description in model_text
+    assert label in model_text
+    head = commit_all(toy, "special characters")
+    diff = run_c4(toy, "diff", "--base", "HEAD~1", "--head", head)
+    assert diff.returncode == 0, diff.stderr
+    diff_text = rendered_text(diff.stdout)
+    assert description in diff_text
+    assert label in diff_text
 
 
 def test_a_stale_generated_file_fails(toy: Path) -> None:

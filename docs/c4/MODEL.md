@@ -64,11 +64,11 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
 
 *Container · Caddy*
 
-TLS termination, security headers and the reverse proxy; the only listener the network reaches. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
+TLS termination, security headers and the reverse proxy; the only listener the network reaches. In a role split it routes /api/chat/\*, /api/notifications/ws and /api/slack/\* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads.
 
 - Uses:
-  - → `api` role: api — REST, web, MCP, artifacts host and /apps/<slug> [HTTP]
-  - → `gateway` role: gateway — /api/chat/*, /api/notifications/ws, /api/slack/* [HTTP]
+  - → `api` role: api — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
+  - → `gateway` role: gateway — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
 - Used by:
   - ← `businessUser` Business user — Web chat, server-rendered pages, artifacts and data apps [HTTPS]
   - ← `administrator` Administrator — /admin console [HTTPS]
@@ -109,7 +109,7 @@ Browser entry that reads the bootstrap JSON from the server-rendered shell, buil
 
 *Component · React*
 
-Shared page building blocks (index, detail and form pages, dialogs, facet filters, state views, section tabs). Pages compose these instead of bespoke layouts, and styling uses --ds-* tokens only.
+Shared page building blocks (index, detail and form pages, dialogs, facet filters, state views, section tabs). Pages compose these instead of bespoke layouts, and styling uses --ds-\* tokens only.
 
 - Used by:
   - ← `spaWallet` Wallet pages — Page patterns [in-process]
@@ -211,7 +211,7 @@ The caller's agent memories and memory mining, issue reports (reused by /admin/i
 REST routers, server-rendered pages and the MCP servers. Every router is mounted in every role; a request resolves its caller to a principal and is re-checked at every read and write.
 
 - Uses:
-  - → `dataApp` Hosted data app — RBAC-checked proxy to /apps/<slug> [HTTP / WebSocket]
+  - → `dataApp` Hosted data app — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
   - → `appsRunner` apps-runner — Data-app container control [HTTP]
   - → `appState` App state — Reads and writes app state through the repository factory [SQL]
   - → `analytics` Analytics plane — Answers read-only queries; some requests rebuild one source [DuckDB]
@@ -220,9 +220,9 @@ REST routers, server-rendered pages and the MCP servers. Every router is mounted
   - → `stateDisk` Instance data disk — Config overlay, uploads, clones and collection files [File]
   - → `worker` role: worker — Queues jobs [job queue]
 - Used by:
-  - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/<slug> [HTTP]
+  - ← `caddy` Caddy — REST, web, MCP, artifacts host and /apps/\<slug> [HTTP]
   - ← `gateway` role: gateway — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
-  - ← `scheduler` Scheduler — Calls run-* and other endpoints on offset cadences [HTTP + bearer]
+  - ← `scheduler` Scheduler — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
   - ← `sandbox` Chat sandbox — Agnes API and MCP calls; model calls through the broker [HTTP]
   - ← `dataApp` Hosted data app — Agnes API with a scoped token [HTTP]
   - ← `kaiAgent` kai-agent engine — Scoped tickets, MCP proxy and workspace tarball [HTTP]
@@ -283,12 +283,12 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 
 *Component · Python, Starlette*
 
-The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/<slug>. Streaming paths stay outside response buffering.
+The middleware wrapping every route on every role: request id, audit timing and fallback, security headers, the Origin and Sec-Fetch-Site CSRF gate, view-as read-only refusal, admin-gate-closed tokens, the artifacts body cap, gzip, and the data-app subdomain rewrite to /apps/\<slug>. Streaming paths stay outside response buffering.
 
 - Uses:
   - → `apiAccess` Access gates — Refuses every non-read under view-as [in-process]
   - → `apiPatResolver` Caller resolution — Verifies the admin-gate-closed claim [in-process]
-  - → `apiDataApps` Hosted data apps — Rewrites <slug>.<subdomain> to /apps/<slug> [in-process]
+  - → `apiDataApps` Hosted data apps — Rewrites \<slug>.\<subdomain> to /apps/\<slug> [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — Opens a per-request enforcement snapshot [in-process]
   - → `appState` App state — Writes the route's declared audit action when the handler wrote none [SQL]
   - → `apiAudit` Audit log — Request audit context, declared route posture and fallback writes [in-process]
@@ -475,7 +475,7 @@ Groups, members and resource grants admin, /api/users, personal access tokens, s
 
 *Component · Python*
 
-The _REGISTRY plus one *_repo() function per repository, resolving on every call the DuckDB or Postgres class for the active backend. A Postgres-only key on DuckDB raises RequiresPostgresBackend, answered as a typed 501. Callers reach repositories through these functions; the remaining direct instantiations are frozen by tests/test_backend_split_guard.py, and no new one may be added.
+The \_REGISTRY plus one \*\_repo() function per repository, resolving on every call the DuckDB or Postgres class for the active backend. A Postgres-only key on DuckDB raises RequiresPostgresBackend, answered as a typed 501. Callers reach repositories through these functions; the remaining direct instantiations are frozen by tests/test_backend_split_guard.py, and no new one may be added.
 
 - Uses:
   - → `apiRepositories` App-state repositories — Constructs the class registered for the active backend [in-process]
@@ -486,7 +486,7 @@ The _REGISTRY plus one *_repo() function per repository, resolving on every call
 
 *Component · Python, SQLAlchemy, DuckDB*
 
-Every app-state repository, one module per table family: identity and grants, the data catalog and connections, the semantic layer, knowledge and memory, marketplace and store, MCP sources, artifacts, audit and usage, jobs and notifications, chat and agents, collections and the fact graph. New ones are Postgres-only (<name>_pg.py); a method change on a frozen DuckDB and Postgres pair changes both files.
+Every app-state repository, one module per table family: identity and grants, the data catalog and connections, the semantic layer, knowledge and memory, marketplace and store, MCP sources, artifacts, audit and usage, jobs and notifications, chat and agents, collections and the fact graph. New ones are Postgres-only (\<name>\_pg.py); a method change on a frozen DuckDB and Postgres pair changes both files.
 
 - Uses:
   - → `appState` App state — Reads and writes app-state rows [SQL]
@@ -521,7 +521,7 @@ Every DuckDB session: the frozen system.duckdb ladder, the read-only analytics r
   - → `analytics` Analytics plane — Read-only analytics session; DuckLake reader and writer [DuckDB / DuckLake]
   - → `extracts` Extracts tree — Attaches each extract.duckdb read-only on the legacy read path [DuckDB]
   - → `appState` App state — system.duckdb on the frozen DuckDB backend [DuckDB]
-  - → `wkExtractContract` Extract contract and remote-attach gate — Replays _remote_attach only for registered remote sources [in-process]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Replays \_remote_attach only for registered remote sources [in-process]
   - → `apiSourceAccess` BigQuery enforcement modes — Wraps the reader in the BigQuery passthrough guard [in-process]
   - → `apiPolicies` Table access policies — Registers the agnes_hmac policy function [in-process]
   - → `bigquery` Google BigQuery — Re-attaches remote catalogs per read [DuckDB BigQuery extension]
@@ -554,7 +554,7 @@ POST /api/query (SELECT and WITH only, per-view RBAC, access-policy substitution
   - → `analytics` Analytics plane — Runs the guarded statement on the master views [DuckDB]
   - → `bigquery` Google BigQuery — Remote push-down under the dry-run scan cap [DuckDB BigQuery extension]
   - → `databricks` Databricks — Remote execution, byte-limited [Statement Execution API]
-  - → `snowflake` Snowflake — Registry-gated sf.* paths inside DuckDB [DuckDB Snowflake extension]
+  - → `snowflake` Snowflake — Registry-gated sf.\* paths inside DuckDB [DuckDB Snowflake extension]
   - → `appState` App state — table_registry rows; query audit rows [SQL]
   - → `apiSourceAccess` BigQuery enforcement modes — Refuses passthrough mixing, materialized copies and inadmissible service BigQuery statements [in-process]
   - → `apiCatalog` Catalog and table metadata API — Per-user scan quota and the BigQuery dry-run byte estimate [in-process]
@@ -672,7 +672,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 *Component · FastAPI*
 
-GET /api/sync/manifest (the caller's tables with sync_state md5 and optional 15-minute signed URLs), parquet download and the /check-access target of Caddy's forward_auth, sync trigger and settings, attachment download and the agnes push upload. The trigger only queues data-refresh; sync.py also holds the _run_sync body the worker executes.
+GET /api/sync/manifest (the caller's tables with sync_state md5 and optional 15-minute signed URLs), parquet download and the /check-access target of Caddy's forward_auth, sync trigger and settings, attachment download and the agnes push upload. The trigger only queues data-refresh; sync.py also holds the \_run_sync body the worker executes.
 
 - Uses:
   - → `wkRuntime` Job runtime — Queues data-refresh [job queue]
@@ -687,11 +687,11 @@ GET /api/sync/manifest (the caller's tables with sync_state md5 and optional 15-
   - → `wkDatabricks` Databricks connector — data-refresh materializes registered SQL on the warehouse [in-process]
   - → `wkSnowflake` Snowflake connector — data-refresh materializes registered Snowflake SQL [in-process]
   - → `wkProfiler` Data profiler — data-refresh profiles each synced table in a profiler subprocess [subprocess]
-  - → `wkMirror` Object store and distribution mirror — Reads the cached _mirrored.json index before signing a URL [in-process]
+  - → `wkMirror` Object store and distribution mirror — Reads the cached \_mirrored.json index before signing a URL [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — Lists packaged Collection files in the manifest [in-process]
   - → `apiSessionPipeline` Session pipeline — Runs the usage processor on an uploaded session [in-process]
 - Used by:
-  - ← `wkRuntime` Job runtime — data-refresh runs the _run_sync body [in-process]
+  - ← `wkRuntime` Job runtime — data-refresh runs the \_run_sync body [in-process]
   - ← `cliPull` Pull and distribution sync — GET /api/sync/manifest and /api/data/{table}; pull confirmation [HTTPS]
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Connector attachments [HTTPS]
   - ← `cliPush` Session and content upload — POST /api/upload/sessions, local-md and audit-events [HTTPS]
@@ -735,7 +735,7 @@ Webhook-driven Jira ingestion: fetches the full issue, stores raw JSON and attac
   - ← `apiSourceConnections` Source connections — Ingests a verified Jira webhook [in-process]
   - ← `apiInstanceAdmin` Instance admin and operations — SLA poll and consistency check [in-process]
   - ← `gwFileIntake` File intake and previews — Jira attachment catalogue [in-process]
-  - ← `wkRuntime` Job runtime — jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]
+  - ← `wkRuntime` Job runtime — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
 
 #### Semantic layer
 
@@ -779,7 +779,7 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
 
 *Component · FastAPI*
 
-Corporate memory: knowledge items, voting, governance and contradictions, memory domains, opt-in and PII-scanned memory mining, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders approved items into .claude/rules/km_*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
+Corporate memory: knowledge items, voting, governance and contradictions, memory domains, opt-in and PII-scanned memory mining, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders approved items into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
 
 - Uses:
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
@@ -788,7 +788,7 @@ Corporate memory: knowledge items, voting, governance and contradictions, memory
   - → `wkAnonymize` Anonymization — Detects dialable contact details in notes [in-process]
   - → `appState` App state — knowledge_items, memory domains, digests and suggestions [SQL]
 - Used by:
-  - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km_*.md [in-process]
+  - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km\_\*.md [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Next-action suggestion normalization [in-process]
   - ← `cliPull` Pull and distribution sync — Memory bundle, knowledge digests and knowledge packages [HTTPS]
   - ← `cliQuery` Query, catalog and snapshots — /api/knowledge/search [HTTPS]
@@ -831,7 +831,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 
 *Component · Python*
 
-ingest_file routes one file: tabular files become parquet published atomically under extracts/collection_<id>/ with an extract.duckdb, a registry row and a rebuild; prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
+ingest_file routes one file: tabular files become parquet published atomically under extracts/collection\_\<id>/ with an extract.duckdb, a registry row and a rebuild; prose becomes structure-aware chunks; bundles become child files; app/corpus_ingest.py creates a single-file collection from an upload. Blobs are stored content-addressed by sha256; a per-collection lease on the coordination backend serializes tabular ingests, which proceed unserialized when coordination is down.
 
 - Uses:
   - → `wkConvert` Document conversion — Text extraction [in-process]
@@ -897,7 +897,7 @@ One LLM turn per request for the agent, skill, data-package, MCP-source and sema
 
 *Component · FastAPI*
 
-Ticket-gated /api/broker/*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; and an OTLP relay. Plus /api/kai/* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege.
+Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly and per-run budget and usage metering; in-process replay of agnes API, MCP and data-app calls under the ticket's real identity; git smart HTTP with the agent's credential; and an OTLP relay. Plus /api/kai/\* for the kai-agent engine. Credentials are injected server-side and never enter the sandbox; replay adds no privilege.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Binds the restricted principal to every brokered request [in-process]
@@ -1260,18 +1260,18 @@ Analyst-workspace bootstrap: clones, validates and zips the Initial Workspace Te
 
 *Component · FastAPI*
 
-The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker.
+The hosted data apps control plane (deploy, readiness, app-owned tables, idle reaping), git smart HTTP for app repositories, and the /apps/\<slug> ingress that checks RBAC on every request, wakes a sleeping app and bridges HTTP and WebSocket to its container; plus the container spec, which gives an app no route out except its egress proxy. Only apps-runner touches Docker.
 
 - Uses:
   - → `appsRunner` apps-runner — Up, stop, resume, status and logs [HTTP]
-  - → `dataApp` Hosted data app — Proxies /apps/<slug> and bridges WebSockets [HTTP / WebSocket]
+  - → `dataApp` Hosted data app — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
   - → `apiConfig` Runtime configuration, switches and secrets — App secrets [in-process]
   - → `coordination` Coordination backend — Wake lease and last-request touch [Redis]
   - → `stateDisk` Instance data disk — Bare git repositories of internal-mode apps [git]
   - → `appState` App state — Data app registry and linked apps [SQL]
   - → `apiDataAppTables` Data app tables write-back — App-owned table routes; applies the tables file on deploy [in-process]
 - Used by:
-  - ← `apiMiddleware` HTTP middleware — Rewrites <slug>.<subdomain> to /apps/<slug> [in-process]
+  - ← `apiMiddleware` HTTP middleware — Rewrites \<slug>.\<subdomain> to /apps/\<slug> [in-process]
   - ← `apiBroker` Secret broker — Data-app control-plane replay [in-process]
   - ← `cliMcp` Stdio MCP server — Data app tools [HTTPS]
   - ← `cliPublish` Publishing commands — Hosted data apps [HTTPS]
@@ -1297,7 +1297,7 @@ App-owned tables: validates names and column types, writes parquet parts and the
 
 *Component · FastAPI*
 
-The /api/admin core (server-config overlay, table registry and access-policy authoring, discovery and test-connection, Store moderation, scheduler-triggered run-* maintenance, generic /api/jobs, admin scripts, backend state, restart and upgrade-freeze markers), /api/health and the /healthz and /readyz probes, plus the read models behind the admin dashboard, usage statistics, the deployment doctor and the support bundle. Without the worker role, analytics writes are queued; admin scripts run in a subprocess that is not a sandbox.
+The /api/admin core (server-config overlay, table registry and access-policy authoring, discovery and test-connection, Store moderation, scheduler-triggered run-\* maintenance, generic /api/jobs, admin scripts, backend state, restart and upgrade-freeze markers), /api/health and the /healthz and /readyz probes, plus the read models behind the admin dashboard, usage statistics, the deployment doctor and the support bundle. Without the worker role, analytics writes are queued; admin scripts run in a subprocess that is not a sandbox.
 
 - Uses:
   - → `wkRuntime` Job runtime — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
@@ -1320,7 +1320,7 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `wkMemoryCapture` Corporate memory capture — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the registry on a single-process instance [in-process]
 - Used by:
-  - ← `scheduler` Scheduler — run-* maintenance endpoints [HTTP + bearer]
+  - ← `scheduler` Scheduler — run-\* maintenance endpoints [HTTP + bearer]
   - ← `apiWeb` Web pages — Admin dashboard signals [in-process]
   - ← `apiWebAssets` Web UI static assets — Page scripts call the JSON API with the session cookie [HTTPS]
   - ← `wkRuntime` Job runtime — analytics-rebuild materializes the BigQuery extract [in-process]
@@ -1347,7 +1347,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 
 *Component · FastAPI*
 
-/api/me* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation and what's new. A template clone URL is SSRF-validated before git runs.
+/api/me\* (onboarding and its milestones, stats, phone enrolment), the notification inbox, the Telegram link, browser loopback CLI login, the CLI wheel and install script, the Cowork bundle and setup tokens, headless MCP connect, /llms.txt, the workspace CLAUDE.md, welcome and managed prompts, the initial workspace template, the connector manifest, news (sanitized admin HTML), documentation and what's new. A template clone URL is SSRF-validated before git runs.
 
 - Uses:
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Initial workspace template and CLAUDE.md rendering [in-process]
@@ -1570,7 +1570,7 @@ Phone and browser voice sessions with an agent: bridges resampled audio to the G
 
 *Component · Jinja2, FastAPI*
 
-Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages listed in web/spa-routes.json and keeps the Jinja twin at /_legacy<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses.
+Every server-rendered page (base_ds and base_page templates with page-model helpers), the SPA shell that serves the React pages listed in web/spa-routes.json and keeps the Jinja twin at /\_legacy\<path>, and the bundled user documentation and what's new. A page resolves its caller before it renders; new pages never extend the legacy base.html, which only the password-flow notice page still uses.
 
 - Uses:
   - → `apiPatResolver` Caller resolution — Resolves the cookie session [in-process]
@@ -1605,7 +1605,7 @@ chat.js and its satellites render the chat page, history, onboarding, citations,
 
 *Component · JavaScript, CSS*
 
-Static assets served from /static with no CDN: design-system tokens and components, page scripts (rail, admin console, artifacts pages, library, tour), the one markdown sanitizer (components/markdown_safe.js), MCP source icons and vendored libraries. New styles take colours from --ds-* tokens; some older stylesheets still hard-code hex values and legacy variables.
+Static assets served from /static with no CDN: design-system tokens and components, page scripts (rail, admin console, artifacts pages, library, tour), the one markdown sanitizer (components/markdown_safe.js), MCP source icons and vendored libraries. New styles take colours from --ds-\* tokens; some older stylesheets still hard-code hex values and legacy variables.
 
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Page scripts call the JSON API with the session cookie [HTTPS]
@@ -1626,7 +1626,7 @@ Live chat and agent sessions: one sandbox per conversation, the turn pump, strea
   - → `stateDisk` Instance data disk — Per-user and per-session workspaces [File]
   - → `api` role: api — In-process calls into shared api code: broker policy, artifacts, repositories [in-process]
 - Used by:
-  - ← `caddy` Caddy — /api/chat/*, /api/notifications/ws, /api/slack/* [HTTP]
+  - ← `caddy` Caddy — /api/chat/\*, /api/notifications/ws, /api/slack/\* [HTTP]
 
 #### Session lifecycle
 
@@ -1773,7 +1773,7 @@ Seeds each user's workspace from the initial workspace template and builds per-s
   - → `stateDisk` Instance data disk — Per-user workspace and session directories [File]
   - → `apiWorkspaceTemplates` Workspace templates and prompts — Renders the workspace CLAUDE.md; reads the initial workspace template [in-process]
   - → `apiMarketplaceServer` Aggregated marketplace server — Packages the caller's filtered marketplace for the sandbox [in-process]
-  - → `apiKnowledgeApi` Corporate memory and knowledge API — Corporate memory as .claude/rules/km_*.md [in-process]
+  - → `apiKnowledgeApi` Corporate memory and knowledge API — Corporate memory as .claude/rules/km\_\*.md [in-process]
   - → `appState` App state — Agent rows for the spawn-time profile and scope [SQL]
 - Used by:
   - ← `gwChatManager` ChatManager — Prepares the session workdir before spawn [in-process]
@@ -1934,7 +1934,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
 
 - Uses:
   - → `appState` App state — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
-  - → `apiManifest` Distribution and sync API — data-refresh runs the _run_sync body [in-process]
+  - → `apiManifest` Distribution and sync API — data-refresh runs the \_run_sync body [in-process]
   - → `wkOrchestrator` SyncOrchestrator — analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance [in-process]
   - → `wkMirror` Object store and distribution mirror — distribution-mirror after every successful data-refresh [in-process]
   - → `wkCrawler` SharePoint crawler — corpus-extraction, folder reindex, ACL sync [in-process]
@@ -1955,7 +1955,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
-  - → `apiJiraConnector` Jira connector — jira-refresh updates _meta; jira-org-refresh rebuilds organizations [in-process]
+  - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
@@ -2024,8 +2024,8 @@ Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension 
 - Uses:
   - → `keboola` Keboola — Attaches the project and copies tables to parquet [DuckDB Keboola extension]
   - → `keboola` Keboola — Export jobs, table metadata and change detection; signed-URL slice downloads [Storage API, HTTPS]
-  - → `extracts` Extracts tree — extract.duckdb (_meta and views) and data/*.parquet via atomic publish [File]
-  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic parquet publish; disarms an orphaned _remote_attach [in-process]
+  - → `extracts` Extracts tree — extract.duckdb (\_meta and views) and data/\*.parquet via atomic publish [File]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic parquet publish; disarms an orphaned \_remote_attach [in-process]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Endpoint pin in the Storage API clients; config-secret allowlist [in-process]
   - → `appState` App state — table_registry, source_connections and connection secrets; sync_state [SQL]
 - Used by:
@@ -2038,16 +2038,16 @@ Pulls registered Keboola Storage tables into extracts/keboola: DuckDB extension 
 
 *Component · Python, DuckDB BigQuery extension*
 
-The single entry point for BigQuery: config and credentials (key file, ADC through the metadata server, per-user delegated OAuth), DuckDB BigQuery sessions, dry-run cost estimates, job labels and metadata. The extractor writes remote views for remote rows and materializes registered SQL to data/*.parquet under the per-materialize byte budget; the api role loads the same package for remote queries, so a change here changes query-time behaviour too.
+The single entry point for BigQuery: config and credentials (key file, ADC through the metadata server, per-user delegated OAuth), DuckDB BigQuery sessions, dry-run cost estimates, job labels and metadata. The extractor writes remote views for remote rows and materializes registered SQL to data/\*.parquet under the per-materialize byte budget; the api role loads the same package for remote queries, so a change here changes query-time behaviour too.
 
 - Uses:
   - → `bigquery` Google BigQuery — Attaches datasets and creates remote views [DuckDB BigQuery extension]
   - → `bigquery` Google BigQuery — Dry-run estimates and labelled Storage Read and jobs API reads [google-cloud-bigquery]
   - → `gcp` Google Cloud — ADC access token from the metadata server when no key file is set [HTTP]
   - → `apiSourceAccess` BigQuery enforcement modes — Per-user delegated credentials for passthrough reads [in-process]
-  - → `extracts` Extracts tree — extract.duckdb remote views and materialized data/*.parquet [File]
+  - → `extracts` Extracts tree — extract.duckdb remote views and materialized data/\*.parquet [File]
   - → `appState` App state — bq_metadata_cache and table_registry [SQL]
-  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish, connection resolution and _remote_attach disarm [in-process]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
 - Used by:
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Attach URL, metadata token and session settings for per-read re-attach [in-process]
   - ← `apiRemoteEngines` Remote engines — BigQuery client and credentials [in-process]
@@ -2065,10 +2065,10 @@ A Statement Execution API client with no SDK: materializes registered SQL to par
 - Uses:
   - → `databricks` Databricks — Runs registered SQL and fetches Arrow results [Statement Execution API]
   - → `databricks` Databricks — Optional Unity Catalog ATTACH for local joins [DuckDB uc_catalog]
-  - → `extracts` Extracts tree — data/*.parquet and extract.duckdb remote views [File]
+  - → `extracts` Extracts tree — data/\*.parquet and extract.duckdb remote views [File]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Host allowlist check before a token is sent [in-process]
   - → `appState` App state — table_registry and source_connections [SQL]
-  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish, connection resolution and _remote_attach disarm [in-process]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
 - Used by:
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — attach_unity_catalog [in-process]
   - ← `apiQuery` Query API — Guardrails, native rewrite and execution of Databricks remote statements [in-process]
@@ -2085,10 +2085,10 @@ Connects through DuckDB's snowflake community extension to ATTACH accounts for r
 
 - Uses:
   - → `snowflake` Snowflake — Attaches the account and runs materialized SQL [DuckDB Snowflake extension]
-  - → `extracts` Extracts tree — data/*.parquet and extract.duckdb views [File]
+  - → `extracts` Extracts tree — data/\*.parquet and extract.duckdb views [File]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Host allowlist check before the secret is created [in-process]
   - → `appState` App state — Connection secrets and table_registry [SQL]
-  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish, connection resolution and _remote_attach disarm [in-process]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
 - Used by:
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — attach_snowflake and the ADBC driver install [in-process]
   - ← `apiCatalog` Catalog and table metadata API — Remote schema [in-process]
@@ -2106,14 +2106,14 @@ Scans /data/extracts, validates every source and table identifier, ATTACHes each
   - → `extracts` Extracts tree — Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]
   - → `analytics` Analytics plane — Rebuilds master views, or copy-ingests into DuckLake [DuckDB / DuckLake]
   - → `appState` App state — sync_state, view ownership and the rebuild advisory lease [SQL]
-  - → `wkExtractContract` Extract contract and remote-attach gate — Gates _remote_attach replay on registered remote rows [in-process]
+  - → `wkExtractContract` Extract contract and remote-attach gate — Gates \_remote_attach replay on registered remote rows [in-process]
   - → `apiDuckdbSessions` DuckDB and DuckLake sessions — Takes the DuckLake writer singleton [in-process]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Extension, token and attach-host allowlists [in-process]
-  - → `bigquery` Google BigQuery — Replays the BigQuery _remote_attach during a rebuild [DuckDB BigQuery extension]
-  - → `keboola` Keboola — Replays the Keboola _remote_attach [DuckDB Keboola extension]
-  - → `snowflake` Snowflake — Replays the Snowflake _remote_attach [DuckDB Snowflake extension]
-  - → `databricks` Databricks — Replays the Unity Catalog _remote_attach [DuckDB uc_catalog]
-  - → `duckdbExtensions` DuckDB extension repository — Installs community extensions named by _remote_attach [HTTPS]
+  - → `bigquery` Google BigQuery — Replays the BigQuery \_remote_attach during a rebuild [DuckDB BigQuery extension]
+  - → `keboola` Keboola — Replays the Keboola \_remote_attach [DuckDB Keboola extension]
+  - → `snowflake` Snowflake — Replays the Snowflake \_remote_attach [DuckDB Snowflake extension]
+  - → `databricks` Databricks — Replays the Unity Catalog \_remote_attach [DuckDB uc_catalog]
+  - → `duckdbExtensions` DuckDB extension repository — Installs community extensions named by \_remote_attach [HTTPS]
   - → `wkBigQuery` BigQuery connector — Metadata token, attach URL and rebuild_from_registry on attach drift [in-process]
   - → `wkSnowflake` Snowflake connector — attach_snowflake, the ADBC driver and the connection token on replay [in-process]
   - → `wkDatabricks` Databricks connector — attach_unity_catalog on replay [in-process]
@@ -2131,20 +2131,20 @@ Scans /data/extracts, validates every source and table identifier, ATTACHes each
 
 *Component · Python, DuckDB*
 
-Helpers every writer of the extract.duckdb contract uses: atomic parquet publish (temp file plus os.replace, so no reader sees a partial file), per-type validation of source_connections config, table-to-connection resolution, the gate deciding which sources may replay _remote_attach, and cleanup of orphaned _remote_attach rows.
+Helpers every writer of the extract.duckdb contract uses: atomic parquet publish (temp file plus os.replace, so no reader sees a partial file), per-type validation of source_connections config, table-to-connection resolution, the gate deciding which sources may replay \_remote_attach, and cleanup of orphaned \_remote_attach rows.
 
 - Uses:
-  - → `extracts` Extracts tree — Publishes parquet atomically; removes orphaned _remote_attach rows [File]
+  - → `extracts` Extracts tree — Publishes parquet atomically; removes orphaned \_remote_attach rows [File]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Pins and normalizes connection endpoints [in-process]
   - → `appState` App state — source_connections, connection secrets and remote table_registry rows [SQL]
 - Used by:
-  - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Replays _remote_attach only for registered remote sources [in-process]
+  - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Replays \_remote_attach only for registered remote sources [in-process]
   - ← `apiDataAppTables` Data app tables write-back — Atomic publish [in-process]
-  - ← `wkKeboola` Keboola connector — Atomic parquet publish; disarms an orphaned _remote_attach [in-process]
-  - ← `wkBigQuery` BigQuery connector — Atomic publish, connection resolution and _remote_attach disarm [in-process]
-  - ← `wkDatabricks` Databricks connector — Atomic publish, connection resolution and _remote_attach disarm [in-process]
-  - ← `wkSnowflake` Snowflake connector — Atomic publish, connection resolution and _remote_attach disarm [in-process]
-  - ← `wkOrchestrator` SyncOrchestrator — Gates _remote_attach replay on registered remote rows [in-process]
+  - ← `wkKeboola` Keboola connector — Atomic parquet publish; disarms an orphaned \_remote_attach [in-process]
+  - ← `wkBigQuery` BigQuery connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
+  - ← `wkDatabricks` Databricks connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
+  - ← `wkSnowflake` Snowflake connector — Atomic publish, connection resolution and \_remote_attach disarm [in-process]
+  - ← `wkOrchestrator` SyncOrchestrator — Gates \_remote_attach replay on registered remote rows [in-process]
 
 ##### Data profiler — `wkProfiler`
 
@@ -2153,7 +2153,7 @@ Helpers every writer of the extract.duckdb contract uses: atomic parquet publish
 Per-table and per-column statistics, alerts and sample rows over the extracts tree, profiled one table per fresh subprocess during data-refresh so a large table cannot exhaust the process; the generic JSON-over-stdin subprocess runner it shares with JSON Schema evaluation; and the prompt and parse core of agnes admin autodoc-tables.
 
 - Uses:
-  - → `extracts` Extracts tree — read_parquet over data/*.parquet [DuckDB]
+  - → `extracts` Extracts tree — read_parquet over data/\*.parquet [DuckDB]
   - → `appState` App state — Reads the metric-to-table map [SQL]
 - Used by:
   - ← `apiCatalog` Catalog and table metadata API — Re-profiles a table on demand [in-process]
@@ -2165,14 +2165,14 @@ Per-table and per-column statistics, alerts and sample rows over the extracts tr
 
 *Component · Python, S3*
 
-The vendor-neutral ObjectStore protocol with one S3-compatible implementation, and the _mirrored.json marker index the manifest trusts before it issues a signed URL. Resolves to none, meaning app-served downloads, when signed URLs are off or no bucket is configured; it never fails a manifest build.
+The vendor-neutral ObjectStore protocol with one S3-compatible implementation, and the \_mirrored.json marker index the manifest trusts before it issues a signed URL. Resolves to none, meaning app-served downloads, when signed URLs are off or no bucket is configured; it never fails a manifest build.
 
 - Uses:
-  - → `objectStore` Object store — Uploads changed parquet, reads and presigns objects, maintains _mirrored.json [S3]
+  - → `objectStore` Object store — Uploads changed parquet, reads and presigns objects, maintains \_mirrored.json [S3]
   - → `extracts` Extracts tree — Reads the parquet the manifest already serves [File]
   - → `apiConfig` Runtime configuration, switches and secrets — Distribution bucket and signed-URL mode [in-process]
 - Used by:
-  - ← `apiManifest` Distribution and sync API — Reads the cached _mirrored.json index before signing a URL [in-process]
+  - ← `apiManifest` Distribution and sync API — Reads the cached \_mirrored.json index before signing a URL [in-process]
   - ← `apiArtifactsBlobStore` Artifacts blob store — ObjectStore interface and S3 client [in-process]
   - ← `wkRuntime` Job runtime — distribution-mirror after every successful data-refresh [in-process]
 
@@ -2358,7 +2358,7 @@ Builds one DuckDB file per Collection (chunks and embeddings) for the manifest a
 
 *Component · Python, git*
 
-Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/<slug>, seeds the bundled and contributed marketplaces, parses marketplace-metadata.json and mirrors its external assets. Repository tokens travel only in the git subprocess environment, never argv.
+Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/\<slug>, seeds the bundled and contributed marketplaces, parses marketplace-metadata.json and mirrors its external assets. Repository tokens travel only in the git subprocess environment, never argv.
 
 - Uses:
   - → `marketplaceRepos` Marketplace git repositories — Shallow clone or fetch and reset [git]
@@ -2397,11 +2397,11 @@ Artifacts background work: draining the two-phase blob-deletion outbox, expiring
 
 *Container · Python*
 
-No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk.
+No database of its own: calls /api/admin/run-\* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk.
 
 - Uses:
-  - → `api` role: api — Calls run-* and other endpoints on offset cadences [HTTP + bearer]
-  - → `apiInstanceAdmin` Instance admin and operations — run-* maintenance endpoints [HTTP + bearer]
+  - → `api` role: api — Calls run-\* and other endpoints on offset cadences [HTTP + bearer]
+  - → `apiInstanceAdmin` Instance admin and operations — run-\* maintenance endpoints [HTTP + bearer]
   - → `stateDisk` Instance data disk — Last-run timestamps; reads the instance.yaml overlay [File]
 
 ### Schema migrator — `migrate`
@@ -2495,15 +2495,15 @@ External turn engine deployed next to Agnes and the default chat provider: its o
 
 *Container · Docker*
 
-Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy.
+Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/\<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy.
 
 - Uses:
   - → `api` role: api — Agnes API with a scoped token [HTTP]
   - → `dataAppsEgressProxy` dataapps-egress-proxy — Every other outbound connection [CONNECT]
 - Used by:
-  - ← `api` role: api — RBAC-checked proxy to /apps/<slug> [HTTP / WebSocket]
+  - ← `api` role: api — RBAC-checked proxy to /apps/\<slug> [HTTP / WebSocket]
   - ← `appsRunner` apps-runner — Creates, wakes and sleeps the container [Docker socket]
-  - ← `apiDataApps` Hosted data apps — Proxies /apps/<slug> and bridges WebSockets [HTTP / WebSocket]
+  - ← `apiDataApps` Hosted data apps — Proxies /apps/\<slug> and bridges WebSockets [HTTP / WebSocket]
 
 ### Coordination backend — `coordination`
 
@@ -2651,7 +2651,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
 
 *Container · Filesystem*
 
-/data/extracts/<source>/extract.duckdb plus data/*.parquet: the distribution artifact and the rollback truth for both analytics backends. Written by the worker's connectors and by a few api requests (Jira webhook, collections ingest, MCP source materialization, data-app tables).
+/data/extracts/\<source>/extract.duckdb plus data/\*.parquet: the distribution artifact and the rollback truth for both analytics backends. Written by the worker's connectors and by a few api requests (Jira webhook, collections ingest, MCP source materialization, data-app tables).
 
 - Used by:
   - ← `api` role: api — Serves parquet; writes Jira, collection, MCP-materialized and data-app table extracts [File]
@@ -2663,13 +2663,13 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiCollectionsIngest` Collections ingestion — collection parquet and extract.duckdb [File]
   - ← `apiMcpConnector` Universal MCP connector — Materialized tool results as extract.duckdb and parquet [File]
   - ← `apiDataAppTables` Data app tables write-back — Parquet parts and the extract.duckdb view [File]
-  - ← `wkKeboola` Keboola connector — extract.duckdb (_meta and views) and data/*.parquet via atomic publish [File]
-  - ← `wkBigQuery` BigQuery connector — extract.duckdb remote views and materialized data/*.parquet [File]
-  - ← `wkDatabricks` Databricks connector — data/*.parquet and extract.duckdb remote views [File]
-  - ← `wkSnowflake` Snowflake connector — data/*.parquet and extract.duckdb views [File]
+  - ← `wkKeboola` Keboola connector — extract.duckdb (\_meta and views) and data/\*.parquet via atomic publish [File]
+  - ← `wkBigQuery` BigQuery connector — extract.duckdb remote views and materialized data/\*.parquet [File]
+  - ← `wkDatabricks` Databricks connector — data/\*.parquet and extract.duckdb remote views [File]
+  - ← `wkSnowflake` Snowflake connector — data/\*.parquet and extract.duckdb views [File]
   - ← `wkOrchestrator` SyncOrchestrator — Scans and attaches every extract.duckdb read-only; hashes parquet parts [DuckDB]
-  - ← `wkExtractContract` Extract contract and remote-attach gate — Publishes parquet atomically; removes orphaned _remote_attach rows [File]
-  - ← `wkProfiler` Data profiler — read_parquet over data/*.parquet [DuckDB]
+  - ← `wkExtractContract` Extract contract and remote-attach gate — Publishes parquet atomically; removes orphaned \_remote_attach rows [File]
+  - ← `wkProfiler` Data profiler — read_parquet over data/\*.parquet [DuckDB]
   - ← `wkMirror` Object store and distribution mirror — Reads the parquet the manifest already serves [File]
 
 ### Analytics plane — `analytics`
@@ -2763,7 +2763,7 @@ pull, query, snapshot, push, stack, agent, chat, admin and the stdio MCP server.
 
 *Component · Python, Typer*
 
-The Typer entry point that registers every command group, resolves the active profile (~/.config/agnes for the default one, ~/.config/agnes/profiles/<name> for a named one; AGNES_CONFIG_DIR overrides the root) and owns the shared HTTP clients (cli/client.py and the Arrow client cli/v2_client.py). Through them the PAT goes only as Authorization: Bearer, a 502/503/504 maintenance answer is waited out only on idempotent methods, and a redirect is a hard stop; a few call sites (group refresh, telemetry probe, MCP chat upload, setup-token exchange, version probes, signed-URL fetch) open their own httpx client.
+The Typer entry point that registers every command group, resolves the active profile (~/.config/agnes for the default one, ~/.config/agnes/profiles/\<name> for a named one; AGNES_CONFIG_DIR overrides the root) and owns the shared HTTP clients (cli/client.py and the Arrow client cli/v2_client.py). Through them the PAT goes only as Authorization: Bearer, a 502/503/504 maintenance answer is waited out only on idempotent methods, and a redirect is a hard stop; a few call sites (group refresh, telemetry probe, MCP chat upload, setup-token exchange, version probes, signed-URL fetch) open their own httpx client.
 
 - Uses:
   - → `caddy` Caddy — Every server call: JSON REST with a bearer PAT [HTTPS]
@@ -2801,7 +2801,7 @@ Vocabulary the CLI and the server both import so neither side drifts: the suppor
 
 *Component · Python, DuckDB*
 
-agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 changed (signed URL first, the app route as fallback), rebuilds local DuckDB views and syncs the server-managed km_* and ka_* rule files. A dry run writes nothing, and the km_* namespace belongs to the server.
+agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 changed (signed URL first, the app route as fallback), rebuilds local DuckDB views and syncs the server-managed km\_\* and ka\_\* rule files. A dry run writes nothing, and the km\_\* namespace belongs to the server.
 
 - Uses:
   - → `apiManifest` Distribution and sync API — GET /api/sync/manifest and /api/data/{table}; pull confirmation [HTTPS]
@@ -2809,7 +2809,7 @@ agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 c
   - → `apiSemanticApi` Semantic layer API — Semantic-model bundle [HTTPS]
   - → `objectStore` Object store — Downloads a table from its signed URL, md5-verified [HTTPS]
   - → `localAnalytics` Local analytics — Stores parquet and rebuilds local views [DuckDB]
-  - → `claudeCode` Claude Code workspace — Writes .claude/rules/km_*.md and ka_*.md [File]
+  - → `claudeCode` Claude Code workspace — Writes .claude/rules/km\_\*.md and ka\_\*.md [File]
   - → `apiCatalog` Catalog and table metadata API — Auto-snapshots access-policied tables through /api/v2/scan; agnes watch polls /api/catalog/tables [HTTPS]
 - Used by:
   - ← `cliConverge` Init, update and hooks — Runs the data pull step [in-process]
@@ -3036,7 +3036,7 @@ The stack materialized: skills, data, memory rules and CLAUDE.md, converged by h
   - → `apiUsage` Usage and sessions admin API — OTLP logs and traces with a telemetry token [HTTPS]
 - Used by:
   - ← `analyst` Data analyst — Works here
-  - ← `cliPull` Pull and distribution sync — Writes .claude/rules/km_*.md and ka_*.md [File]
+  - ← `cliPull` Pull and distribution sync — Writes .claude/rules/km\_\*.md and ka\_\*.md [File]
   - ← `cliConverge` Init, update and hooks — Workspace hooks, status line, slash commands and the CLAUDE.md profile block [File]
   - ← `cliPush` Session and content upload — Reads session transcripts and CLAUDE.local.md [File]
   - ← `cliClients` User scope and agent-client adapters — User-scope rails, hook, MCP entry and OTLP environment [File + claude CLI]
@@ -3079,7 +3079,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Object store** — `objectStore`: S3-compatible buckets: the parquet distribution mirror behind 15-minute signed URLs, artifact blobs and harvested chat files. Linked to: `agnes`, `apiArtifactsBlobStore`, `apiArtifactsReader`, `apiManifest`, `cli`, `cliPull`, `gwAgentSessions`, `gwArtifacts`, `gwChatApi`, `wkMirror`.
 - **Marketplace git repositories** — `marketplaceRepos`: Admin-registered Claude Code marketplaces cloned nightly, and the asset hosts their metadata points to. Linked to: `agnes`, `wkMarketplaceSync`.
 - **Git hosts** — `gitHosts`: Customer git repositories: semantic-model sources, the initial workspace template and agents' git remotes. Linked to: `agnes`, `apiBroker`, `apiSemanticEngine`, `apiWorkspaceTemplates`.
-- **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by _remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
+- **DuckDB extension repository** — `duckdbExtensions`: Community and core extensions installed at startup and named by \_remote_attach. Linked to: `agnes`, `apiDuckdbSessions`, `wkOrchestrator`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
 - **Slack** — `slack`: Events over HTTP or Socket Mode, threaded replies and artifact watch digests. Linked to: `agnes`, `gwSlackBot`, `wkDeliveries`.
 - **Telegram** — `telegram`: Bot API: verification codes, notifications and watch digests. Linked to: `agnes`, `telegramBot`, `wkDeliveries`.

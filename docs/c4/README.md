@@ -96,7 +96,8 @@ fails with file and line on anything else: `workspace`, `model`, `views`,
 letters, digits, `_` and `-`), `group` (not nested), `tags`, relationships
 `a -> b "label" "technology"`, and `systemContext`, `container` and `component`
 views with `include` and `exclude` of `*`, identifiers, `"element.tag==X"` and
-`"element.group==X"`, and `autoLayout`. Strings carry no double quotes.
+`"element.group==X"`, and `autoLayout` with an optional direction (`tb`, `bt`, `lr`, `rl`) and
+integer separations. Strings carry no double quotes.
 Definitions come before the relationships that use them, which is why every
 relationship file is included at the end of `model/model.dsl`.
 

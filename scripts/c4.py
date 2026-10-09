@@ -39,6 +39,8 @@ STAR_NEIGHBOUR_KINDS = {
 TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|(->)|([{}=])|([^\s"{}=]+)')
 EXPRESSION = re.compile(r"element\.(tag|group)==(.+)")
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+MARKDOWN_SPECIAL = re.compile(r"[\\`*<&]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])")
+AUTO_LAYOUT_DIRECTIONS = {"tb": "TB", "bt": "BT", "lr": "LR", "rl": "RL"}
 EDGE_LABEL_LIMIT = 80
 MERMAID_CLASSES = {
     "person": "fill:#08427b,stroke:#052e56,color:#ffffff",
@@ -316,10 +318,16 @@ class Parser:
                 raise DslError(f"{location}: '{keyword}' needs at least one element")
             (view.includes if keyword == "include" else view.excludes).extend(entries)
         elif keyword == "autoLayout":
-            direction = self.word(tokens, 1).lower()
-            view.direction = {"lr": "LR", "rl": "RL", "bt": "BT"}.get(direction, "TB")
+            view.direction = self.auto_layout(tokens, location)
         else:
             raise DslError(f"{location}: unsupported in a view: {' '.join(v for _, v in tokens)}")
+
+    def auto_layout(self, tokens: list[tuple[str, str]], location: str) -> str:
+        arguments = [value for _, value in tokens[1:]]
+        direction = arguments[0].lower() if arguments else "tb"
+        if direction not in AUTO_LAYOUT_DIRECTIONS or len(arguments) > 3 or not all(a.isdigit() for a in arguments[1:]):
+            raise DslError(f"{location}: 'autoLayout [tb|bt|lr|rl] [rankSeparation] [nodeSeparation]'")
+        return AUTO_LAYOUT_DIRECTIONS[direction]
 
     def include(self, tokens: list[tuple[str, str]], location: str) -> None:
         if len(tokens) != 2:
@@ -498,14 +506,18 @@ def check(repo: Path, workspace_path: str) -> list[str]:
     return freshness(workspace, repo, workspace_path)
 
 
-def element_label(workspace: Workspace, element_id: str) -> str:
+def markdown_text(text: str) -> str:
+    return MARKDOWN_SPECIAL.sub(lambda match: "\\" + match.group(0), text)
+
+
+def element_label(workspace: Workspace, element_id: str, text: Callable[[str], str] = str) -> str:
     element = workspace.elements.get(element_id)
-    return f"`{element_id}` {element.name}" if element else f"`{element_id}`"
+    return f"`{element_id}` {text(element.name)}" if element else f"`{element_id}`"
 
 
-def relationship_text(relationship: Relationship) -> str:
+def relationship_text(relationship: Relationship, text: Callable[[str], str] = str) -> str:
     technology = f" [{relationship.technology}]" if relationship.technology else ""
-    return f"{relationship.label}{technology}"
+    return text(f"{relationship.label}{technology}")
 
 
 def describe(workspace: Workspace, element: Element) -> list[str]:
@@ -561,24 +573,27 @@ def element_changes(before: Element, after: Element) -> list[str]:
         ("kind", before.kind, after.kind),
     ):
         if old != new:
-            changes.append(f'{label}: "{old}" → "{new}"')
+            changes.append(f'{label}: "{markdown_text(old)}" → "{markdown_text(new)}"')
     added_tags = [tag for tag in after.tags if tag not in before.tags]
     removed_tags = [tag for tag in before.tags if tag not in after.tags]
     if added_tags or removed_tags:
-        changes.append("tags: " + " ".join([*(f"+{t}" for t in added_tags), *(f"−{t}" for t in removed_tags)]))
+        tags = [*(f"+{t}" for t in added_tags), *(f"−{t}" for t in removed_tags)]
+        changes.append("tags: " + markdown_text(" ".join(tags)))
     return changes
 
 
 def element_line(workspace: Workspace, element: Element) -> str:
     place = ""
     if element.parent:
-        place = f" in `{element.parent}`" + (f" › {element.group}" if element.group else "")
-    description = f" — {element.description}" if element.description else ""
-    return f"- `{element.id}` {KIND_LABEL[element.kind].lower()} **{element.name}**{place}{description}"
+        place = f" in `{element.parent}`" + (f" › {markdown_text(element.group)}" if element.group else "")
+    description = f" — {markdown_text(element.description)}" if element.description else ""
+    name = markdown_text(element.name)
+    return f"- `{element.id}` {KIND_LABEL[element.kind].lower()} **{name}**{place}{description}"
 
 
 def relationship_line(relationship: Relationship) -> str:
-    return f"- `{relationship.source}` → `{relationship.target}`: {relationship_text(relationship)}"
+    text = relationship_text(relationship, markdown_text)
+    return f"- `{relationship.source}` → `{relationship.target}`: {text}"
 
 
 def diff_markdown(base: Workspace, head: Workspace, base_label: str, head_label: str) -> str:
@@ -621,7 +636,8 @@ def diff_markdown(base: Workspace, head: Workspace, base_label: str, head_label:
             "",
             "### Changed relationships",
             *(
-                f'- `{new.source}` → `{new.target}` "{new.label}": technology "{old.technology}" → "{new.technology}"'
+                f'- `{new.source}` → `{new.target}` "{markdown_text(new.label)}": '
+                f'technology "{markdown_text(old.technology)}" → "{markdown_text(new.technology)}"'
                 for old, new in retargeted
             ),
         ]
@@ -651,18 +667,29 @@ def model_relationships(workspace: Workspace, element: Element) -> list[str]:
     incoming = workspace.incoming(element.id)
     if outgoing:
         lines.append("- Uses:")
-        lines.extend(f"  - → {element_label(workspace, r.target)} — {relationship_text(r)}" for r in outgoing)
+        lines.extend(
+            f"  - → {element_label(workspace, r.target, markdown_text)} — {relationship_text(r, markdown_text)}"
+            for r in outgoing
+        )
     if incoming:
         lines.append("- Used by:")
-        lines.extend(f"  - ← {element_label(workspace, r.source)} — {relationship_text(r)}" for r in incoming)
+        lines.extend(
+            f"  - ← {element_label(workspace, r.source, markdown_text)} — {relationship_text(r, markdown_text)}"
+            for r in incoming
+        )
     return lines
 
 
 def model_entry(workspace: Workspace, element: Element, heading: str) -> list[str]:
-    technology = f" · {element.technology}" if element.technology else ""
-    lines = [f"{heading} {element.name} — `{element.id}`", "", f"*{KIND_LABEL[element.kind]}{technology}*", ""]
+    technology = f" · {markdown_text(element.technology)}" if element.technology else ""
+    lines = [
+        f"{heading} {markdown_text(element.name)} — `{element.id}`",
+        "",
+        f"*{KIND_LABEL[element.kind]}{technology}*",
+        "",
+    ]
     if element.description:
-        lines += [element.description, ""]
+        lines += [markdown_text(element.description), ""]
     details: list[str] = []
     details += model_relationships(workspace, element)
     if details:
@@ -671,7 +698,7 @@ def model_entry(workspace: Workspace, element: Element, heading: str) -> list[st
 
 
 def render_model(workspace: Workspace) -> str:
-    title = workspace.name or "Workspace"
+    title = markdown_text(workspace.name or "Workspace")
     lines = [
         f"# {title} model",
         "",
@@ -685,19 +712,19 @@ def render_model(workspace: Workspace) -> str:
     people = workspace.children(None, "person")
     if people:
         lines += ["## People", ""]
-        lines += [f"- **{p.name}** — `{p.id}`: {p.description}" for p in people]
+        lines += [f"- **{markdown_text(p.name)}** — `{p.id}`: {markdown_text(p.description)}" for p in people]
         lines.append("")
     for system in internal_systems(workspace):
-        lines += [f"## {system.name} — `{system.id}`", ""]
+        lines += [f"## {markdown_text(system.name)} — `{system.id}`", ""]
         if system.description:
-            lines += [system.description, ""]
+            lines += [markdown_text(system.description), ""]
         lines += model_relationships(workspace, system)
         if workspace.outgoing(system.id) or workspace.incoming(system.id):
             lines.append("")
         for container in workspace.children(system.id, "container"):
             lines += model_entry(workspace, container, "###")
             for group, members in groups_of(workspace.children(container.id, "component")):
-                lines += [f"#### {group or 'Components'}", ""]
+                lines += [f"#### {markdown_text(group or 'Components')}", ""]
                 for component in members:
                     lines += model_entry(workspace, component, "#####")
     externals = external_systems(workspace)
@@ -708,7 +735,8 @@ def render_model(workspace: Workspace) -> str:
                 {r.source for r in workspace.incoming(system.id)} | {r.target for r in workspace.outgoing(system.id)}
             )
             linked = f" Linked to: {', '.join(f'`{u}`' for u in users)}." if users else ""
-            lines.append(f"- **{system.name}** — `{system.id}`: {system.description}{linked}")
+            name, description = markdown_text(system.name), markdown_text(system.description)
+            lines.append(f"- **{name}** — `{system.id}`: {description}{linked}")
         lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
@@ -872,7 +900,7 @@ def component_diagram(workspace: Workspace, core: list[Element]) -> str:
 
 
 def render_diagrams(workspace: Workspace) -> str:
-    title = workspace.name or "Workspace"
+    title = markdown_text(workspace.name or "Workspace")
     lines = [
         f"# {title} diagrams",
         "",
@@ -891,13 +919,14 @@ def render_diagrams(workspace: Workspace) -> str:
         edges = [r for r in workspace.relationships if r.source in node_set and r.target in node_set]
         lines += [f"### {view.key}", ""]
         if view.description:
-            lines += [view.description, ""]
+            lines += [markdown_text(view.description), ""]
         lines += ["```mermaid", mermaid(workspace, nodes, edges, view.direction), "```", ""]
     lines += ["## Components", ""]
     for container, group, members in component_slices(workspace):
-        heading = container.name + (f" › {group}" if group else "")
+        group_text = markdown_text(group) if group else ""
+        heading = markdown_text(container.name) + (f" › {group_text}" if group else "")
         lines += [f"### {heading}", ""]
-        lines += [f"Components of `{container.id}`" + (f" in the group {group}" if group else "") + ".", ""]
+        lines += [f"Components of `{container.id}`" + (f" in the group {group_text}" if group else "") + ".", ""]
         lines += ["```mermaid", component_diagram(workspace, members), "```", ""]
     return "\n".join(lines).rstrip("\n") + "\n"
 
