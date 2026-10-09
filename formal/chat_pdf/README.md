@@ -61,13 +61,15 @@ handlers, `rpc`/`rup`/`rsnap` the chat turns, `epc`/`eup`/`esnap` the reaper.
 
 | Configuration | Faults on | Result |
 |---|---|---|
-| `ChatPdfConversion.cfg` | two uploads, worker crash and lease reclaim, supersede, reaper | safety invariants hold |
-| `__one_upload` | one upload, two concurrent turns, two lane slots, crash, supersede, reaper | safety invariants hold |
+| `ChatPdfConversion.cfg` | two uploads, one turn and one handler at a time, supersede, reaper | safety invariants hold |
+| `__one_upload` | one upload, two concurrent turns, two lane slots, worker crash and lease reclaim, supersede, reaper | safety invariants hold |
 | `__liveness` | adds enqueue failure and LibreOffice installed later | `PendingTerminates` holds |
-| `__lease_loss` | adds heartbeat loss, two handlers on one upload | `ReadyMeansCompletePdf` holds |
-| `__soffice_installed_cap` | LibreOffice appears later, two uploads | `CapRespected` holds |
+| `__lease_loss` | one upload, heartbeat loss so two handlers run it | `ReadyMeansCompletePdf` holds |
+| `__soffice_installed_cap` | LibreOffice appears later, two uploads, one turn | `CapRespected` holds |
 | `__soffice_installed_revival` | LibreOffice appears later, two turns on one upload | `NoRevival` holds |
 | `__pending_note` | adds enqueue failure | `HonestPendingNote` is violated: a turn that loses the `job_lost` compare-and-set still enqueues and tells the agent "being converted"; the next turn corrects it |
 
 When a file named in the code table changes, re-read the model and update it
 in the same change.
+
+Each safety configuration is the smallest one that still finds the original defect: with the pre-fix actions (an unguarded `reset`, one shared partial file) `__lease_loss`, `__soffice_installed_cap` and `__soffice_installed_revival` each report their invariant violated. The whole directory checks in about a minute.
