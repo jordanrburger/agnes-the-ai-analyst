@@ -35,7 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin
-from app.services.agent_share_notify import notify_decision
+from app.services.agent_share_notify import notify_agent_shared_with_you, notify_decision
 from src.grant_scopes import EVERYONE, carrier_group_id
 from src.repositories import (
     agents_repo,
@@ -241,6 +241,10 @@ def _decide(request_id: str, *, decision: str, user: dict, note: Optional[str] =
         },
     )
     notify_decision(row)
+    if decision == "approved" and row["resource_type"] == "agent":
+        notify_agent_shared_with_you(
+            row["resource_id"], row["requested_group_id"], actor_id=user["id"], from_request=True
+        )
     return _serialize(row)
 
 
