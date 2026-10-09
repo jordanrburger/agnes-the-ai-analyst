@@ -3235,29 +3235,20 @@ class ChatManager:
         # directly, so neither attach()'s nor send_user_message()'s gate sees
         # it. Left running it would un-pause a session this drain has just
         # parked, seconds before the databases close. Stop it first.
-        if live.inbound_task is not None and not live.inbound_task.done():
-            live.inbound_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await live.inbound_task
-        if live.state == SessionState.PAUSED and self._config.on_detach == "pause":
-            # Already parked exactly as this drain would park it: sandbox
-            # paused, refs persisted, resumable by the successor. Falling
-            # through to kill() would destroy the state a pause-mode restart
-            # exists to preserve — the linger task pauses on WS disconnect,
-            # so on a busy instance most sessions are in this state when a
-            # deploy lands.
-            await self._release_routing_lease_on_shutdown(chat_id)
-            return
-        if live.state == SessionState.ACTIVE and self._config.on_detach == "pause":
-            try:
-                # kill_on_failure=False: a failed pause must come back HERE so
-                # the in-flight turn gets its notice before anything kills the
-                # session (_pause_live's own fallback would kill it silently).
-                await self._pause_live(live, kill_on_failure=False)
-                await self._release_routing_lease_on_shutdown(chat_id)
-                return
-            except Exception:
-                logger.exception("shutdown pause failed for %s — killing instead", chat_id)
+        await self._stop_inbound_consumer(live)
+        if self._config.on_detach == "pause":
+            async with self._get_session_lock(chat_id):
+                await self._stop_inbound_consumer(live)
+                if live.state == SessionState.PAUSED:
+                    await self._release_routing_lease_on_shutdown(chat_id)
+                    return
+                if live.state == SessionState.ACTIVE:
+                    try:
+                        await self._pause_live(live, kill_on_failure=False)
+                        await self._release_routing_lease_on_shutdown(chat_id)
+                        return
+                    except Exception:
+                        logger.exception("shutdown pause failed for %s — killing instead", chat_id)
         if live.turn_in_flight:
             try:
                 await self._broadcast(
@@ -3275,6 +3266,12 @@ class ChatManager:
             await self.kill(chat_id, reason="server_shutdown")
         except Exception:
             logger.exception("error killing session %s on shutdown", chat_id)
+
+    async def _stop_inbound_consumer(self, live: LiveSession) -> None:
+        if live.inbound_task is not None and not live.inbound_task.done():
+            live.inbound_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await live.inbound_task
 
     async def _release_routing_lease_on_shutdown(self, chat_id: str) -> None:
         try:
