@@ -17,10 +17,6 @@ So one object had four ways in, three looked like different products, and the
 page whose job is "who does this actually reach" was also the page that changed
 it. What this suite pins:
 
-  * the admin grid LINKS to the builder for both verbs, and no longer carries
-    the drawer at all;
-  * the package's own page writes NOTHING — every verb on it is a link to the
-    builder — while keeping the read-out a builder cannot hold;
   * the builder returns you to the lens that sent you (`?from=`), against a
     whitelist, because that value lands in a `location.href`;
   * the drawer survives for exactly one case: mid-sentence on /admin/tables,
@@ -88,57 +84,6 @@ class TestTheComponentExists:
         assert "fbar-seg" in src
 
 
-class TestThePackagesLensSendsYouToTheBuilder:
-    def test_new_package_goes_to_the_builder_and_says_where_it_came_from(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
-        assert "/admin/data-packages/new?from=admin" in html
-        # The bug this replaced twice over: creating a package moved you to the
-        # Tables lens, and then it opened a second chrome for the same form.
-        assert "/admin/tables?new_package=1" not in html
-        assert "data-adp-new-package" not in html
-
-    def test_the_empty_state_goes_to_the_same_place(self, seeded_app) -> None:
-        """An instance with no packages is exactly where "+ New package" matters
-        most, and its CTA has been wrong twice before — first a cross-lens link,
-        then a second copy of the form."""
-        src = (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8")
-        # Both bounds searched FORWARD from the empty state: "Memory Domains"
-        # also appears in a comment above it, and slicing to the first
-        # occurrence silently produced an empty string that asserted nothing.
-        start = src.index("No Data Packages yet")
-        empty_block = src[start : src.index("Memory Domains", start)]
-        assert empty_block, "the slice must actually contain the empty state"
-        assert "/admin/data-packages/new?from=admin" in empty_block
-        assert "new_package=1" not in empty_block
-
-    def test_editing_a_row_goes_to_the_builder_too(self, seeded_app) -> None:
-        """Create was a page and edit was an overlay, so the edit read as the
-        lesser of two things that are the same thing."""
-        c = seeded_app["client"]
-        # A row to carry the control — the grid renders none on a bare instance.
-        pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
-        assert f"/admin/data-packages/{pkg_id}/edit?from=admin" in html
-        assert "data-adp-edit-package" not in html
-
-    def test_the_lens_no_longer_carries_the_drawer_at_all(self, seeded_app) -> None:
-        """Not just the entry points: the component and its two sheets are ~50 kB
-        this page has no use for once both verbs leave."""
-        c = seeded_app["client"]
-        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
-        assert "js/components/package_drawer.js" not in html
-        assert "css/package_drawer.css" not in html
-        assert "css/drawer.css" not in html
-
-    def test_suggest_by_bucket_still_crosses_deliberately(self, seeded_app) -> None:
-        """Not every cross-lens link was a slip: that flow reads the table
-        registry and assigns rows, so the table list IS its subject."""
-        c = seeded_app["client"]
-        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
-        assert "/admin/tables?group_by_bucket=1" in html
-
-
 class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:
     def test_the_modal_markup_is_gone(self, seeded_app) -> None:
         c = seeded_app["client"]
@@ -163,15 +108,6 @@ class TestTheTablesLensKeepsTheEntryPointsAndDropsTheMarkup:
 
 
 class TestThePackagePageReadsAndDoesNotWrite:
-    """`/admin/data-packages/{id}` is a read-out now.
-
-    It held three editors: an add-tables drawer, a share drawer writing grants
-    on every click, and the create/edit form opened as a fourth chrome for the
-    same fields. What it keeps is what a builder cannot hold — per-table mode
-    and freshness, the reach arithmetic, the per-group people counts — and
-    every verb on it is a link to the one surface that writes.
-    """
-
     def test_the_component_carries_an_edit_mode(self) -> None:
         src = COMPONENT.read_text()
         assert "'edit'" in src, "the drawer must branch on an edit mode"
@@ -184,33 +120,6 @@ class TestThePackagePageReadsAndDoesNotWrite:
         src = COMPONENT.read_text()
         assert "slug.disabled" in src
 
-    def test_every_verb_on_the_page_is_a_link_to_the_builder(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(token)).text
-        assert "/admin/tables?edit_package=" not in html, (
-            "the package page must not send the admin to the Tables lens"
-        )
-        assert f"/admin/data-packages/{pkg_id}/edit" in html
-        # No editor of its own, in any of its three former forms.
-        assert "js/components/package_drawer.js" not in html
-        assert 'id="apd-add-drawer"' not in html
-        assert 'id="apd-share-drawer"' not in html
-        assert "ds-drawer" not in html
-
-    def test_it_keeps_the_read_out_a_builder_cannot_hold(self, seeded_app) -> None:
-        """The reason this page survives the consolidation at all. Removing the
-        editors must not take the facts with them: per-table mode and freshness,
-        and the delivery arithmetic under Sharing."""
-        c = seeded_app["client"]
-        pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
-        assert 'id="apd-delivery"' in html, "shared != delivered is this page's whole point"
-        assert 'id="apd-share-rows"' in html
-        assert "At a glance" in html
-        assert "Freshness" in html
-
     def test_the_builder_hands_back_the_lens_that_sent_it(self, seeded_app) -> None:
         """`?from=` is request input that lands in a `location.href`, so it is
         resolved against a whitelist server-side. An unknown value must fall
@@ -221,27 +130,6 @@ class TestThePackagePageReadsAndDoesNotWrite:
         assert '"/library"' in c.get("/admin/data-packages/new", headers=auth).text
         evil = c.get("/admin/data-packages/new?from=https://evil.example.com", headers=auth).text
         assert "evil.example.com" not in evil
-
-
-def seeded_app_package_id(seeded_app) -> str:
-    """A package id for the id-keyed detail route.
-
-    Created through the public admin API rather than seeded in the fixture, so
-    the test owns its own subject and cannot start passing (or failing) because
-    some other suite changed what the fixture happens to contain.
-    """
-    c = seeded_app["client"]
-    auth = _auth(seeded_app["admin_token"])
-    rows = c.get("/api/admin/data-packages", headers=auth).json()
-    if rows:
-        return rows[0]["id"]
-    created = c.post(
-        "/api/admin/data-packages",
-        headers=auth,
-        json={"name": "Edit drawer subject", "slug": "edit-drawer-subject"},
-    )
-    assert created.status_code == 201, created.text
-    return created.json()["id"]
 
 
 class TestTheEditDrawerAlsoOwnsComposition:
@@ -467,12 +355,7 @@ class TestThePickerKeptWhatTheRetiredDrawerHad:
 
 
 def _page_src() -> str:
-    """The page's markup and its rules together. The `<style>` block moved to
-    `css/admin_data_packages.css`, shared with the React twin; these guards
-    pin the colgroup and the rules that size it, which now sit in two files."""
-    return (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8") + (
-        STATIC / "css" / "admin_data_packages.css"
-    ).read_text(encoding="utf-8")
+    return (STATIC / "css" / "admin_data_packages.css").read_text(encoding="utf-8")
 
 
 def _decommented() -> str:

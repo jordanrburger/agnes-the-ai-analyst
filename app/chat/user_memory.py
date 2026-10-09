@@ -20,6 +20,21 @@ def chat_user_memory_available() -> bool:
         return False
 
 
+def user_memory_page_visible(user: dict[str, Any] | None, *, resync: bool = True) -> bool:
+    if not user or not chat_user_memory_available():
+        return False
+    try:
+        from app.auth import access
+        from app.resource_types import ResourceType
+
+        if resync:
+            return bool(access.has_resource_access(user, ResourceType.CHAT, "chat"))
+        return bool(access.can_access(user["id"], ResourceType.CHAT.value, "chat"))
+    except Exception:
+        logger.warning("user memory page visibility check failed", exc_info=True)
+        return False
+
+
 def _token_claims(authorization: str) -> dict[str, Any]:
     from app.auth.jwt import verify_token
     from app.auth.pat_resolver import resolve_token_to_user
@@ -64,6 +79,17 @@ def _agent(agent_id: str) -> dict[str, Any] | None:
     from src.repositories import agents_repo
 
     return agents_repo().get_by_id(agent_id)
+
+
+_OUTCOME_MESSAGES = {
+    "active": (
+        "Saved. The note is active and applies from the user's next conversation; "
+        "no approval is needed and the user can remove it from their notes page."
+    ),
+    "pending": (
+        "Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."
+    ),
+}
 
 
 def _write(**kwargs: Any) -> dict[str, Any]:
@@ -159,7 +185,7 @@ def remember_from_chat(
         )
     except MemoryWriteRefused as exc:
         return {"ok": False, "code": exc.code}
-    return {"ok": True, **written, "agent_id": agent["id"]}
+    return {"ok": True, **written, "agent_id": agent["id"], "message": _OUTCOME_MESSAGES[written["status"]]}
 
 
 def _default_agent_of(user_id: str) -> dict[str, Any] | None:

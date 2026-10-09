@@ -84,6 +84,16 @@ ratchet tests (step 10).
   a difference that explains a result is named in that finding.
 - Nothing else is tested on it. It exists to answer "did `<prev>` do the same?"
   for the deterministic suite and for exploratory findings, nothing more.
+- Both instances converge on `tests/remote/profiles/regression.yaml` (feature
+  switches, non-secret chat and model settings, required groups). With
+  `AGNES_RC_URL` and `AGNES_RC_TOKEN` set for one instance,
+  `python3 scripts/rc/apply_profile.py` prints what differs and `--apply`
+  writes only that, then verifies it. Locked or env-pinned switches,
+  infrastructure (each instance's own `project_id`) and secrets are outside
+  the profile; it reports them as blocked instead of changing them. A `null`
+  leaf left in an overlay is drift too: the script overwrites it only where
+  the profile declares that exact path, and otherwise reports it and leaves
+  it in place.
 - It is seeded the same way as the RC (step 3, with its own env file and the
   same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 
@@ -245,6 +255,9 @@ test or listed with the reason it cannot be one.
 | a route answering 5xx or leaking access | nothing to write: `test_route_sweep.py` covers every parameter-free GET; add a route to its exclusion list only with a reason | `remote` |
 | the CLI | `test_cli.py`, with an isolated HOME per test | `remote` |
 | chat turns, streaming, cancel, queueing | `test_chat_turns.py` / `test_chat_stream.py` | `remote`, `llm` |
+| content at the upper size limits (near-limit uploads, bulk batches and zips, the largest sample tables, near-cap chat uploads) | `test_content_collections.py` / `test_content_tables.py` / `test_content_chat.py`: a size-dependent test is a standard-size case plus a `heavy`-marked case with the heavy size fixed in it (`pytest.param(..., marks=pytest.mark.heavy)`); the volume is read only by `RemoteConfig` in `_config.py`, and `AGNES_RC_VOLUME=heavy` only lets the `heavy` cases run, it never changes the size of an unmarked one. Run the heavy wave alone: `-m heavy` with `AGNES_RC_VOLUME=heavy` | `remote`, `heavy` |
+| a sad-path hypothesis not yet confirmed against an instance (a race, an orphan, a broken file) | `test_sadpath_*.py`; runs only with `AGNES_RC_SADPATH=1`, see "Sad-path hypotheses" below | `remote`, `sadpath` |
+| a test that leaves state cleanup cannot remove (store imports that create stub users) | the module of its area; runs only with `AGNES_RC_DISPOSABLE=1`, set only for a run against a throwaway instance and never in the shared env file | `remote`, `disposable` |
 | a rendered page (HTML content, a control that must be absent) | `test_findings.py`, asserting on the served HTML | `remote` |
 | accessibility, layout at a viewport, browser compatibility | `tests/remote/ui/` (Playwright + axe) | `remote`, `ui` |
 | anything else deterministic over HTTP | `test_findings.py`, named after the behaviour, the finding id in the assertion message | `remote` |
@@ -267,6 +280,41 @@ test or listed with the reason it cannot be one.
    not error) and, when comparable, against `<baseline-instance>` (its result
    there confirms the regression class). Run it once with no env: it must
    skip.
+
+### Sad-path hypotheses
+
+A sad-path test asserts the intended behaviour for a defect the code
+predicts but no run has reproduced yet. Until a run confirms it, it carries
+`@pytest.mark.sadpath` and stays out of the nightly lane: `_config.py` reads
+`AGNES_RC_SADPATH` into `RemoteConfig.sadpath_enabled`, and `conftest.py`
+skips every `sadpath` test without it. A `disposable` test also needs
+`AGNES_RC_DISPOSABLE=1` (`RemoteConfig.disposable`), on a throwaway instance
+only. No test module reads either variable itself.
+
+1. Confirmation run, alone, against `<rc-instance>`:
+   `AGNES_RC_SADPATH=1 pytest tests/remote -m "remote and sadpath and not disposable" -n0`.
+   Add `AGNES_RC_DISPOSABLE=1` and `-m "remote and sadpath"` only against a
+   throwaway instance.
+2. A test that fails reproduces the hypothesis: file the issue, add the
+   `known_issues.yaml` entry for its node id, and remove its `sadpath`
+   marker in the same change. It then runs nightly as a known issue.
+   `known_issues.yaml` holds confirmed bugs only; an entry for a test that
+   still carries `sadpath` fails `tests/test_rc_sadpath.py`.
+3. A test that passes disproves it: remove its `sadpath` marker, and it
+   becomes an ordinary regression test.
+4. A test that skips (the race window was not entered, the delete won)
+   proves nothing either way: it keeps `sadpath` until a run reaches it.
+
+A race test waits for the observable state the race needs (for example a
+file in `processing`, or an upload and a delete whose requests overlapped)
+and skips when it cannot reach it, never passes without it. Every table a
+sad-path test can leave behind is removed at teardown through
+`_sadpath.track_tables`. A collection-owned table cannot be unregistered
+(`409 collection_owned_table`), and one orphaned under a deleted collection
+has no file left to delete, so it enqueues the `collections-purge` job for
+each collection the test created that still owns a table, waits until those
+rows are gone, and reports a matching row registered under any other
+collection instead of touching it.
 
 ### What stays manual
 

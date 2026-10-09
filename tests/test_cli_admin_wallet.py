@@ -178,6 +178,10 @@ _OVERVIEW = {
         "checked_at": "2026-10-04T09:00:00Z",
         "cursor_block": 7,
         "halted_reason": None,
+        "checked_through": "2026-10-03T15:00:00Z",
+        "failure": "provider_refused_range",
+        "failure_detail": "eth_getLogs: HTTP 413",
+        "failed_at": "2026-10-03T15:20:00Z",
     },
     "settled_today_usd": "1",
     "settled_month_usd": "3",
@@ -236,6 +240,8 @@ def test_overview_prints_current_chain_attention_and_reconciliation():
     assert "pending: $5.000001 (2 purchases; $1 signed in 1)" in out
     assert "chain balance: $42 (observed 2026-10-04T09:59:00Z)" in out
     assert "reconciliation: delayed" in out and "block 7" in out
+    assert "payments checked through 2026-10-03T15:00:00Z" in out
+    assert "last scan failed since 2026-10-03T15:20:00Z: provider_refused_range (eth_getLogs: HTTP 413)" in out
     assert "needs action:" in out and "Reconciliation is delayed" in out
     assert "recent activity:" in out and "5 USD arrived in the Agent Wallet." in out
     assert out.rstrip().endswith("source: server")
@@ -612,6 +618,9 @@ _RECON = {
         "scan_checked_at": AS_OF,
         "reconciliation_status": "current",
         "halted_reason": None,
+        "checked_through": AS_OF,
+        "scan_failure": None,
+        "scan_failed_at": None,
     },
     "asset": "USDC",
     "network": "base-sepolia",
@@ -1094,6 +1103,7 @@ _FIN_VIEW = {
     "sharing": {"everyone": False, "group_ids": ["g1"], "locked": True},
     "buying_agent_id": "ag1",
     "funding_user_id": "u1",
+    "manager_user_id": "u2",
     "is_manager": False,
     "revoked_reason": None,
     "usage": _USAGE_ROW,
@@ -1120,6 +1130,7 @@ def test_access_list_passes_filters_and_labels_rows():
     assert result.exit_code == 0, result.output
     get.assert_called_once_with(_ACCESS, params={"status": "active", "funding_user_id": "u1", "limit": 1, "offset": 0})
     assert "acc1" in result.output and "balance=unknown" in result.output
+    assert "payer=u1" in result.output and "manager=u2" in result.output
     assert "locked by finance" in result.output and "calls: 3 (ok 2, denied 1" in result.output
     assert "generation 2: failed, paid but a newer generation became active first" in result.output
     assert "reprovision available" in result.output and "--offset 1" in result.output

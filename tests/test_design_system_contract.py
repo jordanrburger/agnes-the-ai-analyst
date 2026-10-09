@@ -65,20 +65,7 @@ DEPRECATED_CLASSES = {
 # mind — the #1207 bug: a `nav {}` rule written for the header's primary nav
 # silently turned `.sl-cat-nav` (the semantic-layer category sidebar) into a
 # horizontal row, clipped by its overflow:hidden parent, reading as blank.
-# `html`/`body`/`*` are foundational. `header`/`footer`/`code` are pre-#367
-# legacy resets and are allowlisted as DEBT, not as innocents: they are the
-# same bug class as the `nav {}` rule this guard was written for, and they are
-# live, not dead. `header {}` (flex + border-bottom + padding) applies to eight
-# bare `<header>` elements across admin_server_config.html,
-# _admin_prompts_repo_pane.html (they were admin_initial_workspace.html's
-# until that page merged into /admin/prompts — the elements moved file, not
-# away) and home_not_onboarded.html; `footer {}`
-# (margin + border-top) applies to base_ds.html's bare `<footer>`, i.e. every
-# design-system page. Unpicking them means auditing each call site for a visual
-# change and is out of scope for #1207 — but a future `<header>`/`<footer>`
-# that does not declare its own layout WILL inherit these silently. Narrow the
-# allowlist, don't grow it.
-_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "header", "footer", "code"}
+_BARE_ELEMENT_SELECTOR_ALLOWLIST = {"html", "body", "*", "footer", "code"}
 # Keyframe stop names, not element selectors — `@keyframes … { from { … } to { … } }`.
 _KEYFRAME_STOPS = {"from", "to"}
 _BARE_ELEMENT_SELECTOR_RE = re.compile(r"(?m)^[ \t]*([a-z][a-zA-Z0-9]*)(?:[ \t]*,[ \t]*[a-z][a-zA-Z0-9]*)*[ \t]*\{")
@@ -1438,7 +1425,6 @@ _NATIVE_DIALOG_RE = re.compile(r"\b(?:window\.)?(?:alert|confirm|prompt)\(")
 #     guard exists to catch.
 _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "_app_scripts.html",
-    "admin_chat.html",
     "admin_data_sources.html",
     # `admin_marketplaces.html` came off this list when the three-position
     # reach control collapsed to Off / Available: the native dialog it was
@@ -1451,7 +1437,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     "catalog_legacy.html",
     "data_app_detail_legacy.html",
     "library_detail_legacy.html",
-    "me_connections.html",
     "me_connections_legacy.html",
     "skills.html",
 }
@@ -2055,29 +2040,3 @@ def test_template_style_extraction_survives_jinja_and_script() -> None:
         "line 6 is `.b` in the TEMPLATE, counting the `<style>` line itself"
     )
 
-
-def test_issue_editor_reads_the_drawer_field_it_is_mounted_in() -> None:
-    """`.iss-editor` carries no copy of the field's padding or font size: it
-    reads `--ds-field-*` off the `.ds-drawer__field` it is mounted inside
-    (issue_editor.js inserts the view as the textarea's sibling). Both halves
-    of that are load-bearing, and neither is visible from the other file — a
-    reply box whose `min-height` lost its token collapses to one line."""
-    drawer = (STATIC / "css" / "drawer.css").read_text(encoding="utf-8")
-    declares = _css_rules_in_context(drawer)
-    field = [body for _, sel, body in declares if sel == ".ds-drawer__field"]
-    assert field, "drawer.css no longer has a `.ds-drawer__field` rule"
-    for token in ("--ds-field-pad", "--ds-field-pad-y", "--ds-field-font-size"):
-        assert any(f"{token}:" in body for body in field), (
-            f"`{token}` must be declared on `.ds-drawer__field` — "
-            f"issue_pages.css reads it for the reply editor's box"
-        )
-
-    # And the reply textarea is rendered through the macro that wraps it in
-    # that field, which is what puts the editor inside one.
-    drawer_tpl = (TEMPLATES / "_issue_detail_drawer.html").read_text(encoding="utf-8")
-    assert 'ds.drawer_field(id="iss-comment-body"' in drawer_tpl, (
-        "the reply box must stay a `ds.drawer_field`; mounted anywhere else "
-        "the editor loses the --ds-field-* values it sizes itself from"
-    )
-    macro = (TEMPLATES / "_components.html").read_text(encoding="utf-8")
-    assert 'class="ds-drawer__field' in macro, "drawer_field no longer emits .ds-drawer__field"

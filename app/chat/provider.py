@@ -145,6 +145,12 @@ class SandboxProvider(Protocol):
         """Delete a paused sandbox without resuming it. Used by the paused-TTL reaper."""
         ...
 
+    verifies_termination: bool
+
+    done_provenance: bool
+
+    async def verify_terminated(self, *, sandbox_id: str) -> bool | None: ...
+
     #: Whether this provider can usefully pre-warm AT ALL right now. Read
     #: before any pre-warm is scheduled, so a provider that would only no-op
     #: is never reported — or audited — as having started one.

@@ -74,15 +74,15 @@ For every new or modified test in the diff, classify it:
 - **Existence-proving**: asserts that a pattern (a string, a regex, a call
   expression) is present in the implementation's own source text.
 
-An existence-proving test guarding code that carries or filters data (a
-guard condition, a serialized field, a computed value) proves the code is
-textually present, never that it does what the comment above it says. Flag
-`EXISTENCE_ONLY_TEST` and then independently trace the dataflow the guard
-assumes: read the *producer* (the endpoint/serializer/repository method the
-data is supposed to come from), not just the consumer reading it, and confirm
-the field or value actually crosses that boundary on the path a real caller
-uses. If it does not, this is a `BROKEN` finding on its own, not just a test
-gap — a guard filtering on a field nobody sends is a no-op.
+Every existence-proving test is `EXISTENCE_ONLY_TEST`, NON-BLOCKING advice
+under `CLAUDE.md` → *Tests are the exception, not the default*: recommend
+deleting it, or replacing it with a test that exercises the code path. When
+it guards code that carries or filters data (a guard condition, a serialized
+field, a computed value), also trace the dataflow the guard assumes: read the *producer* (the endpoint/serializer/repository method
+the data is supposed to come from), not just the consumer reading it, and
+confirm the field or value actually crosses that boundary on the path a real
+caller uses. If it does not, report a separate `BROKEN` finding — a guard
+filtering on a field nobody sends is a no-op.
 
 ### 4. CI-actually-ran check
 

@@ -178,9 +178,8 @@ class TestGridDeletionLeftNothingStranded:
         body = self._body(seeded_app)
         for href in ("/documentation/api", "/docs", "/redoc"):
             assert f'href="{href}"' in body, f"{href} lost its home in the sidebar"
-        # …inside the disclosure, so the foot is one row at rest.
-        assert 'data-admin-nav-group="docs"' in body
-        assert 'id="admin-nav-body-docs" hidden' in body
+        assert 'id="railDocsTrigger"' in body
+        assert 'id="railDocsPanel" role="menu" aria-label="API docs" hidden' in body
 
     def test_studio_row_follows_its_instance_flag(self, seeded_app, monkeypatch):
         """A conditional nav item — no longer the only one. Studio is OFF by

@@ -12,6 +12,7 @@ export interface DetailSection {
   actions?: ReactNode
   body: ReactNode
   footer?: ReactNode
+  collapsible?: 'open' | 'closed'
 }
 
 export interface DetailPageProps<T> {
@@ -38,6 +39,7 @@ function Section({ section }: { section: DetailSection }) {
       badges={section.badges}
       meta={section.meta}
       actions={section.actions}
+      collapsible={section.collapsible}
     >
       {section.body}
       {section.footer && <p className="detail-page__section-footer">{section.footer}</p>}

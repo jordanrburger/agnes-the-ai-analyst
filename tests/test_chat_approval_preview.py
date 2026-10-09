@@ -60,12 +60,13 @@ def unreadable(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_only_the_three_readable_writes_get_a_preview():
-    """Comment, reply, version — and nothing else. A share / unshare /
-    password / rotate-link / trash / purge / version-delete call keeps the
-    engine's reason and its visible arguments: the recipients, level and
-    confirm flags ARE the decision, and Slack / AG-UI post the reason
-    verbatim (adversarial review, #7)."""
+def test_the_three_text_writes_get_the_full_preview_and_other_artifact_tools_an_action():
+    """Comment, reply, version get the full write preview. A share / unshare
+    / password / rotate-link / trash / purge / version-delete / settings call
+    gets the lighter ``action`` card (TEAG-374,
+    ``tests/test_chat_approval_actions.py``): the recipients, level and
+    confirm flags ARE the decision there, so each is said in words. A
+    read-only tool never asks, so it gets neither."""
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment") == "comment"
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment_reply") == "reply"
     assert ap.artifact_write_kind("mcp__agnes__artifact_update") == "version"
@@ -78,9 +79,9 @@ def test_only_the_three_readable_writes_get_a_preview():
         "artifact_purge",
         "artifact_version_delete",
         "artifact_settings",
-        "artifact_get",
-        "artifact_read",
     ):
+        assert ap.artifact_write_kind(f"mcp__agnes__{tool}") == "action", tool
+    for tool in ("artifact_get", "artifact_read"):
         assert ap.artifact_write_kind(f"mcp__agnes__{tool}") is None, tool
     assert ap.artifact_write_kind("Bash") is None
     assert ap.artifact_write_kind("mcp__agnes__data_app_delete_draft") is None
@@ -364,7 +365,7 @@ def test_version_same_title_is_not_a_rename(readable, monkeypatch):
     assert preview["title_changed"] is False
 
 
-def test_other_artifact_writes_keep_the_plain_card(readable):
+def test_other_artifact_writes_get_the_action_card_and_keep_the_json(readable):
     frame = {
         "type": "approval_request",
         "tool": "mcp__agnes__artifact_share",
@@ -372,10 +373,10 @@ def test_other_artifact_writes_keep_the_plain_card(readable):
         "reason": "The MCP tool 'artifact_share' is not declared read-only, so it can change state; confirm before it runs.",
         "arguments": {"artifact_id": ARTIFACT["id"], "group_id": "g1", "level": "manage"},
     }
-    assert ap.build_artifact_preview("mcp__agnes__artifact_share", frame["arguments"], USER) is None
     ap.attach_artifact_preview(frame, USER)
-    assert "preview" not in frame and frame["reason"].startswith("The MCP tool 'artifact_share'")
-    assert frame["command"].startswith("{"), "the visible JSON stays"
+    assert frame["preview"]["kind"] == "action"
+    assert frame["reason"] == "Nothing changes until you allow it."
+    assert frame["command"].startswith("{"), "the raw JSON stays, behind Technical details"
 
 
 def test_text_fields_are_bounded(readable):
@@ -1321,7 +1322,7 @@ def _tool_parameters() -> dict[str, set[str]]:
     from app.api import mcp_http
 
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
-    return {name: set(tools[name].inputSchema["properties"]) for name in ap._KINDS}
+    return {name: set(tools[name].input_schema["properties"]) for name in ap._KINDS}
 
 
 def test_every_parameter_of_each_previewed_tool_has_a_rendering():

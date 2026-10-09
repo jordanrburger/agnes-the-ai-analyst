@@ -332,7 +332,13 @@ def agent_env(monkeypatch):
             else None
         ),
     )
-    monkeypatch.setattr("app.artifacts.watch_delivery._open_run", lambda *_a, **_kw: None)
+
+    def _create_legacy_job(payload, *, run, idempotency_key=None, **_kw):
+        from src.repositories import jobs_repo
+
+        return jobs_repo().enqueue("agent_response", payload, idempotency_key=idempotency_key)
+
+    monkeypatch.setattr("app.chat.agent_jobs.create_legacy_job", _create_legacy_job)
     return state
 
 
@@ -684,3 +690,67 @@ def test_expiry_webhook_whose_settings_changed_since_is_dropped(repo, queued_exp
         conn.execute(sa.text(change + " WHERE id = 'p1'"))
     _run_artifact_webhook_deliver(payload)
     assert posted == []
+
+
+def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, sent, monkeypatch):
+    inbox: list[tuple[str, dict]] = []
+    monkeypatch.setattr("app.notifications.publish_notification", lambda user, payload: inbox.append((user, payload)))
+
+    def _boom(*a, **k):
+        raise RuntimeError("smtp down")
+
+    monkeypatch.setattr("app.auth._common.send_smtp_email", _boom)
+    _run(repo, svc, DEADLINE - timedelta(days=14))
+    (notice,) = _notices(repo)
+    assert inbox == [
+        (
+            "owner",
+            {
+                "kind": "artifact_expiry",
+                "title": "Q3 <plan>",
+                "body": "Expires in 13 days · Oct 9",
+                "url": "/artifacts/p1#lifecycle",
+                "event_key": f"artifact_expiry:{notice['id']}",
+                "target_type": "artifact",
+                "target_id": "p1",
+            },
+        )
+    ]
+
+
+@pytest.fixture
+def inbox(repo, monkeypatch):
+    from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
+
+    box = NotificationsInboxPgRepository(repo.engine)
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: box)
+    return box
+
+
+def _reminders(inbox) -> list[tuple[str, str | None]]:
+    return [
+        (row["body"], row["resolution"])
+        for row in reversed(inbox.list_for_user("owner"))
+        if row["kind"] == "artifact_expiry"
+    ]
+
+
+def test_the_expired_reminder_replaces_the_expiring_one_in_needs_you(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    _run(repo, svc, DEADLINE + timedelta(minutes=1))
+    assert _reminders(inbox) == [
+        ("Expires tomorrow · Oct 9", "Replaced by a newer reminder"),
+        ("Expired · Oct 9", None),
+    ]
+
+
+def test_changing_the_expiry_date_marks_the_reminder_handled(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    svc._write_settings("p1", {"expires_at": DEADLINE + timedelta(days=30)}, bump=False)
+    assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Expiry date changed")]
+
+
+def test_moving_the_artifact_to_the_bin_marks_the_reminder_handled(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    svc._write_settings("p1", {"status": "trashed"}, bump=False)
+    assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Moved to the bin")]

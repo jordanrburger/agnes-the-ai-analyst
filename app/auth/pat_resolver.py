@@ -102,6 +102,8 @@ def _agent_pat_path_allowed(method: str, path: str) -> bool:
 # last-used bookkeeping) below.
 _PAT_LIKE_TYPES = ("pat", "agent_pat")
 
+ADMIN_GATE_CLOSED_CLAIM = "admin_gate_closed"
+
 # Every JWT `typ` this resolver may turn into a caller — an ALLOWLIST, not a
 # denylist. The signing key is shared by every token Agnes mints, including
 # the artifacts reader host's own (`pubview` viewer cookie, `pubunlock`
@@ -591,6 +593,8 @@ def resolve_token_to_user(
         # short-circuit in src/rbac.py).
         if payload.get("scope") in ("chat", "mcp-oauth"):
             user["credential_surface"] = "stack"
+        if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
+            user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
@@ -707,6 +711,9 @@ def resolve_token_to_user(
     # Legacy PATs are backfilled to 'all' by the v106 migration; the
     # `or "all"` below is belt-and-braces for a NULL that slipped through.
     user["credential_surface"] = record.get("surface") or "all"
+
+    user["pat_kind"] = payload.get("typ")
+    user["pat_scope"] = scope
 
     if payload.get("typ") != "agent_pat":
         _schedule_group_resync(user)

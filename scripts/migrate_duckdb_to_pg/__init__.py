@@ -72,16 +72,32 @@ MigrationTask = GenericCopyTask
 # (the inspector would need a live connection), so we maintain an explicit
 # map for tables whose PK is NOT a single column named "id".
 _PK_COLUMNS: dict[str, list[str]] = {
+    "admin_queue_notification_state": ["queue_key"],
+    "admin_queue_backlog": ["queue_key", "item_id"],
+    "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
+    "chat_owner": ["chat_id"],
+    "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "telemetry_batches": ["received_on", "id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
+    "spending_mandate_spenders": ["mandate_id", "principal_type", "principal_id"],
+    "voice_call_transcript_chunks": ["call_id", "seq"],
+    "agent_voice_settings": ["agent_id"],
+    "user_preferences": ["user_id"],
+    "agent_voice_extensions": ["extension"],
+    "user_phone_pins": ["user_id"],
+    "voice_dtmf_failures": ["call_sid", "kind", "seq"],
+    "agent_instruction_artifacts": ["agent_id"],
     "ui_preview_feedback": ["preview_key", "user_id"],
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
+    "mcp_source_member_access": ["source_id"],
+    "chat_upload_conversions": ["upload_id"],
+    "mcp_source_status": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
     "user_group_members": ["user_id", "group_id"],
@@ -123,8 +139,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "data_package_tools": ["package_id", "tool_id"],
     # v68 cloud-chat tables (chat_sessions / chat_messages use id PK)
     "user_workdirs": ["user_email"],
-    # v81 memory-mining consent — PK is the user's email, not an id.
-    "memory_mining_consent": ["user_email"],
     # v79 named source connections (source_connections uses id PK)
     "connection_secrets": ["connection_id"],
     # v80 OAuth 2.1 MCP connector — non-`id` primary keys.
@@ -177,7 +191,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "export_watermarks": ["name"],
     # Per-user Google group sync clock (PG-only, migration 0175)
     "google_group_sync_state": ["user_id"],
+    "source_user_credentials": ["connection_key", "user_id"],
+    "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],
+    "materialized_result_bases": ["table_id"],
     # artifacts (0122) — PG-only with no DuckDB source; a version is keyed
     # by (artifact, number), a grant by (artifact, group), and a quota
     # counter by (scope, key, bucket) because the time bucket IS part of its
@@ -188,6 +205,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_counters": ["scope", "key", "bucket"],
     "artifact_search_index": ["artifact_id"],
     "content_system_example_imports": ["example_slug"],
+    "agent_connection_sign_ins": ["agent_id", "source_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it
@@ -211,6 +229,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topics": ["run_id", "topic_id"],
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
+    "memory_item_domains": ["item_id", "domain_id"],
+    "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
+    "agent_job_bindings": ["job_id"],
+    "agent_turn_outcomes": ["chat_id", "turn_id"],
 }
 
 

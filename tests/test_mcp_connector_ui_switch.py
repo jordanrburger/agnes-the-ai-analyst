@@ -104,7 +104,9 @@ class TestAiConnectorRouteRedirect:
 
 class TestMcpConnectPage:
     def test_redirects_home_when_disabled(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
+        from app.web import spa
+
+        monkeypatch.setitem(spa.GUARDS, "mcp_connector_ui", lambda: False)
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
         resp = c.get(
@@ -169,42 +171,32 @@ class TestHowItWorksConnectTab:
 
 class TestNavEntriesHiddenOnBothContextBuilders:
     """`_build_context` (e.g. /dashboard) and `_chrome_ctx` (e.g.
-    /me/memory-mining) are two separate code paths that each render the same
+    /me/connections) are two separate code paths that each render the same
     chrome partials — a fix to only one is the dual-surface bug this repo has
     hit before (Studio's #1190 nav-hidden test uses the same two pages)."""
 
-    def test_build_context_page_hides_nav_and_palette(self, seeded_app, monkeypatch):
-        """The admin command palette (``_app_scripts.html``, rendered on
-        every page regardless of role — it self-gates at runtime on
-        ``#adminMenu`` presence) is the only nav surface left that names
-        these routes; the rail chrome's own nav never links to them directly
-        (see tests/test_web_nav_cowork.py — /me/ai-connector is reached only
-        via /how-it-works#connect)."""
+    def test_build_context_page_hides_nav_and_search(self, seeded_app, monkeypatch):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
         # Sanity: present by default.
         body = c.get("/dashboard", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" in body
-        assert "href: '/mcp-connect'" in body
+        assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
         body = c.get("/dashboard", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" not in body
-        assert "href: '/mcp-connect'" not in body
+        assert '"href": "/mcp-connect"' not in body
 
-    def test_chrome_ctx_page_hides_palette(self, seeded_app, monkeypatch):
+    def test_chrome_ctx_page_hides_search_entry(self, seeded_app, monkeypatch):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
 
-        body = c.get("/me/memory-mining", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" in body
-        assert "href: '/mcp-connect'" in body
+        body = c.get("/me/connections", headers=_auth(token)).text
+        assert '"href": "/mcp-connect"' in body
 
         monkeypatch.setattr("app.web.router.get_mcp_connector_ui_enabled", lambda: False)
-        body = c.get("/me/memory-mining", headers=_auth(token)).text
-        assert "href: '/me/ai-connector'" not in body
-        assert "href: '/mcp-connect'" not in body
+        body = c.get("/me/connections", headers=_auth(token)).text
+        assert '"href": "/mcp-connect"' not in body
 
 
 class TestUserMenuKeepsAnOrientationEntry:
@@ -233,7 +225,7 @@ class TestUserMenuKeepsAnOrientationEntry:
         def _rail_orientation_entry_present() -> bool:
             body = c.get("/how-it-works", headers=_auth(token)).text
             rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-            return 'href="/how-it-works"' in rail and ">How Agnes works</a>" in rail
+            return 'href="/how-it-works"' in rail and "<span>How Agnes works</span></a>" in rail
 
         assert _rail_orientation_entry_present(), "orientation entry must be present with the switch on"
 

@@ -1,0 +1,5 @@
+name = "SourcePermissions"
+defaultTargets = ["SourcePermissions"]
+
+[[lean_lib]]
+name = "SourcePermissions"

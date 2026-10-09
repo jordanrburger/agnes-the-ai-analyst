@@ -1,5 +1,6 @@
 import { Badge } from '@keboola/design'
 import type { WalletOverview } from '../api/overview'
+import { scanFailureText } from '../reconciliation/text'
 import { networkLabel } from './network'
 
 type Reconciliation = WalletOverview['reconciliation']
@@ -18,8 +19,19 @@ export function agoText(at: string, now: number): string | null {
 export function freshnessText(reconciliation: Reconciliation, now: number = Date.now()): string {
   const ago = reconciliation.checked_at ? agoText(reconciliation.checked_at, now) : null
   if (reconciliation.status === 'halted') return 'Reconciliation halted'
-  if (reconciliation.status === 'delayed')
-    return ago ? `Reconciliation delayed, last checked ${ago}` : 'Reconciliation delayed'
+  if (reconciliation.status === 'delayed') {
+    const through = reconciliation.checked_through
+      ? agoText(reconciliation.checked_through, now)
+      : null
+    const progress = through
+      ? `Reconciliation delayed, payments checked up to ${through}`
+      : ago
+        ? `Reconciliation delayed, last checked ${ago}`
+        : 'Reconciliation delayed'
+    return reconciliation.failure
+      ? `${progress}: ${scanFailureText(reconciliation.failure)}`
+      : progress
+  }
   return ago ? `Reconciled ${ago}` : 'Reconciliation not checked yet'
 }
 
@@ -49,6 +61,9 @@ export function WalletStatusLine({ overview }: { overview: WalletOverview }) {
       >
         {freshnessText(reconciliation)}
       </span>
+      {reconciliation.failure_detail ? (
+        <span style={{ color: 'var(--ds-text-secondary)' }}>{reconciliation.failure_detail}</span>
+      ) : null}
     </span>
   )
 }

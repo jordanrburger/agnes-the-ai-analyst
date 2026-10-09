@@ -97,6 +97,11 @@ class TestFrameToAgui:
     def test_session_renamed_dropped(self):
         assert frame_to_agui({"type": "session_renamed", "title": "x"}) is None
 
+    def test_activity_frame_dropped(self):
+        assert frame_to_agui({"type": "activity", "kind": "starting"}) is None
+        assert frame_to_agui({"type": "activity", "kind": "thinking"}) is None
+        assert frame_to_agui({"type": "activity", "kind": "tool_input", "tool": "query", "tool_use_id": "c1"}) is None
+
     def test_unknown_frame_dropped(self):
         assert frame_to_agui({"type": "some_future_frame_type"}) is None
 
@@ -270,6 +275,16 @@ class TestCardScopedErrors:
     """Devin review round 7: an error ABOUT one card carries that card's id and
     `card_state`, so a client can mark it undelivered instead of guessing which
     card a bare stream error belonged to."""
+
+    def test_a_rate_limit_error_carries_the_wait(self):
+        assert frame_to_agui(
+            {"type": "error", "kind": "rate_limited", "message": "Wait 18 seconds", "retry_after_seconds": 18}
+        ) == {"type": "RUN_ERROR", "message": "Wait 18 seconds", "code": "rate_limited", "retry_after_seconds": 18}
+
+    def test_a_wait_that_is_not_a_positive_integer_is_dropped(self):
+        for bad in (0, -5, "18", 18.0, True, None):
+            event = frame_to_agui({"type": "error", "kind": "rate_limited", "message": "m", "retry_after_seconds": bad})
+            assert "retry_after_seconds" not in event, bad
 
     def test_an_approval_delivery_failure_names_its_card(self):
         assert frame_to_agui(

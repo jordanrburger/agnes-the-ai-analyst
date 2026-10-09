@@ -7,7 +7,7 @@ Deps:   fastapi, markupsafe, app.branding, app.instance_config, app.web.router
 Tested: tests/test_spa_shell.py
 
 Key responsibilities:
-- Load ``web/spa-routes.json`` and validate every entry (``SpaRoute``).
+- Load the route records of ``web/pages/*.json`` and validate every entry (``SpaRoute``).
 - Mount one GET handler per ``spa: true`` route that renders a Jinja *shell*
   (existing chrome + ``<div id="agnes-spa">`` + bootstrap JSON + bundle tags).
 - Read Vite's ``.vite/manifest.json`` to emit hashed ``<script>``/``<link>`` tags,
@@ -45,28 +45,33 @@ from app.auth.access import require_admin, wallet_page_visible, wallet_settings_
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
+    get_agent_profiles_enabled,
+    get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
     get_instance_name,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_mcp_connector_ui_enabled,
     get_store_moderation_enabled,
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
+from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
+    _artifacts_enabled,
     _build_context,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
     _set_web_csrf_cookie,
+    _static_url,
     templates,
 )
 
 log = logging.getLogger(__name__)
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[2]
-SPA_ROUTES_PATH: Final = REPO_ROOT / "web" / "spa-routes.json"
 STATIC_DIR: Final = Path(__file__).resolve().parent / "static"
 MANIFEST_PATH: Final = STATIC_DIR / "spa" / ".vite" / "manifest.json"
 SPA_ENTRY: Final = "src/main.tsx"
@@ -82,17 +87,35 @@ SPA_PUBLIC_BASE: Final = "/static/spa/"
 DEV_SERVER_ENV: Final = "AGNES_SPA_DEV_SERVER"
 
 
-# name in spa-routes.json -> feature gate; a gated-off route redirects to "/"
+def _user_memory_page_visible(user: dict[str, Any]) -> bool:
+    from app.chat.user_memory import user_memory_page_visible
+
+    return user_memory_page_visible(user)
+
+
+def _chat_user_memory_available() -> bool:
+    from app.chat.user_memory import chat_user_memory_available
+
+    return chat_user_memory_available()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
+    "agent_profiles": get_agent_profiles_enabled,
+    "artifacts": _artifacts_enabled,
     "store_moderation": get_store_moderation_enabled,
     "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
+    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
+    "chat_user_memory": _chat_user_memory_available,
+    "contribute_skill": get_contribute_skill_enabled,
+    "mcp_connector_ui": get_mcp_connector_ui_enabled,
 }
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
+    "user_memory": _user_memory_page_visible,
 }
 CHROMES: Final = frozenset({"admin", "app"})
 
@@ -127,6 +150,9 @@ class SpaRoute:
     section_tabs: bool = False
     detail_back: str | None = None
     legacy: bool = True
+    sheet: bool = False
+    full_width: bool = False
+    app_screen: bool = False
     private: bool = False
 
 
@@ -144,6 +170,9 @@ _ROUTE_KEYS: Final = frozenset(
         "section_tabs",
         "detail_back",
         "legacy",
+        "sheet",
+        "full_width",
+        "app_screen",
         "private",
     }
 )
@@ -152,6 +181,16 @@ _ROUTE_KEYS: Final = frozenset(
 # declares here is the exact string web/src/routePattern.ts translates to
 # TanStack's `$name`.
 _PARAM_RE: Final = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+_SPLAT: Final = "/$"
+_SPLAT_PARAM: Final = "_splat"
+
+
+def is_splat(path: str) -> bool:
+    return path.endswith(_SPLAT)
+
+
+def server_path(path: str) -> str:
+    return f"{path[: -len(_SPLAT)]}/{{{_SPLAT_PARAM}:path}}" if is_splat(path) else path
 
 
 @dataclass(frozen=True)
@@ -162,6 +201,9 @@ class EntityLookup:
 
     exists: Callable[[str, dict[str, Any]], bool]
     not_found: str
+    splat_exists: Callable[[str, str, dict[str, Any], Mapping[str, str]], bool] | None = None
+    denied: Callable[[str, dict[str, Any]], str | None] | None = None
+    exists_for_query: Callable[[str, dict[str, Any], Mapping[str, str]], bool] | None = None
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -176,6 +218,12 @@ def _mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
     return source_detail_payload(source_id, user) is not None
 
 
+def _admin_mcp_source_exists(source_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import mcp_sources_repo
+
+    return mcp_sources_repo().get(source_id) is not None
+
+
 def _mcp_tool_exists(tool_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import tool_registry_repo
 
@@ -188,16 +236,59 @@ def _table_exists(table_id: str, user: dict[str, Any]) -> bool:
     return table_registry_repo().get(table_id) is not None
 
 
-def _data_package_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+def _table_denied(table_id: str, user: dict[str, Any]) -> str | None:
+    from contextlib import contextmanager
+
+    from app.api.catalog import table_not_shared_detail, table_parent_packages_and_access
+    from app.auth.dependencies import _get_db
+    from src.repositories import table_registry_repo
+
+    table = table_registry_repo().get(table_id)
+    if table is None:
+        return None
+    with contextmanager(_get_db)() as conn:
+        _, allowed = table_parent_packages_and_access(table_id, user, conn)
+    return None if allowed else table_not_shared_detail(table, table_id)
+
+
+def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app.api.recipes import visible_recipe_by_slug
+
+    return visible_recipe_by_slug(slug, user) is not None
+
+
+def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
+    from app import documentation
+
+    return documentation.get_page(slug) is not None
+
+
+def _data_package_slug_readable(slug: str, user: dict[str, Any]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.stack_views import require_readable_package
+    from app.auth.dependencies import _get_db
     from src.repositories import data_packages_repo
 
-    return data_packages_repo().get_by_slug(slug) is not None
+    pkg = data_packages_repo().get_by_slug(slug)
+    if pkg is None:
+        return False
+    with contextmanager(_get_db)() as conn:
+        require_readable_package(user, pkg, conn)
+    return True
 
 
 def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import store_submissions_repo
 
     return store_submissions_repo().get(submission_id) is not None
+
+
+def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import data_apps_repo
+
+    row = data_apps_repo().get_by_slug(slug)
+    return row is not None and row.get("state") != "linked_hidden"
 
 
 def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
@@ -236,18 +327,57 @@ def _wallet_mandate_exists(mandate_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
-# name in spa-routes.json "entity" -> lookup; a parameterized route must name one
+def _semantic_model_exists(slug: str, user: dict[str, Any]) -> bool:
+    from src.repositories import semantic_model_repo
+
+    return semantic_model_repo().get_by_slug(slug) is not None
+
+
+def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.web.router import _readable_model_for_link
+
+    with contextmanager(_get_db)() as conn:
+        return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
+
+
+def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.auth.dependencies import _get_db
+    from app.services.semantic_object_detail import SemanticObjectNotFound, build_semantic_object_detail
+
+    with contextmanager(_get_db)() as conn:
+        try:
+            build_semantic_object_detail(slug, object_id, model_id=query.get("model_id", ""), user=user, conn=conn)
+        except SemanticObjectNotFound:
+            return False
+    return True
+
+
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
+    "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
     "mcp_tool": EntityLookup(exists=_mcp_tool_exists, not_found="mcp_tool_not_found"),
-    "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
-    "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
+    "table": EntityLookup(exists=_table_exists, not_found="table_not_found", denied=_table_denied),
+    "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
+    "semantic_model": EntityLookup(
+        exists=_semantic_model_exists,
+        not_found="semantic_model_not_found",
+        splat_exists=_semantic_object_exists,
+        exists_for_query=_semantic_model_readable,
+    ),
+    "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
+    "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
 }
 
 
@@ -262,49 +392,54 @@ def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) 
         return default
     value = raw[key]
     if type(value) is not kind:
-        raise ValueError(f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
+        raise ValueError(f"web/pages: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
     return value
 
 
-def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
-    """Parse and validate the route list; a missing file means "no SPA routes".
+def load_spa_routes(pages_dir: Path = PAGES_DIR) -> list[SpaRoute]:
+    return parse_spa_routes(routes_document(pages_dir))
 
-    Strict on purpose. This file decides which paths React owns, and it is read
+
+def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
+    """Parse and validate the route list.
+
+    Strict on purpose. These records decide which paths React owns, and they are read
     once at import: a typo that coerces into a plausible route (``"spa": "no"``
     is truthy, a repeated path silently shadows the first) would surface as a
     page serving the wrong renderer, not as an error anyone can trace back here.
     """
-    if not path.exists():
-        return []
-    data = json.loads(path.read_text(encoding="utf-8"))
     routes: list[SpaRoute] = []
     seen: set[str] = set()
     for index, raw in enumerate(data.get("routes", [])):
-        where = f"routes[{index}]"
+        where = (
+            f"{fragment_name(raw['path'])}.json"
+            if isinstance(raw, dict) and type(raw.get("path")) is str
+            else f"routes[{index}]"
+        )
         if not isinstance(raw, dict):
-            raise ValueError(f"spa-routes.json: {where}: entry must be an object")  # noqa: TRY004
+            raise ValueError(f"web/pages: {where}: entry must be an object")  # noqa: TRY004
         if "path" not in raw:
-            raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+            raise ValueError(f"web/pages: {where}: missing 'path'")
         unknown = sorted(set(raw) - _ROUTE_KEYS)
         if unknown:
             raise ValueError(
-                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
+                f"web/pages: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
             )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
-            raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+            raise ValueError(f"web/pages: {where}: guard must be str or null")
         access = raw.get("access")
         if access is not None and type(access) is not str:
-            raise ValueError(f"spa-routes.json: {where}: access must be str or null")
+            raise ValueError(f"web/pages: {where}: access must be str or null")
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
-            raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
+            raise ValueError(f"web/pages: {where}: entity must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
-            raise ValueError(f"spa-routes.json: {where}: detail_back must be str or null")
+            raise ValueError(f"web/pages: {where}: detail_back must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
-            raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
+            raise ValueError(f"web/pages: {where}: stylesheets must be a list of str")
         route = SpaRoute(
             path=_typed(raw, "path", str, "", where),
             spa=_typed(raw, "spa", bool, False, where),
@@ -318,32 +453,40 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             section_tabs=_typed(raw, "section_tabs", bool, False, where),
             detail_back=detail_back,
             legacy=_typed(raw, "legacy", bool, True, where),
+            sheet=_typed(raw, "sheet", bool, False, where),
+            full_width=_typed(raw, "full_width", bool, False, where),
+            app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
         )
         if not route.path.startswith("/"):
-            raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
+            raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
         if route.chrome not in CHROMES:
-            raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
-            raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown guard {route.guard!r} for {route.path}")
         if route.access is not None and route.access not in ACCESS:
-            raise ValueError(f"spa-routes.json: unknown access {route.access!r} for {route.path}")
+            raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
-                f"spa-routes.json: {where}: at most one path parameter per SPA route until a "
+                f"web/pages: {where}: at most one path parameter per SPA route until a "
                 f"page needs two: {route.path!r}"
             )
         if params:
             if route.entity is None or route.entity not in ENTITIES:
                 raise ValueError(
-                    f"spa-routes.json: {where}: a parameterized route needs a registered "
+                    f"web/pages: {where}: a parameterized route needs a registered "
                     f"'entity' (got {route.entity!r}) for {route.path!r}"
                 )
         elif route.entity is not None:
-            raise ValueError(f"spa-routes.json: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
+            raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
+        if is_splat(route.path) and (not params or ENTITIES[route.entity or ""].splat_exists is None):
+            raise ValueError(
+                f"web/pages: {where}: a trailing '/$' needs a path parameter and an entity "
+                f"with a splat lookup: {route.path!r}"
+            )
         if route.path in seen:
-            raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
+            raise ValueError(f"web/pages: duplicate path {route.path!r}")
         seen.add(route.path)
         routes.append(route)
     return routes
@@ -517,7 +660,9 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # Widget islands (ADR-FE-7): React widgets mounted into pages that are still
 # Jinja. An entry not listed here cannot be emitted — the list is the
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
-ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+ISLAND_ENTRIES: Final = frozenset(
+    {"src/islands/deck-preview/main.tsx", "src/islands/share-request-review/main.tsx"}
+)
 
 
 def island_tags(entry: str) -> Markup:
@@ -572,7 +717,7 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     router has no view of the server's other routes, so the bootstrap carries
     this list for it to honour the same precedence on a client-side transition.
     """
-    regex = compile_path(template)[0]
+    regex = compile_path(server_path(template))[0]
     return sorted(
         {
             path
@@ -596,6 +741,8 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
         entry["section_tabs"] = resolve_section_tabs(route.path)
     if route.detail_back:
         entry["detail_back"] = _detail_back(route.detail_back, "/library", "Library")
+    if route.spa and route.stylesheets:
+        entry["stylesheets"] = [_static_url(sheet) for sheet in route.stylesheets]
     return entry
 
 
@@ -606,9 +753,10 @@ def build_bootstrap(
     routes: list[SpaRoute],
     siblings: Mapping[str, list[str]] | None = None,
     can_chat: bool = False,
+    chat_return: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     uid = user.get("id")
-    return {
+    bootstrap: dict[str, Any] = {
         "user": {
             "id": str(uid) if uid is not None else None,
             "email": user.get("email"),
@@ -625,6 +773,9 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
+    if chat_return:
+        bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    return bootstrap
 
 
 def bootstrap_json(data: dict[str, Any]) -> Markup:
@@ -677,8 +828,19 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
+        spa_sheet=route.sheet,
+        spa_full_width=route.full_width,
+        spa_app_screen=route.app_screen,
         spa_bootstrap_json=bootstrap_json(
-            build_bootstrap(user, token, route, routes, siblings, can_chat=bool(ctx.get("can_chat")))
+            build_bootstrap(
+                user,
+                token,
+                route,
+                routes,
+                siblings,
+                can_chat=bool(ctx.get("can_chat")),
+                chat_return=ctx.get("chat_return"),
+            )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
@@ -696,6 +858,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
     dependency = require_admin if route.admin else get_current_user
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
+    splat = is_splat(route.path)
 
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
@@ -708,9 +871,19 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param]
             lookup = ENTITIES[route.entity]
-            if not lookup.exists(value, user):
+            if splat and lookup.splat_exists is not None:
+                found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
+            elif lookup.exists_for_query is not None:
+                found = lookup.exists_for_query(value, user, request.query_params)
+            else:
+                found = lookup.exists(value, user)
+            if not found:
                 raise HTTPException(status_code=404, detail=lookup.not_found)
-        return render_shell(request, user, route, routes)
+            if lookup.denied is not None:
+                refusal = await run_in_threadpool(lookup.denied, value, user)
+                if refusal is not None:
+                    raise HTTPException(status_code=403, detail=refusal)
+        return await run_in_threadpool(lambda: render_shell(request, user, route, routes))
 
     # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
     # left in place for a parameterized path — a name FastAPI accepts on a route
@@ -741,7 +914,7 @@ def anchor_param_routes(app: FastAPI) -> None:
             (
                 i
                 for i, r in enumerate(routes)
-                if getattr(r, "path", None) == route.path and not (getattr(r, "name", "") or "").startswith("spa:")
+                if _path_shape(r) == _path_shape(route) and not (getattr(r, "name", "") or "").startswith("spa:")
             ),
             None,
         )
@@ -752,8 +925,19 @@ def anchor_param_routes(app: FastAPI) -> None:
         routes.insert(catch_all if twin is None else min(twin, catch_all), route)
 
 
+def _path_shape(route: Any) -> str | None:
+    regex = getattr(route, "path_regex", None)
+    return re.sub(r"\?P<\w+>", "", regex.pattern) if regex is not None else None
+
+
 def _is_spa_route(route: Any) -> bool:
     return (getattr(route, "name", "") or "").startswith("spa:")
+
+
+def _serves_its_own_shell(route) -> bool:
+    responses = getattr(route, "responses", None) or {}
+    ok = responses.get(200) or responses.get("200") or {}
+    return "text/html" in (ok.get("content") or {})
 
 
 def anchor_literal_routes(app: FastAPI) -> None:
@@ -764,7 +948,7 @@ def anchor_literal_routes(app: FastAPI) -> None:
             (i for i, r in enumerate(routes[:at]) if getattr(r, "path", None) == route.path and not _is_spa_route(r)),
             None,
         )
-        if twin is not None:
+        if twin is not None and not _serves_its_own_shell(routes[twin]):
             routes.remove(route)
             routes.insert(twin, route)
 
@@ -775,7 +959,7 @@ def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
         if not route.spa:
             continue
         router.add_api_route(
-            route.path,
+            server_path(route.path),
             _make_handler(route, routes),
             methods=["GET"],
             response_class=HTMLResponse,
@@ -785,4 +969,5 @@ def build_spa_router(routes: list[SpaRoute]) -> APIRouter:
     return router
 
 
-spa_router = build_spa_router(load_spa_routes())
+SPA_ROUTES: Final = load_spa_routes()
+spa_router = build_spa_router(SPA_ROUTES)

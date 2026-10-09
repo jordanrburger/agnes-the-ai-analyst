@@ -2,8 +2,8 @@
 
 ## Logging
 
-All processes (FastAPI app, scheduler, telegram_bot, corporate_memory,
-session_collector, verification_detector, CLI scripts) use
+All processes (FastAPI app, scheduler, telegram_bot, session_collector, CLI
+scripts) use
 `app.logging_config.setup_logging` to configure the root logger. Each entrypoint
 calls it once:
 
@@ -47,7 +47,7 @@ plus a custom `DuckDBPanel` (see `app/debug/duckdb_panel.py`) that
 intercepts every `con.execute(sql, params)` from `src/db.py`.
 
 The toolbar is mounted innermost so it sees raw HTML before
-`_SelectiveGZipMiddleware` compresses the body, and gated by `DEBUG=1` —
+`ContentTypeGZipMiddleware` compresses the body, and gated by `DEBUG=1` —
 **never imported in production**. It ships in the `server` extra (build-once: the image validated in dev is
 the one promoted to prod, differing only by `DEBUG`), which
 `uv pip install ".[dev,server]"` pulls in.

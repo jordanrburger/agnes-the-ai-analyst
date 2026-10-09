@@ -65,7 +65,7 @@ def _access(agent="ag_x", funder="ua", *, everyone=False, groups=()):
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id=agent,
-        funding_user_id=funder,
+        manager_user_id=funder,
         idempotency_key=uuid.uuid4().hex,
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -440,12 +440,10 @@ def test_generic_grant_update_and_delete_refuse_purchased_source(env):
 
 
 def test_admin_transport_listing_hides_purchased_tools(env):
-    from mcp.server.fastmcp import FastMCP
-
-    from app.api.mcp.tools_generator import _allowed_passthrough_names, register_passthrough_tools
+    from app.api.mcp.tools_generator import _allowed_passthrough_names, passthrough_catalog
 
     assert _allowed_passthrough_names("admin1") == {"lookup"}
-    assert register_passthrough_tools(FastMCP("t")) == ["lookup"]
+    assert list(passthrough_catalog().serveable) == ["lookup"]
 
 
 def test_call_gate_refuses_purchased_tool_for_admin(env):
@@ -497,9 +495,7 @@ def test_refusals_are_audited(env):
 
 
 def test_startup_blip_keeps_ordinary_tools_registered(env, monkeypatch):
-    from mcp.server.fastmcp import FastMCP
-
-    from app.api.mcp.tools_generator import register_passthrough_tools
+    from app.api.mcp.tools_generator import passthrough_catalog
     from app.api.mcp_policy import SourceNotGranted, enforce_passthrough_access
     from src.repositories import tool_registry_repo
     from src.repositories.wallet_access_pg import WalletAccessPgRepository
@@ -512,7 +508,7 @@ def test_startup_blip_keeps_ordinary_tools_registered(env, monkeypatch):
     original_is = WalletAccessPgRepository.is_source_purchased
     monkeypatch.setattr(WalletAccessPgRepository, "purchased_source_ids", _boom)
     monkeypatch.setattr(WalletAccessPgRepository, "is_source_purchased", _boom)
-    assert "lookup" in register_passthrough_tools(FastMCP("t"))
+    assert "lookup" in passthrough_catalog().serveable
     purchased_tool = tool_registry_repo().get(f"t-{env['sid']}")
     with pytest.raises(SourceClassificationUnavailable):
         enforce_passthrough_access(purchased_tool, {"id": "admin1"})

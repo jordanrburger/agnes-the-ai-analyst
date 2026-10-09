@@ -4,12 +4,13 @@ import pytest
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from app.middleware.head_as_get import HeadAsGetMiddleware
 
 
-def _asgi_head(app, path, headers=(), extensions=None):
+def _asgi_head(app, path, headers=(), extensions=None, methods_at_send=None):
     sent = []
     request_consumed = asyncio.Event()
 
@@ -20,6 +21,8 @@ def _asgi_head(app, path, headers=(), extensions=None):
         await asyncio.Event().wait()
 
     async def send(message):
+        if methods_at_send is not None:
+            methods_at_send.append(scope["method"])
         sent.append(message)
 
     scope = {
@@ -191,3 +194,64 @@ def test_head_on_a_file_download_never_forwards_pathsend(tmp_path):
     headers = dict(sent[0]["headers"])
     assert headers[b"content-length"] == str(68).encode()
     assert _body_bytes(sent) == b""
+
+
+def test_server_sees_head_while_the_response_is_written():
+    app = FastAPI()
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    methods = []
+    _asgi_head(HeadAsGetMiddleware(app), "/ping", methods_at_send=methods)
+    assert methods == ["HEAD", "HEAD"]
+
+
+def test_server_sees_head_when_the_route_does_not_serve_get():
+    app = FastAPI()
+
+    @app.post("/postonly")
+    def postonly():
+        return {"ok": True}
+
+    methods = []
+    sent = _asgi_head(HeadAsGetMiddleware(app), "/postonly", methods_at_send=methods)
+    assert sent[0]["status"] == 405
+    assert methods == ["HEAD", "HEAD"]
+
+
+def test_outer_middleware_and_server_see_head_while_a_stream_pauses_after_its_headers():
+    app = FastAPI()
+
+    @app.get("/slow")
+    def slow():
+        async def events():
+            await asyncio.sleep(0.05)
+            yield b"late\n"
+
+        return StreamingResponse(events(), media_type="text/plain")
+
+    seen = {}
+
+    class Observe(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            response = await call_next(request)
+            route = request.scope.get("route")
+            seen.update(method=request.method, route=route.path if route is not None else None)
+            return response
+
+    methods = []
+    sent = _asgi_head(Observe(HeadAsGetMiddleware(app)), "/slow", methods_at_send=methods)
+    assert seen == {"method": "HEAD", "route": "/slow"}
+    assert set(methods) == {"HEAD"}
+    assert _body_bytes(sent) == b""
+
+
+def test_head_on_the_broker_egress_path_is_answered_as_head(shared_app, tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    methods = []
+    sent = _asgi_head(shared_app, "/api/broker/anthropic/api/hello", methods_at_send=methods)
+    assert sent[0]["status"] < 500
+    assert _body_bytes(sent) == b""
+    assert set(methods) == {"HEAD"}

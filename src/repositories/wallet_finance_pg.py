@@ -28,11 +28,13 @@ _PURCHASE_COLUMNS = (
     " p.session_id, p.turn_id, p.mandate_id, sm.task AS mandate_task, p.merchant_id,"
     " m.origin AS merchant_origin, m.display_name AS merchant_display_name, p.url, p.purpose,"
     " p.amount_atomic, p.state, p.refusal, p.tx_hash, p.response_status, p.send_attempts,"
-    " p.kind, p.response_size, p.response_sha256"
+    " p.kind, p.response_size, p.response_sha256, p.spent_by_user_id, su.email AS spent_by_email,"
+    " su.name AS spent_by_name, (su.id IS NOT NULL) AS spent_by_exists"
 )
 _PURCHASE_FROM = (
     " FROM wallet_purchases p JOIN wallets w ON w.id = p.wallet_id"
     " LEFT JOIN users u ON u.id = p.funding_user_id"
+    " LEFT JOIN users su ON su.id = p.spent_by_user_id"
     " LEFT JOIN agents ag ON ag.id = p.agent_id"
     " LEFT JOIN spending_mandates sm ON sm.id = p.mandate_id"
     " LEFT JOIN merchants m ON m.id = p.merchant_id"
@@ -62,6 +64,7 @@ def _aware(value: datetime | None, name: str) -> None:
 @dataclass(frozen=True)
 class PurchaseFilter:
     user_id: str | None = None
+    party_user_id: str | None = None
     agent_id: str | None = None
     merchant_id: str | None = None
     mandate_id: str | None = None
@@ -75,6 +78,17 @@ class PurchasePage:
     rows: list[dict[str, Any]]
     next_after: tuple[Any, str] | None
     total: int
+    as_of: datetime
+
+
+@dataclass(frozen=True)
+class PurchaseHistory:
+    rows: list[dict[str, Any]]
+    next_after: tuple[Any, str] | None
+    total: int
+    settled_atomic: int
+    outstanding_atomic: int
+    outstanding_count: int
     as_of: datetime
 
 
@@ -102,6 +116,9 @@ def _purchase_where(f: PurchaseFilter) -> tuple[list[str], dict[str, Any]]:
         if value is not None:
             clauses.append(f"{column} = :{name}")
             params[name] = value
+    if f.party_user_id is not None:
+        clauses.append("(p.funding_user_id = :party_user_id OR p.spent_by_user_id = :party_user_id)")
+        params["party_user_id"] = f.party_user_id
     unknown = set(f.states) - _PURCHASE_STATES
     if unknown:
         raise InvalidFinanceQuery(f"unknown purchase state: {sorted(unknown)}")
@@ -265,6 +282,11 @@ class FinanceSnapshot:
     cursor_time: datetime | None
     halted_reason: str | None
     ledger_unknown_reason: Literal["no_journal_entries"] | None
+    scan_failure: str | None
+    scan_failure_detail: str | None
+    scan_failed_at: datetime | None
+    wallet_created_at: datetime
+    generations_cursor_block: int | None = None
 
 
 @dataclass(frozen=True)
@@ -358,10 +380,10 @@ MandateStatus = Literal["active", "revoked", "expired"]
 _EFFECTIVE_STATUS = "CASE WHEN sm.status = 'active' AND sm.expires_at <= :now THEN 'expired' ELSE sm.status END"
 _MANDATE_USAGE = (
     " LEFT JOIN LATERAL (SELECT"
-    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled_atomic,"
+    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'"
+    " AND (sm.period <> 'monthly' OR (p.reserved_at >= :ms AND p.reserved_at < :me))), 0) AS settled_atomic,"
     f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS pending_atomic"
-    " FROM wallet_purchases p WHERE p.mandate_id = sm.id"
-    " AND (sm.period <> 'monthly' OR (p.reserved_at >= :ms AND p.reserved_at < :me))) us ON TRUE"
+    " FROM wallet_purchases p WHERE p.mandate_id = sm.id) us ON TRUE"
 )
 _MANDATE_COLUMNS = (
     "sm.id, sm.wallet_id, sm.funding_user_id, u.email AS funding_user_email, u.name AS funding_user_name,"
@@ -435,13 +457,14 @@ def _usage_by_user(conn: Connection, now: datetime, user_id: str | None = None) 
             "SELECT ids.id,"
             " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'"
             " AND p.reserved_at >= :ds AND p.reserved_at < :de), 0) AS today_settled,"
-            f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}"
-            " AND p.reserved_at >= :ds AND p.reserved_at < :de), 0) AS today_pending,"
-            " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS month_settled,"
+            f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS today_pending,"
+            " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'"
+            " AND p.reserved_at >= :ms AND p.reserved_at < :me), 0) AS month_settled,"
             f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS month_pending"
             " FROM (SELECT user_id AS id FROM wallet_allowances UNION SELECT funding_user_id FROM wallet_purchases"
-            " WHERE reserved_at >= :ms AND reserved_at < :me) ids"
-            " LEFT JOIN wallet_purchases p ON p.funding_user_id = ids.id AND p.reserved_at >= :ms AND p.reserved_at < :me"
+            f" WHERE (reserved_at >= :ms AND reserved_at < :me) OR state IN {_PENDING_STATES}) ids"
+            " LEFT JOIN wallet_purchases p ON p.funding_user_id = ids.id"
+            f" AND ((p.reserved_at >= :ms AND p.reserved_at < :me) OR p.state IN {_PENDING_STATES})"
             f"{scope} GROUP BY ids.id"
         ),
         {"ds": day_start, "de": day_end, "ms": month_start, "me": month_end, "user": user_id},
@@ -556,6 +579,49 @@ class WalletFinancePgRepository:
             next_after = (last[_SORT_KEYS[sort]], last["id"])
         return PurchasePage(rows=rows, next_after=next_after, total=int(total), as_of=as_of)
 
+    def purchase_history(self, f: PurchaseFilter, *, after: tuple[Any, str] | None, limit: int) -> PurchaseHistory:
+        _check_limit(limit)
+        clauses, params = _purchase_where(f)
+        page_clauses, page_params = _keyset("p.reserved_at", "p.id", "desc", after, "time")
+        with self._engine.connect() as raw, _repeatable(raw) as conn, conn.begin():
+            as_of = _as_of(conn)
+            totals = conn.execute(
+                _bind(
+                    "SELECT COUNT(*) AS total,"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state = 'settled'), 0) AS settled,"
+                    f" COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN {_PENDING_STATES}), 0) AS outstanding,"
+                    f" COUNT(*) FILTER (WHERE p.state IN {_PENDING_STATES}) AS outstanding_count"
+                    f" FROM wallet_purchases p{_where_sql(clauses)}",
+                    params,
+                ),
+                params,
+            ).one()
+            query_params = {**params, **page_params, "limit": limit + 1}
+            rows = [
+                dict(r._mapping)
+                for r in conn.execute(
+                    _bind(
+                        f"SELECT {_PURCHASE_COLUMNS}{_PURCHASE_FROM}{_where_sql(clauses + page_clauses)}"
+                        f"{_order_sql('p.reserved_at', 'p.id', 'desc')} LIMIT :limit",
+                        query_params,
+                    ),
+                    query_params,
+                ).all()
+            ]
+        next_after = None
+        if len(rows) > limit:
+            rows = rows[:limit]
+            next_after = (rows[-1]["reserved_at"], rows[-1]["id"])
+        return PurchaseHistory(
+            rows=rows,
+            next_after=next_after,
+            total=int(totals.total),
+            settled_atomic=int(totals.settled),
+            outstanding_atomic=int(totals.outstanding),
+            outstanding_count=int(totals.outstanding_count),
+            as_of=as_of,
+        )
+
     @contextmanager
     def export_purchases(
         self, f: PurchaseFilter, *, sort: PurchaseSort, order: SortOrder, timeout_ms: int | None = None
@@ -641,12 +707,20 @@ class WalletFinancePgRepository:
             wallet = conn.execute(
                 sa.text(
                     "SELECT scan_checked_at, scan_cursor_block, scan_cursor_hash, scan_cursor_time,"
-                    " scan_halted_reason FROM wallets WHERE id = :w"
+                    " scan_halted_reason, scan_failure, scan_failure_detail, scan_failed_at, created_at"
+                    " FROM wallets WHERE id = :w"
                 ),
                 {"w": wallet_id},
             ).first()
             if wallet is None:
                 return None
+            generations_cursor = conn.execute(
+                sa.text(
+                    f"SELECT MAX(scan_cursor_block) FROM wallets WHERE id IN {_generations()}"
+                    " AND scan_cursor_hash IS NOT NULL"
+                ),
+                {"w": wallet_id},
+            ).scalar()
             deposit = conn.execute(
                 sa.text(
                     "SELECT j.amount_atomic, j.occurred_at, j.recorded_at, j.time_basis, ce.tx_hash, ce.block_number"
@@ -673,6 +747,11 @@ class WalletFinancePgRepository:
             cursor_time=None if wallet.scan_cursor_hash is None else wallet.scan_cursor_time,
             halted_reason=wallet.scan_halted_reason,
             ledger_unknown_reason="no_journal_entries" if ledger_balance is None else None,
+            scan_failure=wallet.scan_failure,
+            scan_failure_detail=wallet.scan_failure_detail,
+            scan_failed_at=wallet.scan_failed_at,
+            wallet_created_at=wallet.created_at,
+            generations_cursor_block=None if generations_cursor is None else int(generations_cursor),
         )
 
     def period_cash(self, wallet_id: str, since: datetime, until: datetime) -> PeriodCash:
@@ -896,11 +975,13 @@ class WalletFinancePgRepository:
                 sa.text(
                     "SELECT m.id AS merchant_id, m.origin, m.display_name, m.status, m.daily_atomic,"
                     " m.monthly_atomic, m.published_max_atomic,"
-                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.reserved_at >= :ds AND p.reserved_at < :de), 0)"
+                    " COALESCE(SUM(p.amount_atomic) FILTER (WHERE p.state IN ('reserved', 'signed')"
+                    " OR (p.reserved_at >= :ds AND p.reserved_at < :de)), 0)"
                     " AS today_used,"
                     " COALESCE(SUM(p.amount_atomic), 0) AS month_used"
                     " FROM merchants m LEFT JOIN wallet_purchases p ON p.merchant_id = m.id"
-                    " AND p.state IN ('settled', 'reserved', 'signed') AND p.reserved_at >= :ms AND p.reserved_at < :me"
+                    " AND (p.state IN ('reserved', 'signed')"
+                    " OR (p.state = 'settled' AND p.reserved_at >= :ms AND p.reserved_at < :me))"
                     " WHERE m.status = 'blocked' OR m.published_max_atomic IS NOT NULL"
                     " OR (m.status = 'promoted' AND (m.daily_atomic IS NOT NULL OR m.monthly_atomic IS NOT NULL))"
                     " GROUP BY m.id ORDER BY m.origin, m.id"

@@ -182,13 +182,13 @@ class TestNavVisibility:
         resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
         assert resp.status_code == 200
         assert 'href="/agents"' in resp.text
-        assert "href: '/agents'" in resp.text  # command palette row
+        assert '"href": "/agents"' in resp.text
 
         monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
         resp = c.get("/dashboard", headers=_auth(flag_env["owner_token"]))
         assert resp.status_code == 200
         assert 'href="/agents"' not in resp.text
-        assert "href: '/agents'" not in resp.text
+        assert '"href": "/agents"' not in resp.text
 
     def test_rail_nav_hidden_when_disabled(self, flag_env, monkeypatch):
         """The rail chrome (`AGNES_UI_LAYOUT=rail`) has its own Agents

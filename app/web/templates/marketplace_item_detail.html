@@ -158,6 +158,10 @@
     justify-content: flex-end; gap: 12px;
   }
   .item-detail .detail-hero__actions [hidden] { display: none !important; }
+  @media (max-width: 560px) {
+    .item-detail .detail-hero__actions { align-items: flex-start; }
+    .item-detail .detail-hero__actions .actions-row { justify-content: flex-start; flex-wrap: wrap; }
+  }
   .item-detail .detail-hero__actions .btn {
     appearance: none; cursor: pointer;
     padding: 9px 16px; border-radius: 8px;
@@ -675,7 +679,8 @@
 {% set _menu %}
 {% if detail.redesign and entity and (is_owner or is_admin) %}
   {{ detail.store_menu(entity, is_owner=is_owner, is_admin=is_admin,
-                       edit_in_flight=edit_in_flight, own_private=own_private) }}
+                       edit_in_flight=edit_in_flight, own_private=own_private,
+                       owner_may_withdraw=owner_may_withdraw) }}
 {% endif %}
 {% endset %}
 
@@ -1026,7 +1031,7 @@
         const url = `/api/store/entities/${encodeURIComponent(root.dataset.entityId)}${opts.hard ? '?hard=true' : ''}`;
         const r = await fetch(url, {method: 'DELETE'});
         if (!r.ok) { await alertModal((opts.hard ? 'Hard delete' : 'Archive') + ' failed (' + r.status + ')'); return; }
-        window.location = '/marketplace?tab=flea';
+        if (window.AgnesNav) window.AgnesNav.go('/marketplace?tab=flea'); else window.location = '/marketplace?tab=flea';
       });
     }
     bindDel('owner-archive-btn', {hard: false, confirm: 'Archive this entity? Disappears from browse; existing installs keep working.'});

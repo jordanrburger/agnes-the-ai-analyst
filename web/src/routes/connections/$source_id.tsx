@@ -1,10 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { detailBackFor } from '../../bootstrap'
 import { DetailPage, StateView } from '../../patterns'
 import { connectionDetailApi } from '../../features/connection-detail/api'
 import { asideSections, mainSections } from '../../features/connection-detail/sections'
 import type { SourceDetail } from '../../features/connection-detail/types'
+
+const FALLBACK_BACK = { href: '/library?section=mcp_source', label: 'All connections' }
 
 export const Route = createFileRoute('/connections/$source_id')({
   component: ConnectionDetailRoute,
@@ -14,6 +17,7 @@ function ConnectionDetailRoute() {
   const { source_id } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
   const client = connectionDetailApi(api)
+  const back = detailBackFor(bootstrap, `/connections/${source_id}`) ?? FALLBACK_BACK
 
   const query = useQuery({
     queryKey: ['connection-detail', source_id],
@@ -36,7 +40,7 @@ function ConnectionDetailRoute() {
           source.scope === 'per_user'
             ? 'An external system your agents can use. It runs on your own sign-in.'
             : 'An external system your agents can use. Your workspace is signed in for everyone.',
-        back: { href: '/library', label: 'Library' },
+        back,
       })}
       sections={mainSections}
       aside={asideSections}

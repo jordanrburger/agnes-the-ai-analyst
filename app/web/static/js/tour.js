@@ -346,13 +346,14 @@ function markSeen(id) {
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
 
-function stashPending(id, index, skipped) {
+function stashPending(id, index, skipped, direction) {
   try {
     // `skipped` rides along so steps dropped for a missing anchor stay dropped
     // across the tour's cross-page hops — otherwise the progress dots would
     // re-count them after every navigation.
     const rec = { id, index, ts: Date.now() };
     if (skipped && skipped.size) rec.skipped = Array.from(skipped);
+    if (direction === -1) rec.direction = -1;
     sessionStorage.setItem(PENDING_KEY, JSON.stringify(rec));
   } catch (_) { /* storage unavailable — non-fatal */ }
 }
@@ -539,7 +540,7 @@ function pathMatches(page, path) {
   return norm(page) === norm(path);
 }
 
-function _startTour(id, steps, index, skipped) {
+function _startTour(id, steps, index, skipped, direction) {
   _endTour(false); // clean up any prior run
   // Wire Escape + resize/scroll reflow for EVERY launch path (direct
   // launchTour on the current page as well as resumePendingTour). Guarded by
@@ -562,6 +563,7 @@ function _startTour(id, steps, index, skipped) {
   _active = {
     id, steps, index: null, overlay, popover: null, spotlight: null,
     skipped: new Set(skipped || []),
+    direction: direction === -1 ? -1 : 1,
     liftedAncestor: null,
     returnFocus,
     // Additional elements ringed for the current step (`extraSpotlight`) —
@@ -866,7 +868,9 @@ function _showStep(index) {
       // recursing on the current page (which would blow through cross-page
       // steps to the final screen).
       _active.skipped.add(index);
-      _gotoStep(index + 1);
+      const direction = _active.direction;
+      if (direction === -1 && index > 0) _gotoStep(index - 1, -1);
+      else _gotoStep(index + 1);
       return;
     }
     _renderStep(index, anchor);
@@ -1081,7 +1085,7 @@ function _buildPopover(step, index, total) {
     backBtn.className = 'tour-btn tour-btn-back';
     backBtn.textContent = 'Back';
     if (index === 0) backBtn.disabled = true;
-    backBtn.addEventListener('click', () => _gotoStep(index - 1));
+    backBtn.addEventListener('click', () => _goBack());
 
     const finishBtn = document.createElement('button');
     finishBtn.type = 'button';
@@ -1139,7 +1143,7 @@ function _buildPopover(step, index, total) {
     backBtn.className = 'tour-btn tour-btn-back';
     backBtn.textContent = 'Back';
     if (index === 0) backBtn.disabled = true;
-    backBtn.addEventListener('click', () => _gotoStep(index - 1));
+    backBtn.addEventListener('click', () => _goBack());
 
     const isLastNonFinal = index === total - 2; // last before finalChoice
     const nextBtn = document.createElement('button');
@@ -1177,7 +1181,7 @@ function _buildPopover(step, index, total) {
 // page. Shared by _advanceStep (Next) and the missing-anchor auto-skip so both
 // handle cross-page steps identically — otherwise a missing anchor would blindly
 // recurse on the current page and blow through every cross-page step to the end.
-function _gotoStep(nextIndex) {
+function _gotoStep(nextIndex, direction = 1) {
   if (!_active) return;
   // A cross-page hop is already under way — the document is being replaced and
   // this card is a ghost. Ignore anything it emits. Without this, a second
@@ -1186,6 +1190,7 @@ function _gotoStep(nextIndex) {
   // three impatient presses on "Next" walked a reader from step 2 to step 5,
   // skipping the two steps in between. See _markPopoverPending.
   if (_active.navigating) return;
+  _active.direction = direction;
   const { id, steps } = _active;
   if (nextIndex >= steps.length) { _endTour(true); return; }
 
@@ -1209,7 +1214,7 @@ function _gotoStep(nextIndex) {
     // to be recoverable; the pending LOOK stays conditional on a live card.
     _active.navStuckTimer = setTimeout(_unmarkPopoverPending, NAV_STUCK_MS);
     _markPopoverPending();
-    stashPending(id, nextIndex, _active.skipped);
+    stashPending(id, nextIndex, _active.skipped, direction);
     window.location.href = nextStep.page;
     return;
   }
@@ -1276,6 +1281,14 @@ function _unmarkPopoverPending() {
 function _advanceStep() {
   if (!_active) return;
   _gotoStep(_active.index + 1);
+}
+
+function _goBack() {
+  if (!_active) return;
+  let target = _active.index - 1;
+  while (target > 0 && _active.skipped.has(target)) target--;
+  if (target < 0) return;
+  _gotoStep(target, -1);
 }
 
 // ── End tour ────────────────────────────────────────────────────────────────
@@ -1658,7 +1671,7 @@ export function resumePendingTour() {
     return false;
   }
 
-  const { id, index, skipped } = pending;
+  const { id, index, skipped, direction } = pending;
   const steps = TOURS[id];
   if (!steps) { clearPending(); return false; }
 
@@ -1668,6 +1681,6 @@ export function resumePendingTour() {
   if (!pathMatches(step.page, window.location.pathname)) return false;
 
   // Resume — don't clearPending yet; _endTour will. _startTour attaches listeners.
-  _startTour(id, steps, index, skipped);
+  _startTour(id, steps, index, skipped, direction);
   return true;
 }

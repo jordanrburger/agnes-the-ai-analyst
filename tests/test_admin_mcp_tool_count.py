@@ -1,9 +1,8 @@
 """``GET /api/admin/mcp-sources`` reports each source's registered tool count.
 
-The legacy Jinja page (``admin_mcp_sources.html``) reads ``s.tool_count`` to
-render the Tools column, but ``_serialize_source`` never set that key, so the
-column always showed 0 regardless of how many tools were actually registered
-against the source. This pins the list endpoint to compute it — one query
+The MCP sources page reads ``s.tool_count`` to render the Tools column, but
+``_serialize_source`` never set that key, so the column always showed 0
+regardless of how many tools were actually registered against the source. This pins the list endpoint to compute it — one query
 across every tool (``list_all``), grouped in Python, not one query per source.
 """
 

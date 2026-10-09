@@ -127,13 +127,56 @@ Then choose **who can open the link**:
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
   **password**. Your admins may have turned public links off for the whole
-  instance.
+  instance. When they have, this choice is not offered, and an artifact that
+  already had a public link opens only for the signed-in people it is shared
+  with until public links are turned back on. Pick another option to change
+  who can open it.
+
+An artifact open to **everyone signed in** shows as workspace-wide when you
+check its sharing, even if you also added groups or people. A **public link**
+is not workspace-wide access: it stays behind its password and your admins'
+external-access setting, so sharing reports it as a public link instead. An
+artifact in the bin can be opened only by its owner and admins, whatever its
+settings say.
 
 People outside {{ brand }} can read a public link but cannot comment.
 Only the owner can share, make the link public, set a password or
 **rotate the link** (issue a new address and retire the old one). People you
 add directly can be notified — by email, or in their linked Slack or
 Telegram — when your instance has those set up.
+
+### Cover image and link previews
+
+Every artifact has a **cover image**. When you share a public link in
+Facebook, LinkedIn, Slack or Teams, that image, the title and the summary are
+what the link shows. The cover comes from one of three places, in this order:
+
+1. **author** — an image an Editor uploaded.
+2. **extracted** — an image found inside the document itself: the one it
+   names for link previews, or else its first large embedded picture.
+3. **generated** — a card {{ brand }} draws from the title, summary, owner and
+   instance name, so a link never shows a blank box.
+
+Every cover is shown at 1200 by 630 pixels. Upload PNG, JPEG, WebP or GIF
+files of about 2 MB at most. Setting or clearing a cover does not publish a new
+version. Library tiles show the same image.
+
+Set one when you publish, or later, from the command line:
+
+```bash
+agnes artifact create --html report.html --cover cover.png
+agnes artifact cover set <id> cover.png
+agnes artifact cover clear <id>
+```
+
+Or ask your agent: "use this image as the cover of my artifact". Clearing an
+uploaded cover hands over to the extracted or generated one.
+
+Only a public link without a password shows a preview. A link that needs
+sign-in or a password shows none. A preview that Facebook, Slack, LinkedIn or
+another service has already copied cannot be retracted by {{ brand }}; those
+services refresh it on their own schedule, so choose the cover before you make
+a link public.
 
 ### Requesting access
 
@@ -295,7 +338,8 @@ pin only if you ask. If a comment cannot be opened (for example, it was
 withdrawn meanwhile), the chat simply opens with its usual starter question.
 
 When the document is agreed, set its lifecycle to **Final**: readers see a
-Final badge and new comments are no longer accepted. **Draft** is for work
+Final badge and its content and versions are frozen; comments stay open
+unless you limit who can comment. **Draft** is for work
 in progress.
 
 ## Decisions
@@ -548,8 +592,8 @@ is kept, and you can still clear it.
   artifact, so bookmarks and shared links keep working.
 - **Say which version you mean.** When you ask for feedback, point people at
   the version number, and close the loop by marking comments addressed.
-- **Mark it Final** once agreed, so nobody keeps commenting on a closed
-  discussion.
+- **Mark it Final** once agreed to freeze the content. To stop comments too,
+  limit who can comment in the sharing settings.
 - **Prefer live data over pasted numbers** for anything people will check
   again next week, and say in the document when the data was refreshed.
 
@@ -561,6 +605,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact list --status draft
+agnes artifact read <id> --all --raw > report.md.tmp && mv report.md.tmp report.md   # the whole text, checked first
 agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
@@ -569,6 +614,7 @@ agnes artifact decision list <id>
 agnes artifact decision add <id> "Economy under 6 hours" --outcome accepted --decided-by CEO
 agnes artifact decision suggest <id> --version 4   # drafts only, saves nothing
 agnes artifact settings <id> --status final
+agnes artifact cover set <id> cover.png   # the image link previews show
 agnes artifact settings <id> --chat-question "What changed since last quarter?" \
     --chat-question "Which region drove the growth?"   # replaces the list, up to 5
 agnes artifact settings <id> --no-chat-questions        # clear them

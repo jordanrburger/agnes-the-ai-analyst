@@ -15,7 +15,6 @@ than the audit retention window degrade to the env name alone, honestly.
 
 from __future__ import annotations
 
-from pathlib import Path
 
 
 def _headers(seeded_app):
@@ -97,9 +96,3 @@ class TestTokenProvenanceInThePayload:
         assert e["token_set_by"] is None
         assert e["token_set_at"] is None
 
-
-class TestTokenCellRendersProvenance:
-    def test_admin_table_shows_more_than_a_dot(self):
-        template = Path("app/web/templates/admin_marketplaces.html").read_text(encoding="utf-8")
-        assert "token_set_by" in template, "the token cell must surface who saved the PAT, not only that one exists"
-        assert "token_env" in template

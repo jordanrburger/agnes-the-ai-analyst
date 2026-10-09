@@ -388,7 +388,7 @@ class TestDevinFindings:
         sql = "SELECT country, COUNT(*) AS n FROM web_view GROUP BY 1"
         captured = {}
 
-        def fake_create_snapshot(*, table_id, from_query, as_name, ttl, force, quiet):
+        def fake_create_snapshot(*, table_id, from_query, as_name, ttl, force, quiet, refusal_hints=None):
             captured["from_query"] = from_query
 
         # Need a local DuckDB present + the snapshot table so the rewritten
@@ -436,3 +436,30 @@ class TestDevinFindings:
         # Original casing replaced regardless of how the user typed it.
         assert "auto_abc12345" in rewritten
         assert "Web_View" not in rewritten
+
+
+def test_auto_snapshot_refused_local_copy_hints_rerun_without_the_flag(tmp_config):
+    from cli.v2_client import V2ClientError
+
+    db_dir = tmp_config / "local" / "user" / "duckdb"
+    db_dir.mkdir(parents=True)
+    (db_dir / "analytics.duckdb").touch()
+    refusal = V2ClientError(
+        status_code=403,
+        body={
+            "detail": {
+                "reason": "local_copy_forbidden",
+                "connection": "bigquery",
+                "hint": "Use `agnes query` — results from this source are not stored on your machine.",
+            }
+        },
+    )
+    with (
+        patch("cli.client.api_post", return_value=_resp(400, _over_cap_400(["web_view"]))),
+        patch("cli.commands.snapshot.api_post_arrow_with_headers", side_effect=refusal),
+    ):
+        result = runner.invoke(app, ["query", "SELECT * FROM web_view", "--remote", "--auto-snapshot"])
+
+    assert result.exit_code == 8, result.output
+    assert "without --auto-snapshot" in result.output
+    assert "Use `agnes query`" not in result.output

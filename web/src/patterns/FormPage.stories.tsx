@@ -1,0 +1,376 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
+import { Note, StateView, type QueryLike } from '.'
+import {
+  failed,
+  loaded,
+  NAME_TAKEN,
+  PACKAGE_SETTINGS,
+  pending,
+  SAVE_FAILED,
+  SERVER_ERROR,
+  type PackageSettings,
+} from './fixtures/archetypes'
+import { FormPage, type FormSection, type FormValues, type TestResult } from './FormPage'
+
+interface PackageSettingsPageProps {
+  query: QueryLike<PackageSettings>
+  onSaveGeneral: (values: FormValues) => Promise<unknown>
+  onSaveSync: (values: FormValues) => Promise<unknown>
+  onSaveWarehouse: (values: FormValues) => Promise<unknown>
+  onTestWarehouse: (values: FormValues) => Promise<TestResult>
+  onArchive: () => Promise<unknown>
+}
+
+function PackageSettingsPage({
+  query,
+  onSaveGeneral,
+  onSaveSync,
+  onSaveWarehouse,
+  onTestWarehouse,
+  onArchive,
+}: PackageSettingsPageProps) {
+  return (
+    <FormPage<PackageSettings>
+      query={query}
+      header={(s) => ({
+        eyebrow: 'Data package',
+        title: `${s.name} settings`,
+        back: { href: '#', label: s.name },
+      })}
+      notes={() => <Note tone="neutral">Changes apply from the next scheduled sync.</Note>}
+      sections={(s): FormSection[] => [
+        {
+          id: 'general',
+          title: 'General',
+          description: 'How the package appears in the catalog.',
+          fields: [
+            { kind: 'text', name: 'name', label: 'Name', required: true },
+            {
+              kind: 'multiline',
+              name: 'description',
+              label: 'Description',
+              minRows: 4,
+              action: {
+                label: 'Use template',
+                run: () => Promise.resolve('Shared dashboards for the analytics team.'),
+              },
+            },
+            {
+              kind: 'text',
+              name: 'contact',
+              label: 'Contact email',
+              placeholder: 'name@example.com',
+              help: 'Shown to analysts who ask for access.',
+            },
+          ],
+          values: { name: s.name, description: s.description, contact: s.contact },
+          onSubmit: onSaveGeneral,
+        },
+        {
+          id: 'sync',
+          title: 'Sync',
+          description: 'When the package tables refresh on analyst laptops.',
+          fields: [
+            {
+              kind: 'toggle',
+              name: 'autoSync',
+              label: 'Sync automatically',
+              help: 'Pull fresh data at every session start.',
+            },
+            {
+              kind: 'number',
+              name: 'refreshHours',
+              label: 'Refresh every (hours)',
+              min: 1,
+              max: 24,
+            },
+            { kind: 'number', name: 'retentionDays', label: 'Keep history (days)', min: 1 },
+          ],
+          values: {
+            autoSync: s.autoSync,
+            refreshHours: s.refreshHours,
+            retentionDays: s.retentionDays,
+          },
+          submitLabel: 'Save sync settings',
+          onSubmit: onSaveSync,
+        },
+        {
+          id: 'warehouse',
+          title: 'Warehouse connection',
+          description: 'Credentials the server uses to refresh this package.',
+          badges: <span>Token stored</span>,
+          intro: <p>Analysts never see these values.</p>,
+          fields: [
+            { kind: 'readonly', name: 'project', label: 'Project', value: 'analytics-prod' },
+            {
+              kind: 'select',
+              name: 'region',
+              label: 'Region',
+              options: [
+                { value: 'eu', label: 'Europe' },
+                { value: 'us', label: 'United States' },
+              ],
+            },
+            { kind: 'secret', name: 'token', label: 'Access token', state: 'set' },
+            {
+              kind: 'secret',
+              name: 'serviceAccount',
+              label: 'Service account JSON',
+              state: 'unset',
+              input: 'multiline',
+              placeholder: '{"type": "service_account", ...}',
+            },
+            {
+              kind: 'secret',
+              name: 'signingKey',
+              label: 'Signing key',
+              state: 'pinned',
+              pinned: 'Set on the server by the operator',
+            },
+          ],
+          values: { region: 'eu' },
+          submitLabel: 'Save connection',
+          test: { label: 'Test connection', run: onTestWarehouse },
+          onSubmit: onSaveWarehouse,
+        },
+      ]}
+      danger={(s) => [
+        {
+          id: 'archive',
+          title: 'Archive this package',
+          description: 'Groups lose access to its tables. The tables stay registered.',
+          actionLabel: 'Archive',
+          confirmTitle: `Archive ${s.name}?`,
+          confirmBody: 'You can restore an archived package later.',
+          confirmLabel: 'Archive',
+          busyLabel: 'Archiving…',
+          onConfirm: onArchive,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading settings…" />}
+      failed={<StateView state="failed" message="Could not load the settings." />}
+    />
+  )
+}
+
+const saveSource = fn((_values: FormValues) => Promise.resolve())
+
+function SourceSettingsPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ eyebrow: 'MCP source', title: 'Edit source' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'source',
+          title: 'Source',
+          description: 'How Agnes reaches the server.',
+          fields: [
+            {
+              kind: 'text',
+              name: 'slug',
+              label: 'Slug',
+              required: true,
+              maxLength: 64,
+              pattern: {
+                regex: '^[a-z][a-z0-9-]{0,63}$',
+                message: 'Start with a letter; use lowercase letters, digits and dashes.',
+              },
+              help: (values) => `Tools appear as mcp__${String(values.slug ?? '')}__<tool>.`,
+            },
+            { kind: 'multiline', name: 'summary', label: 'Summary', maxLength: 280, minRows: 3 },
+            {
+              kind: 'select',
+              name: 'transport',
+              label: 'Transport',
+              options: [
+                { value: 'stdio', label: 'Local process (stdio)' },
+                { value: 'http', label: 'Streamable HTTP' },
+                { value: 'sse', label: 'Server-sent events' },
+              ],
+            },
+            {
+              kind: 'text',
+              name: 'command',
+              label: 'Command',
+              visibleWhen: (values) => values.transport === 'stdio',
+            },
+            {
+              kind: 'text',
+              name: 'args',
+              label: 'Arguments',
+              visibleWhen: (values) => values.transport === 'stdio',
+            },
+            {
+              kind: 'text',
+              name: 'url',
+              label: 'URL',
+              placeholder: 'https://mcp.example.com',
+              visibleWhen: (values) => values.transport === 'http' || values.transport === 'sse',
+            },
+            {
+              kind: 'file',
+              name: 'icon',
+              label: 'Icon',
+              accept: { 'image/png': ['.png'], 'image/svg+xml': ['.svg'] },
+              maxSize: 512 * 1024,
+              current: 'warehouse.png',
+            },
+          ],
+          values: {
+            slug: 'warehouse',
+            summary: 'Read-only access to the analytics warehouse.',
+            transport: 'stdio',
+            command: 'npx',
+            args: '-y @example/warehouse-mcp',
+            url: '',
+          },
+          onSubmit: saveSource,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading source…" />}
+      failed={<StateView state="failed" message="Could not load the source." />}
+    />
+  )
+}
+
+const meta = {
+  title: 'Archetypes/FormPage',
+  component: PackageSettingsPage,
+  parameters: { chrome: 'admin' },
+  args: {
+    query: loaded(PACKAGE_SETTINGS),
+    onSaveGeneral: fn(() => Promise.resolve()),
+    onSaveSync: fn(() => Promise.resolve()),
+    onSaveWarehouse: fn(() => Promise.resolve()),
+    onTestWarehouse: fn(() => Promise.resolve({ ok: true, message: 'Connected in 412 ms' })),
+    onArchive: fn(() => Promise.resolve()),
+  },
+} satisfies Meta<typeof PackageSettingsPage>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Populated: Story = {}
+
+export const Loading: Story = {
+  args: { query: pending() },
+}
+
+export const Failed: Story = {
+  args: { query: failed(SERVER_ERROR) },
+}
+
+export const DirtySection: Story = {
+  play: async ({ canvasElement }) => {
+    const general = within(within(canvasElement).getByRole('form', { name: 'General' }))
+    const description = general.getByRole('textbox', { name: /^Description/ })
+    await userEvent.clear(description)
+    await userEvent.type(description, 'Orders and refunds, refreshed every six hours.')
+    await expect(description).toHaveValue('Orders and refunds, refreshed every six hours.')
+  },
+}
+
+export const ServerFieldError: Story = {
+  args: { onSaveGeneral: fn(() => Promise.reject(NAME_TAKEN)) },
+  play: async ({ canvasElement, args }) => {
+    const general = within(within(canvasElement).getByRole('form', { name: 'General' }))
+    const name = general.getByRole('textbox', { name: /^Name/ })
+    await userEvent.clear(name)
+    await userEvent.type(name, 'Marketing analytics')
+    await userEvent.click(general.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(args.onSaveGeneral).toHaveBeenCalled())
+    await expect(
+      await general.findByText('A data package with this name already exists.'),
+    ).toBeVisible()
+  },
+}
+
+export const SectionSubmitError: Story = {
+  args: { onSaveSync: fn(() => Promise.reject(SAVE_FAILED)) },
+  play: async ({ canvasElement }) => {
+    const sync = within(within(canvasElement).getByRole('form', { name: 'Sync' }))
+    await userEvent.click(sync.getByRole('switch', { name: /Sync automatically/ }))
+    await userEvent.click(sync.getByRole('button', { name: 'Save sync settings' }))
+    await expect(await sync.findByText(SAVE_FAILED.message)).toBeVisible()
+  },
+}
+
+export const DangerConfirmOpen: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: 'Archive' }))
+    const dialog = await canvas.findByRole('dialog', { name: 'Archive Sales orders?' })
+    await waitFor(() => expect(dialog).toHaveClass('is-open'))
+  },
+}
+
+export const SecretSaved: Story = {
+  play: async ({ canvasElement, args }) => {
+    const warehouse = within(
+      within(canvasElement).getByRole('form', { name: 'Warehouse connection' }),
+    )
+    const token = warehouse.getByLabelText(/^Access token/)
+    await userEvent.type(token, 'new-token')
+    await userEvent.click(warehouse.getByRole('button', { name: 'Save connection' }))
+    await waitFor(() =>
+      expect(args.onSaveWarehouse).toHaveBeenCalledWith({ region: 'eu', token: 'new-token' }),
+    )
+    await waitFor(() => expect(token).toHaveValue(''))
+  },
+}
+
+export const ConnectionTested: Story = {
+  play: async ({ canvasElement }) => {
+    const warehouse = within(
+      within(canvasElement).getByRole('form', { name: 'Warehouse connection' }),
+    )
+    await userEvent.click(warehouse.getByRole('button', { name: 'Test connection' }))
+    await expect(await warehouse.findByRole('status')).toHaveTextContent('Connected in 412 ms')
+  },
+}
+
+export const FieldBehaviours: Story = {
+  render: () => <SourceSettingsPage />,
+  play: async ({ canvasElement }) => {
+    const source = within(within(canvasElement).getByRole('form', { name: 'Source' }))
+    const slug = source.getByRole('textbox', { name: /^Slug/ })
+    await userEvent.type(slug, '-eu')
+    await expect(source.getByText('12 / 64')).toBeVisible()
+    await expect(source.getByText('Tools appear as mcp__warehouse-eu__<tool>.')).toBeVisible()
+    await userEvent.click(source.getByRole('combobox', { name: /Transport/ }))
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', {
+        name: 'Streamable HTTP',
+      }),
+    )
+    const afterSelect = userEvent.setup({ pointerEventsCheck: 0 })
+    const url = await source.findByLabelText(/^URL/)
+    await expect(source.queryByLabelText(/^Command/)).toBeNull()
+    await afterSelect.type(url, 'https://mcp.example.com')
+    await afterSelect.click(source.getByRole('button', { name: 'Save', hidden: true }))
+    await waitFor(() =>
+      expect(saveSource).toHaveBeenCalledWith({
+        slug: 'warehouse-eu',
+        summary: 'Read-only access to the analytics warehouse.',
+        transport: 'http',
+        url: 'https://mcp.example.com',
+      }),
+    )
+  },
+}
+
+export const FieldLimitExceeded: Story = {
+  render: () => <SourceSettingsPage />,
+  play: async ({ canvasElement }) => {
+    const source = within(within(canvasElement).getByRole('form', { name: 'Source' }))
+    const slug = source.getByRole('textbox', { name: /^Slug/ })
+    await userEvent.clear(slug)
+    await userEvent.type(slug, 'Warehouse')
+    await userEvent.tab()
+    await expect(
+      await source.findByText('Start with a letter; use lowercase letters, digits and dashes.'),
+    ).toBeVisible()
+  },
+}

@@ -158,6 +158,13 @@ def test_interleaved_scenario_keeps_text_and_tools_in_wire_order(stub_env):
     ], f"interleaving lost: {collapsed}"
 
 
+def test_a_stub_turn_announces_starting_then_thinking_through_the_provider(stub_env):
+    frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
+    kinds = [f["kind"] for f in frames if f["type"] == "activity"]
+    assert kinds[:2] == ["starting", "thinking"]
+    assert kinds[2:] == ["tool_input", "tool_input"]
+
+
 def test_turn_ends_with_assistant_message_then_done(stub_env):
     frames = asyncio.run(_turn(stub_env, "interleaved"))
     assert [f["type"] for f in frames][-2:] == ["assistant_message", "done"]
@@ -588,7 +595,7 @@ def test_every_tool_call_is_announced_before_its_arguments(stub_env):
     stub that skipped the first would leave the `activity` frame — and the
     chat's wait indicator that reads it — unreachable locally."""
     frames = asyncio.run(_turn(stub_env, "show me the interleaved turn"))
-    shape = [f for f in frames if f["type"] in ("activity", "tool_call")]
+    shape = [f for f in frames if f["type"] == "tool_call" or f.get("kind") == "tool_input"]
     assert [f["type"] for f in shape] == ["activity", "tool_call", "activity", "tool_call"]
     for announced, call in zip(shape[0::2], shape[1::2]):
         assert announced["kind"] == "tool_input"
@@ -601,7 +608,11 @@ def test_composing_scenario_announces_the_call_once_then_makes_the_reader_wait(s
     arguments take a while, and only then does the card's frame arrive. The
     scripted announcement must not be doubled by the automatic one."""
     frames = asyncio.run(_turn(stub_env, "composing"))
-    shape = [f["type"] for f in frames if f["type"] in ("token", "activity", "tool_call", "tool_result")]
+    shape = [
+        f["type"]
+        for f in frames
+        if f["type"] in ("token", "tool_call", "tool_result") or (f["type"] == "activity" and f["kind"] == "tool_input")
+    ]
     collapsed: list[str] = []
     for kind in shape:
         if not collapsed or collapsed[-1] != kind:

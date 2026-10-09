@@ -7,7 +7,10 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
 ## Dev workflow
 
 1. Work on a branch (or an isolated git worktree).
-2. TDD: write the failing test first, then the minimal implementation.
+2. No new test by default: verify the change by running it (the impacted
+   lane, the app, the CLI). A new test is written only under an exception in
+   `CLAUDE.md` → *Tests are the exception, not the default*, named in the PR
+   description.
 3. Keep customer-specific content out of what ships. The repository is private,
    so docs, PRs and commits may reference internal repositories and Linear
    issues — but the Docker image built from it runs on every customer's
@@ -15,7 +18,7 @@ too. Full design: `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.
    (including `changelog.d/` fragments) must not name a customer, project ID,
    internal hostname, service-account email, instance slug or secret. See
    `CLAUDE.md` → *Customer-specific content stays out of what ships*.
-4. Run the **fast lane** before pushing (2:57): `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`. The full suite runs in CI on the push — do not run it locally as a matter of routine.
+4. Before pushing, run the smoke lane: `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q` (one to two minutes; `--lane impacted` or the test files you changed by path when you want more). CI runs the smoke set plus the impacted tests on the PR and the full suite in the merge queue; a broad local run stops before collection unless you pass `--broad-local` (see *Test lanes* below).
 5. Add a CHANGELOG fragment (`changelog.d/<slug>.md`, see `changelog.d/README.md`) for any user-visible behavior change. A feature/fix PR never edits `CHANGELOG.md` itself — only the daily release-cut PR does, when it folds the fragments in.
 
 ## Dependencies — `uv.lock` is what ships
@@ -54,9 +57,9 @@ issues), so the gate reads **CI green + Devin clean = the author queues**. An
 outside collaborator's PR needs a human approval; the daily release-cut PR is
 approved by `release-cut-approve.yml`, and by a human only while its token is
 missing — a human always queues it.
-Like a human's approval under this ruleset, Devin's persists across later
-pushes (Devin re-reviews only some of them) and falls to a later Devin review
-that lists issues. What follows from that, for an agent or a person:
+Devin's approval holds only for a head Devin has analysed: a push dismisses
+it, and it comes back once Devin's "Devin Review" status lands on the new
+head; a later Devin review that lists issues dismisses it too. What follows from that, for an agent or a person:
 
 - **Make the PR ready as soon as it is finished — that is what starts the
   review.** Devin reviews ready (non-draft) PRs and ignores drafts, so a
@@ -113,6 +116,12 @@ that lists issues. What follows from that, for an agent or a person:
 
 ## Testing conventions
 
+Whether a change needs a test, and how to write the few that do, is in
+`CLAUDE.md` → *Tests are the exception, not the default* and the
+`agnes-test-writing` skill; deleting with evidence is `agnes-test-pruning`;
+cutting an area's tests down is `agnes-test-review`. The conventions below are
+the ones reviewers check by reading a test that is allowed.
+
 **A visibility/filtering assertion needs a non-admin caller as its proof.**
 `Admin` is a god-mode short-circuit on every authorization check (see
 `app/auth/access.py`'s module docstring) — a test that asserts what a caller
@@ -147,8 +156,7 @@ fails until each passes:
 
 ```bash
 python3 scripts/verify_syncmap.py                                       # instant, no venv
-.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # seconds to ~2 min
-.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q       # ~3 min
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q   # one to two minutes
 /agnes-review                            # judgment only, once the above are green
 ```
 
@@ -160,36 +168,72 @@ how to treat WARN findings, when to add a new check) is
 
 ### Test lanes — what to run locally, and what CI runs
 
-**The full suite is CI's job, not yours.** It is ~24 000 tests: 16 parallel jobs
-of ~15 minutes each in CI, and 10:28 locally. Running it before every push — then
+**Broad suites are CI's job, not yours.** The full suite is ~52 000 tests: 12
+`test-shard` and 22 `test-pg` parallel jobs in CI. The fast lane, once the
+3-minute local gate, had grown past 37 000 tests by 2026-10 because new tests
+land without a recorded duration. Running either before every push — then
 again after each review round — is where a two-line fix turns into a two-hour
-merge, and it buys nothing CI is not about to compute anyway. The pre-push gate
-goes from 12:25 to 2:57 measured on the same machine.
+merge, and several sessions doing it at once on one laptop saturate it. It
+buys nothing CI is not about to compute: the smoke set and the impacted tests
+on the PR, a stratified sample there when the diff is too broad to target, and
+the full suite in the merge queue.
 
-**One full lane per machine, ever.** CPU is budgeted per host, not per session:
-five parallel builders each running a `fast` lane on one 12-core laptop measured
-load 18-20, a 17-second test file taking over ten minutes, one builder
-watchdog-killed and a false red pushed and retracted (#2295). Parallel agents on
-one host run `--lane impacted` only; the host's one `fast` lane runs once, before
-the push. Under load a single failure is unproven until it reproduces on an idle
-machine — never push or report a red you have not reproduced. And do not re-run
-a lane because `main` moved: CI is about to test that head anyway.
+**The local gate is the smoke lane, and the root `conftest.py` enforces it.**
+The smoke set is a curated list in `scripts/dev/impacted_tests.py`
+(`SMOKE_TESTS` plus the always-run guards and the repo-wide gates): the app
+boots and serves, every parameter-free GET and mutation route on both backends,
+the OpenAPI snapshot and the API design rules, the CLI help and CLI↔API parity,
+the audit, registry and switch guards, the changelog guard. It finishes in one to
+two minutes at `-n 4` (target: three minutes on a laptop), and
+`tests/test_test_lanes.py` caps its recorded runtime. `--lane impacted` stays
+available when you also want the tests your diff touches.
+Outside CI (no `CI=true` in the environment), a run that would be broad stops
+before collection with a pointer back here: the fast lane, the whole suite
+(`tests/`, `connectors/` or the repository root as an argument), and an
+impacted lane whose diff is too broad to target. `--broad-local` overrides the
+stop; use it to reproduce a CI failure a narrower run will not show, at
+`-n 4`. Running named test files or a narrower directory is never stopped,
+and neither are `--collect-only` and `--shard-files`. Under load a single
+failure is unproven until it reproduces on an idle machine — never push or
+report a red you have not reproduced. And do not re-run a lane because `main`
+moved: CI is about to test that head anyway.
 
 | Lane | Command | What it is |
 |---|---|---|
-| `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. Falls back to `fast` — never to the full suite — when the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime). Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
-| `fast` | `pytest tests/ connectors/ --lane fast -n auto -q` | 12 989 tests, **2:57** (1:59 with `AGNES_TEST_MAX_WORKERS=10` on a 14-core machine — the default cap of 6 is tuned for the full suite's memory profile, and the fast lane is cheaper per worker). Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb` — i.e. the half of the suite that is pure unit work — **plus every test with no recorded duration**, so a test you just wrote is always in. |
-| full | `pytest tests/ connectors/ -n auto -q` | 24 231 tests, **10:28**. CI runs this on every push. Locally: when CI is red and the failure will not reproduce under a narrower lane, or when you touched a merge magnet and want the answer before the round trip. |
+| `smoke` | `pytest tests/ connectors/ --lane smoke -n 4 -q` | The local gate: the smoke set above, about 700 tests. CI runs it on every PR too. |
+| `impacted` | `pytest tests/ connectors/ --lane impacted -n auto -q` | Only the test files this branch's diff plausibly touches. When the diff is too broad to target (a merge magnet like `src/db.py`, or a match set covering >25% of the suite's runtime) it stops locally instead of running the fast lane; with `--broad-local` it falls back to `fast`. A diff no test file names runs the always-run doc guards and the repo-wide gates. Inspect the selection with `python3 scripts/dev/impacted_tests.py --json`. |
+| `fast` | `pytest tests/ connectors/ --lane fast --broad-local -n 4 -q` | Not a local gate. Every test whose recorded runtime sits under the ~150 ms floor a test pays the moment it builds a `system.duckdb`, **plus every test with no recorded duration in a file your branch changed**. A test with no recorded duration in a file you did not touch is judged by the recorded tests of its file (or, for a file with none, of its directory), and a file the lane would empty is never imported. |
+| full | `pytest tests/ connectors/ --broad-local -n 4 -q` | CI runs this in the merge queue, on pushes to `main`/`integration`/`feature/**`, nightly, and on a PR that carries the `full-ci` label. Locally only to reproduce a CI failure. |
 
-Both lanes print which lane ran in the pytest header and a kept/deselected line
+Every lane prints which lane ran in the pytest header and a kept/deselected line
 in the summary, so a green run can never be mistaken for a full one. Machinery:
 the root `conftest.py` and `scripts/dev/impacted_tests.py`; ratchets in
-`tests/test_test_lanes.py` (which fail if the fast lane stops being fast, or
-starts covering so little that green means nothing).
+`tests/test_test_lanes.py`, including the stop on broad local runs and a check
+that no agent instruction names the fast lane as a command without
+`--broad-local`.
 
-**Where a full local run still earns its keep:** a change to `src/db.py`, the
-repository factory, `tests/conftest.py` or `app/main.py` — the merge magnets the
-selector refuses to guess about. Everything else: push, and read CI.
+**A merge-magnet change** — `src/db.py`, the repository factory,
+`tests/conftest.py` or `app/main.py` — gets a stratified sample of every area
+from CI on the PR without asking, and the full suite in the merge queue.
+Locally, run the smoke lane and the tests that name what you changed, and push.
+
+#### What CI runs, per event
+
+`ci.yml`'s `decide` job (`scripts/ci/ci_scope.py`) picks one of four scopes:
+
+| Event | Scope |
+|---|---|
+| `pull_request` (draft or ready; `opened`, `synchronize`, `reopened`, `labeled`) | **impacted** — the smoke set plus the test files `scripts/dev/impacted_tests.py` selects for the diff. They are sharded by `.test_durations` into as few `test-shard` / `test-pg` jobs as keep each job no longer than a full-suite shard; a suite with nothing selected skips its job. A diff no test file names runs the smoke set alone. `Web` runs only when `web/` or `tests/snapshots/openapi.json` changed; `docker-build`, `cli-wheel-clean-install`, `lock-check`, `lint` and `agent-rules` always run. **Never the full suite.** When the selector cannot target the diff — a merge magnet, a selection over 25% of the recorded runtime, a changed path outside `src/ app/ cli/ connectors/ services/ scripts/ tests/ web/ docs/c4/` and the C4 figures `docs/diagrams/agnes-c4-*` (workflows, `migrations/`, `config/`, `pyproject.toml`, root files), or a markdown file runtime code reads — the scope is **sample**: the smoke set, the test files the diff changed, and a stratified sample of about 30% of the recorded runtime of every area the diff touches. An area is the first word of a test file's name (`test_chat_*.py` → `chat`, across `tests/` and `tests/db_pg/`) or a connector's directory; a changed path touches the areas its path words name, and a merge magnet or a path that names no area touches all of them. Within an area, files are ordered by a hash of the head SHA and the path, so a re-run selects the same set and the next push a different one. Only an unclassifiable diff (a SHA or `git` failure, unreadable `.test_durations`) runs the full suite. The **`full-ci`** label is the one explicit human opt-in to the full suite on a PR; adding it re-runs CI. A markdown-only diff takes the docs lane. |
+| `merge_group` | **full** (or the docs lane for a markdown-only entry) — the merge queue tests everything before it lands, so a test the PR's impacted lane or sample skipped still gates the merge. |
+| `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
+
+The full scope is 12 `test-shard` and 22 `test-pg` jobs, both packed whole-file
+by `scripts/ci/shard_files.py` on `.test_durations` (largest file first onto the
+least-loaded job), so stale durations shift load between shards instead of
+piling new tests onto the last one. The required checks are `test` (which
+aggregates every job above and treats a job its scope did not need as
+"skipped", not failed) and `docker-build`; shard counts change job names like
+`test-pg (21)`, never a required check.
 
 **A PR that gets no CI is not reviewable, whatever it targets.** `ci.yml`'s
 `pull_request` trigger runs only for PRs into `main` and `integration` — the
@@ -199,8 +243,9 @@ PR into a stack base or a `claude/*` branch gets **no workflow run at all**
 and shows a **green rollup that asserted nothing**, which reads exactly like a
 passing run. Stack work that needs CI targets `integration`, or lives on a
 `feature/**` branch (the `push` trigger covers those). When you check a PR's
-status, confirm the check NAMES are present (`test-shard (1..12)`,
-`test-pg (1..16)`) — "no red" is not the same as "tested". Stack bases are
+status, confirm the check NAMES are present (`decide`, `test`, and the
+`test-shard (N)` / `test-pg (N)` jobs its scope asked for) — "no red" is not
+the same as "tested". Stack bases are
 also unprotected, so `gh pr merge --auto` on one merges immediately rather
 than waiting for anything.
 
@@ -215,19 +260,19 @@ mirror is missing.
 |---|---|---|---|
 | Method on an EXISTING (frozen pre-A3) `src/repositories/X.py` pair | sibling in `src/repositories/X_pg.py` | BLOCKING | partial |
 | New app-state repo (PG-first ratchet, A3 — DuckDB app-state is frozen) | `src/repositories/<name>_pg.py` ONLY, registered `PG`-only in the `_REGISTRY` factory table — no DuckDB module, no DuckDB `_REGISTRY` entry | BLOCKING | `tests/test_repository_registry.py` + `tests/test_repository_registry_pg_first_ratchet.py` + `tests/db_pg/test_repo_module_pg_first_ratchet.py` (all static) |
-| New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |
+| New callsite reading app-state | go through a `*_repo()` factory fn — never direct repo instantiation or raw `get_system_db()` | BLOCKING | `tests/test_backend_split_guard.py` (static) + `tests/db_pg/_parity_sweep_util.py` (dynamic: every parameter-free route answers the same status on both backends and never a raw 500; PG-only routes use the documented `_PG_ONLY_ROUTE_EXEMPTIONS` mechanism, not a bare skip) |
 | New repo method on an EXISTING (frozen pre-A3) pair | extend the matching `tests/db_pg/test_<cluster>_contract.py` | BLOCKING | partial |
 | New schema change (A3 — DuckDB ladder frozen) | Alembic revision ONLY (`migrations/versions/`) + `src/db_pg.py` `Base.metadata` — no `_vN_to_v(N+1)` step in `src/db.py`; `SCHEMA_VERSION` must stay at `FROZEN_DUCKDB_SCHEMA_VERSION` | BLOCKING | `tests/test_db_schema_version_frozen.py` (freeze) — `tests/test_db_schema_version.py` remains the integration gate for the frozen ladder's pre-A3 steps |
 | `SCHEMA_VERSION` bump in `src/db.py` | the version stated in `docs/runbooks/wal-recovery.md` — it is what an operator compares a recovered database against, so a stale one sends them to restore a database the binary would reject | BLOCKING | `tests/test_runbook_wal_recovery.py` |
 | New `ResourceType` enum value | `ResourceTypeSpec` in `app/resource_types.py` `RESOURCE_TYPES` | BLOCKING | `scripts/verify_syncmap.py` (full sweep) |
 | New entity-scoped endpoint | `Depends(require_admin)` or `require_resource_access(...)` from `app/auth/access.py` | BLOCKING | `tests/test_route_auth_guard.py` (proves *some* auth) + `scripts/verify_syncmap.py` (WARN on authn-only entity routes) |
 | New REST `/api/*` endpoint | a CLI command + an MCP tool that reach it (see "API coverage" below) | BLOCKING | `tests/test_documentation_api_triple_surface.py` (triple-surface ratchet) + `tests/test_api_docs_coverage.py` (docs) |
-| New REST `/api/*` endpoint | smoke coverage on both app-state backends — add the `"METHOD /path"` to a `Test*Smoke.COVERED_ROUTES` set in `tests/db_pg/test_endpoints_smoke.py` with a test against `seeded_app_both` (a PG-only route asserts the typed `501 requires_postgres_backend` on DuckDB), or a justified `KNOWN_UNTESTED` entry there | BLOCKING | `tests/db_pg/test_endpoints_smoke.py::test_every_route_is_covered_or_excluded` — runs only in the `test-pg` CI shard, so no root-level guard or `verify_syncmap.py` warning catches a miss locally |
 | New `POST`/`PUT`/`PATCH`/`DELETE` HTTP route | declare its audit posture in `src/audit_posture.py`'s `POSTURE` dict — a real cataloged action from `src/audit_events.py`, or `"exempt:<reason>"` using a reason from the closed `EXEMPT_REASONS` vocabulary. The declared action is what `AuditFallbackMiddleware` emits when the handler writes no row itself, so it must describe the domain effect (`prompt.delete`), not the HTTP shape. **There is no `"fallback"` value any more** | BLOCKING | `tests/test_audit_route_posture.py` + `tests/test_audit_declared_actions.py` |
 | New `GET` or WebSocket route | declare it in `READ_POSTURE` / `WS_POSTURE` the same way. A read gets a real action when it returns data content, secrets/tokens, another user's data, or the audit trail itself; everything else is `"exempt:<reason>"` | BLOCKING | `tests/test_audit_read_posture.py` |
 | New worker job kind (`register_kind(JobKind(name=...))` in `app/worker/kinds.py`) | an entry in `src/audit_posture.py`'s `JOB_POSTURE` dict — the generic `job.run` when the handler writes no `log_safe` row of its own, a more specific cataloged action when it does | BLOCKING | `tests/test_audit_nonhttp_posture.py::test_every_job_kind_declares_posture` |
 | New surface emitting a claim, quote, or claim-derived attr (search result, chat answer, export, digest, …) | read through `src/repositories/facts_pg.py`'s visibility helpers (`_visibility_predicate`/`_audience_context`) — a PR adding one without touching that module is a blocking review finding | BLOCKING | partial (`tests/db_pg/test_facts_read_pg.py`, `tests/db_pg/test_facts_audience.py` pin the helpers' own behavior; no static ratchet catches a new caller that bypasses them) |
 | New audit action string | an entry in `src/audit_events.py`'s `CATALOG` (or a prefix in `DYNAMIC_ACTION_PREFIXES`), and the write goes through `src.audit_helpers.log_safe` — never `audit_repo().log()` directly outside the repo layer | BLOCKING | `tests/test_audit_catalog.py` |
+| Operator-facing text: a switch description, an audit catalog description, a `/admin/server-config` hint | no internal issue number (`#1234`), tracker id (`TEAG-…`, `TCRD-…`, `UT-…`) or Linear/GitHub issue link — it means nothing on a customer's instance; the reference goes in the PR description | BLOCKING | `tests/test_user_visible_text_has_no_tracker_refs.py` (OpenAPI docstrings and runtime error strings: review only) |
 | User-visible behavior change | a CHANGELOG fragment `changelog.d/<slug>.md` (format: `changelog.d/README.md`) — never an inline `[Unreleased]` bullet, never a version bump; the dedicated cut PR folds the fragments in, see `docs/RELEASING.md` | BLOCKING | `scripts/verify_syncmap.py` (skipped on a release-cut) + `tests/test_changelog_integrity.py` (fragment shape, fold rehearsal, no inline bullets) |
 | A merge that touches `CHANGELOG.md` (esp. merging `main` into a long-lived branch) | the released region stays byte-identical — your bullet belongs in a `changelog.d/` fragment, never inside a shipped section. The baseline is `pyproject.toml`'s `[tool.agnes] released_changelog_sha256`, re-stamped only by a real cut; `--rebaseline` is for a deliberate, reviewed edit to shipped notes, not for clearing the guard | BLOCKING | `tests/test_changelog_integrity.py::test_released_region_matches_the_stored_checksum` |
 | New connector extractor | `_meta` table contract (`table_name, description, rows, size_bytes, extracted_at, query_mode`); see `connectors/keboola/extractor.py` as canonical example | BLOCKING | partial |
@@ -246,6 +291,7 @@ mirror is missing.
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |
 | New Access Adapter (a Merchant whose prepaid access an agent can buy) | the adapter in `src/wallet/access_adapters.py` `ADAPTERS` with its pinned purchase URL, extraction pointer, MCP endpoint, balance URL and tool allowlist + its foundation tools in `app/api/mcp/foundation_tools.py` and its runtime tools in every agent runtime + the approval classification of each tool name + captured fixtures + `docs/on-prem-deployment.md` Appendix A row for its hosts + `app/user_docs/purchased-access.md` | BLOCKING | none — review only |
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: `CLAUDE.md` → "Cloud-agnostic by default — on-prem parity" | BLOCKING | none — review only |
+| New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: `CLAUDE.md` → "No comments in code" | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: `CLAUDE.md` → "New configuration values and secrets" | BLOCKING | none — review only |
 | New user-visible switch (feature flag, theme, layout, mode) | an entry in `app.switches.SWITCHES` + a row in `docs/feature-flags.md` (see that doc's "How to add a switch") — never a hand-rolled `os.environ.get(...)` / `get_value(...)` pair | BLOCKING | `tests/test_switches.py` (registry integrity) + `tests/test_admin_configure_api.py` (editable-section derivation) |
@@ -255,14 +301,14 @@ mirror is missing.
 | `/api/` route gains or loses a typed success response (`response_model=` / Pydantic return) | `make update-openapi-snapshot` + `python scripts/list_untyped_api_routes.py --write` (the ratchet only shrinks; a NEW untyped route needs a reason in the PR) | BLOCKING | `tests/test_openapi_snapshot.py` + `tests/test_api_response_typing_ratchet.py` |
 | Field added/changed in `app/brand_assets/brand.schema.json` | `scripts/brand_from_tokens.py` (`PAPER_TO_REGISTRY`) + regenerated `app/brand_assets/agnes-paper.json` + `app/branding.py` (`BRAND_TO_THEME_KEY`/`BRAND_TO_DS_EXTRA`) + `docs/branding.md` table | BLOCKING | `tests/test_brand_schema.py`, `tests/test_brand_from_tokens.py`, `tests/test_branding.py::test_default_brand_is_identity_over_paper_tokens` |
 | New or changed `--ds-*` token in the `paper`, `blue`, bare `:root` or `dark` blocks of `design-tokens.css` | regenerate `app/brand_assets/agnes-{paper,navy,blue}.json` (`python scripts/brand_from_tokens.py`) | BLOCKING | `tests/test_brand_from_tokens.py::test_committed_default_brand_is_fresh`, `::test_legacy_theme_brand_validates_and_is_fresh` |
-| Parameter-free GET HTML route added/removed under `app/web/` | `web/gates/pages.json` (`.venv/bin/python scripts/list_web_routes.py --write`) — a new page is gated or the manifest test fails | BLOCKING | `tests/test_web_pages_manifest.py` |
+| Parameter-free GET HTML route added/removed under `app/web/` | the `gate` record in `web/pages/<page>.json` (`.venv/bin/python scripts/list_web_routes.py --write`) — a new page is gated or the manifest test fails | BLOCKING | `tests/test_web_pages_manifest.py` |
 | Template or design-system CSS change under `app/web/templates/`, `app/web/static/css/` | the parity selftest stays green (mask a live element, never widen `maxDiffRatio`), the a11y allowlist `web/gates/a11y-allowlist.json` only shrinks | BLOCKING | `frontend-gates` workflow (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts`) + `tests/test_design_system_contract.py` via the post-edit hook |
 | New state-panel kind in `macros/_state.html`, new AG-UI event type in `app/api/agent_sse.py`, new `nav_style` option, or new `data-theme` palette | `config/schemas/ui-vocabulary.json` enum + the design spec that owns the vocabulary | BLOCKING | `tests/test_ui_vocabulary_contract.py` |
-| A `web/spa-routes.json` entry is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally turns the parity and a11y gates on for that path (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts` skip while nothing is `spa: true`), so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
+| A `route` record in `web/pages/<page>.json` is added, or its `spa` flag flips | the file route under `web/src/routes/`; `src/audit_posture.py` GET entries for BOTH `<path>` and `/_legacy<path>`; the page test (`tests/test_admin_*_page.py`) re-pointed to `/_legacy<path>` for its server-rendered assertions, plus a shell test. A flip additionally turns the parity and a11y gates on for that path (`web/gates/parity.spec.ts`, `web/gates/a11y.spec.ts` skip while nothing is `spa: true`), so it lands only with `frontend-gates` green | BLOCKING | partial — `tests/test_spa_shell.py` + `tests/test_audit_read_posture.py` |
 | A `response_model` is added or changed on a route the SPA consumes | `tests/snapshots/openapi.json` via `make update-openapi-snapshot`; `web/src/api/schema.d.ts` via `pnpm --dir web gen:api`; both committed | BLOCKING | `tests/test_openapi_snapshot.py` + the `web` CI job's `git diff --exit-code` drift guard |
-| A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that route's `web/spa-routes.json` entry | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
-| A page is flipped to React (`spa: true`) while its Jinja template still exists | An entry in `web/mirrors.json` naming both heads and every shared CSS/JS file; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
-| A file named by a `web/mirrors.json` entry changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI | partial — `frontend-gates` compares the two renderings |
+| A page `<style>` block is extracted to `app/web/static/css/<page>.css` | the `<link>` in the Jinja template AND the `stylesheets` list of that page's `route` record in `web/pages/<page>.json` | BLOCKING | `tests/test_web_asset_reachability.py` + `tests/test_spa_shell.py` |
+| A page is flipped to React (`spa: true`) while its Jinja template still exists, or its React head is built while it stays `spa: false` | A `mirror` record in the page's `web/pages/<page>.json` naming both heads and every shared CSS/JS file — under `staged` while the page is `spa: false`, moved to `mirrors` by the flip; removed again in the commit that deletes the template. A page built in React with no Jinja rendering declares `"legacy": false` instead and has no entry | BLOCKING | yes — `tests/test_frontend_mirrors.py` |
+| A file named by a `mirror` or `staged` record in `web/pages/` changes | The other head of that page changes too, or the PR body says why one side is deliberately different | advisory at edit time (`scripts/frontend_mirror_notice.py` hook), blocking in CI for a flipped page | partial — `frontend-gates` compares the two renderings of a flipped page; a staged page is compared only once it flips |
 | Agent, skill, slash command or path rule added, renamed, removed or re-described under `.claude/` | the generated Codex layer: run `scripts/dev/sync_codex_kit.py` and commit what it writes (`.agents/skills/`, `.codex/agents/`, and each explicit-only skill's `agents/openai.yaml`) | BLOCKING | `tests/test_codex_kit.py` |
 | New or changed hook in `.claude/settings.json` | port it to `.codex/hooks.json` as a dispatch through `scripts/codex_hook.py` (Codex reads that file from the main checkout even in a worktree), or exempt the event in `tests/test_codex_kit.py` with a reason | BLOCKING | `tests/test_codex_kit.py` |
 
@@ -302,7 +348,8 @@ callbacks, and internal/SSE routes — must also be:
 > a pointer to this paragraph.
 
 > **Standing exemption — spending-authority writes.** Endpoints that create
-> or change what an agent may spend (Spending Mandates, Spending Allowances,
+> or change what an agent may spend (Spending Mandates — create, edit and
+> revoke — Spending Allowances,
 > the wallet key and RPC URL, Merchant status, freezes) are human-only:
 > CLI-reachable, never MCP, never reachable from a sandbox (ADR-0003).
 > Classify them `_EXEMPT` with a pointer to this paragraph.
@@ -316,8 +363,8 @@ callbacks, and internal/SSE routes — must also be:
 > needs. Classify them `_EXEMPT` with a pointer to this paragraph.
 
 - **CLI-reachable:** a command under `cli/commands/` that calls the endpoint over
-  HTTP via `cli/client.py`. State-changing endpoints also get a parity case in
-  `tests/test_cli_api_parity.py`.
+  HTTP via `cli/client.py`. A new endpoint needs no new case in
+  `tests/test_cli_api_parity.py`, which keeps its existing ones.
 - **MCP-exposed:** a foundation tool in `app/api/mcp/foundation_tools.py` (the
   shared registry both remote transports serve), or a `tool_registry` passthrough
   row registered by `app/api/mcp/tools_generator.py`. The stdio server

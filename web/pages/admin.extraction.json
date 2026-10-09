@@ -1,0 +1,10 @@
+{
+  "path": "/admin/extraction",
+  "status": {
+    "state": "jinja"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

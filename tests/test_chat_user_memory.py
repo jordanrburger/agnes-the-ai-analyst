@@ -76,11 +76,33 @@ def chat(monkeypatch):
 
 def test_remember_writes_into_the_calling_sessions_notebook(chat):
     out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
-    assert out == {"ok": True, "id": "m-new", "status": "pending", "replaces": None, "agent_id": "a1"}
+    assert out == {
+        "ok": True,
+        "id": "m-new",
+        "status": "pending",
+        "replaces": None,
+        "agent_id": "a1",
+        "message": um._OUTCOME_MESSAGES["pending"],
+    }
     written = chat.written[0]
     assert (written["user_id"], written["session_id"], written["agent"]["id"]) == ("u1", "s1", "a1")
     assert (written["origin"], written["reason"], written["replaces"]) == ("stated", None, None)
     assert chat.audited == []
+
+
+def test_a_pending_note_is_reported_as_a_proposal_the_user_decides(chat):
+    message = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")["message"]
+    assert message.startswith("Proposed.")
+    assert "nothing is saved until they approve" in message
+
+
+def test_an_active_note_is_reported_as_saved_without_approval(chat, monkeypatch):
+    monkeypatch.setattr(um, "_write", lambda **kw: {"id": "m-new", "status": "active", "replaces": None, "flags": []})
+    out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
+    assert out["status"] == "active"
+    assert out["message"].startswith("Saved.")
+    assert "propos" not in out["message"].lower()
+    assert "no approval is needed" in out["message"]
 
 
 def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
@@ -360,3 +382,34 @@ def test_every_note_counts_when_all_fit(active_notes):
 def test_the_count_asks_for_the_right_agents_notes(active_notes):
     um._notes_a_new_conversation_would_load("agent-42")
     assert active_notes.asked == ["agent-42"]
+
+
+def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):
+    import app.auth.access as access
+    import app.chat.user_memory as um_mod
+
+    user = {"id": "u1", "email": "a@example.com"}
+    monkeypatch.setattr(um_mod, "chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: rtype == "chat")
+    assert um_mod.user_memory_page_visible(user) is True
+
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: False)
+    assert um_mod.user_memory_page_visible(user) is False
+
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: True)
+    monkeypatch.setattr(um_mod, "chat_user_memory_available", lambda: False)
+    assert um_mod.user_memory_page_visible(user) is False
+    assert um_mod.user_memory_page_visible(None) is False
+
+
+def test_the_memories_page_resyncs_groups_like_the_chat_does_and_the_menu_does_not(monkeypatch):
+    import app.auth.access as access
+    import app.chat.user_memory as um_mod
+
+    user = {"id": "u1", "email": "a@example.com"}
+    monkeypatch.setattr(um_mod, "chat_user_memory_available", lambda: True)
+    monkeypatch.setattr(access, "can_access", lambda user_id, rtype, rid, conn=None: False)
+    monkeypatch.setattr(access, "has_resource_access", lambda u, rtype, rid: True)
+
+    assert um_mod.user_memory_page_visible(user) is True
+    assert um_mod.user_memory_page_visible(user, resync=False) is False

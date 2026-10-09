@@ -411,6 +411,36 @@ def test_a_sidecar_that_exceeds_the_room_is_cut_and_says_so(uploads, monkeypatch
     assert "cut at the size limit" in sidecar_note([sidecar])
 
 
+def test_a_sidecar_the_extractor_capped_is_flagged_even_with_room_to_spare(uploads, monkeypatch, fresh_extractions):
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+    from src.ingest import text_extract
+    from src.ingest.text_extract import ExtractResult
+
+    monkeypatch.setattr(
+        text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * (MAX_TURN_UPLOAD_BYTES + 50_000))
+    )
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
+
+    assert sidecar.truncated is True
+    assert "cut at the size limit" in sidecar_note([sidecar])
+
+
+def test_a_sidecar_the_extractor_did_not_cap_is_not_flagged_even_near_the_cap(uploads, monkeypatch, fresh_extractions):
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+    from src.ingest import text_extract
+    from src.ingest.text_extract import ExtractResult
+
+    monkeypatch.setattr(text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * MAX_TURN_UPLOAD_BYTES))
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
+
+    assert sidecar.truncated is False
+    assert "cut at the size limit" not in sidecar_note([sidecar])
+
+
 def test_only_documents_get_a_text_sidecar(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
@@ -449,12 +479,14 @@ def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypat
     assert text_sidecars([entry], _room(100_000)).failed == [entry]
 
 
-def test_a_document_with_no_readable_text_fails(uploads, fresh_extractions):
+def test_a_document_with_no_readable_text_is_unreadable(uploads, fresh_extractions):
     from app.chat.sandbox_uploads import text_sidecars
 
     entry = _entry(uploads, "scan.pdf", 5000)
 
-    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+    plan = text_sidecars([entry], _room(100_000))
+    assert plan.unreadable == [entry]
+    assert plan.failed == []
 
 
 def test_a_turn_carries_at_most_a_bounded_number_of_sidecars(uploads, monkeypatch, fresh_extractions):
@@ -488,7 +520,7 @@ def test_a_text_extraction_that_runs_too_long_yields_no_sidecar(uploads, monkeyp
     monkeypatch.setattr(text_extract, "extract_text", lambda path: time.sleep(0.5))
     entry = _entry(uploads, "cim.pdf", 5000)
 
-    assert text_sidecars([entry], _room(100_000)).failed == [entry]
+    assert text_sidecars([entry], _room(100_000)).unreadable == [entry]
 
 
 def test_a_slow_extraction_is_shared_by_later_turns_not_restarted(uploads, monkeypatch, fresh_extractions):
@@ -580,3 +612,52 @@ def _finished_future(path):
     future = Future()
     future.set_result(path)
     return future
+
+
+def test_unreadable_and_deferred_notes_name_the_files_and_forbid_claiming_to_have_read_them():
+    from app.chat.sandbox_uploads import deferred_note, unreadable_note
+
+    unreadable = unreadable_note(["scan.pdf"])
+    assert "scan.pdf" in unreadable and "scan" in unreadable and "Do not claim to have read it" in unreadable
+    deferred = deferred_note(["second.pdf"])
+    assert "second.pdf" in deferred and "later message" in deferred and "Do not claim to have read it yet" in deferred
+
+
+def test_cached_extraction_text_never_exceeds_the_turn_cap(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from src.ingest import text_extract
+    from src.ingest.text_extract import ExtractResult
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
+    monkeypatch.setattr(text_extract, "extract_text", lambda path: ExtractResult(full_text="é" * 10_000))
+    entry = _entry(uploads, "huge.pdf", 5000)
+
+    text = sandbox_uploads._document_text(entry.path)
+    assert len(text.encode("utf-8")) <= 4096
+
+
+def test_a_capped_extraction_stays_flagged_when_its_cache_entry_is_evicted_meanwhile(
+    uploads, monkeypatch, fresh_extractions
+):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+    from src.ingest import text_extract
+    from src.ingest.text_extract import ExtractResult
+
+    monkeypatch.setattr(
+        text_extract, "extract_text", lambda path: ExtractResult(full_text="x" * (MAX_TURN_UPLOAD_BYTES + 50_000))
+    )
+    real_document_text = sandbox_uploads._document_text
+
+    def document_text_then_evict(path):
+        text = real_document_text(path)
+        sandbox_uploads._extractions.clear()
+        return text
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", document_text_then_evict)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2 * MAX_TURN_UPLOAD_BYTES)).sidecars
+
+    assert sidecar.truncated is True
+    assert "cut at the size limit" in sidecar_note([sidecar])

@@ -1,0 +1,32 @@
+import type { components } from '../../api/schema'
+
+export type DataAppDetail = components['schemas']['DataAppDetailOut']
+export type DataAppPatchPayload = components['schemas']['PatchDataAppRequest']
+export type DataAppPatchResult = components['schemas']['DataAppPatchOut']
+export type DataAppDeployResult = components['schemas']['DataAppDeployOut']
+export type DataAppStopResult = components['schemas']['DataAppStopOut']
+export type DataAppLogs = components['schemas']['DataAppLogsOut']
+export type DataAppSecret = components['schemas']['DataAppSecretOut']
+export type DataAppSecretsList = components['schemas']['DataAppSecretsListOut']
+export type DataAppSecretSetResult = components['schemas']['DataAppSecretSetOut']
+export type DataAppSecretUnsetResult = components['schemas']['DataAppSecretUnsetOut']
+export type DataAppDeployment = components['schemas']['DataAppDeploymentOut']
+export type DataAppDeploymentsList = components['schemas']['DataAppDeploymentsOut']
+
+export interface DataAppReadiness {
+  state: string
+  ready: boolean
+}
+
+export interface DataAppTable {
+  id: string
+  table_name: string
+  columns: string[]
+  row_count: number
+  size_bytes: number
+}
+
+export interface BroadShareConfirmation {
+  error: 'broad_share_needs_confirmation' | 'recipient_missing_package_grant'
+  hint: string
+}

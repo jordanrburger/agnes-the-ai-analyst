@@ -1,0 +1,27 @@
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from src.secret_masking import MASKED_HEADER_VALUE, mask_secret_headers
+
+CASES = json.loads((Path(__file__).parent / "fixtures" / "secret_header_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_mask_matches_the_shared_cases(case):
+    source = copy.deepcopy(case["input"])
+    assert mask_secret_headers(source) == case["expected"]
+    assert source == case["input"]
+
+
+def test_unchanged_values_are_returned_as_the_same_object():
+    plain = {"token_count": 3, "nested": {"headers_count": 2}}
+    assert mask_secret_headers(plain) is plain
+
+
+def test_masked_value_is_the_web_placeholder():
+    assert MASKED_HEADER_VALUE == "•" * 8

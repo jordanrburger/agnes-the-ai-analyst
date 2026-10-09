@@ -20,6 +20,11 @@ function Muted({ children }: { children: string }) {
   return <span className="tw:text-muted-foreground">{children}</span>
 }
 
+function lastDeployedCell(row: DataAppRow) {
+  if (row.kind === 'linked' || !row.last_deploy_at) return <Muted>—</Muted>
+  return <>{row.last_deploy_at.replace('T', ' ').slice(0, 16)}</>
+}
+
 export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'name',
@@ -32,6 +37,11 @@ export const dataAppColumns: Column<DataAppRow>[] = [
     id: 'owner',
     header: 'Owner',
     cell: (r) => (r.kind === 'linked' ? <Muted>Keboola</Muted> : r.owner_email),
+  },
+  {
+    id: 'last_deployed',
+    header: 'Last deployed',
+    cell: lastDeployedCell,
   },
   {
     id: 'open',

@@ -25,8 +25,17 @@ from src.wallet.access_provision import (
     resume,
     sync_projection,
 )
-from src.wallet.refusals import Refusal, WalletRefused
-from src.wallet.service import PurchaseQuote, PurchaseRequest, Spender, access_fingerprint
+from src.wallet.funding import FundingDecision, resolve_funding
+from src.wallet.refusals import NO_BUDGET_DETAIL, Refusal, WalletRefused
+from src.wallet.service import (
+    SWITCHED_NOTICE,
+    PurchaseQuote,
+    PurchaseRequest,
+    Spender,
+    access_fingerprint,
+    funding_view,
+    stored_funding_view,
+)
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 if TYPE_CHECKING:
@@ -52,11 +61,11 @@ class BuyAccessRequest:
 
 
 def _spender(caller: WalletCaller) -> Spender:
-    if not caller.funding_user_id:
+    if not caller.spender_user_id:
         raise WalletRefused(Refusal.caller_unresolved)
     if not caller.agent_id:
         raise WalletRefused(Refusal.no_active_mandate)
-    return Spender(agent_id=caller.agent_id, session_id=caller.session_id, funding_user_id=caller.funding_user_id)
+    return Spender(agent_id=caller.agent_id, session_id=caller.session_id, spender_user_id=caller.spender_user_id)
 
 
 def _amount(amount_usd: str) -> int:
@@ -84,9 +93,9 @@ def _sharing(values: list[str], renewal: bool) -> SharingSpec:
     return spec
 
 
-def _check_spending(spender: Spender, key: str, enabled: bool) -> None:
-    if wallet_access_repo().credential_by_key(spender.funding_user_id, key) is not None:
-        return
+def _check_spending(spender: Spender, key: str, enabled: bool) -> FundingDecision | None:
+    if wallet_access_repo().credential_by_key(spender.spender_user_id, key) is not None:
+        return None
     if not enabled:
         raise WalletRefused(Refusal.wallet_disabled)
     repo = wallet_repo()
@@ -95,9 +104,12 @@ def _check_spending(spender: Spender, key: str, enabled: bool) -> None:
         raise WalletRefused(Refusal.wallet_frozen)
     if wallet["scan_halted_reason"]:
         raise WalletRefused(Refusal.wallet_halted)
-    mandate = repo.find_active_mandate(spender.agent_id, spender.session_id, spender.funding_user_id, datetime.now(UTC))
-    if mandate is None:
-        raise WalletRefused(Refusal.no_active_mandate)
+    decision = resolve_funding(
+        repo, spender.agent_id, spender.session_id, spender.spender_user_id, datetime.now(UTC)
+    )
+    if decision.mandate is None:
+        raise WalletRefused(Refusal.no_active_mandate, NO_BUDGET_DETAIL)
+    return decision
 
 
 def _check_renewal(access_id: str, adapter: AccessAdapter, caller: WalletCaller) -> None:
@@ -132,12 +144,17 @@ def _open(
     spec: SharingSpec,
     amount_atomic: int,
     fingerprint: str,
+    payer_user_id: str,
+    mandate_id: str | None,
 ) -> tuple[dict[str, Any], bool]:
     try:
         return wallet_access_repo().open_operation(
             adapter=adapter.key,
             buying_agent_id=spender.agent_id,
-            funding_user_id=spender.funding_user_id,
+            manager_user_id=spender.spender_user_id,
+            payer_user_id=payer_user_id,
+            mandate_id=mandate_id,
+            spent_by_user_id=spender.spender_user_id,
             idempotency_key=req.idempotency_key,
             fingerprint=fingerprint,
             amount_atomic=amount_atomic,
@@ -165,11 +182,12 @@ def _view(access_id: str, credential_id: str | None, caller: WalletCaller) -> Ac
     repo = wallet_access_repo()
     access = repo.get_access(access_id)
     active = repo.active_credential(access_id)
+    credentials = repo.credentials(access_id)
+    current = active or (credentials[-1] if credentials else None)
     if credential_id is None:
-        latest = repo.credentials(access_id)
-        credential_id = active["id"] if active else (latest[-1]["id"] if latest else None)
+        credential_id = current["id"] if current else None
     purchase = wallet_repo().purchase_for_credential(credential_id) if credential_id else None
-    return _build_view(access, active, purchase, caller)
+    return _build_view(access, active, purchase, caller, current)
 
 
 def access_views(accesses: list[dict[str, Any]], caller: WalletCaller) -> list[AccessView]:
@@ -178,23 +196,27 @@ def access_views(accesses: list[dict[str, Any]], caller: WalletCaller) -> list[A
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for credential in wallet_access_repo().credentials_for([access["id"] for access in accesses]):
         grouped[credential["access_id"]].append(credential)
-    picks: dict[str, tuple[dict[str, Any] | None, str | None]] = {}
+    picks: dict[str, tuple[dict[str, Any] | None, dict[str, Any] | None]] = {}
     for access in accesses:
         credentials = grouped.get(access["id"], [])
         active = next((c for c in credentials if c["status"] == "active"), None)
         chosen = active or (credentials[-1] if credentials else None)
-        picks[access["id"]] = (active, chosen["id"] if chosen else None)
-    purchases = wallet_repo().purchases_for_credentials(cid for _active, cid in picks.values() if cid)
+        picks[access["id"]] = (active, chosen)
+    purchases = wallet_repo().purchases_for_credentials(c["id"] for _active, c in picks.values() if c)
     views = []
     for access in accesses:
-        active, credential_id = picks[access["id"]]
-        purchase = purchases.get(credential_id) if credential_id else None
-        views.append(_build_view(access, active, purchase, caller))
+        active, chosen = picks[access["id"]]
+        purchase = purchases.get(chosen["id"]) if chosen else None
+        views.append(_build_view(access, active, purchase, caller, chosen))
     return views
 
 
 def _build_view(
-    access: dict[str, Any], active: dict[str, Any] | None, purchase: dict[str, Any] | None, caller: WalletCaller
+    access: dict[str, Any],
+    active: dict[str, Any] | None,
+    purchase: dict[str, Any] | None,
+    caller: WalletCaller,
+    current: dict[str, Any] | None,
 ) -> AccessView:
     from app.api.wallet_access_models import AccessSharing, AccessView
 
@@ -215,12 +237,14 @@ def _build_view(
             locked=access["sharing_locked_by"] is not None,
         ),
         buying_agent_id=access["buying_agent_id"],
-        funding_user_id=access["funding_user_id"],
+        funding_user_id=current["payer_user_id"] if current else access["manager_user_id"],
+        manager_user_id=access["manager_user_id"],
         purchase_id=purchase["id"] if purchase else None,
         purchase_state=purchase["state"] if purchase else None,
         tools=[tool.exposed_name for tool in adapter.tools],
         mutating_tools=[tool.exposed_name for tool in adapter.tools if tool.mutating],
         is_manager=is_manager(access, caller),
+        funding=None,
     )
 
 
@@ -248,7 +272,17 @@ async def _replay(credential: dict[str, Any], caller: WalletCaller, service: Any
     await asyncio.to_thread(_check_replay_owner, credential, caller)
     if credential["status"] == "pending" or late_delivery(credential):
         await resume(credential["id"], inner=inner, service=service)
-    return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    view = await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    stored = await asyncio.to_thread(_replayed_funding, credential["id"])
+    return view.model_copy(update={"funding": stored}) if stored is not None else view
+
+
+def _replayed_funding(credential_id: str) -> Any:
+    from app.api.wallet_refs import FundingView
+
+    repo = wallet_repo()
+    purchase = repo.purchase_for_credential(credential_id)
+    return FundingView(**stored_funding_view(purchase, repo)) if purchase is not None else None
 
 
 async def _sync(access_id: str) -> None:
@@ -267,12 +301,12 @@ async def buy_access(
     purchase_req = _purchase_request(adapter, amount_atomic, req)
     spec = _sharing(req.sharing, req.renew_access_id is not None)
     await asyncio.to_thread(_check_network, adapter)
-    await asyncio.to_thread(check_reach, spender.funding_user_id, spec)
+    await asyncio.to_thread(check_reach, spender.spender_user_id, spec)
     if req.quote_only:
         return await service.purchase(spender, replace(purchase_req, quote_only=True))
     if req.renew_access_id is not None:
         await asyncio.to_thread(_check_renewal, req.renew_access_id, adapter, caller)
-    await asyncio.to_thread(_check_spending, spender, req.idempotency_key, service.spending_enabled())
+    decision = await asyncio.to_thread(_check_spending, spender, req.idempotency_key, service.spending_enabled())
     fingerprint = access_fingerprint(
         adapter=adapter.key,
         amount_atomic=amount_atomic,
@@ -280,7 +314,13 @@ async def buy_access(
         share_everyone=spec.everyone,
         group_ids=spec.group_ids,
     )
-    credential, created = await asyncio.to_thread(_open, adapter, spender, req, spec, amount_atomic, fingerprint)
+    payer_user_id = decision.payer_user_id if decision is not None else spender.spender_user_id
+    mandate_id = decision.mandate["id"] if decision is not None and decision.mandate else None
+    credential, created = await asyncio.to_thread(
+        _open, adapter, spender, req, spec, amount_atomic, fingerprint, str(payer_user_id), mandate_id
+    )
+    if decision is not None:
+        spender = replace(spender, funding=decision)
     if not created:
         return await _replay(credential, caller, service, inner), False
     token = credential["operation_token"]
@@ -302,7 +342,25 @@ async def buy_access(
         raise
     await provision(credential["id"], token, inner=inner)
     await _sync(credential["access_id"])
-    return await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller), True
+    view = await asyncio.to_thread(_view, credential["access_id"], credential["id"], caller)
+    if decision is not None:
+        from app.api.wallet_refs import FundingView
+
+        stored = await asyncio.to_thread(_stored_funding, credential["id"], decision)
+        view = view.model_copy(update={"funding": FundingView(**stored)})
+    return view, True
+
+
+def _stored_funding(credential_id: str, decision: FundingDecision) -> dict[str, Any]:
+    repo = wallet_repo()
+    purchase = repo.purchase_for_credential(credential_id)
+    if purchase is None:
+        return funding_view(decision, repo)
+    view = stored_funding_view(purchase, repo)
+    if view["source"] == "shared" and decision.switched_from is not None:
+        view["switched_from"] = decision.switched_from
+        view["notice"] = SWITCHED_NOTICE.format(payer=view.get("payer_name") or "the agent owner")
+    return view
 
 
 def _copy_usable(credential: dict[str, Any], now: datetime) -> bool:
@@ -372,6 +430,8 @@ def _generation(credential: dict[str, Any], purchase: dict[str, Any] | None) -> 
         generation=credential["generation"],
         status=credential["status"],
         outcome=_generation_outcome(credential, paid),
+        payer_user_id=credential["payer_user_id"],
+        spent_by_user_id=credential["spent_by_user_id"],
         failure_reason=credential["failure_reason"],
         paid=paid,
         amount_usd=atomic_to_usd(credential["amount_atomic"]),
@@ -395,15 +455,16 @@ def finance_views(
         grouped[credential["access_id"]].append(credential)
     purchases = wallet_repo().purchases_for_credentials(c["id"] for cs in grouped.values() for c in cs)
     now = datetime.now(UTC)
-    agents, people, groups = _finance_names(accesses)
+    agents, people, groups = _finance_names(accesses, [c for cs in grouped.values() for c in cs])
     views = []
     for access in accesses:
         credentials = grouped.get(access["id"], [])
-        person = people.get(access["funding_user_id"]) or {}
+        manager = people.get(access["manager_user_id"]) or {}
         active = next((c for c in credentials if c["status"] == "active"), None)
         latest = credentials[-1] if credentials else None
         chosen = active or latest
-        base = _build_view(access, active, purchases.get(chosen["id"]) if chosen else None, caller)
+        base = _build_view(access, active, purchases.get(chosen["id"]) if chosen else None, caller, chosen)
+        payer = people.get(base.funding_user_id) or {}
         counts = usage.get(access["id"]) or {"key": access["id"], **dict.fromkeys(_USAGE_COUNTS, 0)}
         views.append(
             FinanceAccessView(
@@ -421,8 +482,10 @@ def finance_views(
                 and reprovision_eligible(access, latest, active, purchases.get(latest["id"]), now),
                 merchant_name=adapter_for(access["adapter"]).display_name,
                 buying_agent_name=agents.get(access["buying_agent_id"]),
-                funding_user_email=person.get("email"),
-                funding_user_name=person.get("name"),
+                funding_user_email=payer.get("email"),
+                funding_user_name=payer.get("name"),
+                manager_user_email=manager.get("email"),
+                manager_user_name=manager.get("name"),
                 group_names={gid: groups[gid] for gid in access["group_ids"] if gid in groups},
             )
         )
@@ -430,7 +493,7 @@ def finance_views(
 
 
 def _finance_names(
-    accesses: list[dict[str, Any]],
+    accesses: list[dict[str, Any]], credentials: list[dict[str, Any]]
 ) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, str]]:
     from src.repositories import agents_repo, user_groups_repo, users_repo
 
@@ -440,7 +503,8 @@ def _finance_names(
         row = agent_repo.get_by_id(agent_id)
         if row and row.get("name"):
             agents[agent_id] = row["name"]
-    people = users_repo().get_info_by_ids(sorted({access["funding_user_id"] for access in accesses}))
+    person_ids = {access["manager_user_id"] for access in accesses} | {c["payer_user_id"] for c in credentials}
+    people = users_repo().get_info_by_ids(sorted(person_ids))
     wanted = {gid for access in accesses for gid in access["group_ids"]}
     groups = {g["id"]: g["name"] for g in user_groups_repo().list_all() if g["id"] in wanted} if wanted else {}
     return agents, people, groups

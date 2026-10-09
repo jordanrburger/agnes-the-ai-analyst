@@ -32,11 +32,11 @@ commit per task), passed by the parent.
    -> STOP, leave the tree clean (abort the cherry-pick/merge), and report which
    two tasks collided and on which file — the decomposer should have coupled them.
    Do NOT force a resolution you are unsure about.
-5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q`
-   once, plus `--lane impacted` for the integrated diff. Report both results and
-   the lane line each printed. The full suite runs in CI on the push — reach for
-   it locally only if integration touched a merge magnet (`src/db.py`,
-   `tests/conftest.py`, `app/main.py`).
+5. **Verify.** After integration, run `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`
+   and `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
+   once for the integrated diff. Report the results and the lane lines they printed;
+   if the impacted lane is too broad to target, report that stop instead of overriding it.
+   CI runs a stratified sample for such a diff on the PR and the full suite in the merge queue.
 
 ## Output
 

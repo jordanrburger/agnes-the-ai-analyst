@@ -712,7 +712,7 @@ def _writer_can_use_purchased(writer_user_id: str, source_id: str) -> bool:
     caller = WalletCaller(
         user_id=writer_user_id,
         agent_id=None,
-        funding_user_id=writer_user_id,
+        spender_user_id=writer_user_id,
         human=True,
         session_id=None,
         turn_id=None,

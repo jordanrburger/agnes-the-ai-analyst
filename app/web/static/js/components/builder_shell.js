@@ -287,12 +287,39 @@
 
   /* An approval card — a tool the engine will not run unasked. The builder
      profile only needs read-only tools, so this is rare; but a turn parked
-     on a card nobody can see would be worse than a card. */
+     on a card nobody can see would be worse than a card.
+
+     An artifact tool's card carries a server-built `preview` (TEAG-374):
+     it then shows the same readable body /chat draws
+     (components/approval_preview.js + css/approval_preview.css) and keeps
+     the raw command behind "Technical details". The shared component builds
+     DOM — every string a text node, the one Markdown body through
+     AgnesMarkdown — which is serialised here, so this view stays
+     HTML-string-out like the rest of the shell. Without the component, a
+     document or a preview it can describe, the plain card stays. */
+  function approvalPreview(frame) {
+    var api = window.ArtifactApprovalPreview;
+    var p = frame.preview;
+    if (!api || !window.document || !p || typeof p !== 'object' || !api.describe(p)) return null;
+    var md = window.AgnesMarkdown;
+    var node = api.render(p, {
+      // The builder's speaker is its assistant, and this page has no
+      // instance brand to name it by.
+      brand: 'The assistant',
+      renderMarkdown: md ? function (t) { return md.render(t); } : undefined,
+    });
+    return { headline: api.headline(p), html: node.outerHTML };
+  }
+
   function approval(frame) {
+    var readable = approvalPreview(frame);
+    var command = frame.command ? '<pre class="ag-appr-cmd">' + esc(frame.command) + '</pre>' : '';
     return '<div class="ag-appr" data-ag-appr="' + esc(frame.request_id) + '" role="group" aria-label="Approval needed">' +
-      '<div class="ag-q-head">Allow ' + esc(frame.tool || 'this tool') + '?</div>' +
-      (frame.command ? '<pre class="ag-appr-cmd">' + esc(frame.command) + '</pre>' : '') +
-      (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '') +
+      (readable
+        ? '<div class="ag-q-head">' + esc(readable.headline) + '</div>' + readable.html +
+          (command ? '<details class="ag-appr-details"><summary>Technical details</summary>' + command + '</details>' : '')
+        : '<div class="ag-q-head">Allow ' + esc(frame.tool || 'this tool') + '?</div>' + command +
+          (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '')) +
       '<div class="ag-q-acts">' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-approve="allow">Allow once</button>' +
       '<button type="button" class="cc-btn" data-ag-approve="allow_session">Allow for this session</button>' +
@@ -572,10 +599,12 @@
     if (pv.busy) {
       var streamed = visibleStream(pv.stream);
       var label = window.BuilderPreview.phaseLabel(pv.phase);
+      var trail = window.BuilderPreview.activityTrail(pv.ran);
+      var running = pv.phase.kind === 'tool' || pv.phase.kind === 'tool_input' ? label : '';
       rows.push(streamed
         ? { role: 'assistant', text: streamed, markdown: true, busy: true,
-            phase: pv.phase.kind === 'tool' ? label : '' }
-        : { role: 'assistant', text: label, busy: true, slow: true });
+            phase: [running, trail].filter(Boolean).join(' · ') }
+        : { role: 'assistant', text: [label, trail].filter(Boolean).join(' · '), busy: true, slow: true });
     }
     var transcript = rows.length || pv.err
       ? conversation({ id: o.id, rows: rows, err: pv.err })
@@ -762,7 +791,7 @@
      state.
 
      `MAX_*` mirror app/api/builder_core.py. The mirror tests pin them. */
-  var MAX_MSG_CHARS = 4000;
+  var MAX_MSG_CHARS = 20000;
   var MAX_HISTORY = 40;
   var TURN_TIMEOUT_MS = 60000;
 

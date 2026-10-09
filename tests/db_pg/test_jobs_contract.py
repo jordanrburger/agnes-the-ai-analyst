@@ -428,6 +428,7 @@ def test_lane_constants(repo):
     assert type(repo).HEAVY_LANE == "heavy"
     assert type(repo).LIGHT_LANE == "light"
     assert type(repo).EXTRACTION_LANE == "extraction"
+    assert type(repo).AGENT_LANE == "agent"
 
 
 def test_claim_next_returns_none_when_nothing_eligible(repo):
@@ -731,6 +732,45 @@ def test_reap_exhausted_finalizes_stuck_running_job_at_max_attempts(repo):
     assert row["finished_at"] is not None
     assert row["lease_expires_at"] is None
     assert row["error"] == "lease expired after max attempts"
+
+
+def test_reap_exhausted_accepts_an_in_transaction_hook_and_returns_the_reaped_rows(repo):
+    job = repo.enqueue("stuck", {"agent_id": "agent-1"}, max_attempts=1)
+    repo.claim_next(kinds=["stuck"], worker_id="w1", lease_seconds=-5)
+    seen: list[str] = []
+
+    reaped = repo.reap_exhausted(on_reaped=lambda conn, rows: seen.extend(r["id"] for r in rows))
+
+    assert [r["id"] for r in reaped] == [job["id"]]
+    assert seen in ([job["id"]], [])
+    assert repo.get(job["id"])["status"] == "failed"
+
+
+def test_a_fresh_agent_response_whose_worker_was_lost_is_reaped_not_resent(repo):
+    from app.worker.registry import job_max_attempts
+
+    payload = {"mode": "fresh", "agent_id": "agent-1", "prompt": "pay for it once"}
+    job = repo.enqueue("agent_response", payload, max_attempts=job_max_attempts("agent_response", payload))
+    repo.claim_next(kinds=["agent_response"], worker_id="w1", lease_seconds=-5)
+
+    assert repo.claim_next(kinds=["agent_response"], worker_id="w2") is None
+    reaped = repo.reap_exhausted()
+    assert [r["id"] for r in reaped] == [job["id"]]
+    row = repo.get(job["id"])
+    assert row["status"] == "failed"
+    assert row["error"] == "lease expired after max attempts"
+
+
+def test_a_continue_agent_response_whose_worker_was_lost_is_reclaimed(repo):
+    from app.worker.registry import job_max_attempts
+
+    payload = {"mode": "continue", "agent_id": "agent-1", "chat_id": "c1"}
+    job = repo.enqueue("agent_response", payload, max_attempts=job_max_attempts("agent_response", payload))
+    repo.claim_next(kinds=["agent_response"], worker_id="w1", lease_seconds=-5)
+
+    again = repo.claim_next(kinds=["agent_response"], worker_id="w2", lease_seconds=60)
+    assert again is not None and again["id"] == job["id"]
+    assert again["attempts"] == 2
 
 
 def test_reap_exhausted_ignores_running_job_with_attempts_remaining(repo):
@@ -1171,3 +1211,143 @@ def test_pg_enqueue_retries_insert_when_fallback_select_misses(pg_engine, monkey
     all_matching = repo.list(kind="send_email", limit=50)
     ids = {r["id"] for r in all_matching}
     assert {winner["id"], second["id"]} <= ids
+
+
+
+def _raw_update(repo, sql: str, params: dict) -> None:
+    if hasattr(repo, "conn"):
+        import re as _re
+
+        names = _re.findall(r":(\w+)", sql)
+        repo.conn.execute(_re.sub(r":(\w+)", "?", sql), [params[n] for n in names])
+        return
+    import sqlalchemy as sa
+
+    with repo._engine.begin() as conn:
+        conn.execute(sa.text(sql), params)
+
+
+def _hand_off(repo, job_id: str) -> str:
+    _raw_update(
+        repo,
+        "UPDATE jobs SET lease_token = :t, leased_by = :by, lease_expires_at = NULL WHERE id = :id",
+        {"t": "gateway-token", "by": "gateway:gw1", "id": job_id},
+    )
+    return "gateway-token"
+
+
+def test_defer_requeues_refunds_the_attempt_and_clears_the_lease(repo):
+    job = repo.enqueue("deferrable", {}, max_attempts=2)
+    claimed = repo.claim_next(kinds=["deferrable"], worker_id="w1")
+    run_after = datetime.now(timezone.utc) + timedelta(seconds=60)
+    assert repo.defer(job["id"], claimed["lease_token"], run_after) is True
+    row = repo.get(job["id"])
+    assert row["status"] == "queued"
+    assert row["attempts"] == 0
+    assert row["lease_token"] is None
+    assert row["leased_by"] is None
+    assert row["lease_expires_at"] is None
+    assert _naive(row["run_after"]) == _naive(run_after)
+    assert repo.claim_next(kinds=["deferrable"], worker_id="w2") is None
+
+
+def test_defer_with_a_due_run_after_is_claimable_again(repo):
+    job = repo.enqueue("deferrable_due", {}, max_attempts=1)
+    claimed = repo.claim_next(kinds=["deferrable_due"], worker_id="w1")
+    assert repo.defer(job["id"], claimed["lease_token"], datetime.now(timezone.utc) - timedelta(seconds=1))
+    again = repo.claim_next(kinds=["deferrable_due"], worker_id="w2")
+    assert again is not None and again["id"] == job["id"]
+    assert again["attempts"] == 1
+
+
+def test_defer_is_noop_for_a_wrong_or_stale_token_and_when_repeated(repo):
+    job = repo.enqueue("deferrable_stale", {}, max_attempts=3)
+    claimed = repo.claim_next(kinds=["deferrable_stale"], worker_id="w1")
+    run_after = datetime.now(timezone.utc) + timedelta(seconds=60)
+    assert repo.defer(job["id"], "not-the-token", run_after) is False
+    assert repo.get(job["id"])["status"] == "running"
+    assert repo.defer(job["id"], claimed["lease_token"], run_after) is True
+    assert repo.defer(job["id"], claimed["lease_token"], run_after) is False
+    assert repo.get(job["id"])["attempts"] == 0
+
+
+def test_running_job_without_a_lease_is_never_reclaimed_nor_reaped(repo):
+    job = repo.enqueue("handed_off", {}, max_attempts=1)
+    repo.claim_next(kinds=["handed_off"], worker_id="w1")
+    _hand_off(repo, job["id"])
+    assert repo.claim_next(kinds=["handed_off"], worker_id="w2") is None
+    assert repo.reap_exhausted(now=datetime.now(timezone.utc) + timedelta(days=365)) == []
+    row = repo.get(job["id"])
+    assert row["status"] == "running"
+    assert row["leased_by"] == "gateway:gw1"
+
+
+def test_reap_exhausted_never_reaps_a_durable_agent_job(repo):
+    durable = repo.enqueue("agent_run", {}, max_attempts=1)
+    other = repo.enqueue("stuck_other", {}, max_attempts=1)
+    repo.claim_next(kinds=["agent_run"], worker_id="w1", lease_seconds=-5)
+    repo.claim_next(kinds=["stuck_other"], worker_id="w1", lease_seconds=-5)
+    reaped = repo.reap_exhausted()
+    assert [r["id"] for r in reaped] == [other["id"]]
+    assert repo.get(durable["id"])["status"] == "running"
+
+
+def test_old_worker_token_is_dead_after_hand_off(repo):
+    job = repo.enqueue("handed_off_token", {}, max_attempts=3)
+    claimed = repo.claim_next(kinds=["handed_off_token"], worker_id="w1")
+    _hand_off(repo, job["id"])
+    old = claimed["lease_token"]
+    assert repo.heartbeat(job["id"], "w1", old) is False
+    assert repo.complete(job["id"], "w1", old, result={"answer": "x"}) is False
+    assert repo.fail(job["id"], "w1", old, "boom", retry_in_seconds=5) is False
+    assert repo.defer(job["id"], old, datetime.now(timezone.utc)) is False
+    row = repo.get(job["id"])
+    assert row["status"] == "running"
+    assert row["lease_token"] == "gateway-token"
+    assert row["lease_expires_at"] is None
+
+
+def test_raw_cancel_still_terminates_a_handed_off_job(repo):
+    job = repo.enqueue("handed_off_cancel", {}, max_attempts=3)
+    repo.claim_next(kinds=["handed_off_cancel"], worker_id="w1")
+    _hand_off(repo, job["id"])
+    assert repo.cancel(job["id"]) is True
+    assert repo.get(job["id"])["status"] == "failed"
+
+
+def test_failed_job_does_not_block_the_next_enqueue_with_the_same_key(repo):
+    first = repo.enqueue("wallet-catalog-sync", {}, idempotency_key="wallet-catalog-sync", max_attempts=1)
+    claimed = repo.claim_next(kinds=["wallet-catalog-sync"], worker_id="w1")
+    assert repo.fail(claimed["id"], "w1", claimed["lease_token"], "boom") is True
+
+    second = repo.enqueue("wallet-catalog-sync", {}, idempotency_key="wallet-catalog-sync", max_attempts=1)
+
+    assert second["deduped"] is False
+    assert second["id"] != first["id"]
+    assert second["status"] == "queued"
+
+
+def _done_folder_job(repo, kind, payload, result):
+    repo.enqueue(kind, payload)
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    repo.complete(claimed["id"], "w1", claimed["lease_token"], result)
+    return repo.get(claimed["id"])
+
+
+def test_latest_clean_folder_job_start_covers_the_folder_and_its_subfolders(repo):
+    kind = "folder_job"
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects/Aurora") is None
+    done = _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 0})
+
+    assert _naive(repo.latest_clean_folder_job_start(kind, "col1", "projects/Aurora")) == _naive(done["started_at"])
+    assert _naive(repo.latest_clean_folder_job_start(kind, "col1", "Projects")) == _naive(done["started_at"])
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects2") is None
+    assert repo.latest_clean_folder_job_start(kind, "col2", "Projects/Aurora") is None
+    assert repo.latest_clean_folder_job_start("other_kind", "col1", "Projects/Aurora") is None
+
+
+def test_latest_clean_folder_job_start_skips_a_job_with_failed_files(repo):
+    kind = "folder_job_failed"
+    _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 2})
+
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects") is None

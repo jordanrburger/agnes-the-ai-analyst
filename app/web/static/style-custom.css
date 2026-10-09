@@ -271,6 +271,11 @@ body {
 .container--wide   { max-width: var(--width-wide); }     /* 1400px — admin index lists, marketplace grids */
 .container--full   { max-width: none; padding-left: var(--space-4); padding-right: var(--space-4); }
 
+body:has(.container--app-screen) { overflow: hidden; }
+.container.container--app-screen { max-width: none; padding: 0; }
+.container.container--app-screen > footer { display: none; }
+.container.container--app-screen > main { margin: 0; padding: 0; }
+
 /* ── A content page as a white SHEET ──────────────────────────────────────
    `.idx` below (index pages) and `.container--full` in admin_page.css (every
    admin page) both paint their shell `--ds-surface`, and both say why in their
@@ -615,18 +620,6 @@ html[data-ui-layout="rail"] body.detail-page footer {
     font-weight: 600;
     margin-bottom: 24px;
     color: var(--text);
-}
-
-/* Header */
-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 20px 0;
-    margin-bottom: 24px;
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-    gap: 16px;
 }
 
 a.logo { text-decoration: none; color: inherit; display: block; }
@@ -1692,12 +1685,6 @@ footer {
 @media (max-width: 600px) {
     .container {
         padding: 15px;
-    }
-
-    header {
-        flex-direction: column;
-        gap: 15px;
-        text-align: center;
     }
 
     .info-item {
@@ -3831,8 +3818,6 @@ a.slack-badge:hover {
 .app-header {
     background: var(--surface, #fff);
     border-bottom: 1px solid var(--border, #e5e7eb);
-    /* Override the legacy generic `header { margin-bottom: 24px }` rule from
-       style.css — the .app-header sits flush against the page container. */
     margin-bottom: 0;
     padding: var(--space-2) var(--space-8);   /* 8px 32px — compact single row */
     display: flex;
@@ -3845,8 +3830,6 @@ a.slack-badge:hover {
     align-items: center;
     column-gap: var(--space-6);
     row-gap: var(--space-2);
-    /* Neutralize the legacy generic `header { text-align: center }`
-       (@media max-width:600px in this file) so the header never center-aligns. */
     text-align: left;
     min-height: var(--app-header-height);
     position: sticky;
@@ -4785,12 +4768,6 @@ a.news-cta:hover { background: #0056A3; }
    The 4 canonical variants (primary / secondary / ghost / danger) cover
    every honest CTA without inventing a 5th amber-fill axis. */
 
-/* `.btn-required` — amber-disabled affordance for the "already in stack,
-   mandated by your org" state on catalog_package_detail + memory_domain_detail.
-   Always paired with the `disabled` attribute, so the base `.btn:disabled`
-   rule below applies its opacity wash on top of the amber accent. Uses the
-   canonical --ds-accent-warn-* vocabulary so a future warn-palette tweak
-   propagates here. */
 .btn-required {
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);
@@ -4861,6 +4838,17 @@ a.news-cta:hover { background: #0056A3; }
 .btn-primary:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
+}
+
+@media (max-width: 640px) {
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+                  [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+        textarea,
+        select
+    ) {
+        font-size: 16px !important;
+    }
 }
 
 /* =====================================================
@@ -5034,6 +5022,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     font-weight: var(--font-semibold);
     color: var(--text-primary);
     line-height: 1.2;
+    overflow-wrap: break-word;
 }
 
 .page-header__subtitle {
@@ -5701,7 +5690,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
     .versions) thead th {
     position: sticky;
-    top: var(--app-header-height, 0px);
+    top: 0;
     z-index: 1;
     text-align: left;
     padding: var(--space-3) var(--space-4);

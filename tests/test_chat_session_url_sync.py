@@ -91,7 +91,7 @@ def test_open_session_writes_the_url_from_session_has_turns():
     js = _chat_js()
     body = _slice(
         js,
-        "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+        "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
         # The copy helpers that used to sit here moved to chat_errors.js
         # (one home for the sentences, shared with /_debug/error-surfaces),
         # so handleFrame is openSession's neighbour now.
@@ -143,7 +143,7 @@ def test_both_new_chat_gestures_share_the_recovery():
     the silent-failure path this function exists to close."""
     js = _chat_js()
     assert js.count("startNewChatFromGesture()") >= 2, "the keyboard shortcut no longer shares the recovery"
-    shortcut = _slice(js, 'if (e.key === "n" || e.key === "N")', 'else if (e.key === "/")')
+    shortcut = _slice(js, "const armed = _shortcutArmed;", "\n});\n")
     assert "startNewChatFromGesture()" in shortcut
     assert "newChat()" not in shortcut, "the shortcut calls newChat() bare again — rejections vanish"
 

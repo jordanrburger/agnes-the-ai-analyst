@@ -10,6 +10,9 @@ this repository, and every limitation is one we know about. If you find a gap
 that is not listed, we want to hear about it (see
 [Reporting a vulnerability](#reporting-a-vulnerability)).
 
+Where untrusted input enters the code, where it lands and which flows to
+review first: [`docs/security/attack-surface.md`](docs/security/attack-surface.md).
+
 ## Reporting a vulnerability
 
 Report privately through **GitHub's private vulnerability reporting** on this
@@ -93,23 +96,37 @@ The spawn environment deliberately omits `ANTHROPIC_API_KEY` and `AGNES_TOKEN`
 Consequences: a filesystem dump, a memory dump of the wrong process, an
 exfiltrated environment, or a leaked transcript inside the sandbox yields **no
 reusable credential** — at worst a bearer ticket that expires within the hour and
-cannot reach admin routes.
+cannot change anything through an admin route.
 
 The broker is not a passive proxy. It:
 
-- rejects any replay targeting a route protected by `require_admin`, by walking
-  the real route table rather than matching strings (`app/api/broker.py`);
+- rejects any admin-route mutation — every route under `/api/admin/` and every
+  route protected by `require_admin` wherever it lives, found by walking the
+  real route table (`app/api/broker.py`). Read-only (`GET`/`HEAD`) admin
+  routes are replayed for the CLI's ticket only, behind
+  `chat.broker_admin_reads` (default on), and the route's own admin gate still
+  decides;
+- rejects routes that mint a durable credential (`require_session_token`);
+- replays every other request with admin authority closed;
 - enforces ticket **scope** (`main` / `mcp` / `data_apps`), auditing mismatches;
 - dispatches in-process over ASGI, so replayed requests pass through the **same**
   RBAC dependencies as any external call — there is no privileged backchannel;
 - confines `data_apps` tickets to a path prefix and rejects `..` segments;
 - revokes and re-mints tickets on every resume, respawn, and kill.
 
+What it does **not** have is a list of allowed routes for the `agnes-api` and
+`agnes-mcp` tickets. Any non-admin route the user could call themselves —
+changing ones included, such as permanently deleting one of their own
+conversations — is replayed under their identity. The chat's approval prompt
+covers MCP tools that are not read-only and a fixed list of `agnes` CLI
+commands (the workspace's `PreToolUse` hook); a change made through any other
+route, or by a request sent to the relay directly, gets no prompt.
+
 **Honest edge:** the property is *"no credential material inside the VM"*, not
 *"no credential use"*. The relay does not authenticate its in-sandbox callers, so
 any process inside that sandbox can use the ticket for as long as it is valid,
 with the identity the ticket carries. The blast radius is one session's
-authority, time-boxed, admin-free — not the instance's keys.
+authority, time-boxed, with no admin writes — not the instance's keys.
 
 ### Agent authority is re-derived per request
 

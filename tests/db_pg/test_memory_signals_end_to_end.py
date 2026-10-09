@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
 pytestmark = pytest.mark.pg
 
 FACETS_REPLY = {
@@ -113,7 +115,7 @@ def test_a_taught_definition_lands_as_a_memory_signal(pg_engine_with_schema, tmp
     assert signal["statement"].startswith("Bench means the is_bench flag")
     assert signal["user_id"] is None
     facets = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
-    assert facets[0]["prompt_version"] == 2
+    assert facets[0]["prompt_version"] == SIGNALS_PROMPT_VERSION
     assert facets[0]["knowledge_signals"] == [
         {"kind": "user_taught", "subject": "definition of bench", "turn_ids": [2]}
     ]

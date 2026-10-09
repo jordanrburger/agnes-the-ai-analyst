@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 
 from app.api import artifact_comments, artifacts
 from app.artifacts.access import get_current_user, human_id
+from app.instance_config import artifacts_config as _real_artifacts_config
 from tests.artifacts.fakes import FakeObjectStore
 
 _LEVEL_ORDER = ("read", "contribute", "manage", "owner", "admin")
@@ -304,7 +305,19 @@ class FakeArtifactsRepo:
             "finalized_at": None,
         }
 
-    def finalize_version(self, conn, artifact_id, number, *, state, html_bytes, source_bytes, html_sha256) -> None:
+    def finalize_version(
+        self,
+        conn,
+        artifact_id,
+        number,
+        *,
+        state,
+        html_bytes,
+        source_bytes,
+        html_sha256,
+        cover_key=None,
+        cover_sha256=None,
+    ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(
             state=state, html_bytes=html_bytes, source_bytes=source_bytes, html_sha256=html_sha256, finalized_at=_now()
@@ -716,6 +729,47 @@ def test_visibility_public_refused_when_external_access_denied(
         f"/api/artifacts/{created_pub['id']}/visibility", json={"visibility": "public"}, headers=auth_headers
     )
     assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
+
+
+def test_create_without_visibility_succeeds_under_deny_with_a_public_default(
+    client: TestClient, auth_headers, fake_service, monkeypatch
+):
+    from app import instance_config as ic
+
+    real = _real_artifacts_config
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *k, default=None: (
+            {"enabled": True, "external_access": "deny", "default_visibility": "public"}
+            if k == ("artifacts",)
+            else default
+        ),
+    )
+    resolved = real()
+    assert resolved["default_visibility"] == "instance"
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: resolved)
+    fake_service.config = resolved
+    r = client.post("/api/artifacts", json={"markdown": "# Hi"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+    assert r.json()["visibility"] == "instance"
+
+
+def test_explicit_public_is_still_refused_under_deny(client: TestClient, auth_headers, fake_config):
+    fake_config["external_access"] = "deny"
+    r = client.post("/api/artifacts", json={"markdown": "# Hi", "visibility": "public"}, headers=auth_headers)
+    assert r.status_code == 403 and r.json()["detail"]["error"] == "external_access_denied"
+
+
+@pytest.mark.parametrize("external_access, expected", [("allow", True), ("deny", False)])
+def test_list_rows_say_whether_public_links_exist(
+    client: TestClient, auth_headers, created_pub, fake_config, monkeypatch, external_access, expected
+):
+    fake_config["external_access"] = external_access
+    monkeypatch.setattr(artifacts, "artifacts_config", lambda: fake_config)
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    row = next(r for r in rows if r["id"] == created_pub["id"])
+    assert row["capabilities"]["public_links"] is expected
 
 
 def test_password_on_a_signed_in_only_artifact_is_409(client: TestClient, auth_headers, created_pub):
@@ -1186,6 +1240,16 @@ def _small_limits(monkeypatch):
 def _assert_too_large(r):
     assert r.status_code == 413, r.text
     assert r.json()["detail"]["error"] == "too_large"
+
+
+@pytest.mark.parametrize("path", ["/api/mcp/http", "/api/mcp/http/", "/api/mcp/messages/"])
+def test_an_mcp_body_over_the_cap_is_413(_small_limits, client: TestClient, auth_headers, path):
+    r = client.post(
+        path,
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
 
 
 def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_headers):

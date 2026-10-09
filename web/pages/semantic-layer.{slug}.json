@@ -1,0 +1,20 @@
+{
+  "path": "/semantic-layer/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Semantic model — Definitions",
+    "chrome": "app",
+    "admin": false,
+    "entity": "semantic_model",
+    "sheet": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "semantic-model"
+  }
+}

@@ -35,6 +35,7 @@ Your admin decides who gets access to what. To ask for more data, see
 |---|---|---|
 | Web chat conversations | Every chat you have in {{ brand }} | [Chats](/chats) |
 | Claude Code and Codex session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
+| Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
@@ -71,6 +72,14 @@ transcript seems to contain, and a fork you never continued shows none.
 
 Some secrets that look like tokens are removed before upload. Don't rely on
 that. Never paste passwords or keys into a conversation.
+
+### Live session telemetry
+
+If you run `agnes telemetry enable`, Claude Code and Codex also send each
+session to the server as it happens: prompts, answers, tool calls with their
+content, and token counts, readable by you and the instance's administrators.
+`agnes telemetry disable` stops it. See
+[Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code
 
@@ -135,27 +144,14 @@ If your admin has turned on the friendly-competition section of the
 [Activity center](/me/activity), people there are ranked by how many days
 they were active. It never shows anyone's prompts.
 
-## Memory mining: your consent
+## Your conversations and shared knowledge
 
-With memory mining, an admin can take reusable knowledge from your past
-session transcripts, such as how a metric is really calculated, and add it
-to the shared knowledge other analysts draw on. It is **off by default**.
-Turn it on or off at [Memory mining](/me/memory-mining), and change your
-mind at any time.
-
-When you opt in, every item taken from your sessions is checked for personal
-information, keeps a record that it came from you, and is reviewed by an
-admin before it goes live.
-
-Separately, your instance may pick out corrections and definitions from
-your conversations, your uploaded sessions and your `CLAUDE.local.md` file
-as candidates for shared knowledge. This does not depend on the memory
-mining setting above — opting out of memory mining does not stop it. Your
-admin decides whether it runs and how those candidates are reviewed.
-A session marked private with `/agnes-private` is never uploaded, so it is
-not used for either. Your `CLAUDE.local.md` file is still uploaded unless the
-workspace's export policy is off. For
-more, see [Knowledge and memory](/documentation/corporate-memory).
+When your admin has turned on corporate memory, session analysis notes the
+moments in your conversations where you teach or correct the agent, such as
+how a metric is really calculated. Those notes can become shared knowledge
+that other analysts draw on, but only after review. A session marked private
+with `/agnes-private` is never uploaded, so it is never used. For more, see
+[Knowledge and memory](/documentation/corporate-memory).
 
 ## Data on your laptop
 
@@ -191,9 +187,6 @@ contact the people who run your instance.
   can read them.
 - **Check your own footprint** in the [Activity center](/me/activity): your
   sessions, tokens and cost, the data you read, and your workspace syncs.
-- **Think before you opt in to memory mining.** It is useful: your
-  corrections can save colleagues from repeating a mistake. It is also your
-  choice, and you can turn it off at any time.
 - **Share on purpose.** A copied transcript shows everything in it,
   including query results, and everyone in a shared conversation sees
   everything said there.

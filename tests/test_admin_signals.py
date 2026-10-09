@@ -35,6 +35,7 @@ from app.web.admin_signals import (
     SignalSpec,
     signals_for_zone,
 )
+from app.web.page_registry import routes_document
 
 ROUTER_SRC = Path("app/web/router.py").read_text(encoding="utf-8")
 _ROUTE_RE = re.compile(r'@router\.get\("(/admin[^"]*)"')
@@ -64,11 +65,31 @@ def _handler_source(path: str, span: int = 40) -> str:
     return ""
 
 
+def _spa_search_source(path: str) -> str:
+    """The React route file for ``path`` when its ``web/pages`` fragment serves it
+    from the SPA (``spa: true``) — there the filter is read by the route's
+    ``validateSearch`` rather than by a FastAPI signature."""
+    routes = routes_document()["routes"]
+    if not any(r.get("path") == path and r.get("spa") for r in routes):
+        return ""
+    base = Path("web/src/routes") / path.lstrip("/")
+    for candidate in (base.with_suffix(".tsx"), base / "index.tsx"):
+        if candidate.exists():
+            return candidate.read_text(encoding="utf-8")
+    return ""
+
+
 def _known_admin_paths() -> set[str]:
     """Literal prefixes of every GET /admin route in the web router, plus the
     hrefs the sidebar already vouches for (its own guard proves those are
     real, so reusing them keeps this test from re-deriving the same set)."""
     paths = {m.split("{")[0].rstrip("/") for m in _ROUTE_RE.findall(ROUTER_SRC)}
+    spa_routes = routes_document()
+    paths |= {
+        r["path"].split("{")[0].rstrip("/")
+        for r in spa_routes["routes"]
+        if r.get("spa") and r["path"].startswith("/admin")
+    }
     # A section is either a DESTINATION (`href` + `tabs`) or a legacy
     # disclosure GROUP (`items`) — never both. Reading only `items` skipped
     # every tabbed section's hrefs, and KeyError'd the moment one existed.
@@ -77,6 +98,9 @@ def _known_admin_paths() -> set[str]:
             paths.add(section["href"])
         for item in section.get("items", ()):
             paths.add(item["href"])
+            # An item may carry a tab strip of its own (Agents → Requests).
+            for tab in item.get("tabs", ()):
+                paths.add(tab["href"].split("?")[0].rstrip("/"))
         for tab in section.get("tabs", ()):
             paths.add(tab["href"].split("?")[0].rstrip("/"))
     return paths
@@ -146,13 +170,16 @@ class TestRuleThreeDestinationsAreReal:
             if "?" not in href:
                 continue
             path, query = href.split("?", 1)
-            handler = _handler_source(path)
+            spa = _spa_search_source(path)
+            handler = spa or _handler_source(path)
             assert handler, f"no handler found for {path} — the route parse drifted"
             for pair in query.split("&"):
                 param = pair.split("=", 1)[0]
                 # A FastAPI handler declares its query params as annotated
-                # arguments, so the name appears followed by ':' or '='.
-                if not re.search(rf"\b{re.escape(param)}\s*[:=]", handler):
+                # arguments, so the name appears followed by ':' or '='. A
+                # React route reads them in `validateSearch` as `raw.<param>`.
+                pattern = rf"\braw\.{re.escape(param)}\b" if spa else rf"\b{re.escape(param)}\s*[:=]"
+                if not re.search(pattern, handler):
                     unread.append((href, param))
         assert not unread, f"signal href(s) passing a filter the destination ignores: {unread}"
 
@@ -324,3 +351,56 @@ def _force_signal(spec: SignalSpec):
         return spec.resolve()
     except Exception:
         return None
+
+
+class TestIssueReportsSignal:
+    @staticmethod
+    def _wire(monkeypatch: pytest.MonkeyPatch, *, pg: bool, switch: bool, count: int) -> list:
+        seen: list = []
+
+        class _Repo:
+            def count_all(self, *, status=None):
+                seen.append(status)
+                return count
+
+        monkeypatch.setattr("src.repositories.use_pg", lambda: pg)
+        monkeypatch.setattr("app.switches.switch_value", lambda name: switch if name == "issue_reports" else None)
+        monkeypatch.setattr("src.repositories.issue_reports_repo", lambda: _Repo())
+        return seen
+
+    @staticmethod
+    def _resolve():
+        from app.web.admin_signals import _resolve_issue_reports
+
+        return _resolve_issue_reports()
+
+    def test_counts_the_reports_on_the_open_tab(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from src.models.issue_reports import ISSUE_STATUS_ACTIVE
+
+        seen = self._wire(monkeypatch, pg=True, switch=True, count=3)
+        signal = self._resolve()
+        assert seen == [ISSUE_STATUS_ACTIVE]
+        assert signal == Signal(count=3, href="/admin/issues", blurb="issue reports are open.")
+
+    def test_one_report_reads_in_the_singular(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._wire(monkeypatch, pg=True, switch=True, count=1)
+        assert self._resolve().blurb == "issue report is open."
+
+    def test_nothing_open_says_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._wire(monkeypatch, pg=True, switch=True, count=0)
+        assert self._resolve() is None
+
+    def test_silent_while_issue_reporting_is_switched_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._wire(monkeypatch, pg=True, switch=False, count=3)
+        assert self._resolve() is None
+        assert seen == []
+
+    def test_silent_on_the_duckdb_backend(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._wire(monkeypatch, pg=False, switch=True, count=3)
+        assert self._resolve() is None
+        assert seen == []
+
+    def test_it_is_a_decision_admins_are_notified_about(self) -> None:
+        from app.services.admin_queue_notify import _decision_queue_keys
+
+        assert "issue_reports" in _decision_queue_keys()

@@ -336,3 +336,56 @@ def test_installed_version_ok_exact_match_not_substring(monkeypatch):
     monkeypatch.setattr(h.subprocess, "run",
                         lambda *a, **k: _FakeProc(1, stdout="agnes 0.72.9\n"))
     assert h._installed_version_ok("0.72.9")[0] is False
+
+
+def test_installed_version_ok_accepts_the_wheel_filename_spelling(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0+2026.09.36912345678\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.36912345678")[0] is True
+    assert h._installed_version_ok("1.3.0+2026.9.36912345679")[0] is False
+    assert h._installed_version_ok("1.3.0")[0] is False
+
+
+def test_installed_version_ok_ignores_trailing_zero_release_parts(monkeypatch):
+    monkeypatch.setattr(h.subprocess, "run",
+                        lambda *a, **k: _FakeProc(0, stdout="agnes 1.3.0.0+2026.9.1\n"))
+    assert h._installed_version_ok("1.3.0+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3+2026.9.1")[0] is True
+    assert h._installed_version_ok("1.3.1+2026.9.1")[0] is False
+
+
+def test_uv_install_keeps_the_target_venvs_base_python(monkeypatch, tmp_path):
+    venv = tmp_path / "agnes-the-ai-analyst"
+    (venv / "Scripts").mkdir(parents=True)
+    home = tmp_path / "Python312"
+    home.mkdir()
+    (home / "python.exe").write_text("")
+    (venv / "pyvenv.cfg").write_text(f"home = {home}\nimplementation = CPython\nversion_info = 3.12.7\n")
+    monkeypatch.setattr(h, "_venv_python", lambda: str(venv / "Scripts" / "python.exe"))
+    monkeypatch.setattr(h, "_venv_free", lambda py: True)
+    calls = []
+    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
+    rc, _ = h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    assert rc == 0
+    assert calls == [["uv", "tool", "install", "--force", "--python", str(home / "python.exe"), "x.whl"]]
+
+
+def test_uv_install_falls_back_to_the_venvs_version(monkeypatch, tmp_path):
+    venv = tmp_path / "agnes-the-ai-analyst"
+    (venv / "Scripts").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text(f"home = {tmp_path / 'gone'}\nversion_info = 3.12.7\n")
+    monkeypatch.setattr(h, "_venv_python", lambda: str(venv / "Scripts" / "python.exe"))
+    monkeypatch.setattr(h, "_venv_free", lambda py: True)
+    calls = []
+    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
+    h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    assert calls == [["uv", "tool", "install", "--force", "--python", "3.12", "x.whl"]]
+
+
+def test_uv_install_without_a_readable_venv_does_not_pin(monkeypatch, tmp_path):
+    monkeypatch.setattr(h, "_venv_python", lambda: None)
+    monkeypatch.setattr(h, "_venv_free", lambda py: True)
+    calls = []
+    monkeypatch.setattr(h.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _FakeProc(0, stderr=""))
+    h._uv_install("x.whl", config_dir=str(tmp_path), budget_s=5.0, backoff_s=0.01)
+    assert calls == [["uv", "tool", "install", "--force", "x.whl"]]

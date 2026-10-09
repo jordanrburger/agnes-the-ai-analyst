@@ -445,6 +445,14 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         r"profile\.login eq",
         "Okta management API filter value, not a SQL identifier; find_by_login refuses quote and backslash",
     ),
+    (
+        r"profile\.name sw",
+        "Okta management API filter value, not a SQL identifier; okta_config.prefix_error refuses quote, backslash and control characters",
+    ),
+    (
+        r'src/voice/prompt\.py:\d+:.*"\{disclosure\}"',
+        "voice-call system prompt: quotes delimit the AI disclosure sentence the model speaks, not a SQL identifier",
+    ),
     (r"require_resource_access\(", 'FastAPI path-template argument, e.g. "{collection_id}"'),
     (
         r"require_collection_access\(",
@@ -505,6 +513,22 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (
         r"src/data_apps/files\.py:\d+:\s*return f\'\"\{sha256\}\"\'",
         "data-app files: the ETag value built from a file's content hash (RFC 7232 quoting), not a SQL identifier — see etag_for",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*[\[(]"\{(?:label|mermaid_text\([^)]*\))\}"[\])]',
+        "C4 model tool: a Mermaid node or subgraph label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*-->\|"\{label\}"\|',
+        "C4 model tool: a Mermaid edge label, already escaped by mermaid_text, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{markdown_text\([^)]*\)\}"',
+        "C4 model tool: a model value quoted in the Markdown architecture delta, not a SQL identifier",
+    ),
+    (
+        r'^scripts/c4\.py:\d+:.*"\{relationship\.label\}" \(first at ',
+        "C4 model tool: a relationship label quoted in its duplicate-relationship lint message, not a SQL identifier",
     ),
 ]
 

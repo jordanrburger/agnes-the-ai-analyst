@@ -23,6 +23,7 @@ not what the source text contains.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import shutil
@@ -52,6 +53,12 @@ def _code_only(text: str) -> str:
     text = re.sub(r"/\*[\s\S]*?\*/", "", text)
     text = re.sub(r"^\s*(//|#).*$", "", text, flags=re.MULTILINE)
     return text
+
+
+def _spa_bootstrap(page: str) -> dict:
+    match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', page, re.DOTALL)
+    assert match, "the page is not the SPA shell"
+    return json.loads(html.unescape(match.group(1)))
 
 
 def _auth(token):
@@ -376,11 +383,11 @@ def test_the_panel_and_the_table_page_resolve_columns_through_one_helper(seeded_
     than on two rendered outputs — there is exactly one function."""
     import inspect
 
+    from app.api import catalog as catalog_api
     from app.api import chat_citation
-    from app.web import router as web_router
 
     assert "table_columns(conn, user, ref, table)" in inspect.getsource(chat_citation._table)
-    assert "table_columns(conn, user, table_id, table)" in inspect.getsource(web_router.catalog_table_detail)
+    assert "table_columns(conn, user, table_id, table)" in inspect.getsource(catalog_api.get_catalog_table_detail)
 
 
 def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
@@ -402,8 +409,7 @@ def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
 def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(seeded_app):
     """The provenance line's model link leaves the panel too, so it carries the
     conversation like every other door — and the model detail page draws its
-    OWN back link rather than going through the detail macro, so it needed
-    covering separately. (Devin Review.)"""
+    OWN back link, so it needed covering separately. (Devin Review.)"""
     c, token = seeded_app["client"], seeded_app["admin_token"]
     from src.repositories import semantic_model_repo
 
@@ -423,22 +429,13 @@ def test_a_model_page_opened_from_the_panel_also_goes_back_to_the_conversation(s
         validated_at=None,
     )
 
-    page = c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
-    assert "Back to the conversation" in page
-    assert "/chat?session=chat_abc-1" in page
-
-    # …and it survives moving around INSIDE that page. The first render was
-    # never the hard part: the page's own tab links dropped the parameter, so
-    # one click on "Metrics" and the way back was gone. (Devin Review.)
-    tabs = re.findall(r'href="(/semantic-layer/backtest\?tab=[^"]*)"', page)
-    assert tabs, "the model page draws tab links"
-    assert all("from_chat=chat_abc-1" in t for t in tabs), f"a tab link dropped the conversation: {tabs}"
-
-    plain = c.get("/semantic-layer/backtest", headers=_auth(token)).text
-    assert "Back to the conversation" not in plain and "/semantic-layer" in plain
-    assert not re.findall(r'href="/semantic-layer/backtest\?tab=[^"]*from_chat', plain), (
-        "an ordinary visit must not grow the parameter"
+    page = _spa_bootstrap(
+        c.get("/semantic-layer/backtest", params={"from_chat": "chat_abc-1"}, headers=_auth(token)).text
     )
+    assert page["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
+
+    plain = _spa_bootstrap(c.get("/semantic-layer/backtest", headers=_auth(token)).text)
+    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
 
 
 def test_a_document_citation_that_matches_nothing_says_only_that(seeded_app):
@@ -1182,14 +1179,13 @@ def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
 
     table_registry_repo().register(id="orders", name="orders", source_type="keboola")
 
-    plain = c.get("/catalog/t/orders", headers=_auth(seeded_app["admin_token"])).text
-    assert "Back to the conversation" not in plain, "an ordinary visit keeps the page's own back link"
+    plain = _spa_bootstrap(c.get("/catalog/t/orders", headers=_auth(seeded_app["admin_token"])).text)
+    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
 
-    from_chat = c.get(
-        "/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])
-    ).text
-    assert "Back to the conversation" in from_chat
-    assert "/chat?session=chat_abc-1" in from_chat
+    from_chat = _spa_bootstrap(
+        c.get("/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])).text
+    )
+    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Back to the conversation"}
 
     # …and on the list page the metric/glossary doors open, which draws its own
     # back link rather than going through the detail macro. Every destination

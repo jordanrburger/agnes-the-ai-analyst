@@ -1,20 +1,14 @@
-"""Tests for knowledge_item_relations + duplicate-candidate detector hook.
+"""Tests for knowledge_item_relations.
 
-Issue #62 — schema v17, repository CRUD, canonical pair ordering, detector
-integration, threshold edge cases.
+Issue #62 — schema v17, repository CRUD, canonical pair ordering, threshold
+edge cases.
 """
 
 import json
-from unittest.mock import MagicMock
 
 import pytest
 
 from src.repositories.knowledge import KnowledgeRepository
-from services.verification_detector.duplicates import (
-    MIN_ENTITY_OVERLAP,
-    RELATION_TYPE,
-    _record_duplicate_candidates,
-)
 
 
 def _fresh_db(tmp_path, monkeypatch):
@@ -128,6 +122,22 @@ class TestRelationsCRUD:
         assert n == 0
         conn.close()
 
+    def test_open_items_only_hides_pairs_touching_closed_items(self, tmp_path, monkeypatch):
+        conn = _fresh_db(tmp_path, monkeypatch)
+        repo = KnowledgeRepository(conn)
+        for item_id, status in (("kv_a", "pending"), ("kv_b", "approved"), ("kv_c", "rejected"), ("kv_d", "revoked")):
+            repo.create(id=item_id, title=item_id, content="c", category="x", status=status)
+        repo.create_relation("kv_a", "kv_b", "likely_duplicate")
+        repo.create_relation("kv_a", "kv_c", "likely_duplicate")
+        repo.create_relation("kv_c", "kv_d", "likely_duplicate")
+        repo.create_relation("kv_b", "kv_missing", "likely_duplicate")
+
+        open_rels = repo.list_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
+        assert [(r["item_a_id"], r["item_b_id"]) for r in open_rels] == [("kv_a", "kv_b")]
+        assert repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True) == 1
+        assert repo.count_relations(relation_type="likely_duplicate", resolved=False) == 4
+        conn.close()
+
 
 class TestFindDuplicateCandidatesByEntities:
     def _seed(self, repo, item_id, entities, domain="finance", status="approved"):
@@ -145,7 +155,6 @@ class TestFindDuplicateCandidatesByEntities:
         conn = _fresh_db(tmp_path, monkeypatch)
         repo = KnowledgeRepository(conn)
         self._seed(repo, "kv_old", ["A", "B", "C"])
-        # 1 shared entity → below MIN_ENTITY_OVERLAP=2 → no match
         cands = repo.find_duplicate_candidates_by_entities(
             new_item_id="kv_new", entities=["A", "X", "Y"],
             domain="finance", min_overlap=2,
@@ -220,130 +229,9 @@ class TestFindDuplicateCandidatesByEntities:
 # ---------------------------------------------------------------------------
 
 
-class TestDetectorHook:
-    def test_records_relation_when_overlap_meets_threshold(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        repo = KnowledgeRepository(conn)
-        repo.create(
-            id="kv_old",
-            title="Existing",
-            content="content",
-            category="business_logic",
-            entities=["NPS", "rolling 90-day"],
-            domain="product",
-            status="approved",
-        )
-        new_item = {
-            "id": "kv_new",
-            "entities": ["NPS", "rolling 90-day", "MAU"],
-            "domain": "product",
-        }
-        # Need to also create the new item in DB so repo.create_relation works
-        repo.create(
-            id="kv_new",
-            title="New",
-            content="c",
-            category="business_logic",
-            entities=new_item["entities"],
-            domain="product",
-            status="pending",
-        )
-        n = _record_duplicate_candidates(repo, repo.get_by_id("kv_new"))
-        assert n == 1
-        rels = repo.list_relations(relation_type=RELATION_TYPE)
-        assert len(rels) == 1
-        assert rels[0]["score"] is not None
-        conn.close()
-
-    def test_no_relation_when_only_one_entity_shared(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        repo = KnowledgeRepository(conn)
-        repo.create(
-            id="kv_old", title="t", content="c", category="x",
-            entities=["A"], domain="product", status="approved",
-        )
-        repo.create(
-            id="kv_new", title="t", content="c", category="x",
-            entities=["A", "B"], domain="product", status="pending",
-        )
-        n = _record_duplicate_candidates(repo, repo.get_by_id("kv_new"))
-        assert n == 0
-        assert repo.list_relations(relation_type=RELATION_TYPE) == []
-        conn.close()
-
-    def test_no_relation_when_domain_missing(self, tmp_path, monkeypatch):
-        conn = _fresh_db(tmp_path, monkeypatch)
-        repo = KnowledgeRepository(conn)
-        repo.create(
-            id="kv_new", title="t", content="c", category="x",
-            entities=["A", "B", "C"], status="pending",
-        )
-        n = _record_duplicate_candidates(repo, repo.get_by_id("kv_new"))
-        assert n == 0
-        conn.close()
-
-    def test_min_entity_overlap_constant_is_two(self):
-        assert MIN_ENTITY_OVERLAP == 2
-
-
 # ---------------------------------------------------------------------------
 # Detector integration — run() inserts duplicate candidates
 # ---------------------------------------------------------------------------
-
-
-class TestRunPopulatesDuplicateStats:
-    def test_run_records_duplicates_when_two_items_share_entities(
-        self, tmp_path, monkeypatch
-    ):
-        from services.session_pipeline.runner import run_processor
-        from services.session_processors.verification import VerificationProcessor
-        conn = _fresh_db(tmp_path, monkeypatch)
-
-        # Mocked golden: two items in same domain sharing 2 entities
-        golden = {
-            "verifications": [
-                {
-                    "detection_type": "correction",
-                    "title": "NPS uses rolling 90-day window",
-                    "content": "NPS = rolling 90-day, not quarterly.",
-                    "user_quote": "...",
-                    "domain": "product",
-                    "entities": ["NPS", "rolling-90"],
-                    "base_confidence": 0.9,
-                },
-                {
-                    "detection_type": "correction",
-                    "title": "Updated NPS rolling 90-day formula",
-                    "content": "NPS calculation uses rolling-90 day window.",
-                    "user_quote": "...",
-                    "domain": "product",
-                    "entities": ["NPS", "rolling-90"],
-                    "base_confidence": 0.9,
-                },
-            ],
-        }
-        extractor = MagicMock()
-        extractor.extract_json.return_value = golden
-
-        session_dir = tmp_path / "user_sessions" / "alice"
-        session_dir.mkdir(parents=True)
-        # Minimal valid JSONL transcript with at least one turn
-        (session_dir / "s1.jsonl").write_text('{"role":"user","content":"hi"}\n')
-
-        stats = run_processor(
-            conn, VerificationProcessor(extractor),
-            session_data_dir=tmp_path / "user_sessions",
-        )
-        assert stats["items_extracted"] >= 1
-        # The second item's duplicate-candidate hook should fire against the
-        # first one (same entities, same domain). Post-refactor the runner
-        # doesn't surface a duplicate counter in stats; query the table that
-        # _record_duplicate_candidates writes into instead.
-        dup_rows = conn.execute(
-            "SELECT COUNT(*) FROM knowledge_item_relations WHERE relation_type = 'likely_duplicate'"
-        ).fetchone()[0]
-        assert dup_rows >= 1
-        conn.close()
 
 
 # ---------------------------------------------------------------------------

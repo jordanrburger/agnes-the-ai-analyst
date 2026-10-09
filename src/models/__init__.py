@@ -10,8 +10,10 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.admin_queue_notification_state import AdminQueueNotificationState
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_job_protocol import AgentJobBinding, AgentJobDelivery, AgentTurnOutcome
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
 from src.models.agents import (
@@ -53,6 +55,8 @@ from src.models.artifacts import (
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turns import ChatOwner, ChatTurn
+from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -63,6 +67,7 @@ from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
 from src.models.export_watermarks import ExportWatermark
@@ -77,6 +82,12 @@ from src.models.graph_collection_stats import (
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
+from src.models.source_access import (
+    BigQueryEnforcementEpoch,
+    MaterializedResultBases,
+    SourceOAuthFlow,
+    SourceUserCredential,
+)
 from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
@@ -111,7 +122,11 @@ from src.models.mcp import (
     ToolGrant,
     ToolRegistry,
 )
+from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.mcp_source_member_access import MCPSourceMemberAccess
+from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_detection_runs import MemoryDetectionRun
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
@@ -120,6 +135,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
@@ -172,6 +188,18 @@ from src.models.telemetry import (
     UserObservabilityView,
 )
 from src.models.user_journey import UserJourneyState
+from src.models.user_preferences import UserPreference
+from src.models.voice import (
+    AgentInstructionArtifact,
+    AgentVoiceExtension,
+    AgentVoiceSettings,
+    PhoneEnrolmentChallenge,
+    UserPhoneNumber,
+    UserPhonePin,
+    VoiceCall,
+    VoiceCallTranscriptChunk,
+    VoiceDtmfFailure,
+)
 from src.models.vault import SystemSecret
 from src.models.wallet import (
     Merchant,
@@ -205,6 +233,9 @@ __all__ = [
     "AgentArtifact",
     "AgentCredential",
     "AgentExecutionProfile",
+    "AgentJobBinding",
+    "AgentJobDelivery",
+    "AgentTurnOutcome",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
@@ -242,7 +273,10 @@ __all__ = [
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
     "ChatUpload",
+    "ChatUploadConversion",
     "Claim",
     "ClientIdentity",
     "ClientSession",
@@ -280,8 +314,14 @@ __all__ = [
     "FileCorpus",
     "GlossaryTerm",
     "GoogleGroupSyncState",
+    "BigQueryEnforcementEpoch",
+    "MaterializedResultBases",
+    "SourceOAuthFlow",
+    "SourceUserCredential",
     "GroupSyncState",
     "IdempotencyKey",
+    "ImprovementProposal",
+    "ImprovementProposalEvidence",
     "IngestRun",
     "InstanceTemplate",
     "IssueComment",
@@ -301,6 +341,8 @@ __all__ = [
     "MCPOAuthFlow",
     "MCPSecret",
     "MCPSource",
+    "MCPSourceMemberAccess",
+    "MCPSourceStatus",
     "MCPSourceOAuthClient",
     "MCPUserOAuthToken",
     "MCPUserSecret",
@@ -309,10 +351,17 @@ __all__ = [
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
+    "MemoryItem",
+    "MemoryItemDomain",
+    "MemoryItemRevision",
+    "MemoryItemUsage",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
     "NewsTemplate",
+    "Notification",
+    "NotificationInboxSeen",
+    "AdminQueueNotificationState",
     "OAuthAccessToken",
     "OAuthAuthCode",
     "OAuthClient",
@@ -380,4 +429,14 @@ __all__ = [
     "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
+    "AgentInstructionArtifact",
+    "AgentVoiceSettings",
+    "PhoneEnrolmentChallenge",
+    "UserPhoneNumber",
+    "UserPreference",
+    "VoiceCall",
+    "VoiceCallTranscriptChunk",
+    "AgentVoiceExtension",
+    "UserPhonePin",
+    "VoiceDtmfFailure",
 ]

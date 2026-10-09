@@ -1,264 +1,284 @@
-"""Generate outbound MCP tools from ``tool_registry``.
+"""Serve outbound MCP tools from ``tool_registry``.
 
-For each passthrough-mode tool registered in ``tool_registry``, register a
-FastMCP tool on the given server that forwards the call to the upstream MCP
-source. The exposed name + JSON input schema from the registry are surfaced
-verbatim to AI clients, so the upstream tool's contract reaches Claude
-Desktop / Cursor / Cline unchanged.
+Passthrough-mode tools registered in ``tool_registry`` are never mounted on
+the MCP server instance: ``tools/list`` and ``tools/call`` read the registry
+on every request, so a tool or source registered while the server runs is
+visible to the next request without a restart. The exposed name + JSON input
+schema from the registry are surfaced verbatim to AI clients, so the upstream
+tool's contract reaches Claude Desktop / Cursor / Cline unchanged.
 
-Materialize-mode tools are NOT registered here — they live as DuckDB tables
+Materialize-mode tools are NOT served here — they live as DuckDB tables
 in ``analytics.duckdb`` and are reachable via the existing generic ``query``
 and ``catalog`` tools from @mf's foundation.
 """
 
 from __future__ import annotations
 
+import asyncio
+import keyword
 import logging
+import re
 import time
-import weakref
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.shared.exceptions import MCPError
+from mcp.shared.inbound import validate_mcp_param_headers
+from mcp.types import CallToolResult, ListToolsResult, TextContent, ToolAnnotations
+from mcp.types import Tool as MCPTool
 
-from app.api.mcp_policy import SourceUrlRefused, caller_safe_upstream_error
+from app.api.mcp_policy import (
+    SourceUrlRefused,
+    source_unavailable_text,
+    tool_error_text,
+    upstream_failure_text,
+)
 from connectors.mcp.client import call_tool_async, exc_summary
+from src.mcp_tool_shape import passthrough_schema_problem
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
 logger = logging.getLogger(__name__)
 
 
-_JSON_TYPE_TO_PY = {
-    "string": "str",
-    "integer": "int",
-    "number": "float",
-    "boolean": "bool",
-    "array": "list",
-    "object": "dict",
-}
+TOOL_CHANGED_MESSAGE = "this tool changed while the call was starting; list tools again"
+
+_SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+_SDK_LIST_TOOLS_ATTR = "_agnes_sdk_list_tools"
+_SDK_CALL_TOOL_ATTR = "_agnes_sdk_call_tool"
+_TOOLS_LIST_FILTER_ATTR = "_agnes_tools_list_filter"
+_UNAUDITED_CALL_TOOL_ATTR = "_agnes_unaudited_call_tool"
 
 
-_PY_IDENT_RE = __import__("re").compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+class PassthroughRefusal(RuntimeError):
+    pass
 
 
 def _safe_ident(name: str) -> bool:
-    """Reject anything that isn't a safe Python identifier — keeps exec() safe."""
-    # Reserved words would shadow Python builtins (def, class, lambda, ...).
-    return bool(_PY_IDENT_RE.match(name)) and not __import__("keyword").iskeyword(name)
+    return bool(_SAFE_IDENT_RE.match(name)) and not keyword.iskeyword(name)
 
 
-def _source_url_refused(exc: SourceUrlRefused, source: dict[str, Any]) -> RuntimeError:
+def _source_url_refused(exc: SourceUrlRefused, source: dict[str, Any]) -> PassthroughRefusal:
     logger.warning(
         "mcp tool call refused for source %s: url failed the runtime policy (%s)",
         source.get("id"),
         exc.reason,
     )
-    return RuntimeError(f"{exc.source_name} is not configured correctly. Ask an admin to check it.")
+    return PassthroughRefusal(f"{exc.source_name} is not configured correctly. Ask an admin to check it.")
+
+
+def _active_caller(caller: Any) -> Any:
+    if not isinstance(caller, str):
+        return caller
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(caller)
+    return caller if user and bool(user.get("active", True)) else None
+
+
+@dataclass(frozen=True)
+class _AuthorizedCall:
+    source: Dict[str, Any]
+    original_name: str
+    arguments: Dict[str, Any]
+    caller_agent_id: Optional[str]
+    forward_user_id: Optional[str]
+    caller_is_admin: bool
+    pii_fields: Optional[List[str]]
+
+
+_IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
+
+
+def _mcp_param_mismatch(schema: Any, arguments: Mapping[str, Any], headers: Any) -> None:
+    if headers is None or not isinstance(schema, dict):
+        return
+    rejection = validate_mcp_param_headers(schema, arguments, headers)
+    if rejection is not None:
+        raise MCPError(code=rejection.code, message=rejection.message, data=rejection.data)
+
+
+def passthrough_arguments(schema: Any, arguments: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    given = dict(arguments or {})
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    properties = properties if isinstance(properties, dict) else {}
+    if not all(_safe_ident(name) for name in properties):
+        return given
+    required = schema.get("required") if isinstance(schema, dict) else None
+    missing = sorted(name for name in (required or []) if name in properties and name not in given)
+    if missing:
+        raise ToolError(f"missing required argument(s): {', '.join(missing)}")
+    return {name: value for name, value in given.items() if name in properties and value is not None}
+
+
+def _authorize_call(
+    *,
+    source: Optional[Dict[str, Any]],
+    original_name: Optional[str],
+    arguments: Dict[str, Any],
+    caller: Any,
+    tool_id: Optional[str],
+    caller_agent_id: Optional[str],
+    row: Optional[Dict[str, Any]],
+    headers: Any,
+) -> _AuthorizedCall:
+    if tool_id is None:
+        return _AuthorizedCall(
+            source=source or {},
+            original_name=original_name or "",
+            arguments=arguments,
+            caller_agent_id=caller_agent_id,
+            forward_user_id=caller if isinstance(caller, str) else None,
+            caller_is_admin=False,
+            pii_fields=None,
+        )
+
+    from app.api.mcp_policy import (
+        GrantDenied,
+        MutatingNotAllowed,
+        OwnerLoginNotLent,
+        PerUserCredentialMissing,
+        RateLimited,
+        SignInUnavailable,
+        agent_call_authority,
+        credential_agent_id,
+        enforce_passthrough_access,
+        enforce_per_user_credential,
+        enforce_personal_sign_in,
+        enforce_source_url_runtime_policy,
+    )
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    fresh = tool_registry_repo().get(tool_id)
+    if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
+        raise PassthroughRefusal(f"passthrough tool {tool_id!r} not found or disabled")
+    if row is not None and any(row.get(name) != fresh.get(name) for name in _IDENTITY_FIELDS):
+        raise PassthroughRefusal(TOOL_CHANGED_MESSAGE)
+    caller = _active_caller(caller)
+    if caller_agent_id is None:
+        caller_agent_id = credential_agent_id(caller)
+    shaped = {"arguments": arguments}
+
+    def validate_request() -> None:
+        if row is not None:
+            _mcp_param_mismatch(fresh.get("input_schema"), arguments, headers)
+            shaped["arguments"] = passthrough_arguments(fresh.get("input_schema"), arguments)
+
+    try:
+        authority = agent_call_authority(caller, caller_agent_id)
+        enforce_passthrough_access(fresh, authority, validate_request)
+    except (GrantDenied, MutatingNotAllowed, RateLimited) as exc:
+        raise PassthroughRefusal(str(exc)) from exc
+    arguments = shaped["arguments"]
+    live_source = mcp_sources_repo().get(fresh["source_id"])
+    if live_source is None or not live_source.get("enabled", True):
+        raise PassthroughRefusal(
+            source_unavailable_text(live_source or source, fresh["original_name"], fresh["source_id"])
+        )
+    try:
+        enforce_source_url_runtime_policy(live_source)
+    except SourceUrlRefused as exc:
+        raise _source_url_refused(exc, live_source) from exc
+    try:
+        forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
+    except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
+        raise PassthroughRefusal(str(exc)) from exc
+    try:
+        enforce_per_user_credential(live_source, forward_user_id, agent_id=caller_agent_id)
+    except PerUserCredentialMissing as exc:
+        raise PassthroughRefusal(str(exc)) from exc
+    except AgentCredentialUnavailable as exc:
+        raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
+    pii = fresh.get("pii_fields")
+    return _AuthorizedCall(
+        source=live_source,
+        original_name=fresh["original_name"],
+        arguments=arguments,
+        caller_agent_id=caller_agent_id,
+        forward_user_id=forward_user_id,
+        caller_is_admin=authority.is_admin,
+        pii_fields=pii if isinstance(pii, list) else None,
+    )
+
+
+def _redacted_error_body(result: Any, pii_fields: List[str]) -> str:
+    import json
+
+    from app.api.mcp_policy import redact_response
+
+    scrubbed = result.error_document
+    if scrubbed is None:
+        return ""
+    try:
+        data = json.loads(scrubbed)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, (dict, list)):
+        return ""
+    redacted, _ = redact_response(text=scrubbed, data=data, pii_fields=pii_fields)
+    return redacted
 
 
 async def _forward_with_gates(
     *,
-    source: Dict[str, Any],
-    original_name: str,
     arguments: Dict[str, Any],
-    caller_user_id: Optional[str],
+    caller: Any,
     tool_id: Optional[str],
+    source: Optional[Dict[str, Any]] = None,
+    original_name: Optional[str] = None,
     caller_agent_id: Optional[str] = None,
+    row: Optional[Dict[str, Any]] = None,
+    headers: Any = None,
 ) -> str:
-    """Gate, forward, and redact a single passthrough call — the transport-side
-    twin of ``app/api/mcp_passthrough.invoke_passthrough_tool``.
-
-    When ``tool_id`` is set (every production registration), this re-fetches the
-    live ``tool_registry`` row and runs the SAME authorization stack the REST
-    endpoint runs — ``enforce_passthrough_access`` (grant → mutating → rate
-    limit) — then applies the tool's ``pii_fields`` redaction to a successful
-    result, so the SSE / Streamable-HTTP transports can't forward what REST
-    would refuse. Re-fetching per call (not trusting the row captured at
-    registration time) means an admin toggling ``mutating`` / ``rate_limit_pm``
-    / grants / ``enabled`` takes effect immediately, matching REST.
-
-    A gate denial surfaces as a ``RuntimeError`` — FastMCP renders it as a tool
-    error to the MCP client. ``tool_id=None`` skips gating entirely; it exists
-    only for the caller-less direct-synthesis unit tests.
-    """
-    pii_fields: Optional[List[str]] = None
-    caller_is_admin = False
-    if tool_id is not None:
-        from app.api.mcp_policy import (
-            GrantDenied,
-            MutatingNotAllowed,
-            PerUserCredentialMissing,
-            RateLimited,
-            agent_call_authority,
-            enforce_passthrough_access,
-            enforce_per_user_credential,
-            enforce_source_url_runtime_policy,
-        )
-        from src.repositories import mcp_sources_repo, tool_registry_repo
-        from src.repositories.tool_registry import PASSTHROUGH
-
-        fresh = tool_registry_repo().get(tool_id)
-        if fresh is None or fresh.get("mode") != PASSTHROUGH or not fresh.get("enabled", True):
-            raise RuntimeError(f"passthrough tool {tool_id!r} not found or disabled")
-        try:
-            # A resolved agent gates as a restricted authority, never with
-            # its owner's admin short-circuit — see ``agent_call_authority``.
-            authority = agent_call_authority(caller_user_id, caller_agent_id)
-            enforce_passthrough_access(fresh, authority)
-        except (GrantDenied, MutatingNotAllowed, RateLimited) as exc:
-            raise RuntimeError(str(exc)) from exc
-        caller_is_admin = authority.is_admin
-        # Re-fetch the source row fresh too (not the one captured at
-        # registration time), so an admin disabling the source or flipping its
-        # scope/credentials takes effect immediately — matching the REST
-        # endpoint, which re-fetches per call. The closure-captured ``source``
-        # is only a fallback for the caller-less unit-test path (tool_id=None).
-        live_source = mcp_sources_repo().get(fresh["source_id"])
-        if live_source is None or not live_source.get("enabled", True):
-            raise RuntimeError(f"upstream MCP source for tool {tool_id!r} missing or disabled")
-        source = live_source
-        try:
-            enforce_source_url_runtime_policy(source)
-        except SourceUrlRefused as exc:
-            raise _source_url_refused(exc, source) from exc
-        # Same pre-forward per-user credential guard the REST endpoint runs, so a
-        # per_user source without the caller's own credential fails closed with
-        # an actionable message rather than an opaque upstream auth error.
-        try:
-            enforce_per_user_credential(source, caller_user_id, agent_id=caller_agent_id)
-        except PerUserCredentialMissing as exc:
-            raise RuntimeError(str(exc)) from exc
-        pii = fresh.get("pii_fields")
-        pii_fields = pii if isinstance(pii, list) else None
-
-    # ``caller_agent_id`` (resolved by the transport through
-    # ``app.api.mcp_policy.credential_agent_id``): an agent holding its own
-    # credential for this source forwards under it rather than its owner's.
+    call = await asyncio.to_thread(
+        _authorize_call,
+        source=source,
+        original_name=original_name,
+        arguments=arguments,
+        caller=caller,
+        tool_id=tool_id,
+        caller_agent_id=caller_agent_id,
+        row=row,
+        headers=headers,
+    )
     try:
         result = await call_tool_async(
-            source,
-            original_name,
-            arguments=arguments,
-            caller_user_id=caller_user_id,
-            caller_agent_id=caller_agent_id,
+            call.source,
+            call.original_name,
+            arguments=call.arguments,
+            caller_user_id=call.forward_user_id,
+            caller_agent_id=call.caller_agent_id,
         )
     except SourceUrlRefused as exc:
-        raise _source_url_refused(exc, source) from exc
+        raise _source_url_refused(exc, call.source) from exc
     except Exception as exc:
-        logger.warning("mcp tool call to source %s failed: %s", source.get("id"), exc_summary(exc), exc_info=True)
-        raise RuntimeError(caller_safe_upstream_error(exc, source, is_admin=caller_is_admin)) from exc
+        logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
+        raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
     if result.is_error:
-        raise RuntimeError(f"upstream tool {original_name!r} returned error: {result.text[:300]}")
-    if pii_fields:
+        error_body = result.text
+        error_scrubbed = result.error_text
+        if call.pii_fields:
+            error_body = _redacted_error_body(result, call.pii_fields)
+            error_scrubbed = error_body
+        raise PassthroughRefusal(
+            tool_error_text(
+                call.source,
+                call.original_name,
+                error_body,
+                is_admin=call.caller_is_admin,
+                scrubbed=error_scrubbed,
+            )
+        )
+    text = result.text
+    if call.pii_fields:
         from app.api.mcp_policy import redact_response
 
-        text, _ = redact_response(text=result.text, data=result.data, pii_fields=pii_fields)
-        return text
-    return result.text
-
-
-def _make_passthrough_callable(
-    source: Dict[str, Any],
-    original_name: str,
-    input_schema: Optional[Dict[str, Any]],
-    caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
-    tool_id: Optional[str] = None,
-    caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
-) -> Callable[..., Any]:
-    """Build an async callable forwarding to the upstream MCP tool.
-
-    FastMCP infers its validation Pydantic model from the function signature,
-    so a single ``**kwargs`` wrapper makes every call fail validation. We
-    materialize a real signature from ``input_schema.properties`` via exec()
-    — required props are positional, optional get ``= None`` defaults.
-
-    Property names from the upstream schema are validated against a strict
-    identifier regex before being inserted into the synthesized source; any
-    non-identifier prop name falls back to ``**kwargs`` for that tool. This
-    keeps the exec() call free of upstream-controlled syntax.
-
-    ``tool_id`` binds the closure to its ``tool_registry`` row so every call
-    runs the shared RBAC + policy gate (``_forward_with_gates``); it is always
-    set by ``register_passthrough_tools``. Omitting it (unit tests only) skips
-    gating.
-    """
-    props: Dict[str, Dict[str, Any]] = (input_schema or {}).get("properties") or {}
-    required = set((input_schema or {}).get("required") or [])
-
-    safe_props = [name for name in props if _safe_ident(name)]
-    fallback_kwargs = len(safe_props) != len(props)  # any unsafe key → use **kwargs
-
-    # NOTE: only the genuine non-identifier case takes the **kwargs wrapper.
-    # An EMPTY schema (no props) must fall through to the synthesized path
-    # below, which emits a valid parameterless ``async def _passthrough():``.
-    # Routing empty schemas here instead makes FastMCP render a *required*
-    # ``kwargs`` field, so the only valid (empty) call 422s.
-    if fallback_kwargs:
-
-        async def _passthrough(**kwargs: Any) -> str:
-            caller_user_id = caller_id_fn() if caller_id_fn else None
-            return await _forward_with_gates(
-                source=source,
-                original_name=original_name,
-                arguments=kwargs,
-                caller_user_id=caller_user_id,
-                tool_id=tool_id,
-                caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
-            )
-
-        _passthrough.__name__ = original_name
-        _passthrough.__doc__ = f"Passthrough to upstream MCP tool {original_name!r}."
-        return _passthrough
-
-    # Required params must precede optional ones in the synthesized
-    # signature — Python rejects `def f(opt=None, req):` as
-    # SyntaxError ("non-default argument follows default argument"),
-    # and the SyntaxError lands at `exec()` below, OUTSIDE the per-tool
-    # try/except that wraps `add_tool` — so a single upstream schema
-    # listing an optional property before a required one would crash
-    # the entire `register_passthrough_tools` loop and lose every
-    # passthrough tool, not just the one with the bad property order.
-    # Two-pass build keeps the synthesized callable parseable
-    # regardless of upstream property ordering.
-    # (Devin Review on #474)
-    sig_parts: List[str] = []
-    for name in safe_props:
-        if name in required:
-            sig_parts.append(name)
-    for name in safe_props:
-        if name not in required:
-            sig_parts.append(f"{name}=None")
-    sig_str = ", ".join(sig_parts)
-    arg_dict_items = ", ".join(f'"{n}": {n}' for n in safe_props)
-
-    # ``__forward`` runs the shared gate stack, forwards, and returns the final
-    # (redacted) text — so the synthesized body just assembles the non-None
-    # args and returns what the gate allows.
-    src = (
-        f"async def _passthrough({sig_str}):\n"
-        f"    raw = {{{arg_dict_items}}}\n"
-        f"    args = {{k: v for k, v in raw.items() if v is not None}}\n"
-        f"    return await __forward(args)\n"
-    )
-
-    async def _forward(args: Dict[str, Any]) -> str:
-        caller_user_id = caller_id_fn() if caller_id_fn else None
-        return await _forward_with_gates(
-            source=source,
-            original_name=original_name,
-            arguments=args,
-            caller_user_id=caller_user_id,
-            tool_id=tool_id,
-            caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
-        )
-
-    namespace: Dict[str, Any] = {"__forward": _forward}
-    exec(src, namespace)  # noqa: S102 - synthesized source only references vetted idents
-    fn = namespace["_passthrough"]
-    fn.__name__ = original_name
-    fn.__doc__ = f"Passthrough to upstream MCP tool {original_name!r}."
-    return fn
+        text, _ = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    return text
 
 
 def passthrough_annotations(mutating: Any) -> ToolAnnotations:
@@ -280,182 +300,110 @@ def passthrough_annotations(mutating: Any) -> ToolAnnotations:
     so the two surfaces cannot drift.
     """
     is_mutating = bool(mutating)
-    return ToolAnnotations(readOnlyHint=not is_mutating, destructiveHint=is_mutating)
+    return ToolAnnotations(read_only_hint=not is_mutating, destructive_hint=is_mutating)
 
 
-_FALLBACK_OWNED: weakref.WeakKeyDictionary[Any, set[str]] = weakref.WeakKeyDictionary()
+@dataclass(frozen=True)
+class PassthroughCatalog:
+    serveable: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    by_tool_id: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    skipped: Dict[str, str] = field(default_factory=dict)
+    sources: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
 
-def _owned_passthrough_names(mcp_instance: Any) -> set[str]:
-    owned = getattr(mcp_instance, "_agnes_passthrough_names", None)
-    if owned is None:
-        owned = set()
-        try:
-            mcp_instance._agnes_passthrough_names = owned
-        except (AttributeError, TypeError):
-            owned = _FALLBACK_OWNED.setdefault(mcp_instance, owned)
-    return owned
+def _registration_order(row: Dict[str, Any]) -> tuple[str, str]:
+    return (str(row.get("created_at") or ""), row["tool_id"])
 
 
-def register_passthrough_tools(
-    mcp_instance: FastMCP,
-    caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
-    caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
-) -> List[str]:
-    """Register every enabled passthrough tool from ``tool_registry`` on ``mcp_instance``.
-
-    ``caller_id_fn`` resolves the current caller's user id at tool-call time.
-    Each transport passes its own resolver so the synthesized closures —
-    registered once at startup — can still forward caller identity into
-    ``call_tool_async``. Scope differs by transport: Streamable-HTTP resolves
-    per tool-call POST (off ``get_access_token()``), whereas SSE resolves the
-    identity bound when the ``/sse`` connection was opened (the tool executes
-    in that connection's task tree; harmless under the one-token-per-connection
-    usage this serves). Without a resolver, a ``scope='per_user'`` source would
-    see ``caller_user_id=None`` (the caller-less materialize signal) and resolve
-    to the shared credential for every authenticated caller. Omit it only where
-    no caller exists.
-
-    ``caller_agent_fn`` resolves the agent (if any) the current call runs for,
-    so an agent holding its own ``agent_credentials`` row for a source forwards
-    under it. Only the Streamable-HTTP transport passes one (it is what
-    ``/api/kai/mcp`` bridges into); omitted, forwards behave exactly as before.
-
-    Returns the list of exposed tool names that were registered (useful for
-    logging and tests).
-    """
-    sources_repo = mcp_sources_repo()
-    tools_repo = tool_registry_repo()
-
-    owned = _owned_passthrough_names(mcp_instance)
-    from src.wallet.access_classify import SourceClassificationUnavailable, without_purchased
-
+def passthrough_catalog(is_taken: Optional[Callable[[str], bool]] = None) -> PassthroughCatalog:
     from app.api.mcp.foundation_tools import is_reserved_tool_name
+    from src.wallet.access_classify import SourceClassificationUnavailable, purchased_source_ids
 
-    candidates = tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True)
+    rows = tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True)
+    if not rows:
+        return PassthroughCatalog()
+    sources = {source["id"]: source for source in mcp_sources_repo().list_all()}
     try:
-        tools = without_purchased(candidates, key="source_id")
+        purchased = purchased_source_ids()
     except SourceClassificationUnavailable:
-        logger.warning("passthrough registration: source classification unavailable; each call re-checks it")
-        tools = candidates
-    registered: List[str] = []
-    for tool in tools:
-        source = sources_repo.get(tool["source_id"])
-        if source is None or not source.get("enabled", True):
-            logger.warning(
-                "passthrough %s skipped — source %s missing/disabled", tool["exposed_name"], tool["source_id"]
-            )
-            continue
-
-        exposed = tool["exposed_name"]
-        taken = mcp_instance._tool_manager.get_tool(exposed) is not None
-        if is_reserved_tool_name(exposed) or (taken and (exposed in registered or exposed not in owned)):
-            logger.warning("passthrough %s skipped — the name is reserved for an Agnes tool; rename it", exposed)
-            continue
-
-        input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
-        fn = _make_passthrough_callable(
-            source,
-            tool["original_name"],
-            input_schema,
-            caller_id_fn,
-            tool_id=tool["tool_id"],
-            caller_agent_fn=caller_agent_fn,
-        )
-        description = tool.get("description") or f"Passthrough to {source['name']}.{tool['original_name']}"
-
-        try:
-            mcp_instance.add_tool(
-                fn,
-                name=tool["exposed_name"],
-                description=description,
-                annotations=passthrough_annotations(tool.get("mutating")),
-            )
-        except Exception:
-            logger.exception("failed to register passthrough tool %s", tool["exposed_name"])
-            continue
-
-        # Surface the upstream's JSON schema verbatim — covers cases where
-        # the schema has descriptions/enums/constraints richer than what we
-        # can express through plain Python parameter defaults.
-        if input_schema:
-            registered_tool = mcp_instance._tool_manager.get_tool(tool["exposed_name"])
-            if registered_tool is not None:
-                try:
-                    registered_tool.parameters = input_schema
-                except Exception:
-                    logger.exception("could not patch parameters for %s", tool["exposed_name"])
-
-        registered.append(tool["exposed_name"])
-        owned.add(tool["exposed_name"])
-
-    if registered:
-        logger.info("registered %d passthrough MCP tools: %s", len(registered), ", ".join(registered))
-    return registered
+        logger.warning("passthrough catalog: source classification unavailable; each call re-checks it")
+        purchased = frozenset()
+    skipped: Dict[str, str] = {}
+    contenders: Dict[str, List[Dict[str, Any]]] = {}
+    for row in rows:
+        source = sources.get(row["source_id"])
+        exposed = row["exposed_name"]
+        if source is None:
+            skipped[row["tool_id"]] = "source_missing"
+        elif not source.get("enabled", True):
+            skipped[row["tool_id"]] = "source_disabled"
+        elif row["source_id"] in purchased:
+            skipped[row["tool_id"]] = "purchased_access"
+        elif passthrough_schema_problem(row.get("input_schema")):
+            skipped[row["tool_id"]] = "schema_invalid"
+        elif is_reserved_tool_name(exposed) or (is_taken is not None and is_taken(exposed)):
+            skipped[row["tool_id"]] = "name_reserved"
+        else:
+            contenders.setdefault(exposed, []).append(row)
+    serveable: Dict[str, Dict[str, Any]] = {}
+    for exposed, group in contenders.items():
+        winner, *losers = sorted(group, key=_registration_order)
+        serveable[exposed] = winner
+        for loser in losers:
+            skipped[loser["tool_id"]] = "name_collision"
+    if skipped:
+        logger.info("passthrough catalog: %d tool(s) not served: %s", len(skipped), skipped)
+    return PassthroughCatalog(
+        serveable=serveable,
+        by_tool_id={row["tool_id"]: row for row in serveable.values()},
+        skipped=skipped,
+        sources=sources,
+    )
 
 
-def _allowed_passthrough_names(caller_user_id: Optional[str], caller_agent_id: Optional[str] = None) -> set[str]:
-    """Exposed names of the passthrough tools ``caller_user_id`` may see —
-    admin sees all enabled passthrough tools, everyone else the intersection
-    of ``tool_grants`` with their groups, an unresolved caller sees none. This
-    mirrors ``app/api/mcp_passthrough.py::_visible_passthrough_tools`` (the REST
-    listing) so the transports and REST agree on visibility.
+def passthrough_mcp_tool(row: Dict[str, Any], source_name: Optional[str] = None) -> MCPTool:
+    schema = row.get("input_schema") if isinstance(row.get("input_schema"), dict) else None
+    description = row.get("description") or f"Passthrough to {source_name or row['source_id']}.{row['original_name']}"
+    return MCPTool(
+        name=row["exposed_name"],
+        description=description,
+        input_schema=schema or {"type": "object", "properties": {}},
+        annotations=passthrough_annotations(row.get("mutating")),
+    )
 
-    A caller here is always a **bare user id** — the transports resolve one
-    from their access token — which cannot express an agent-session caller
-    ("the owner, minus this agent's ``connection`` scope"). Both transports
-    therefore refuse a restricted principal outright (SSE:
-    ``mcp_http._AuthMiddleware``; Streamable-HTTP: OAuth tokens only), and the
-    sandbox reaches MCP through the principal-aware REST endpoints instead.
-    If a transport ever starts resolving principals, it must pass the
-    principal (not an id) into ``caller_authority`` here and in
-    ``_forward_with_gates`` — otherwise the connection filter silently
-    disappears on that path.
 
-    ``caller_agent_id`` is the agent the Streamable transport resolved for
-    the call (the kai ``/api/kai/mcp`` bridge). When set, the listing uses the
-    same restricted authority ``_forward_with_gates`` gates with
-    (``agent_call_authority``): no admin short-circuit, plus the agent's
-    connection scope — so listing and calling agree.
-    """
-    from app.api.mcp_policy import agent_call_authority, connection_scope_ids, visible_mcp_source_ids
-    from app.auth.access import _user_group_ids
+def http_members(catalog: PassthroughCatalog, authority: Any) -> List[Dict[str, Any]]:
+    from app.api.mcp_passthrough import _visible_passthrough_tools
 
-    if not caller_user_id:
-        return set()
-    authority = agent_call_authority(caller_user_id, caller_agent_id)
-    repo = tool_registry_repo()
-    if authority.is_admin:
-        from src.wallet.access_classify import without_purchased
+    if not catalog.by_tool_id:
+        return []
+    visible = _visible_passthrough_tools(
+        authority,
+        catalog_rows=list(catalog.by_tool_id.values()),
+        sources=catalog.sources,
+    )
+    return [catalog.by_tool_id[tool["tool_id"]] for tool in visible if tool.get("tool_id") in catalog.by_tool_id]
 
-        rows = without_purchased(repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
-    else:
-        rows = repo.list_passthrough_for_groups(list(_user_group_ids(caller_user_id)))
-        # TCRD-236: same ResourceType.MCP_SOURCE AND-gate _visible_passthrough_
-        # tools applies — kept in lockstep here (rather than delegating) because
-        # this function's whole reason to exist is mirroring that one without a
-        # shared caller-shape, per its own docstring above.
-        visible_sources = visible_mcp_source_ids(caller_user_id, {t.get("source_id") for t in rows})
-        rows = [t for t in rows if t.get("source_id") in visible_sources]
-    allowed_sources = connection_scope_ids(authority)
-    if allowed_sources is not None:
-        rows = [t for t in rows if t.get("source_id") in allowed_sources]
-    return {t["exposed_name"] for t in rows}
+
+def _visible_catalog_rows(
+    catalog: PassthroughCatalog, caller: Any, caller_agent_id: Optional[str] = None
+) -> List[Dict[str, Any]]:
+    from app.api.mcp_policy import agent_call_authority, credential_agent_id
+
+    if not catalog.by_tool_id:
+        return []
+    caller = _active_caller(caller)
+    if caller_agent_id is None:
+        caller_agent_id = credential_agent_id(caller)
+    return http_members(catalog, agent_call_authority(caller, caller_agent_id))
+
+
+def _allowed_passthrough_names(caller: Any, caller_agent_id: Optional[str] = None) -> set[str]:
+    return {row["exposed_name"] for row in _visible_catalog_rows(passthrough_catalog(), caller, caller_agent_id)}
 
 
 def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
-    """The ``admin_*`` foundation tools ``tools/list`` must hide from THIS
-    caller — empty for an admin, all of them for everyone else.
-
-    Invocation was already gated (each one self-calls a ``require_admin``
-    route, and most render its 403 as a friendly ``admin_required`` payload),
-    so this closes the same *visibility* gap
-    ``install_grant_filtered_list_tools`` was written to close for passthrough
-    tools: a non-admin's listing advertised all 20 with their full input
-    schemas — ~1.8k tokens per chat turn describing a surface that caller can
-    never use (issue #2475).
-
-    The predicate mirrors ``require_admin`` exactly — live Admin-group
+    """The predicate mirrors ``require_admin`` exactly — live Admin-group
     membership AND the elevation consent gate — rather than re-deriving one,
     so a paused admin's listing matches what their calls would actually do.
     The restricted-principal half of that gate needs no mirror here: a
@@ -476,7 +424,7 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     try:
         from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
     except Exception:
-        logger.exception("admin tools/list filtering unavailable; listing every admin_* tool")
+        logger.exception("admin tools/list filtering unavailable; listing every admin-gated tool")
         return set()
 
     if not caller_user_id:
@@ -488,8 +436,41 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
         if is_user_admin(caller_user_id) and not elevation_paused(caller_user_id):
             return set()
     except Exception:
-        logger.exception("admin tools/list filtering failed; hiding every admin_* tool")
+        logger.exception("admin tools/list filtering failed; hiding every admin-gated tool")
     return set(ADMIN_TOOL_NAMES)
+
+
+def current_admin_hidden_tool_names() -> set[str]:
+    try:
+        from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
+
+        if _admin_gate_is_closed(_admin_gate_closed):
+            return _admin_hidden_tool_names(None)
+        caller_user_id = _current_caller_id()
+        if caller_user_id:
+            return _admin_hidden_tool_names(caller_user_id)
+    except Exception:
+        logger.exception("Streamable MCP tool_docs caller resolution failed; hiding admin tools")
+        return _admin_hidden_tool_names(None)
+
+    try:
+        from app.api.mcp_http import _current_user_id
+
+        caller_user_id = _current_user_id.get() or None
+        return _admin_hidden_tool_names(caller_user_id)
+    except Exception:
+        logger.exception("SSE MCP tool_docs caller resolution failed; hiding admin tools")
+        return _admin_hidden_tool_names(None)
+
+
+def _admin_gate_is_closed(admin_closed_fn: Optional[Callable[[], bool]]) -> bool:
+    if admin_closed_fn is None:
+        return False
+    try:
+        return bool(admin_closed_fn())
+    except Exception:
+        logger.exception("admin gate resolution failed; hiding every admin-gated tool")
+        return True
 
 
 def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[], bool]]) -> set[str]:
@@ -503,121 +484,158 @@ def _chat_session_hidden_tool_names(caller_may_remember_fn: Optional[Callable[[]
     return set(CHAT_SESSION_TOOL_NAMES)
 
 
-def install_grant_filtered_list_tools(
-    mcp_instance: FastMCP,
-    caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
-    passthrough_names: Optional[Iterable[str]] = None,
+def _request_headers(context: Any) -> Any:
+    try:
+        headers = context.transport.headers
+    except Exception:
+        headers = None
+    if headers is not None:
+        return headers
+    try:
+        return context.request_context.request.headers
+    except Exception:
+        return None
+
+
+def _foundation_visible(
+    all_tools: list[Any],
+    caller_id_fn: Optional[Callable[[], Optional[str]]],
+    caller_may_remember_fn: Optional[Callable[[], bool]],
+    admin_closed_fn: Optional[Callable[[], bool]],
+) -> list[Any]:
+    try:
+        caller_user_id = caller_id_fn() if caller_id_fn else None
+    except Exception:
+        logger.exception("tools/list caller resolution failed; filtering as an unidentified caller")
+        caller_user_id = None
+    try:
+        from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+        hidden = set(feature_hidden_tool_names())
+    except Exception:
+        logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
+        hidden = set()
+    hidden |= _admin_hidden_tool_names(caller_user_id)
+    if _admin_gate_is_closed(admin_closed_fn):
+        hidden |= _admin_hidden_tool_names(None)
+    hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
+    if hidden:
+        return [tool for tool in all_tools if tool.name not in hidden]
+    return all_tools
+
+
+def install_passthrough(
+    mcp_instance: MCPServer,
+    caller_id_fn: Optional[Callable[[], Any]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
     caller_may_remember_fn: Optional[Callable[[], bool]] = None,
+    admin_closed_fn: Optional[Callable[[], bool]] = None,
+    passthrough_caller_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[[], Any]:
-    """Replace the FastMCP ``tools/list`` handler with one that hides
-    passthrough tools the current caller has no grant on.
+    sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
+    sdk_call_tool = mcp_instance.__dict__.setdefault(
+        _SDK_CALL_TOOL_ATTR, mcp_instance.__dict__.get(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
+    )
 
-    The transports register every enabled passthrough tool once at startup, so
-    by default ``tools/list`` advertises all of them to any authenticated
-    caller — leaking tool names / descriptions / input schemas regardless of
-    ``tool_grants`` (invocation is already gated by ``enforce_passthrough_policy``;
-    this closes the *visibility* gap so the SSE / Streamable listing matches the
-    REST ``_visible_passthrough_tools`` intersection). Foundation tools are
-    never passthrough-mode, so they remain visible — except two families this
-    caller could not use anyway: the ones whose feature switch is off on this
-    instance (``feature_hidden_tool_names``), which would only 404, and the
-    ``admin_*`` family when the caller is not an admin
-    (``_admin_hidden_tool_names``), which would only 403. Both are hidden,
-    never unregistered, so a hidden tool that is called anyway still answers
-    with its own gate's verdict.
+    def _is_foundation(name: str) -> bool:
+        return mcp_instance._tool_manager.get_tool(name) is not None
 
-    The passthrough universe is fixed at install time — pass ``passthrough_names``
-    (the ``register_passthrough_tools`` return value) so we don't re-query the
-    registry on every ``tools/list``. This is also what makes the request-time
-    path genuinely fail closed: the set of names to potentially hide is already
-    known, so a runtime error resolving the caller's grants collapses ``allowed``
-    to the empty set and the *entire* known universe is dropped (never the
-    unfiltered list). If ``passthrough_names`` is omitted we snapshot it once
-    here at install time.
+    def _caller() -> Any:
+        if passthrough_caller_fn is not None:
+            return passthrough_caller_fn()
+        return caller_id_fn() if caller_id_fn else None
 
-    Re-registering on the low-level server replaces the handler
-    (``request_handlers[ListToolsRequest] = handler``); call this AFTER
-    ``register_passthrough_tools`` so the base handler already exists.
-    """
-    base_list_tools = mcp_instance.list_tools
-
-    if passthrough_names is not None:
-        universe = set(passthrough_names)
-    else:
+    def _passthrough_tools() -> list[MCPTool]:
         try:
-            universe = {t["exposed_name"] for t in tool_registry_repo().list_by_mode(PASSTHROUGH, enabled_only=True)}
-        except Exception:
-            # Can't determine the universe at install time → nothing to hide
-            # yet, but log loudly: this is a security-visibility control.
-            logger.exception("could not snapshot passthrough universe; tools/list filter disabled")
-            universe = set()
-
-    from app.api.mcp.foundation_tools import is_reserved_tool_name
-
-    universe = {name for name in universe if not is_reserved_tool_name(name)}
-
-    async def _filtered_list_tools():
-        all_tools = await base_list_tools()
-        # Resolved once, up front: BOTH filters below key off the caller —
-        # the admin one directly, the passthrough one through
-        # ``_allowed_passthrough_names``. A resolver that raises is the
-        # unauthenticated case as far as both are concerned (no admin tools,
-        # no passthrough tools), which is the fail-closed answer.
-        try:
-            caller_user_id = caller_id_fn() if caller_id_fn else None
-        except Exception:
-            logger.exception("tools/list caller resolution failed; filtering as an unidentified caller")
-            caller_user_id = None
-        # Foundation tools whose feature switch is off on this instance are
-        # hidden too (issue #2161: `graph_search` was offered — and its own
-        # description told the agent to call it first — while every call
-        # 404'd with `facts_disabled`). Evaluated per listing so a switch
-        # flipped in the server-config overlay takes effect without a restart.
-        try:
-            from app.api.mcp.foundation_tools import feature_hidden_tool_names
-
-            hidden = set(feature_hidden_tool_names())
-        except Exception:
-            logger.exception("feature-gated tools/list filtering failed; listing every foundation tool")
-            hidden = set()
-        hidden |= _admin_hidden_tool_names(caller_user_id)
-        hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
-        if hidden:
-            all_tools = [t for t in all_tools if t.name not in hidden]
-        if not universe:
-            return all_tools
-        try:
+            caller = _caller()
             caller_agent_id = caller_agent_fn() if caller_agent_fn else None
-            allowed = _allowed_passthrough_names(caller_user_id, caller_agent_id)
+            catalog = passthrough_catalog(_is_foundation)
+            rows = _visible_catalog_rows(catalog, caller, caller_agent_id)
+            return [
+                passthrough_mcp_tool(row, (catalog.sources.get(row["source_id"]) or {}).get("name")) for row in rows
+            ]
         except Exception:
-            # Never let a filtering error expose the unfiltered list — fail
-            # closed by dropping every passthrough tool in the known universe,
-            # keeping foundation tools (which are never in the universe).
-            logger.exception("passthrough tools/list filtering failed; hiding all passthrough tools")
-            allowed = set()
-        return [t for t in all_tools if t.name not in universe or t.name in allowed]
+            logger.exception("passthrough tools/list failed; listing no passthrough tools")
+            return []
 
-    mcp_instance._mcp_server.list_tools()(_filtered_list_tools)
+    def _list(all_tools: list[Any]) -> list[Any]:
+        return _foundation_visible(all_tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn) + (
+            _passthrough_tools()
+        )
+
+    async def _filtered_list_tools() -> list[Any]:
+        return await asyncio.to_thread(_list, await sdk_list_tools())
+
+    async def _list_tools() -> list[Any]:
+        sdk_tools = await sdk_list_tools()
+        return sdk_tools + await asyncio.to_thread(_passthrough_tools)
+
+    async def _call_passthrough(
+        name: str, row: Dict[str, Any], arguments: Dict[str, Any], context: Any
+    ) -> CallToolResult:
+        try:
+            text = await _forward_with_gates(
+                arguments=arguments,
+                caller=_caller(),
+                tool_id=row["tool_id"],
+                caller_agent_id=caller_agent_fn() if caller_agent_fn else None,
+                row=row,
+                headers=_request_headers(context),
+            )
+        except (ToolError, MCPError):
+            raise
+        except PassthroughRefusal as exc:
+            raise ToolError(str(exc)) from exc
+        except Exception as exc:
+            raise UnexpectedToolError(f"Error executing tool {name}") from exc
+        return CallToolResult(content=[TextContent(type="text", text=text)])
+
+    async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
+        if _is_foundation(name):
+            return await sdk_call_tool(name, arguments, context)
+        try:
+            row = (await asyncio.to_thread(passthrough_catalog, _is_foundation)).serveable.get(name)
+        except Exception as exc:
+            logger.exception("passthrough tools/call could not read the registry")
+            raise UnexpectedToolError(f"Error executing tool {name}") from exc
+        if row is None:
+            return await sdk_call_tool(name, arguments, context)
+        return await _call_passthrough(name, row, arguments or {}, context)
+
+    async def _filter_tools_list_response(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        result = await call_next(ctx)
+        if ctx.method != "tools/list":
+            return result
+
+        def _hide(tools: list[Any]) -> list[Any]:
+            return _foundation_visible(tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn)
+
+        if isinstance(result, ListToolsResult):
+            return result.model_copy(update={"tools": await asyncio.to_thread(_hide, result.tools)})
+        listed = [tool for tool in result.get("tools") or [] if isinstance(tool, dict)]
+        keep = {
+            tool.name
+            for tool in await asyncio.to_thread(_hide, [SimpleNamespace(name=entry.get("name")) for entry in listed])
+        }
+        return {**result, "tools": [entry for entry in listed if entry.get("name") in keep]}
+
+    previous_filter = mcp_instance.__dict__.get(_TOOLS_LIST_FILTER_ATTR)
+    if previous_filter in mcp_instance.middleware:
+        mcp_instance.middleware.remove(previous_filter)
+    mcp_instance.__dict__[_TOOLS_LIST_FILTER_ATTR] = _filter_tools_list_response
+    mcp_instance.middleware.append(_filter_tools_list_response)
+    mcp_instance.list_tools = _list_tools  # type: ignore[method-assign]
+    mcp_instance.call_tool = _call_tool  # type: ignore[method-assign]
+    mcp_instance.__dict__.pop(_UNAUDITED_CALL_TOOL_ATTR, None)
     return _filtered_list_tools
 
 
 def install_tool_call_audit(
-    mcp_instance: FastMCP,
-    caller_id_fn: Optional[Callable[[], Optional[str]]] = None,
+    mcp_instance: MCPServer,
+    caller_id_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[..., Any]:
     """Wrap every ``tools/call`` request with one ``mcp.tool_call`` audit
     row (F2c — audit-full-coverage plan, Task 5).
-
-    Re-registers the low-level ``CallToolRequest`` handler exactly like
-    ``install_grant_filtered_list_tools`` re-registers ``ListToolsRequest``
-    above — the ONE dispatch point every tool invocation (foundation or
-    passthrough) passes through on BOTH transports (SSE:
-    ``app/api/mcp_http.py``, Streamable-HTTP: ``app/api/mcp_streamable.py``),
-    so this is the single place a wrapper belongs instead of instrumenting
-    ~80 individual tool bodies. Call once per transport, right after
-    ``register_passthrough_tools``/``install_grant_filtered_list_tools`` —
-    the exact call sites are each transport's ``_register_dynamic_tools``.
 
     Emits ``params={"tool": name, "args_hash": hash_args(arguments)}`` —
     never the raw arguments, which may carry SQL text, filter values, or
@@ -640,28 +658,31 @@ def install_tool_call_audit(
     ``foundation_tools.py``) — is correctly attributed to this MCP call
     instead of defaulting to ``client_kind="web"``.
 
-    ``caller_id_fn`` mirrors ``register_passthrough_tools``'s resolver — an
+    ``caller_id_fn`` mirrors ``install_passthrough``'s resolver — an
     unresolvable caller (no id) skips the ``mcp.tool_call`` row rather than
     writing one under ``user_id=None``, matching the fallback middleware's
     own unauthenticated-skip rule (Task 2).
     """
-    base_call_tool = mcp_instance.call_tool
+    base_call_tool = mcp_instance.__dict__.setdefault(_UNAUDITED_CALL_TOOL_ATTR, mcp_instance.call_tool)
 
-    async def _audited_call_tool(name: str, arguments: Dict[str, Any]) -> Any:
+    async def _audited_call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         from src.audit_context import set_client_kind
-        from src.audit_helpers import hash_args, log_safe
+        from src.audit_helpers import hash_args, identity_for_audit, log_safe
 
         set_client_kind("mcp")
+        driven_by = None
         try:
-            caller_user_id = caller_id_fn() if caller_id_fn else None
+            caller = caller_id_fn() if caller_id_fn else None
+            caller_user_id = caller if caller is None or isinstance(caller, str) else identity_for_audit(caller)[0]
+            driven_by = getattr(caller, "caller_user_id", None)
         except Exception:
             caller_user_id = None
         if not caller_user_id:
-            return await base_call_tool(name, arguments)
+            return await base_call_tool(name, arguments, context)
         started = time.perf_counter()
         result_marker = "success"
         try:
-            return await base_call_tool(name, arguments)
+            return await base_call_tool(name, arguments, context)
         except BaseException as exc:
             # Includes a cancelled call (client gone mid-tool): that is a
             # call that did not complete, and the row should say so.
@@ -672,10 +693,14 @@ def install_tool_call_audit(
                 user_id=caller_user_id,
                 action="mcp.tool_call",
                 resource=f"mcp_tool:{name}",
-                params={"tool": name, "args_hash": hash_args(arguments)},
+                params={
+                    "tool": name,
+                    "args_hash": hash_args(arguments),
+                    **({"driven_by": driven_by} if driven_by and driven_by != caller_user_id else {}),
+                },
                 result=result_marker,
                 duration_ms=int((time.perf_counter() - started) * 1000),
             )
 
-    mcp_instance._mcp_server.call_tool(validate_input=False)(_audited_call_tool)
+    mcp_instance.call_tool = _audited_call_tool  # type: ignore[method-assign]
     return _audited_call_tool

@@ -159,12 +159,7 @@ def test_the_package_edit_is_a_page_like_its_create():
     """Authoring was a workspace and revising was an overlay on whatever page
     you were on — one component at two sizes, which made the edit read as the
     lesser thing. The drawer keeps the case it was built for, and nothing
-    else: the package's own page links to the builder and opens no form."""
-    detail = (ROOT / "app" / "web" / "templates" / "admin_package_detail.html").read_text(encoding="utf-8")
-    assert "/edit" in detail, "the package page must link to the builder"
-    assert "AgnesPackageDrawer" not in detail, (
-        "the package page opens the form again instead of linking to the builder"
-    )
+    else."""
     tables = (ROOT / "app" / "web" / "templates" / "admin_tables.html").read_text(encoding="utf-8")
     assert "AgnesPackageDrawer.open({" in tables, (
         "the in-place drawer was removed from the one surface that needs it — "

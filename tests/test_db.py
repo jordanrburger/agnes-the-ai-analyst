@@ -894,6 +894,7 @@ class TestReattachRemoteExtensionsBQ:
         from tests._remote_attach_gate_util import allow_every_remote_source
 
         allow_every_remote_source(monkeypatch)
+        monkeypatch.setenv("BIGQUERY_PROJECT", "test-proj")
 
     def _make_analytics_db(self, tmp_path):
         analytics_dir = tmp_path / "analytics"

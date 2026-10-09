@@ -86,7 +86,8 @@ from pydantic import BaseModel
 from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_chat_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
-from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID
+from app.auth.mcp_oauth import KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID
+from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
 from app.chat import sandbox_uploads
 from app.chat.artifact_chat import is_artifact_bound
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
@@ -97,6 +98,8 @@ from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.service_accounts import is_system_identity
+from src.source_access.session_origin import origin_for_request
 
 if TYPE_CHECKING:
     from app.chat.marketplace_payload import PluginRoots
@@ -240,7 +243,7 @@ class KaiSessionResponse(BaseModel):
     expires_at: int
 
 
-def _create_session_and_credential(user_email: str) -> tuple[str, str, int]:
+def _create_session_and_credential(user_email: str, origin: str | None = None) -> tuple[str, str, int]:
     """The synchronous DB half of session minting: the ``chat_sessions`` row
     plus the signed token bound to it (via :func:`mint_engine_session_token`,
     so the route and the embedded provider share one claims definition).
@@ -330,6 +333,7 @@ def _create_session_and_credential(user_email: str) -> tuple[str, str, int]:
         user_email=user_email,
         surface=Surface.WEB,
         session_id=str(uuid.uuid4()),
+        origin=origin,
     )
     # The credential is minted against the session (inside the token helper),
     # so resolving it later yields the identity + session without the engine
@@ -456,7 +460,9 @@ def sandbox_profile_fingerprint(session_id: str) -> str:
     # two calls). Found by Devin Review on this PR.
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def create_kai_session(response: Response, user: dict = Depends(require_chat_access)) -> KaiSessionResponse:
+async def create_kai_session(
+    response: Response, request: Request, user: dict = Depends(require_chat_access)
+) -> KaiSessionResponse:
     """Create a chat session and mint the engine session token for it.
 
     Authenticated as an ordinary user **who holds the chat grant**: the caller
@@ -480,7 +486,8 @@ async def create_kai_session(response: Response, user: dict = Depends(require_ch
     ("Failed to stop profiling … same thread" → 500 in local dev). Every other
     route in this family is async for the same reason.
     """
-    session_id, token, expires_at = await asyncio.to_thread(_create_session_and_credential, user["email"])
+    origin = await asyncio.to_thread(origin_for_request, request, user)
+    session_id, token, expires_at = await asyncio.to_thread(_create_session_and_credential, user["email"], origin)
     response.headers.update(_NO_STORE)
     return KaiSessionResponse(chat_id=session_id, token=token, expires_at=expires_at)
 
@@ -532,7 +539,11 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
     from src.repositories import users_repo
 
     owner = users_repo().get_by_email(session.user_email)
-    if owner is None or not can_access(str(owner["id"]), ResourceType.CHAT.value, "chat"):
+    if (
+        owner is None
+        or owner.get("active", True) is False
+        or not (is_system_identity(owner) or can_access(str(owner["id"]), ResourceType.CHAT.value, "chat"))
+    ):
         raise HTTPException(status_code=403, detail="chat_access_revoked")
     # Carried on the row so `/workspace` renders this caller's prompt without a
     # second read of the session it just proved exists — and, more to the
@@ -797,7 +808,7 @@ def _prune_mcp_token_cache(now: int) -> None:
         _mcp_token_cache.pop(stale, None)
 
 
-def _mint_mcp_access_token(session_id: str) -> str:
+def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> str:
     """An access token the mounted MCP app's verifier accepts, for the
     identity behind ``session_id``.
 
@@ -823,11 +834,7 @@ def _mint_mcp_access_token(session_id: str) -> str:
     already exercises with the identical token. The same narrowed path is
     taken for an all-'all' agent whose session user is NOT its owner (a
     Slack channel binding: the mentioner), mirroring ``_mint_identity_jwt``'s
-    owner-mismatch branch. One shape this transport cannot express remains:
-    dynamic passthrough tools whose source is ``scope='per_user'`` resolve
-    the caller off the JWT's ``sub``, which an agent-session token
-    deliberately does not carry — those fail closed for agent sessions, as
-    they do for every restricted principal on the streamable surface.
+    owner-mismatch branch.
 
     **A co-session is still refused, not resolved to the owner.** Its live
     participant grant-intersection has an equivalent token
@@ -892,12 +899,13 @@ def _mint_mcp_access_token(session_id: str) -> str:
     # agent-session path, and so does an all-'all' agent whose session user is
     # not its owner (Slack channel binding: the turn must carry the OWNER-
     # derived AgentPrincipal, not the mentioner's own authority).
-    agent_scoped = False
-    if agent is not None:
-        from src.agent_scope_intersection import agent_is_passthrough
+    from app.auth.run_identity import KAI_ENGINE, NATIVE_FOUNDATION, run_shape
 
-        agent_scoped = not agent_is_passthrough(agent) or str(user["id"]) != str(agent.get("owner_user_id"))
+    shape = run_shape(agent, user["id"], NATIVE_FOUNDATION if native_sandbox else KAI_ENGINE)
+    agent_scoped = shape.agent_session
     kind = "agent" if agent_scoped else "owner"
+    if native_sandbox:
+        kind = f"native-{kind}"
 
     with _mcp_token_cache_lock:
         cached = _mcp_token_cache.get(session_id)
@@ -914,18 +922,21 @@ def _mint_mcp_access_token(session_id: str) -> str:
         # Label, not identity — the JWT's own synthetic sub is what resolves.
         subject = f"agent-session:{session_id}"
     else:
+        extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
+        if shape.admin_gate_closed:
+            extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
         token = create_access_token(
             user_id=user["id"],
             email=user["email"],
             expires_delta=timedelta(seconds=_MCP_ACCESS_TOKEN_TTL_SECONDS),
             token_id=_uuid.uuid4().hex,
             typ="session",
-            extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id},
+            extra_claims=extra_claims,
         )
         subject = user["id"]
     oauth_clients_repo().save_access_token(
         token=token,
-        client_id=_MCP_CLIENT_ID,
+        client_id=NATIVE_SANDBOX_BROKER_CLIENT_ID if native_sandbox else _MCP_CLIENT_ID,
         scopes=list(_MCP_SCOPES),
         expires_at=expires_at,
         subject=subject,
@@ -988,7 +999,10 @@ async def kai_mcp(
     # `_require_mcp_surface`, declared ahead of the ticket dependency.
     _require_scope(row, "kai_mcp")
     token = await asyncio.to_thread(_mint_mcp_access_token, row["session_id"])
+    return await _forward_mcp_request(request, token)
 
+
+async def _forward_mcp_request(request: Request, token: str) -> Response:
     body = await request.body()
     headers = {k: v for k, v in request.headers.items() if k.lower() not in _MCP_DROP_REQUEST_HEADERS}
     headers["Authorization"] = f"Bearer {token}"
@@ -1315,6 +1329,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     surface = session.surface
     try:
         from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_session
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
@@ -1327,6 +1342,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             surface=surface,
             advertise_memory_write=False,
             user_email=getattr(session, "user_email", None),
+            toolset=snapshot_for_session(session, agent),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
@@ -1458,6 +1474,10 @@ def _memory_rule_members(
         conn=conn,
         now=getattr(session, "started_at", None),
     )
+    if files:
+        from app.chat.memory_rules import record_session_memory_delivery
+
+        record_session_memory_delivery(session, owner=owner)
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1633,7 +1653,10 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+        text = render_user_memory_rules(
+            _active_notes_in_budget(agent["id"], getattr(session, "started_at", None)),
+            write_mode=agent.get("memory_write_mode") or "propose",
+        )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
         return {}
@@ -1711,6 +1734,18 @@ _SETTINGS_ARCNAME = ".claude/settings.json"
 
 #: Project-scope MCP config inside the shipped tree.
 _MCP_ARCNAME = ".mcp.json"
+
+_TURN_REQUEST_HOOK_SOURCE = Path(__file__).resolve().parents[1] / "chat" / "turn_request_hook.py"
+_TURN_REQUEST_HOOK_ARCNAME = ".claude/hooks/agnes_turn_request.py"
+_ENGINE_RAIL_ENV = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+
+
+def _engine_rail_hooks() -> dict[str, list[dict[str, Any]]]:
+    command = {"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'}
+    return {
+        "UserPromptSubmit": [{"hooks": [command]}],
+        "SessionStart": [{"matcher": "compact", "hooks": [command]}],
+    }
 
 
 def _marketplace_identity(session: Any, owner: dict[str, Any] | None) -> Any:
@@ -2129,6 +2164,10 @@ def _build_workspace_archive_once(
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    for event, groups in _engine_rail_hooks().items():
+        existing = settings_additions.get(event)
+        settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
+    synthesized[_TURN_REQUEST_HOOK_ARCNAME] = _TURN_REQUEST_HOOK_SOURCE.read_bytes()
     executable_members: frozenset[str] = frozenset()
     if plugin_roots is not None and plugin_roots.members:
         from app.chat.marketplace_payload import plugin_path_hooks
@@ -2153,6 +2192,10 @@ def _build_workspace_archive_once(
         merged = _merged_json_member(template_file.read_bytes() if template_file is not None else None, key, additions)
         if merged is not None:
             synthesized[arcname] = merged
+    if (settings_with_hooks := synthesized.get(_SETTINGS_ARCNAME)) is not None:
+        with_env = _merged_json_member(settings_with_hooks, "env", _ENGINE_RAIL_ENV)
+        if with_env is not None:
+            synthesized[_SETTINGS_ARCNAME] = with_env
     if mcp_servers:
         # A project `.mcp.json` server is untrusted-by-default: the CLI parks it
         # at "Pending approval (run `claude` to approve)" until a human says yes,

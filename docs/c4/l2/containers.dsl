@@ -1,97 +1,87 @@
-    # -------------------------------------------------------------------------
-    # Agnes — L2 containers
-    # -------------------------------------------------------------------------
-    # One image, one entrypoint; AGNES_ROLE selects which planes a process
-    # runs. `all` (the default) is a single process running all three.
-    # Components are declared inline where an L3 view exists.
-    # -------------------------------------------------------------------------
+caddy = container "Caddy" "TLS termination, security headers and the reverse proxy, started by the tls compose profile. While it runs it is the only listener the network reaches, because the TLS overlay closes the app's port 8000; a plain-HTTP instance without it serves clients straight from the app on port 8000, with no Caddy headers or Caddy-served downloads. In a role split it routes /api/chat/*, /api/notifications/ws and /api/slack/* to the gateway and everything else to the api; forward_auth to /check-access guards parquet downloads." "Caddy" {
+    tags "Infrastructure"
+}
 
-    caddy = container "Caddy" "TLS termination, security headers, reverse proxy. The only listener the network reaches." "Caddy" {
-        tags "Infrastructure"
-    }
+spa = container "Web SPA" "React app running in the browser for every path web/pages marks spa: true, plus widget islands mounted in Jinja pages; built into the image and served by the api's SPA shell." "React, TypeScript, Vite" {
+    !include ../l3/spa/components.dsl
+}
 
-    api = container "role: api" "REST routers, Jinja web pages and the MCP server. Resolves the caller to a principal and re-checks authority at every read and write." "Python, FastAPI, Uvicorn" {
+api = container "role: api" "REST routers, server-rendered pages and the MCP servers. Every router is mounted in every role; a request resolves its caller to a principal and is re-checked at every read and write." "Python, FastAPI, Uvicorn" {
+    !include ../l3/api/components.dsl
+}
 
-        apiRouters = component "REST routers" "query · data · catalog · sync · admin · users · agents · memory · jobs · stack." "FastAPI"
-        apiWeb = component "Web pages" "Jinja over base_ds / base_page: chat, catalog, stack, /admin console." "Jinja2"
-        apiMcp = component "MCP server" "Streamable HTTP and stdio. Foundation tools defined once, parity-tested against REST and CLI." "Python"
-        apiAuthProviders = component "Auth providers" "Google OIDC, Entra ID, magic link, password, Keboola OAuth." "Python"
-        apiPatResolver = component "PAT resolver" "Hash, expiry, revocation and IP audit for user and agent tokens." "Python"
-        apiAccess = component "Access gates" "require_admin for app-level mutations; require_resource_access(type, id) for entity-scoped ones." "Python"
-        apiQuery = component "Query sandbox" "SELECT / WITH only; file and URL functions blocked; RBAC checked against every referenced view name." "Python, DuckDB"
-        apiRemoteEngines = component "Remote engines" "Picks the engine a statement needs and refuses one straddling two (remote_cross_engine_unsupported)." "Python"
-        apiPolicies = component "Access policies" "One SQL policy substituted for the table on every server-side read; rows filtered and columns masked per caller." "Python"
-        apiManifest = component "Manifest builder" "Per-user table list, md5 per table, optional signed URL — what agnes pull reads." "Python"
-        apiRepoFactory = component "Repositories factory" "*_repo() dispatches on the configured backend; callsites never instantiate a repository class." "Python"
-        apiAudit = component "Audit log" "Every action string cataloged in src/audit_events.py; every route declares its audit posture." "Python"
-        apiArtifacts = component "Artifacts API + reader host" "Main-origin /api/artifacts plus a second, host-routed router serving /p/{share_id} on artifacts.host under a sandboxed CSP." "FastAPI"
-    }
+gateway = container "role: gateway" "Live chat and agent sessions: one sandbox per conversation, the turn pump, streamed frames and the Slack and voice surfaces. ChatManager exists only where the role includes gateway." "Python, FastAPI, Uvicorn" {
+    !include ../l3/gateway/components.dsl
+}
 
-    gateway = container "role: gateway" "Chat and agent sessions: spawns a sandbox per conversation, pumps the turn, streams frames back, and brokers every call out." "Python, FastAPI, Uvicorn" {
+worker = container "role: worker" "Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, distribution mirror), the document path and content and analytics jobs. Runs inside the app service and, with only the extraction lane, as the extraction-worker service. Some api requests also rebuild a single source." "Python, FastAPI, Uvicorn" {
+    !include ../l3/worker/components.dsl
+}
 
-        gwChatManager = component "ChatManager" "Owns the session lifecycle — spawn, turn pump, idle reap, foreign-session takeover." "Python"
-        gwRouting = component "Routing lease" "chat:{id} names the one gateway holding a session's live sandbox; renewed on the idle-reaper heartbeat." "Python"
-        gwReplay = component "Replay + inbound streams" "Monotonic seq per outbound frame; a reconnect with ?last_seq= gets exactly the gap. Commands landing on a non-owning replica are forwarded." "Python"
-        gwProvider = component "Sandbox provider" "Docker, or the kai-agent engine. Staging materializes the caller's stack into the workspace before spawn." "Python"
-        gwBroker = component "Secret broker" "Ticket-gated egress for the sandbox. Keys stay server-side, the agent's model is pinned, token_budget_monthly returns 429 budget_exhausted." "Python"
-        gwPrincipal = component "AgentPrincipal" "Owner grants intersected with agent scope, bound live at every brokered request — never an audit-only verdict." "Python"
-        gwDelegation = component "Delegation" "Depth-1, one per turn. The delegate spawns under the ORIGINAL CALLER's identity, never either agent owner's." "Python"
-        gwArtifacts = component "Artifact harvest" "Files a turn produced come back into the chat, scoped to the session that made them." "Python"
-        gwNotifications = component "Notifications WS" "/api/notifications/ws, gateway-only, riding the notify:{user} coordination channel." "Python"
-    }
+scheduler = container "Scheduler" "No database of its own: calls /api/admin/run-* and other REST endpoints on offset cadences with a bearer token over the compose network, reads its rows from the instance.yaml overlay and keeps only its last-run timestamps on the data disk." "Python" {
+    tags "Infrastructure"
+}
 
-    worker = container "role: worker" "Durable jobs with lease and heartbeat. Owns the analytics rebuild and the document pipeline — the only writer to the analytics plane." "Python, FastAPI, Uvicorn" {
+migrate = container "Schema migrator" "One-shot container of the Postgres overlay that runs alembic upgrade head before the app and scheduler start." "Alembic" {
+    tags "Infrastructure"
+}
 
-        wkRuntime = component "Job runtime" "Registry, lease and heartbeat, idempotency_key dedup, expired-lease reaping. Heavy lane (1) and light lane (2)." "Python"
-        wkConnectors = component "Connectors" "keboola · bigquery · databricks · snowflake · jira · sharepoint · local upload. Each writes the same extract.duckdb contract and nothing else does." "Python"
-        wkOrchestrator = component "SyncOrchestrator" "Scans the extracts tree, validates every identifier, ATTACHes each source and rebuilds master views under rebuild_mutex()." "Python, DuckDB"
-        wkCrawler = component "Document crawler" "Per-drive Graph delta with persisted links, mid-crawl token refresh, kill-safe incremental state." "Python"
-        wkConvert = component "Document conversion" "Office via markitdown, PDF via pypdfium2 with structure reconstruction; degrades per page rather than emitting a wrong table." "Python"
-        wkAnonymize = component "Anonymization" "Per-instance HMAC pseudonyms with alias unification. An anonymize-marked document that cannot be anonymized is skipped, never ingested raw." "Python"
-        wkFacts = component "Fact extraction" "Each document read once behind the untrusted-data fence; quotes verbatim-checked with one corrective retry." "Python, LLM"
-        wkMirror = component "Distribution mirror" "Uploads changed parquet to the object store; never moves or rewrites the extracts tree." "Python"
-        wkMaintenance = component "DuckLake maintenance" "merge_adjacent_files, expire_snapshots, cleanup_old_files, catalog VACUUM — mutually exclusive with a rebuild." "Python"
-        wkArtifactsGc = component "Artifacts GC" "Drains the blob-deletion outbox, expires reserved uploads past their grace period, and reconciles the bucket against metadata." "Python"
-        wkArtifactsRefresh = component "Artifacts live-data refresh" "artifacts-refresh: runs a shared-mode artifact's queries.json under its backing service account and stores one fenced snapshot per query." "Python"
-        wkArtifactsWebhook = component "Artifacts webhook delivery" "artifact-webhook-deliver: HMAC-SHA256-signed artifact.changed notifications, same SSRF-hardened transport as agent webhooks." "Python"
-    }
+stateApplier = container "DB backend state applier" "Host systemd timer, every 30 s, shipped in the image under scripts/ops: brings the Postgres side-car up or down to match the target flag and, for a backend-switch job an admin queued, stops the app, runs scripts.db_state_migrator in a one-off container (Alembic upgrade, backup, copy, row-count verify, instance.yaml flip) and recreates app and scheduler." "bash, systemd" {
+    tags "Infrastructure"
+}
 
-    scheduler = container "Scheduler" "Holds no state of its own. Calls REST on offset cadences with a shared secret." "Python" {
-        tags "Infrastructure"
-    }
+dataMigrate = container "DuckDB-to-Postgres copy" "One-shot container of the Postgres overlay that runs after the schema migrator on every boot: copies the frozen DuckDB app state into Postgres once, records a completion marker next to system.duckdb, and exits cleanly when there is no DuckDB file." "Python" {
+    tags "Infrastructure"
+}
 
-    appsRunner = container "apps-runner" "The only process holding the Docker socket. Image allowlist, fixed mounts, no registry access, no RBAC of its own." "Python" {
-        tags "Infrastructure"
-    }
+oneShotExtract = container "One-shot extract" "Operator-run container behind the compose extract profile (docker compose --profile extract run extract): runs the Keboola extractor's standalone entry point over the registered keboola rows, then one SyncOrchestrator rebuild, outside the job queue." "Python" {
+    tags "Infrastructure"
+}
 
-    egressProxy = container "egress-proxy" "Fail-closed CONNECT allowlist. The sandbox network has no other route out, so the proxy is the policy layer." "Python" {
-        tags "Infrastructure"
-    }
+appsRunner = container "apps-runner" "The only container with the Docker socket mounted (host-side tooling such as the state applier drives Docker from the host): creates, wakes, sleeps and removes chat sandboxes and data-app containers under an image allowlist, and serves the E2B-compatible sandbox gateway for kai-agent. Data-app containers get fixed mounts (their config directory and a cache volume); chat-sandbox mounts are chosen by the gateway per spawn and limited only by a deny-prefix list and a mount cap. No RBAC of its own: it trusts the shared X-Runner-Token on /apps and /sandboxes and the X-API-KEY gateway key on /e2b." "Python" {
+    tags "Infrastructure"
+}
 
-    surfaceBots = container "Surface bots" "Slack Socket Mode, Telegram long-poll, Teams. One leader lease per workspace." "Python" {
-        tags "Infrastructure"
-    }
+egressProxy = container "egress-proxy" "Fail-closed CONNECT allowlist for docker-provider chat sandboxes in allowlist egress mode; refuses private and loopback ranges, and the sandbox reaches Agnes itself directly." "Python" {
+    tags "Infrastructure"
+}
 
-    sandbox = container "Chat sandbox" "One per chat or agent session. The caller's stack materialized — skills, data, CLAUDE.md, notebook. No host filesystem, no network route except the egress proxy." "Docker" {
-        tags "Ephemeral"
-    }
+dataAppsEgressProxy = container "dataapps-egress-proxy" "A second instance of the egress-proxy image on the data-apps network: any public host, private ranges and metadata endpoints refused, fail-closed when down." "Python" {
+    tags "Infrastructure"
+}
 
-    dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static SPA running next to the data. RBAC-gated ingress, wake on request, idle sleep." "Docker" {
-        tags "Ephemeral"
-    }
+telegramBot = container "Telegram bot" "Long-poll bot under one telegram-poll lease: verification codes, /status and notification dispatch. It relays no chat." "Python" {
+    tags "Infrastructure"
+}
 
-    coordination = container "Coordination backend" "Leases, pub/sub, TTL keys and counters behind one contract with two implementations. Redis is what makes a role split and multi-replica chat possible." "Redis, or in-process" {
-        tags "Infrastructure"
-    }
+sandbox = container "Chat sandbox" "One per chat or agent session with the caller's stack materialized (skills, data, CLAUDE.md, memory), holding no model credential: model calls go through the broker. Under the docker provider it runs the in-sandbox runner and relay on an internal network: no egress in docker_egress_mode none (the default), egress only through the egress proxy in allowlist mode, unrestricted in open mode. Under the default kai-agent provider the engine drives it on a non-internal network or as an E2B microVM, with direct internet egress." "Docker" {
+    tags "Ephemeral"
+}
 
-    appState = container "App state" "users · groups · grants · table_registry · jobs · chat · knowledge · semantic models · agents · tokens · audit_log. Postgres is required for any role split." "PostgreSQL | DuckDB" {
-        tags "Datastore"
-    }
+kaiAgent = container "kai-agent engine" "External turn engine deployed next to Agnes and the default chat provider: its own agent loop and conversation store, calling back into Agnes with scoped tickets. services/kai_engine_stub is a development stand-in." "Node.js, external image" {
+    tags "Infrastructure"
+}
 
-    extracts = container "Extracts tree" "/data/extracts/<source>/extract.duckdb plus data/*.parquet. The distribution artifact AND the rollback truth for both analytics backends." "Filesystem" {
-        tags "Datastore"
-    }
+dataApp = container "Hosted data app" "Analyst-authored Flask, Dash or static app next to the data, reached only through the api's RBAC-checked /apps/<slug> proxy; wakes on request and sleeps when idle. Its only route out is its egress proxy." "Docker" {
+    tags "Ephemeral"
+}
 
-    analytics = container "Analytics plane" "legacy: rebuild a temp file and swap it in atomically. ducklake: catalog in Postgres, per-source copy-ingest, readers hold one attach and get MVCC snapshots." "DuckDB | DuckLake" {
-        tags "Datastore"
-    }
+coordination = container "Coordination backend" "Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis and in-process implementations; Redis is what makes a role split and multi-replica chat possible. Job leases are not here: they live in the jobs table." "Redis | in-process" {
+    tags "Infrastructure"
+}
+
+appState = container "App state" "Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, agents, tokens, artifacts and audit_log. Postgres is required for any role split; the DuckDB backend is frozen." "PostgreSQL | DuckDB" {
+    tags "Datastore"
+}
+
+extracts = container "Extracts tree" "/data/extracts/<source>/extract.duckdb plus data/*.parquet: the distribution artifact and the rollback truth for both analytics backends. Written by the worker's connectors and by a few api requests (Jira webhook, collections ingest, MCP source materialization, data-app tables)." "Filesystem" {
+    tags "Datastore"
+}
+
+analytics = container "Analytics plane" "legacy: a file rebuilt and swapped in atomically; ducklake: catalog in Postgres (required for any role split; a single process may fall back to a DuckDB-file catalog), per-source copy-ingest, readers hold one attach and get MVCC snapshots." "DuckDB | DuckLake" {
+    tags "Datastore"
+}
+
+stateDisk = container "Instance data disk" "DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, chat workspaces, uploaded sessions and CLAUDE.local.md, marketplace clones, Store entities, collection files, packaged knowledge and data-app repositories." "Filesystem" {
+    tags "Datastore"
+}

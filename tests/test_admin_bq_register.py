@@ -1333,7 +1333,7 @@ class TestBigQueryInitExtractLockSerialization:
         inside = {"current": 0, "peak": 0}
         lock = threading.Lock()
 
-        def fake_locked(output_dir, project_id, table_configs):
+        def fake_locked(output_dir, project_id, table_configs, billing_project):
             with lock:
                 inside["current"] += 1
                 inside["peak"] = max(inside["peak"], inside["current"])

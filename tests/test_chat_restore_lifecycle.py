@@ -682,6 +682,28 @@ class TestUserMessageIdempotency:
 
         asyncio.run(_run())
 
+    def test_a_duplicate_id_does_not_consume_the_senders_quota(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from app.chat import manager as mgr_mod
+
+        mgr = _make_manager(tmp_path)
+
+        async def _refuse(*args, **kwargs):
+            raise AssertionError("a duplicate must not be charged against the sender limits")
+
+        monkeypatch.setattr(mgr_mod, "enforce_sender_limits", _refuse)
+        monkeypatch.setattr(mgr, "_enforce_sender_limits", _refuse)
+
+        async def _run():
+            s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+            mgr._repo.get_message_by_client_msg_id = lambda session_id, client_msg_id: SimpleNamespace(id="msg-x")
+            await mgr_mod.produce_inbound_user_message(mgr._repo, mgr._config, s.id, "again", client_msg_id="submit-1")
+            await mgr.send_user_message(s.id, "again", client_msg_id="submit-1")
+            assert [m for m in mgr._repo.list_messages(s.id) if m.role == "user"] == []
+
+        asyncio.run(_run())
+
     def test_the_thin_producer_marks_a_publish_failure_that_came_after_its_persist(self, tmp_path):
         """Devin Review on #2701: a cross-gateway publish that fails AFTER the
         row was written must not read as "nothing was saved" — the client
@@ -920,7 +942,7 @@ class TestDeepLinkRestoreIsNotSilent:
     def test_a_restore_keeps_the_session_param(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "if (!restoring) _syncSessionUrl(_sessionHasTurns ? chatId : null);" in body
@@ -928,7 +950,7 @@ class TestDeepLinkRestoreIsNotSilent:
     def test_a_failed_restore_renders_an_error_instead_of_a_new_chat(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "if (restoring && !hydrated.ok) {" in body
@@ -943,7 +965,7 @@ class TestDeepLinkRestoreIsNotSilent:
         every count."""
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         ticket_catch = body[body.index("const t = await api(`/api/chat/sessions/${chatId}/ticket`") :]
@@ -1083,7 +1105,7 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_every_await_in_open_session_is_followed_by_a_generation_check(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "const openGen = ++_openGeneration;" in body
@@ -1094,7 +1116,7 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_the_socket_is_claimed_only_by_the_newest_open(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         ws_claim = body.index("ws = new WebSocket(")
@@ -1144,7 +1166,7 @@ class TestReattachShowsThatSomethingIsRunning:
     def test_ticket_flag_paints_the_working_state_before_the_socket(self):
         body = _slice(
             _chat_js(),
-            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null } = {}) {",
+            "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
         assert "turnInFlight = !!(t && t.turn_in_flight);" in body
