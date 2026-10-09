@@ -233,6 +233,7 @@ def render_inbox_row(kind: str, payload: dict[str, Any] | None) -> tuple[str, st
     wallet = "Agent Wallet"
     if kind in ACCESS_NOTICE_KINDS:
         name = _merchant_name(payload)
+        ref = f"#{str(payload['access_id'])[:8]}" if payload.get("access_id") else None
         paid = f"{_usd(payload, 'amount_atomic')} USD"
         rows = {
             "access.delivery_unrecoverable": row_body("Paid, not delivered", paid),
@@ -242,7 +243,7 @@ def render_inbox_row(kind: str, payload: dict[str, Any] | None) -> tuple[str, st
             "access.expired": "Expired",
             "access.low_balance": row_body("Balance low", f"{_usd(payload, 'balance_atomic')} USD left"),
         }
-        return name, rows[kind]
+        return name, row_body(rows[kind], ref)
     if kind == "purchase.unresolved":
         return _payee_name(payload), row_body("Purchase unresolved", f"{_usd(payload, 'amount_atomic')} USD")
     if kind == "purchase.canceled":
@@ -255,6 +256,8 @@ def render_inbox_row(kind: str, payload: dict[str, Any] | None) -> tuple[str, st
         return wallet, row_body(
             "Balance low", f"{_usd(payload, 'balance_atomic')} of {_usd(payload, 'threshold_atomic')} USD"
         )
+    if kind == "wallet.balance_shortfall":
+        return wallet, row_body("Balance shortfall", f"{_usd(payload, 'shortfall_atomic')} USD")
     if kind == "wallet.scan_halted":
         return wallet, "Reconciliation halted"
     if kind == "wallet.rpc_mismatch":

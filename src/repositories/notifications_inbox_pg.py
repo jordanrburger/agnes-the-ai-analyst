@@ -265,9 +265,6 @@ class NotificationsInboxPgRepository:
             )
 
     def counts(self, user_id: str, needs_you_kinds: Sequence[str]) -> dict[str, int]:
-        # A backlog row ("N ... from before the Inbox") stands for N waiting items,
-        # so it weighs N here; every other row weighs 1. This keeps the tab, the
-        # bell and the section heading on the same number.
         weight = (
             "CASE WHEN kind = 'admin_queue' AND target_type = 'admin_queue' AND event_key = 'admin_queue:' || target_id "
             "THEN GREATEST(1, (SELECT count(*) FROM admin_queue_backlog b WHERE b.queue_key = notifications.target_id)) "

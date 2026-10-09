@@ -18,10 +18,6 @@ import type {
   SuggestionStatus,
 } from '../../../features/studio-suggestions/types'
 
-// Built and tested but not yet flipped (web/spa-routes.json keeps this path
-// `spa: false`; the Jinja twin — app/web/templates/admin_studio_suggestions.html
-// — still serves production). Legacy strings ported verbatim from
-// app/web/static/js/studio_suggestions.js and the template's own copy.
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
 

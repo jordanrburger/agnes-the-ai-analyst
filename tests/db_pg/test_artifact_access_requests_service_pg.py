@@ -693,3 +693,16 @@ def test_the_periodic_sweep_leaves_a_live_request_open(env):
     row, _ = svc.create_request(env["sid"], _user("req1"), "")
     assert svc.reconcile_open_notices() == 0
     assert _owner_notice(row["id"])["resolved_at"] is None
+
+
+def test_open_notice_listing_pages_past_earlier_live_requests(env):
+    from src.repositories import artifact_access_requests_repo
+
+    svc.create_request(env["sid"], _user("req1"), "")
+    svc.create_request(env["sid"], _user("req2"), "")
+    repo = artifact_access_requests_repo()
+    first = repo.with_open_notice(limit=1)
+    assert len(first) == 1
+    second = repo.with_open_notice(limit=1, after=(first[0]["created_at"], first[0]["id"]))
+    assert len(second) == 1 and second[0]["id"] != first[0]["id"]
+    assert repo.with_open_notice(limit=1, after=(second[0]["created_at"], second[0]["id"])) == []
