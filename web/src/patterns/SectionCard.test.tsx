@@ -62,10 +62,24 @@ describe('SectionCard', () => {
     )
     const toggle = screen.getByRole('button', { name: 'Advanced' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByText('Body')).not.toBeInTheDocument()
+    expect(screen.getByText('Body')).not.toBeVisible()
     await userEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByText('Body')).toBeInTheDocument()
+    expect(screen.getByText('Body')).toBeVisible()
+  })
+
+  it('keeps unsaved input while a collapsible section is folded', async () => {
+    render(
+      <SectionCard id="advanced" title="Advanced" collapsible="open">
+        <input aria-label="Name" />
+      </SectionCard>,
+    )
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'draft')
+    const toggle = screen.getByRole('button', { name: 'Advanced' })
+    await userEvent.click(toggle)
+    expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('draft')
   })
 
   it('starts an open collapsible section unfolded', () => {

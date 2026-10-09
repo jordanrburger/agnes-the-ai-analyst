@@ -1,6 +1,6 @@
 import { Card, Collapsible } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 
 export interface SectionCardProps {
   id: string
@@ -23,6 +23,7 @@ export function SectionCard({
   collapsible,
   children,
 }: SectionCardProps) {
+  const [open, setOpen] = useState(collapsible === 'open')
   const heading = collapsible ? (
     <Card.Title>
       <Collapsible.Trigger className="pattern-section__toggle">
@@ -57,9 +58,11 @@ export function SectionCard({
   return (
     <Card bordered padding="none" id={id} className="pattern-section" data-tone={tone}>
       {collapsible ? (
-        <Collapsible defaultOpen={collapsible === 'open'} className="pattern-section__collapsible">
+        <Collapsible open={open} onOpenChange={setOpen} className="pattern-section__collapsible">
           {header}
-          <Collapsible.Content>{body}</Collapsible.Content>
+          <Collapsible.Content forceMount hidden={!open}>
+            {body}
+          </Collapsible.Content>
         </Collapsible>
       ) : (
         <>
