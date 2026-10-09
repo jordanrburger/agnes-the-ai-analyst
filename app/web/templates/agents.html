@@ -5731,9 +5731,22 @@
       /* Wait for the deferred component scripts (agent mark, Share dialog):
          they run before DOMContentLoaded, and a card rendered before then
          would fall back to the robot glyph and never re-render. */
-      var go = function () { if (!routeFromQuery()) renderList(); };
-      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go);
-      else go();
+      var started = false;
+      var go = function () {
+        if (started) return;
+        started = true;
+        if (!routeFromQuery()) renderList();
+      };
+      /* `interactive` is not "deferred scripts have run": render once
+         `window.agentMark` exists, else on DOMContentLoaded / load, whichever
+         comes first with it defined. Last resort at `load`: render anyway. */
+      var tryGo = function () { if (window.agentMark) go(); };
+      if (window.agentMark) go();
+      else {
+        document.addEventListener('DOMContentLoaded', tryGo, { once: true });
+        window.addEventListener('load', go, { once: true });
+        if (document.readyState === 'complete') go();
+      }
     });
 
   AgnesVoiceCall.restore();
