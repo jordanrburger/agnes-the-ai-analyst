@@ -208,7 +208,7 @@ const lowPreview = () =>
     ],
     severity: 'low',
     severity_reasons: [],
-    why: 'Nothing changes',
+    why: 'Gets the agent · nothing new',
     flags: [],
     summary: {
       ...SUMMARY,
@@ -298,7 +298,7 @@ function freshInventory() {
           member_count: 4,
           severity: 'low',
           severity_reasons: [],
-          why: 'Nothing changes',
+          why: 'Gets the agent · nothing new',
           new_count: 0,
           total_count: 2,
           memory_count: 0,
@@ -520,7 +520,7 @@ describe('Requests list', () => {
     expect(within(everyone).getByText('1 day')).toBeInTheDocument()
     expect(within(pricing).getByText('Changes Tracker as Dana · 2 new')).toBeInTheDocument()
     expect(within(finance).getByText('3 days')).toHaveClass('tw:text-warning')
-    expect(within(sales).getByText('Nothing changes')).toBeInTheDocument()
+    expect(within(sales).getByText('Gets the agent · nothing new')).toBeInTheDocument()
     expect(within(ops).getByText('Owner deactivated. Decline it.')).toBeInTheDocument()
     expect(within(ops).getByText('<1 h')).toBeInTheDocument()
     // No chips, no draft or asker tags.
