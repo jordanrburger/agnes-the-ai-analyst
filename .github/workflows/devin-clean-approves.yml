@@ -229,7 +229,7 @@ jobs:
                        | sort_by(.updated_at) | last // {} | if .state == "success" then .updated_at else "" end' || true)
             age=0
             if [ -n "$analysed_at" ]; then age=$(( $(date -u +%s) - $(date -u -d "$analysed_at" +%s) )); fi
-            if [ -z "$analysed_at" ] || [ "$age" -lt 120 ]; then
+            if [ -z "$analysed_at" ] || ! [ "$age" -ge 120 ]; then
               ours_commit=$(printf '%s\n' "$reviews" | jq -rs --arg id "$ours" '[.[] | select((.id | tostring) == $id) | .commit_id] | last // ""')
               if [ -n "$ours" ] && { [ "$ours_commit" != "$head" ] || printf '%s' "$verdict" | grep -Eq "$issues_re"; }; then
                 gh api -X PUT "repos/$REPO/pulls/$n/reviews/$ours/dismissals" \
