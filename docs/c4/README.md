@@ -93,7 +93,7 @@ docker run -it --rm -p 8080:8080 \
 
 `scripts/c4.py` reads the subset this model uses, one statement per line, and
 fails with file and line on anything else: `workspace`, `model`, `views`,
-`styles` (skipped), `properties`, `!include`, `!impliedRelationships`, `person`,
+`styles` (skipped), `properties`, `!include`, `!impliedRelationships false`, `person`,
 `softwareSystem`, `container`, `component` (always with an identifier of
 letters, digits, `_` and `-`), `group` (not nested), `tags`, relationships
 `a -> b "label" "technology"`, and `systemContext`, `container` and `component`

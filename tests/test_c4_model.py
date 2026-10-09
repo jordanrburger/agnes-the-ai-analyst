@@ -124,6 +124,12 @@ def test_an_unknown_auto_layout_direction_fails(toy: Path) -> None:
     assert_check_fails(toy, "autoLayout [tb|bt|lr|rl]")
 
 
+@pytest.mark.parametrize("argument", ["flase", "true", "", "false extra"])
+def test_implied_relationships_must_be_turned_off(toy: Path, argument: str) -> None:
+    write_model(toy, toy_model().replace("    model {\n", f"    model {{\n        !impliedRelationships {argument}\n"))
+    assert_check_fails(toy, "'!impliedRelationships false' is the only supported form")
+
+
 def rendered_text(markdown: str) -> str:
     return html.unescape(re.sub(r"<[^>]+>", "", MarkdownIt("commonmark").render(markdown)))
 

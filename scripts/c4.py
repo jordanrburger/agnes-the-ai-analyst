@@ -257,7 +257,8 @@ class Parser:
         if keyword == "!include" and not opens:
             self.include(tokens, location)
         elif keyword == "!impliedRelationships" and context == "model" and not opens:
-            return
+            if [value.lower() for _, value in tokens[1:]] != ["false"]:
+                raise DslError(f"{location}: '!impliedRelationships false' is the only supported form")
         elif keyword == "tags" and context == "element" and not opens:
             element = self.workspace.elements[self.stack[-1][1]]
             element.tags.extend(split_tags(self.strings(tokens[1:], location)))
