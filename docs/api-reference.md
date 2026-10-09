@@ -6829,8 +6829,9 @@ requires_postgres_backend` on DuckDB). Errors are `{"error": ...}`.
 
 `POST /api/me/phone-numbers` with `{"number": "+<country><number>"}` → `202
 {challenge_id, expires_at}`: Agnes calls the number from
-`voice.enrolment_from_number` and reads a six-digit code three times, slowly (the code is
-never returned). `400 invalid_phone_number`, `409 number_taken` (verified to
+`voice.enrolment_from_number` and reads a six-digit code three times, slowly, in
+the person's preferred language (`/api/me/preferences/language`, English when
+unset; the code is never returned). `400 invalid_phone_number`, `409 number_taken` (verified to
 someone else), `429 enrolment_rate_limited` (three calls a day), `502
 enrolment_call_failed`, `503 voice_enrolment_not_configured` (no from-number),
 `503 voice_not_configured` (voice off or no Twilio credentials).
@@ -6870,6 +6871,24 @@ surface in this release; the page is `/me/profile`.
 - /api/me/phone-calls
 - /api/me/phone-calls/{call_id}/report
 - /api/me/phone-pin
+
+### `/api/me/preferences/language` — Preferred language
+
+The language a person wants to hear: it sets the language of the phone-number
+verification call and, unless the agent's owner pinned a language for the
+agent, of voice calls with agents (ahead of the browser language and the
+`+420` heuristic). Session token or user PAT, own value only. Postgres-only
+(`501 requires_postgres_backend` on DuckDB).
+
+`GET /api/me/preferences/language` → `200 {"language": "cs" | "en" | null}`
+(`null` = not set).
+
+`PUT /api/me/preferences/language` with `{"language": "cs" | "en" | null}` →
+`200 {"language": ...}`; `null` clears it. Any other value → `422`. Audit
+action `user.language.update` carries the new value. No CLI or MCP surface;
+the page is `/me/profile`.
+
+- /api/me/preferences/language
 
 ### `/api/memory` — Corporate memory (knowledge base)
 

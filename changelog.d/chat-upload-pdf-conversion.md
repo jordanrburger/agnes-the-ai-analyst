@@ -4,4 +4,4 @@
 - The `features.chat_pdf_conversion` switch (on by default) and `chat.pdf_conversion` in `/admin/server-config` (`max_input_bytes`, `timeout_s`, `max_output_bytes`, `max_pending_per_user`), read on every call. Each conversion writes a `chat_upload.pdf_conversion` audit row.
 
 ### Internal
-- New Postgres-only table `chat_upload_conversions` (Alembic revision `0240_chat_upload_conversions`) and worker job `chat-upload-pdf-convert` on the light lane.
+- New Postgres-only table `chat_upload_conversions` (Alembic revision `0241_chat_upload_conversions`) and worker job `chat-upload-pdf-convert` on the light lane.

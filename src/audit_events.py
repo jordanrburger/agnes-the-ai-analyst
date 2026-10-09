@@ -704,6 +704,11 @@ CATALOG: dict[str, AuditEvent] = {
         "phone.number.delete", "mutation", "A user removed one of their registered phone numbers."
     ),
     "phone.number.read": AuditEvent("phone.number.read", "read", "A user listed their registered phone numbers."),
+    "user.language.update": AuditEvent(
+        "user.language.update",
+        "mutation",
+        "A user set or cleared their preferred language for phone-number verification and voice calls.",
+    ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
         "mutation",
