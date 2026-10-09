@@ -5471,6 +5471,24 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
 }
 .cloud-chat-approval-details summary { cursor: pointer; }
 .cloud-chat-approval-details .cloud-chat-approval-cmd { margin-top: var(--space-1); }
+/* Behind the disclosure the raw arguments wrap: one long JSON value (a URL,
+   a document body) otherwise turns the card into a sideways scroll. */
+.cloud-chat-approval-details .cloud-chat-approval-cmd code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* An approval's header is a sentence-length headline, not a short tool
+   label: it wraps inside the card, and so does the status line beside it
+   (a tool step keeps the one-line, ellipsised form). */
+.cloud-chat-approval .cloud-chat-tool-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cloud-chat-approval .cloud-chat-tool-summary {
+  white-space: normal;
+  overflow: visible;
+}
 
 /* A plan card shows rendered Markdown, not a shell one-liner, so it gets
    prose styling and a scroll box rather than the dark <pre> above: a plan

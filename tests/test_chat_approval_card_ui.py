@@ -1326,3 +1326,23 @@ document.createElement = function (t) { const n = _make(t); Object.definePropert
 
 def test_builder_css_styles_the_details_disclosure():
     assert ".ag-appr-details {" in _read(BUILDER_CSS)
+
+
+def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
+    """A title, email, address or document line with no spaces must wrap
+    inside the card on every surface, never run past its edge (TEAG-374:
+    measured with stress values at 760/560/360 px in the card gallery)."""
+    preview = _read(PREVIEW_CSS)
+    root = preview[preview.index(".cloud-chat-approval-preview {") :]
+    root = root[: root.index("}")]
+    assert "overflow-wrap: anywhere" in root and "min-width: 0" in root
+    assert ".cloud-chat-approval-preview-body :is(code, pre)" in preview
+    chat = _read(CHAT_CSS)
+    for rule in (
+        ".cloud-chat-approval .cloud-chat-tool-name {",
+        ".cloud-chat-approval .cloud-chat-tool-summary {",
+        ".cloud-chat-approval-details .cloud-chat-approval-cmd code {",
+    ):
+        block = chat[chat.index(rule) :]
+        block = block[: block.index("}")]
+        assert "overflow-wrap: anywhere" in block or "white-space: normal" in block, rule
