@@ -132,12 +132,12 @@ def test_pypdf_is_a_core_dependency(tmp_path, caplog):
 def test_an_oversized_docx_is_refused_with_a_pdf_hint(tmp_path):
     import zipfile
 
-    from src.ingest.convert import MAX_OOXML_MARKUP_BYTES
+    from src.ingest.convert import _OOXML_MAX_MARKUP_BYTES
     from src.ingest.text_extract import UnsupportedDocument, extract_text
 
     bomb = tmp_path / "bomb.docx"
     with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as package:
-        package.writestr("word/document.xml", b"a" * (MAX_OOXML_MARKUP_BYTES + 1))
+        package.writestr("word/document.xml", b"a" * (_OOXML_MAX_MARKUP_BYTES + 1))
 
     with pytest.raises(UnsupportedDocument) as raised:
         extract_text(str(bomb))
