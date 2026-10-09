@@ -395,23 +395,23 @@ def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False
     src = _src()
     known = ""
     if unresolved:
-        known = "_agentReach.set('s1', %s);" % json.dumps({"unresolved": True, "gen": 0, "at": unresolved})
+        known = "_sharedAgentReach.set('s1', %s);" % json.dumps({"unresolved": True, "gen": 0, "at": unresolved})
     elif open_ended is not None:
         reach = {"dataOpen": open_ended, "otherOpen": other_open, "nothing": empty, "gen": 0}
-        known = "_agentReach.set('s1', %s);" % json.dumps(reach)
+        known = "_sharedAgentReach.set('s1', %s);" % json.dumps(reach)
     script = "\n".join(
         [
             _FAKE_DOM,
             "const _selectedAgent = () => null;",
             "const fetch = () => new Promise(() => {});",
-            "const _agentReach = new Map(), _agentReachPending = new Set(); let _agentReachGen = 0;",
+            "const _sharedAgentReach = new Map(), _sharedAgentReachPending = new Set(); let _sharedAgentReachGen = 0;",
             known,
             _slice(src, "function _agentOwnership(a) {"),
             _slice(src, "function _sharedOwnerName(a) {"),
             _slice(src, "function _paintTrustLine(host, agent) {"),
             "const host = mkEl('p'); host.hidden = true;",
             "_paintTrustLine(host, %s);" % json.dumps(agent),
-            "console.log(JSON.stringify({hidden: host.hidden, text: text(host), refetching: _agentReachPending.has('s1')}));",
+            "console.log(JSON.stringify({hidden: host.hidden, text: text(host), refetching: _sharedAgentReachPending.has('s1')}));",
         ]
     )
     return _run(script)
@@ -455,7 +455,7 @@ class TestTrustLine:
         start = src.index("function _paintTrustLine(host, agent) {")
         body = src[start : src.index("if (!reach || reach.unresolved)", start)]
         assert "if (retryUnresolved) reach.at = Date.now();" in body
-        assert body.index("reach.at = Date.now()") < body.index("_agentReachPending.add(agent.id)")
+        assert body.index("reach.at = Date.now()") < body.index("_sharedAgentReachPending.add(agent.id)")
 
     def test_deactivated_owner_says_paused(self):
         agent = _shared("s1", "Pipeline digest", ownership={"owner_active": False})
