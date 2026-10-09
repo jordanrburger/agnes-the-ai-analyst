@@ -629,6 +629,7 @@ git commit -m "feat(memory): memory check tables and the drafted/evaluating prop
     - `close_evaluation(evaluation_id: str, *, status: str, reason: str, baseline_rate: float | None, candidate_rate: float | None, cost_usd: float, conn: Connection | None = None) -> bool` (only from `running`; it clears the lease)
     - `stale_evaluations(*, started_before: datetime) -> list[dict]`: `running`, started before the cutoff, **and** with a free or expired lease, so an evaluation someone is still working on is never swept
     - `latest_evaluation(proposal_id: str) -> dict | None`
+    - `evaluation_count(proposal_id: str) -> int`
   - **Runs:**
     - `ensure_run(*, evaluation_id: str, check_id: str, arm: str, role: str, overlay: list[str] | None) -> dict`
     - `runs_for_evaluation(evaluation_id: str) -> list[dict]`
@@ -3368,7 +3369,10 @@ This task gives it a body. The proposals it names are queued for checking ahead 
   - `{"status": "none", "proposal_ids": [], "skipped": [ids]}` when no named proposal is a memory proposal that is `drafted`, `unverified` or `verified`;
   - `{"status": "disabled", "reason": "corporate_memory_v2 disabled" | "requires the Postgres app-state backend" | "check budget is 0", "proposal_ids": [...]}`;
   - `{"status": "error", "reason": "enqueue_failed", "proposal_ids": [...]}`. The proposals still get checked by the next 10-minute tick.
-- Produces `enqueue_memory_checks(proposal_ids: Sequence[str]) -> dict | None` in `app/worker/kinds_memory_checks.py`. It calls `jobs_repo().enqueue("corporate-memory-check", {"proposal_ids": sorted_ids}, priority=CHECK_REQUEST_PRIORITY, max_attempts=job_max_attempts(KIND), idempotency_key=f"corporate-memory-check:{sha256(','.join(sorted_ids))[:16]}")` and returns the row. Two calls for the same ids while the first job is still queued or running return the same job (`deduped`).
+- Produces `enqueue_memory_checks(proposals: Sequence[Mapping]) -> dict | None` in `app/worker/kinds_memory_checks.py`. It calls `jobs_repo().enqueue("corporate-memory-check", {"proposal_ids": sorted_ids}, priority=CHECK_REQUEST_PRIORITY, max_attempts=job_max_attempts(KIND), idempotency_key=request_key(proposals))` and returns the row.
+- Produces `request_key(proposals: Sequence[Mapping]) -> str`, which hashes the sorted `f"{id}@{updated_at.isoformat()}"` pairs into `f"corporate-memory-check:{digest}"`. The key names a **request generation**, not just the ids:
+  - A second request for proposals still waiting in the same `drafted` state dedups against the queued or running job, which will claim them, so the two requests become one job.
+  - `requeue_for_evaluation` moves `updated_at`, so a proposal re-queued after a running job has already finished it gets a new key and a new job. It is never absorbed by a job that has already passed it.
 - Produces `CHECK_REQUEST_PRIORITY = 10`. This is above the scheduled tick's default `0`, so a worker claims a requested run first.
 - Changes `claim_for_evaluation(*, limit: int, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`, it claims only those: memory proposals in `drafted`, `FOR UPDATE SKIP LOCKED`.
 - Changes `run_checks(*, executor, extractor, deadline, catalog, owner=None, now=None, proposal_ids: Sequence[str] | None = None)`. With `proposal_ids`:
@@ -3379,7 +3383,17 @@ This task gives it a body. The proposals it names are queued for checking ahead 
 
 **What `request_memory_checks` does:**
 1. If `get_memory_config()` is `None`, return `disabled`. If `memory_checks_repo()` raises `RequiresPostgresBackend`, return `disabled`. If the config's `check_daily_budget_usd` is `0`, return `disabled`.
-2. Split the ids into **eligible** and **skipped**. Eligible means a memory proposal in `drafted`, or one in `unverified` or `verified` that `requeue_for_evaluation` moves back to `drafted`. An `unverified` proposal is re-queued only when its latest evaluation's reason is `budget_exhausted`, `error`, `stale` or `no_checks`, or when it has no evaluation at all. A proposal that was checked and found `no_lift` or `regression` is not re-run, because M5 calls this hook again on every new piece of evidence and the answer would not change. Everything else is skipped: `evaluating`, decided, `semantic_model`, unknown.
+2. Split the ids into **eligible** proposals (rows, re-read after any re-queue) and **skipped** ids. M5 calls this hook on every new piece of evidence, so a re-queue is allowed only when re-running can change the outcome, and only a bounded number of times:
+
+   | Proposal state | Re-queued when |
+   |---|---|
+   | `drafted` | already queued; always eligible |
+   | `unverified` or `verified` with no evaluation | always |
+   | latest evaluation `budget_exhausted` | only if `budget_left(config) > 0` **now**. While the day's budget is spent, new evidence changes nothing and the proposal is skipped. Each re-run spends real budget on real attempts, so retries are bounded by the budget itself. |
+   | latest evaluation `error`, `stale` or `no_checks` | only while `evaluation_count(proposal_id) < MAX_EVALUATIONS_PER_PROPOSAL` (2, Task 10). A proposal that keeps failing stops being re-run and waits for a person, who can still re-queue it explicitly (Task 12). |
+   | latest evaluation `no_lift`, `regression`, `audience_not_checkable` or `verified` | never; the inputs that decided it have not changed |
+   | `evaluating`, decided, `semantic_model`, unknown | never |
+
 3. If nothing is eligible, return `none`. Otherwise call `enqueue_memory_checks(eligible)` and return `queued` with the job id. If the enqueue raises, return `error`.
 
 The job then behaves like the tick, for those proposals only. `run_corporate_memory_checks(payload)` passes `payload.get("proposal_ids")` to `run_checks`. Any proposal the scheduled tick already claimed is skipped: `SKIP LOCKED` plus the `drafted` filter mean no proposal is ever evaluated twice at once. The budget, the overlay rules and the `unverified`-on-error rules are unchanged.
@@ -3403,17 +3417,18 @@ def ready(monkeypatch):
 
 
 def test_eligible_proposals_are_queued_in_one_prioritised_job(ready, monkeypatch):
-    monkeypatch.setattr(checks, "_eligible", lambda ids: (["prop_1", "prop_2"], ["prop_9"]))
+    rows = [{"id": "prop_1"}, {"id": "prop_2"}]
+    monkeypatch.setattr(checks, "_eligible", lambda ids, config: (rows, ["prop_9"]))
     queued = []
-    monkeypatch.setattr(checks, "_enqueue", lambda ids: queued.append(list(ids)) or {"id": "job_1"})
+    monkeypatch.setattr(checks, "_enqueue", lambda proposals: queued.append([p["id"] for p in proposals]) or {"id": "job_1"})
     out = checks.request_memory_checks(["prop_2", "prop_1", "prop_9"])
     assert out == {"status": "queued", "proposal_ids": ["prop_1", "prop_2"], "skipped": ["prop_9"], "job_id": "job_1"}
     assert queued == [["prop_1", "prop_2"]]
 
 
 def test_nothing_eligible_queues_nothing(ready, monkeypatch):
-    monkeypatch.setattr(checks, "_eligible", lambda ids: ([], list(ids)))
-    monkeypatch.setattr(checks, "_enqueue", lambda ids: pytest.fail("must not enqueue"))
+    monkeypatch.setattr(checks, "_eligible", lambda ids, config: ([], list(ids)))
+    monkeypatch.setattr(checks, "_enqueue", lambda proposals: pytest.fail("must not enqueue"))
     assert checks.request_memory_checks(["prop_9"])["status"] == "none"
 
 
@@ -3441,9 +3456,9 @@ def test_duckdb_is_disabled_not_an_error(monkeypatch):
 
 
 def test_a_failed_enqueue_never_raises(ready, monkeypatch):
-    monkeypatch.setattr(checks, "_eligible", lambda ids: (list(ids), []))
+    monkeypatch.setattr(checks, "_eligible", lambda ids, config: ([{"id": i} for i in ids], []))
 
-    def boom(ids):
+    def boom(proposals):
         raise RuntimeError("queue down")
 
     monkeypatch.setattr(checks, "_enqueue", boom)
@@ -3452,7 +3467,9 @@ def test_a_failed_enqueue_never_raises(ready, monkeypatch):
     }
 
 
-def test_the_job_is_prioritised_and_deduplicated(monkeypatch):
+def test_the_job_is_prioritised_and_keyed_by_request_generation(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
     from app.worker import kinds_memory_checks as mod
 
     seen = []
@@ -3460,16 +3477,21 @@ def test_the_job_is_prioritised_and_deduplicated(monkeypatch):
     class Jobs:
         def enqueue(self, kind, payload, **kw):
             seen.append((kind, payload, kw["priority"], kw["idempotency_key"]))
-            return {"id": "job_1", "deduped": len(seen) > 1}
+            return {"id": f"job_{len(seen)}", "deduped": False}
 
     monkeypatch.setattr(mod, "jobs_repo", lambda: Jobs())
-    mod.enqueue_memory_checks(["prop_2", "prop_1"])
-    mod.enqueue_memory_checks(["prop_1", "prop_2"])
+    t0 = datetime(2026, 10, 9, 12, tzinfo=UTC)
+    mod.enqueue_memory_checks([{"id": "prop_2", "updated_at": t0}, {"id": "prop_1", "updated_at": t0}])
+    mod.enqueue_memory_checks([{"id": "prop_1", "updated_at": t0}, {"id": "prop_2", "updated_at": t0}])
+    mod.enqueue_memory_checks([{"id": "prop_1", "updated_at": t0 + timedelta(minutes=3)}, {"id": "prop_2", "updated_at": t0}])
     assert seen[0][0] == "corporate-memory-check"
     assert seen[0][1] == {"proposal_ids": ["prop_1", "prop_2"]}
     assert seen[0][2] == mod.CHECK_REQUEST_PRIORITY > 0
     assert seen[0][3] == seen[1][3]
+    assert seen[2][3] != seen[0][3]
 ```
+
+The third call is the case review found on #3974. `prop_1` was re-queued (`updated_at` moved) after the job holding the first key had already finished it. It must get a new job, not be absorbed by the running one.
 
 Add to `tests/db_pg/test_improvement_proposal_states_pg.py`:
 
@@ -3484,7 +3506,10 @@ def test_a_targeted_claim_takes_only_the_named_proposals(proposals):
 
 Add `_eligible` tests against real rows to `tests/db_pg/test_memory_check_runner_pg.py`:
 - a `drafted` proposal is eligible;
-- an `unverified` proposal whose latest evaluation's reason is `budget_exhausted` is re-queued and eligible;
+- an `unverified` proposal whose latest evaluation's reason is `budget_exhausted` is re-queued and eligible while budget is left;
+- the same proposal is skipped, and stays `unverified`, when today's ledger already holds the whole budget (`test_new_evidence_does_not_reopen_a_proposal_while_the_budget_is_spent`);
+- an `unverified` proposal whose latest reason is `error` is re-queued after one evaluation, and skipped after two (`test_a_failing_proposal_stops_being_requeued`);
+- a requested job that finishes `prop_1` while still running other proposals, followed by a new request after `prop_1` is re-queued, yields a second job that evaluates `prop_1` (`test_a_request_after_the_job_passed_the_proposal_is_not_absorbed`);
 - an `unverified` proposal with reason `no_lift` is skipped;
 - `evaluating`, `applied` and `semantic_model` proposals are skipped.
 
@@ -3505,14 +3530,17 @@ Expected: FAIL.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.check_runner import MAX_EVALUATIONS_PER_PROPOSAL
 from src.repository_errors import RequiresPostgresBackend
 
 logger = logging.getLogger(__name__)
 
-REQUEUE_REASONS = frozenset({"budget_exhausted", "error", "stale", "no_checks"})
+BUDGET_REASON = "budget_exhausted"
+RETRY_REASONS = frozenset({"error", "stale", "no_checks"})
 
 
 def _require_postgres() -> None:
@@ -3521,11 +3549,22 @@ def _require_postgres() -> None:
     memory_checks_repo()
 
 
-def _eligible(proposal_ids: Sequence[str]) -> tuple[list[str], list[str]]:
+def _rerun_allowed(proposal_id: str, latest: Mapping | None, config: Mapping, checks) -> bool:
+    if latest is None:
+        return True
+    reason = latest.get("reason")
+    if reason == BUDGET_REASON:
+        return budget_left(config) > 0
+    if reason in RETRY_REASONS:
+        return checks.evaluation_count(proposal_id) < MAX_EVALUATIONS_PER_PROPOSAL
+    return False
+
+
+def _eligible(proposal_ids: Sequence[str], config: Mapping) -> tuple[list[dict], list[str]]:
     from src.repositories import improvement_proposals_repo, memory_checks_repo
 
     proposals, checks = improvement_proposals_repo(), memory_checks_repo()
-    eligible: list[str] = []
+    eligible: list[dict] = []
     skipped: list[str] = []
     for proposal_id in dict.fromkeys(proposal_ids):
         proposal = proposals.get(proposal_id)
@@ -3533,23 +3572,20 @@ def _eligible(proposal_ids: Sequence[str]) -> tuple[list[str], list[str]]:
         if proposal is None or (proposal.get("target_kind") or "memory") != "memory":
             skipped.append(proposal_id)
         elif status == "drafted":
-            eligible.append(proposal_id)
-        elif status in ("unverified", "verified"):
-            latest = checks.latest_evaluation(proposal_id)
-            rerun = latest is None or latest.get("reason") in REQUEUE_REASONS
-            if rerun and proposals.requeue_for_evaluation(proposal_id):
-                eligible.append(proposal_id)
-            else:
-                skipped.append(proposal_id)
+            eligible.append(proposal)
+        elif status in ("unverified", "verified") and _rerun_allowed(
+            proposal_id, checks.latest_evaluation(proposal_id), config, checks
+        ) and proposals.requeue_for_evaluation(proposal_id):
+            eligible.append(proposals.get(proposal_id))
         else:
             skipped.append(proposal_id)
-    return sorted(eligible), skipped
+    return sorted(eligible, key=lambda p: p["id"]), skipped
 
 
-def _enqueue(proposal_ids: Sequence[str]) -> dict | None:
+def _enqueue(proposals: Sequence[Mapping]) -> dict | None:
     from app.worker.kinds_memory_checks import enqueue_memory_checks
 
-    return enqueue_memory_checks(proposal_ids)
+    return enqueue_memory_checks(proposals)
 
 
 def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
@@ -3564,22 +3600,28 @@ def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
     if float(config.get("check_daily_budget_usd") or 0.0) <= 0:
         return {"status": "disabled", "reason": "check budget is 0", "proposal_ids": ids}
     try:
-        eligible, skipped = _eligible(ids)
+        eligible, skipped = _eligible(ids, config)
         if not eligible:
             return {"status": "none", "proposal_ids": [], "skipped": skipped}
         row = _enqueue(eligible)
     except Exception:
         logger.warning("memory checks: could not queue a requested run; the next tick picks it up", exc_info=True)
         return {"status": "error", "reason": "enqueue_failed", "proposal_ids": ids}
-    return {"status": "queued", "proposal_ids": eligible, "skipped": skipped, "job_id": (row or {}).get("id")}
+    return {
+        "status": "queued",
+        "proposal_ids": [p["id"] for p in eligible],
+        "skipped": skipped,
+        "job_id": (row or {}).get("id"),
+    }
 ```
 
-`verified` is in the eligible branch only so that a person's explicit re-queue route (Task 12) and this hook share one rule. In practice M5 never names a `verified` proposal, and `latest.reason == "verified"` is not in `REQUEUE_REASONS`, so a verified proposal is skipped.
+`verified` is in the re-queue branch only so that a person's explicit re-queue route (Task 12) and this hook read the same state. `_rerun_allowed` never returns True for a latest reason of `verified`, so the hook never re-runs a verified proposal. The person's route bypasses `_rerun_allowed`, since a person asking is the change in inputs.
 
 In `app/worker/kinds_memory_checks.py`:
 
 ```python
 import hashlib
+from collections.abc import Mapping, Sequence
 
 from app.worker.registry import job_max_attempts
 from src.repositories import jobs_repo
@@ -3588,15 +3630,18 @@ KIND = "corporate-memory-check"
 CHECK_REQUEST_PRIORITY = 10
 
 
-def enqueue_memory_checks(proposal_ids: Sequence[str]) -> dict | None:
-    ids = sorted(dict.fromkeys(proposal_ids))
-    digest = hashlib.sha256(",".join(ids).encode()).hexdigest()[:16]
+def request_key(proposals: Sequence[Mapping]) -> str:
+    generation = sorted(f"{p['id']}@{p['updated_at'].isoformat()}" for p in proposals)
+    return f"{KIND}:{hashlib.sha256(','.join(generation).encode()).hexdigest()[:16]}"
+
+
+def enqueue_memory_checks(proposals: Sequence[Mapping]) -> dict | None:
     return jobs_repo().enqueue(
         KIND,
-        {"proposal_ids": ids},
+        {"proposal_ids": sorted({p["id"] for p in proposals})},
         priority=CHECK_REQUEST_PRIORITY,
         max_attempts=job_max_attempts(KIND),
-        idempotency_key=f"{KIND}:{digest}",
+        idempotency_key=request_key(proposals),
     )
 ```
 
@@ -3754,7 +3799,7 @@ git commit -m "docs(memory): memory checks in the glossary, reference doc, C4 mo
   M4's attempts still run one after another. That is about 2 × k × (checks + regression checks) agent turns, so 12–24 turns, and several minutes even with the request at the front of the queue. Meeting five minutes reliably needs the follow-up to:
   - run a requested proposal's attempts concurrently on the chat loop (`asyncio.gather` over `ChatTurnExecutor`), bounded by a new `corporate_memory_v2.check_parallel_attempts` key;
   - lift or raise the chat per-user concurrency cap (`concurrency_cap`) for the check runner, which today would turn concurrent attempts into `concurrency_cap` errors;
-  - add a timing test with the recorded executor, plus the end-to-end criterion 9 test in M5 switched from `not_available` to a run check.
+  - add a deterministic concurrency test, with no wall-clock assertion (the repository bans them). The recorded executor blocks every attempt on a `threading.Barrier` sized `check_parallel_attempts`, so the test passes only if that many attempts are in flight at once. A second test, under an injected clock with a fixed per-turn duration, asserts the planned schedule fits the target. Also switch M5's end-to-end criterion 9 test from `not_available` to a run check.
 
   Until that lands, criterion 9's run check completes within one requested job, but not reliably within five minutes.
 - **Agent-scoped checks.** `memory_checks.agent_id` exists, matching the knowledge evaluation design, and is always `NULL`: checks run on the runner's default stack. Running a check as a specific agent profile (so its narrowing applies) can come with the general harness.
