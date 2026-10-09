@@ -7,6 +7,10 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.timeout(300)
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FROZEN_PATH = Path(__file__).with_name("test_value_ratchet_frozen.json")
 TEST_ROOTS = ("tests", "connectors")
@@ -75,9 +79,9 @@ def _names_in(node: ast.AST) -> set[str]:
     return {sub.id for sub in ast.walk(node) if isinstance(sub, ast.Name)}
 
 
-def _local_values(node: ast.AST) -> dict[str, list[ast.expr]]:
+def _local_values(node: ast.AST, walked: list[ast.AST] | None = None) -> dict[str, list[ast.expr]]:
     values: dict[str, list[ast.expr]] = defaultdict(list)
-    for sub in ast.walk(node):
+    for sub in ast.walk(node) if walked is None else walked:
         if isinstance(sub, ast.Assign):
             for target in sub.targets:
                 if isinstance(target, ast.Name):
@@ -85,6 +89,15 @@ def _local_values(node: ast.AST) -> dict[str, list[ast.expr]]:
         elif isinstance(sub, (ast.AnnAssign, ast.NamedExpr)) and isinstance(sub.target, ast.Name) and sub.value:
             values[sub.target.id].append(sub.value)
     return dict(values)
+
+
+def _imports_from(nodes: list[ast.stmt] | list[ast.AST]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                found[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return found
 
 
 def _analyses_syntax(call: ast.Call) -> bool:
@@ -95,22 +108,6 @@ def _analyses_syntax(call: ast.Call) -> bool:
         and func.value.id == "ast"
         and func.attr in SYNTAX_ANALYSERS
     )
-
-
-def _own_nodes(fn: ast.AST) -> tuple[list[ast.AST], dict[str, FunctionNode]]:
-    nodes: list[ast.AST] = []
-    nested: dict[str, FunctionNode] = {}
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            nested[node.name] = node
-            continue
-        if isinstance(node, (ast.ClassDef, ast.Lambda)):
-            continue
-        nodes.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return nodes, nested
 
 
 class _Module:
@@ -129,11 +126,8 @@ class _Module:
                         self.constants[target.id] = node.value
             elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
                 self.constants[node.target.id] = node.value
-        self.imported_from: dict[str, str] = {}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                for alias in node.names:
-                    self.imported_from[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        self.imported_from = _imports_from(tree.body)
+        self._helper_asserts: dict[int, bool] = {}
         self.reads_text = any(token in text for token in READ_TOKENS)
         self.source_names = self._find_source_names() if self.reads_text else set()
 
@@ -202,56 +196,68 @@ class _Module:
                     changed = True
         return names
 
-    def asserts(self, cls: ast.ClassDef | None, fn: ast.AST, seen: set[str] | None = None) -> bool:
-        seen = seen if seen is not None else set()
+    def asserts(self, cls: ast.ClassDef | None, fn: ast.AST, seen: set[int] | None = None) -> bool:
+        seen = seen if seen is not None else {id(fn)}
         methods = (
             {item.name: item for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
             if cls
             else {}
         )
-        nodes, nested = _own_nodes(fn)
-        used = {node.id for node in nodes if isinstance(node, ast.Name)}
-        for inner_name, inner in nested.items():
-            if inner_name in used and inner_name not in seen:
-                seen.add(inner_name)
-                if self.asserts(cls, inner, seen):
-                    return True
-        for sub in nodes:
+        nested: dict[str, FunctionNode] = {}
+        used: set[str] = set()
+        called: set[str] = set()
+        called_methods: set[str] = set()
+        stack = list(ast.iter_child_nodes(fn))
+        while stack:
+            sub = stack.pop()
+            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                nested[sub.name] = sub
+                continue
+            if isinstance(sub, (ast.ClassDef, ast.Lambda)):
+                continue
             if isinstance(sub, ast.Assert) and not _is_tautology(sub.test):
                 return True
             if isinstance(sub, ast.Raise) and sub.exc is not None and "AssertionError" in ast.unparse(sub.exc):
                 return True
-            if not isinstance(sub, ast.Call):
-                continue
-            name = _call_name(sub.func)
-            if name is None:
-                continue
-            if ASSERTING_CALL.match(name) or name in RAISING_HELPERS:
+            if isinstance(sub, ast.Name):
+                used.add(sub.id)
+            elif isinstance(sub, ast.Call):
+                name = _call_name(sub.func)
+                if name is not None:
+                    if ASSERTING_CALL.match(name) or name in RAISING_HELPERS:
+                        return True
+                    if isinstance(sub.func, ast.Name):
+                        called.add(name)
+                    elif (
+                        isinstance(sub.func, ast.Attribute)
+                        and isinstance(sub.func.value, ast.Name)
+                        and sub.func.value.id in ("self", "cls")
+                    ):
+                        called_methods.add(name)
+            stack.extend(ast.iter_child_nodes(sub))
+        helpers: list[ast.AST] = [inner for name, inner in nested.items() if name in used]
+        helpers += [self.functions[name] for name in called if name not in nested and name in self.functions]
+        helpers += [methods[name] for name in called_methods if name in methods]
+        for helper in helpers:
+            key = id(helper)
+            if key not in self._helper_asserts:
+                if key in seen:
+                    continue
+                seen.add(key)
+                self._helper_asserts[key] = self.asserts(cls, helper, seen)
+            if self._helper_asserts[key]:
                 return True
-            helper = None
-            if isinstance(sub.func, ast.Name):
-                helper = self.functions.get(name)
-            elif (
-                isinstance(sub.func, ast.Attribute)
-                and isinstance(sub.func.value, ast.Name)
-                and sub.func.value.id in ("self", "cls")
-            ):
-                helper = methods.get(name)
-            if helper is not None and name not in seen:
-                seen.add(name)
-                if self.asserts(cls, helper, seen):
-                    return True
         return False
 
-    def single_file_source_grep(self, fn: FunctionNode) -> bool:
+    def single_file_source_grep(self, fn: FunctionNode, walked: list[ast.AST]) -> bool:
         if not self.reads_text:
             return False
         names = {arg.arg for arg in fn.args.args}
-        local = _local_values(fn)
+        local = _local_values(fn, walked)
         reads = False
         assigns: list[tuple[list[ast.expr], ast.expr]] = []
         asserts: list[ast.Assert] = []
-        for sub in ast.walk(fn):
+        for sub in walked:
             if isinstance(sub, ast.Name):
                 names.add(sub.id)
             elif isinstance(sub, ast.Call):
@@ -280,9 +286,10 @@ class _Module:
                 return True
         return False
 
-    def _called(self, fn: FunctionNode) -> list[tuple[str, ast.Call]]:
+    def _called(self, walked: list[ast.AST]) -> list[tuple[str, ast.Call]]:
         called: list[tuple[str, ast.Call]] = []
-        for sub in ast.walk(fn):
+        imported = {**self.imported_from, **_imports_from(walked)}
+        for sub in walked:
             if not isinstance(sub, ast.Call):
                 continue
             func = sub.func
@@ -291,12 +298,12 @@ class _Module:
             elif isinstance(func, ast.Attribute):
                 called.append((func.attr, sub))
             elif isinstance(func, ast.Name):
-                called.append((self.imported_from.get(func.id, func.id), sub))
+                called.append((imported.get(func.id, func.id), sub))
         return called
 
-    def slow_patterns(self, fn: FunctionNode) -> set[str]:
+    def slow_patterns(self, walked: list[ast.AST]) -> set[str]:
         found: set[str] = set()
-        for name, call in self._called(fn):
+        for name, call in self._called(walked):
             if name == "time.sleep" or (name == "asyncio.sleep" and not _sleeps_zero(call)):
                 found.add("fixed_sleep")
             elif name.startswith("subprocess.") and name.split(".", 1)[1] in SUBPROCESS_CALLS:
@@ -348,11 +355,12 @@ def detect() -> dict[str, dict[str, tuple[str, ...]]]:
             continue
         for cls, fn in module.tests():
             nodeid = module.nodeid(cls, fn)
+            walked = list(ast.walk(fn))
             if not module.asserts(cls, fn):
                 found["no_assertion"][module.rel].append(nodeid)
-            if module.single_file_source_grep(fn):
+            if module.single_file_source_grep(fn, walked):
                 found["single_file_source_grep"][module.rel].append(nodeid)
-            for category in module.slow_patterns(fn):
+            for category in module.slow_patterns(walked):
                 found[category][module.rel].append(nodeid)
             takes_fixtures = any(arg.arg not in ("self", "cls") for arg in fn.args.args)
             scope = module.rel if takes_fixtures or cls is not None else ""

@@ -95,7 +95,7 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_pkg())
     if route.entity == "mcp_tool":
         return route.path.replace(match.group(0), mk_mcp_tool())
-    if route.entity == "mcp_source":
+    if route.entity in ("mcp_source", "admin_mcp_source"):
         return route.path.replace(match.group(0), _mk_mcp_source())
     if route.entity == "semantic_model":
         slug = _seed_model()["slug"]
