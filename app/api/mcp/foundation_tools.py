@@ -3122,21 +3122,27 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def semantic_model_get(slug: str, offset: int = 0) -> dict:
-        """Read one semantic model's full Ossie document, byte-for-byte.
+        """Read one semantic model's full Ossie document, as every reader receives it.
 
         RBAC tier matches `semantic_model_search` — a Data Package grant,
         not admin-only. Use `semantic_model_search` first if you don't
         already know the slug.
 
-        The response also carries `content_hash` — sha256 of the FULL
-        document, never just the page returned here — the same value every
-        other semantic-layer surface calls `content_hash` — so a caller
+        The document is the stored one byte-for-byte, unless approved
+        semantic annotations apply to the model: then it is the effective
+        document, the stored one with those caveats and corrections merged
+        in, and every object that carries one lists it (with its text and
+        proposal id) in an `AGNES` entry of its `custom_extensions`.
+
+        The response also carries `content_hash` — the hash of the FULL
+        document served, never just the page returned here — the same value
+        every other semantic-layer surface calls `content_hash` — so a caller
         that must pin *which* revision it read (a skill citing provenance,
         an agent comparing against a cached copy) doesn't need to hash the
-        document itself. Read from the export endpoint's `ETag` response
-        header (issue #2153); falls back to hashing the response body when
-        an older server sends no `ETag` (export is byte-for-byte, so the
-        two are always equal). `updated_at` (ISO-8601) is included only
+        document itself. It changes when the model's annotations change.
+        Read from the export endpoint's `ETag` response header (issue
+        #2153); falls back to hashing the response body when an older
+        server sends no `ETag`. `updated_at` (ISO-8601) is included only
         when the server's `X-Semantic-Model-Updated-At` header is present.
 
         `document` is paginated like `collection_file_read`: at most ~20k
@@ -3295,7 +3301,12 @@ def register_foundation_tools(
         "unknown_types": [...], "model_hashes": {slug: content_hash}}`` — one
         ``results`` entry per requested type. Each
         object carries ``"model"`` (which semantic model it came from)
-        alongside its own attributes. ``model_hashes`` covers every model you
+        alongside its own attributes. Objects reflect approved semantic
+        annotations: a compact entry lists its caveats under ``caveats`` (a
+        dataset's also include its fields', as ``"<field>: <caveat>"``),
+        and a full entry carries them in its text, labelled in an ``AGNES``
+        ``custom_extensions`` entry. Read a caveat as a verified correction
+        to the source's own wording. ``model_hashes`` covers every model you
         can access (not narrowed by ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
         `content_hash`) is still current once its `ttl_seconds` has elapsed.

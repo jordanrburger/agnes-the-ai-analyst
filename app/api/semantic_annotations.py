@@ -142,16 +142,11 @@ def get_semantic_annotation(annotation_id: str, user: dict = Depends(require_adm
     return SemanticAnnotationAdminOut.model_validate(row)
 
 
-@router.get("/api/semantic-models/{slug}/annotations", response_model=SemanticAnnotationListOut)
-def list_model_annotations(
+def require_semantic_model_reader(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-) -> SemanticAnnotationListOut:
-    """The approved caveats and corrections every reader of this semantic model currently receives.
-
-    Readable by the same callers as the model's YAML export. Empty while semantic annotations are switched off.
-    """
+) -> dict:
     from src.repositories import semantic_model_repo
 
     row = semantic_model_repo().get_by_slug(slug)
@@ -159,6 +154,18 @@ def list_model_annotations(
         raise HTTPException(status_code=404, detail=f"Semantic model '{slug}' not found")
     if not _can_read_model(user, row, conn):
         raise HTTPException(status_code=403, detail=_export_denied_message(slug))
+    return row
+
+
+@router.get("/api/semantic-models/{slug}/annotations", response_model=SemanticAnnotationListOut)
+def list_model_annotations(
+    slug: str,
+    row: dict = Depends(require_semantic_model_reader),
+) -> SemanticAnnotationListOut:
+    """The approved caveats and corrections every reader of this semantic model currently receives.
+
+    Readable by the same callers as the model's YAML export. Empty while semantic annotations are switched off.
+    """
     if not annotations_enabled():
         return SemanticAnnotationListOut(annotations=[])
     rows = active_annotations_by_model([row["id"]]).get(row["id"], [])
