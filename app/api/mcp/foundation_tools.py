@@ -2236,7 +2236,10 @@ def register_foundation_tools(
         This is the definition to ADAPT — never write your own calculation
         for a metric that is registered here. Carries `sql`, `description`,
         `grain`, `dimensions`, the tables it reads, `notes` (caveats, and any
-        pre-built breakdown variants) and `sql_variants`.
+        pre-built breakdown variants) and `sql_variants`. The `approval` block
+        says whether the number is verified: `state` is `approved` (an owner
+        or admin vouched for the current definition and `contract`), `lapsed`
+        (it was approved but the definition changed since) or `none`.
 
         Args:
             metric_id: The metric's id as `metrics_list` reports it, i.e.
@@ -4644,7 +4647,9 @@ def register_foundation_tools(
 
         Returns the ``GET /api/store/entities/{id}/status`` payload:
         ``{entity_id, name, type, visibility_status, version_no, submission,
-        hint}``.
+        hint}``. A blocked ``submission`` carries ``findings`` (severity, file,
+        message, fix_hint) and ``content_quality`` (verdict plus issues with a
+        rewrite hint) — what to fix before submitting an update.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(

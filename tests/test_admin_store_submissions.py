@@ -3070,7 +3070,7 @@ class TestArchiveSoftDelete:
             cookies=owner_cookies,
         )
         assert c.status_code == 409, c.text
-        assert c.json()["detail"] == "conflict_owner_name"
+        assert c.json()["detail"]["code"] == "conflict_owner_name"
 
     def test_admin_queue_strips_archive_suffix_for_display(self, web_client):
         """Admin queue renders the original name (not the suffixed one)
@@ -4331,3 +4331,54 @@ class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
         assert item.submitter_email == "carol@x.com"
         assert item.entity_visibility_status == "pending"
         assert item.version_no == 1
+
+
+class TestSubmissionActionsForCli:
+    def test_non_admin_cannot_override_or_retry(self, web_client):
+        from src.repositories import store_submissions_repo
+
+        user_id, cookies = _create_user(web_client, "victim@x.com")
+        _, sid = _seed_quarantined_entity(user_id, "victim@x.com", "guarded")
+        override = web_client.post(
+            f"/api/admin/store/submissions/{sid}/override",
+            json={"reason": "I would like this published"},
+            cookies=cookies,
+        )
+        retry = web_client.post(f"/api/admin/store/submissions/{sid}/retry", cookies=cookies)
+        listing = web_client.get("/api/admin/store/submissions", cookies=cookies)
+        assert (override.status_code, retry.status_code, listing.status_code) == (403, 403, 403)
+        assert store_submissions_repo().get(sid)["status"] == "blocked_llm"
+
+    def test_override_audit_row_is_attributed_to_the_admin_with_the_exact_reason(self, web_client):
+        from src.repositories import audit_repo
+
+        user_id, _ = _create_user(web_client, "owner-aud@x.com")
+        _, sid = _seed_quarantined_entity(user_id, "owner-aud@x.com", "audited")
+        admin_id, admin_cookies = _create_admin(web_client)
+        reason = "false positive: constants are public"
+        r = web_client.post(
+            f"/api/admin/store/submissions/{sid}/override",
+            json={"reason": reason},
+            cookies=admin_cookies,
+        )
+        assert r.status_code == 200, r.text
+        rows, _cursor = audit_repo().query(
+            user_id=admin_id,
+            action="store.submission.overridden",
+            limit=10,
+        )
+        assert len(rows) == 1
+        params = rows[0].get("params") or {}
+        if isinstance(params, str):
+            params = json.loads(params)
+        assert params["reason"] == reason
+        assert rows[0]["resource"] == f"store_submission:{sid}"
+
+    def test_retry_while_a_review_is_in_flight_is_409_review_in_flight(self, web_client, monkeypatch):
+        user_id, _ = _create_user(web_client, "owner-fly@x.com")
+        _, sid = _seed_quarantined_entity(user_id, "owner-fly@x.com", "inflight")
+        monkeypatch.setattr("app.api.admin.review_marker.mark_scheduled", lambda submission_id: None)
+        _, admin_cookies = _create_admin(web_client)
+        r = web_client.post(f"/api/admin/store/submissions/{sid}/retry", cookies=admin_cookies)
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "review_in_flight"

@@ -32,6 +32,16 @@ Click a metric to expand it. Depending on how it was defined, you'll see:
 
 If a metric belongs to a semantic model, **Open in the model** takes you to the full context.
 
+### Approved metrics
+
+A metric can be **approved**: its owner (or an admin) has signed off on the exact calculation behind it: which table it reads, the aggregate, the filters that always apply and the breakdowns and time grains allowed. The approval is shown with the metric (`agnes catalog --metrics --show <id>` prints an **Approval** line) as one of three states:
+
+- **approved**: the definition today is the one that was signed off.
+- **lapsed**: it was approved once, but the definition has changed since. Treat numbers from it as unverified until the owner approves it again.
+- **none**: nobody has approved it yet. The definition is still the registered one, just not verified.
+
+An approval also records a maximum age for a number, and whether an admin approved it in place of the owner.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

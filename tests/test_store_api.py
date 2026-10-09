@@ -575,7 +575,7 @@ class TestStoreUpload:
             cookies=cookies,
         )
         assert r2.status_code == 409
-        assert r2.json()["detail"] == "conflict_owner_name"
+        assert r2.json()["detail"]["code"] == "conflict_owner_name"
 
     def test_upload_wrong_type_for_zip(self, web_client):
         _, cookies = _create_user(web_client, "eve@x.com")
@@ -2906,6 +2906,203 @@ class TestSubmissionStatus:
         assert body["submission"]["status"] == "review_error"
         assert body["submission"]["error"] == "timeout_or_crash"
         assert "admin" in body["hint"].lower()
+
+
+class TestSubmissionStatusFindings:
+    def _blocked(self, web_client, email, name, llm_findings):
+        from src.repositories import store_submissions_repo
+
+        _, cookies = _create_user(web_client, email)
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+        assert r.status_code == 201, r.text
+        eid = r.json()["id"]
+        sub = store_submissions_repo().latest_for_entity(eid)
+        store_submissions_repo().update_status(
+            sub["id"],
+            status="blocked_llm",
+            llm_findings=llm_findings,
+            allow_terminal_overwrite=True,
+        )
+        return eid, cookies
+
+    def test_blocked_submission_returns_findings_and_content_quality(self, web_client):
+        eid, cookies = self._blocked(
+            web_client,
+            "fnd-owner@x.com",
+            "fnd-skill",
+            {
+                "risk_level": "high",
+                "summary": "Risky shell usage.",
+                "findings": [
+                    {
+                        "severity": "high",
+                        "category": "destructive_fs",
+                        "file": "run.sh",
+                        "explanation": "Deletes the home directory.",
+                        "fix_hint": "Remove the rm -rf call.",
+                    }
+                ],
+                "content_quality": {
+                    "verdict": "fail",
+                    "issues": [
+                        {
+                            "file": "SKILL.md",
+                            "field": "frontmatter.description",
+                            "issue": "Restates the name.",
+                            "hint": "Say when to use it.",
+                        }
+                    ],
+                },
+            },
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        sub = r.json()["submission"]
+        assert sub["findings"] == [
+            {
+                "severity": "high",
+                "category": "destructive_fs",
+                "file": "run.sh",
+                "message": "Deletes the home directory.",
+                "fix_hint": "Remove the rm -rf call.",
+            }
+        ]
+        assert sub["content_quality"]["verdict"] == "fail"
+        assert sub["content_quality"]["issues"] == [
+            {
+                "file": "SKILL.md",
+                "field": "frontmatter.description",
+                "issue": "Restates the name.",
+                "hint": "Say when to use it.",
+            }
+        ]
+
+    def test_non_owner_cannot_read_findings(self, web_client):
+        eid, _ = self._blocked(
+            web_client,
+            "fnd-owner2@x.com",
+            "fnd-skill2",
+            {"risk_level": "high", "findings": [{"severity": "high", "file": "a", "explanation": "secret detail"}]},
+        )
+        _, other = _create_user(web_client, "fnd-other@x.com")
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=other)
+        assert r.status_code == 403
+        assert "secret detail" not in r.text
+
+    @pytest.mark.parametrize(
+        "legacy",
+        [
+            {"risk_level": "low", "summary": "ok"},
+            {"findings": None, "content_quality": None},
+            {"findings": "garbage", "content_quality": "garbage"},
+            {"findings": [None, 3, "x"], "content_quality": {"verdict": "fail", "issues": [None]}},
+        ],
+    )
+    def test_missing_or_legacy_findings_normalize_to_empty(self, web_client, legacy):
+        eid, cookies = self._blocked(web_client, f"fnd-leg{abs(hash(str(legacy)))}@x.com", "fnd-legacy", legacy)
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        sub = r.json()["submission"]
+        assert sub["findings"] == []
+        assert sub["content_quality"] is None or sub["content_quality"]["issues"] == []
+
+
+class TestStatusFindingsEdgeCases:
+    @pytest.mark.parametrize("verdict", [["fail"], {"x": 1}, 7, None])
+    def test_malformed_verdict_does_not_500(self, web_client, verdict):
+        eid, cookies = TestSubmissionStatusFindings()._blocked(
+            web_client,
+            f"mv{abs(hash(str(verdict)))}@x.com",
+            "mv-skill",
+            {"content_quality": {"verdict": verdict, "issues": []}},
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        assert r.status_code == 200, r.text
+        assert r.json()["submission"]["content_quality"]["verdict"] == "unknown"
+
+    def test_a_critical_finding_after_fifty_low_ones_is_returned(self, web_client):
+        findings = [{"severity": "low", "category": "c", "file": f"f{i}", "explanation": "m"} for i in range(50)]
+        findings.append({"severity": "critical", "category": "c", "file": "last", "explanation": "boom"})
+        eid, cookies = TestSubmissionStatusFindings()._blocked(
+            web_client, "fifty@x.com", "fifty-skill", {"findings": findings}
+        )
+        r = web_client.get(f"/api/store/entities/{eid}/status", cookies=cookies)
+        got = r.json()["submission"]["findings"]
+        assert len(got) == 51
+        assert got[-1]["severity"] == "critical" and got[-1]["message"] == "boom"
+
+
+class TestOwnerNameConflictDetail:
+    def _create(self, client, cookies, name):
+        return client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip(name), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC},
+            cookies=cookies,
+        )
+
+    def test_duplicate_create_names_the_conflicting_entity(self, web_client):
+        _, cookies = _create_user(web_client, "cdup@x.com")
+        first = self._create(web_client, cookies, "dup-thing")
+        assert first.status_code == 201, first.text
+        second = self._create(web_client, cookies, "dup-thing")
+        assert second.status_code == 409
+        detail = second.json()["detail"]
+        assert detail["code"] == "conflict_owner_name"
+        assert detail["entity_id"] == first.json()["id"]
+        assert detail["name"] == "dup-thing"
+        assert detail["status"]
+        assert first.json()["id"] in detail["hint"]
+        assert "edit-md" not in detail["hint"]
+
+    def test_rename_onto_existing_name_names_the_conflicting_entity(self, web_client):
+        _, cookies = _create_user(web_client, "cren@x.com")
+        a = self._create(web_client, cookies, "ren-a")
+        b = self._create(web_client, cookies, "ren-b")
+        assert a.status_code == 201 and b.status_code == 201
+        r = web_client.put(f"/api/store/entities/{b.json()['id']}", data={"name": "ren-a"}, cookies=cookies)
+        assert r.status_code == 409, r.text
+        detail = r.json()["detail"]
+        assert detail["code"] == "conflict_owner_name"
+        assert detail["entity_id"] == a.json()["id"]
+        assert detail["name"] == "ren-a"
+
+    def test_hint_does_not_offer_deletion_for_a_quarantined_entity(self, web_client, monkeypatch):
+        _, cookies = _create_user(web_client, "cquar@x.com")
+        first = self._create(web_client, cookies, "quar-thing")
+        assert first.status_code == 201, first.text
+        monkeypatch.setattr("app.api.store.entity_has_adverse_verdict", lambda entity_id: True)
+        monkeypatch.setattr("app.api.store._entity_review_blocked", lambda entity_id: True)
+        from src.repositories import store_entities_repo
+
+        store_entities_repo().set_visibility(first.json()["id"], "hidden")
+        second = self._create(web_client, cookies, "quar-thing")
+        hint = second.json()["detail"]["hint"]
+        assert "deleting it frees the name" not in hint
+        assert "ask an admin" in hint
+
+    def test_other_owners_entity_is_never_disclosed(self, web_client):
+        _, owner = _create_user(web_client, "ciso-a@x.com")
+        _, other = _create_user(web_client, "ciso-b@x.com")
+        theirs = self._create(web_client, owner, "shared-name")
+        assert theirs.status_code == 201, theirs.text
+        mine = self._create(web_client, other, "shared-name")
+        assert mine.status_code == 201, mine.text
+        assert theirs.json()["id"] != mine.json()["id"]
+
+    def test_cross_owner_rename_does_not_leak_entity_id(self, web_client):
+        _, owner = _create_user(web_client, "cleak-a@x.com")
+        _, other = _create_user(web_client, "cleak-b@x.com")
+        theirs = self._create(web_client, owner, "leak-name")
+        mine = self._create(web_client, other, "leak-mine")
+        assert theirs.status_code == 201 and mine.status_code == 201
+        r = web_client.put(f"/api/store/entities/{mine.json()['id']}", data={"name": "leak-name"}, cookies=other)
+        assert theirs.json()["id"] not in r.text
 
 
 class TestSetFrontmatterNameStaysLinear:

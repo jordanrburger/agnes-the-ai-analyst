@@ -1196,6 +1196,34 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/admin/store/submissions": (
+        "listing exposes the moderation queue, including blocked content and reviewer findings; "
+        "admins read it with `agnes admin store submissions list`, no MCP tool"
+    ),
+    "/api/admin/store/submissions/{submission_id}/override": (
+        "forcing past a guardrail verdict is a deliberate human admin action; "
+        "`agnes admin store submissions override`, no MCP tool"
+    ),
+    "/api/admin/store/submissions/{submission_id}/retry": (
+        "re-queuing a review spends LLM budget and is a human admin action; "
+        "`agnes admin store submissions retry`, no MCP tool"
+    ),
+    "/api/admin/metric-owners/{metric_id}": (
+        "admin assignment of a metric's owner, reached by `agnes admin metrics owner`; governance "
+        "writes are never agent-callable, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}": (
+        "approving a metric is an owner/admin governance decision, reached by `agnes admin metrics approve`; "
+        "an agent reads the result in the `approval` block of `metric_get` and cannot approve, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/preview": (
+        "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
+        "needs is the `approval` block of `metric_get`, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/revoke": (
+        "revoking a metric approval is an owner/admin governance decision, reached by "
+        "`agnes admin metrics revoke`; it is never agent-callable, so there is no MCP tool"
+    ),
     "/api/notifications/seen": (
         "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
         "so there is no CLI command or MCP tool"
@@ -1906,8 +1934,7 @@ _EXEMPT: dict[str, str] = {
         "PIN-protected agent, so setting it is session-only and never an agent's action"
     ),
     "/api/me/phone-calls": (
-        "caller's own recent phone calls, the spoofing mitigation of the voice "
-        "design - profile page only (spec 4.6)"
+        "caller's own recent phone calls, the spoofing mitigation of the voice design - profile page only (spec 4.6)"
     ),
     "/api/me/phone-calls/{call_id}/report": (
         "reporting a phone call the caller did not make - profile page only, "
