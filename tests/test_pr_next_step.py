@@ -417,3 +417,24 @@ def test_unpushed_commits_are_a_note_not_a_verdict(tmp_path, monkeypatch):
     decision = _decide(_ready(head_sha=pushed))
     assert "not pushed" in render(decision, as_json=False, unpushed=1)
     assert decision.verdict == Verdict.ACT
+
+
+@pytest.mark.parametrize(
+    ("changes", "state"),
+    [
+        ({"checks": (Check("test", "FAILURE", _at(1), _at(9)),)}, State.CI_FAILED),
+        ({"mergeable": "CONFLICTING"}, State.CONFLICTS),
+        ({"review_decision": "CHANGES_REQUESTED"}, State.CHANGES_REQUESTED),
+        ({"checks": (Check("test", "IN_PROGRESS", _at(1), None),)}, State.DRAFT_TO_SHIP),
+        ({}, State.DRAFT_TO_SHIP),
+    ],
+)
+def test_a_draft_to_ship_is_repaired_before_it_is_marked_ready(changes, state):
+    base = {"is_draft": True, "ship_intent": True, "devin_status": None, "review_decision": "REVIEW_REQUIRED"}
+    signals = _ready(**{**base, **changes})
+    assert _decide(signals).state == state
+
+
+def test_a_red_draft_without_ship_intent_still_gets_its_repair_action():
+    signals = _ready(is_draft=True, devin_status=None, checks=(Check("test", "FAILURE", _at(1), _at(9)),))
+    assert _decide(signals).state == State.CI_FAILED

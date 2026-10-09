@@ -276,24 +276,6 @@ RULES: tuple[Rule, ...] = (
         "Closed without merging. Nothing to do unless it was closed by mistake.",
     ),
     Rule(
-        State.DRAFT_TO_SHIP,
-        Verdict.ACT,
-        lambda s, now: s.is_draft and s.ship_intent,
-        "Draft, and you judged that the person you work for wants this change shipped. Once the change is "
-        "complete and its lane is green: gh pr ready {n}. From then on the chain can merge it with no further "
-        "human step.",
-    ),
-    Rule(
-        State.DRAFT,
-        Verdict.ESCALATE,
-        lambda s, now: s.is_draft,
-        "Draft: no Devin review, no approval, no queue. Marking it ready starts a chain that can end in a merge "
-        "with no further human step, so it is the decision to ship. If what the person you work for asked for "
-        "shows they want this change shipped, run this command again with --ship. If you cannot tell, leave it "
-        "in draft and ask them: 'PR #{n} is complete. Shall I mark it ready? It then merges once Devin and CI "
-        "are green.'",
-    ),
-    Rule(
         State.CONFLICTS,
         Verdict.ACT,
         lambda s, now: s.mergeable == "CONFLICTING",
@@ -341,6 +323,24 @@ RULES: tuple[Rule, ...] = (
         Verdict.ACT,
         lambda s, now: s.review_decision == "CHANGES_REQUESTED",
         "A reviewer requested changes: gh pr view {n} --comments. Address them, push, ask that reviewer to re-review.",
+    ),
+    Rule(
+        State.DRAFT_TO_SHIP,
+        Verdict.ACT,
+        lambda s, now: s.is_draft and s.ship_intent,
+        "Draft, and you judged that the person you work for wants this change shipped. Once the change is "
+        "complete and its lane is green: gh pr ready {n}. From then on the chain can merge it with no further "
+        "human step.",
+    ),
+    Rule(
+        State.DRAFT,
+        Verdict.ESCALATE,
+        lambda s, now: s.is_draft,
+        "Draft: no Devin review, no approval, no queue. Marking it ready starts a chain that can end in a merge "
+        "with no further human step, so it is the decision to ship. If what the person you work for asked for "
+        "shows they want this change shipped, run this command again with --ship. If you cannot tell, leave it "
+        "in draft and ask them: 'PR #{n} is complete. Shall I mark it ready? It then merges once Devin and CI "
+        "are green.'",
     ),
     Rule(
         State.DEVIN_RETRIED,
