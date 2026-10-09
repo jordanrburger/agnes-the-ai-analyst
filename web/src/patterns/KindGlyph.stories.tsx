@@ -1,7 +1,19 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { KindGlyph, type KindGlyphProps } from './KindGlyph'
 
-const KINDS: KindGlyphProps['kind'][] = ['group', 'agent', 'data', 'library', 'memory', 'skill']
+const KINDS: KindGlyphProps['kind'][] = [
+  'group',
+  'doc',
+  'plugins',
+  'memory',
+  'agent',
+  'data',
+  'library',
+  'skill',
+  'flag',
+  'bulb',
+  'fallback',
+]
 
 const frame = { display: 'inline-flex', width: 24, height: 24, color: 'var(--ds-text-muted)' }
 
@@ -24,7 +36,7 @@ export const Default: Story = {}
 
 export const AllKinds: Story = {
   render: () => (
-    <div style={{ display: 'flex', gap: 24 }}>
+    <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
       {KINDS.map((kind) => (
         <figure key={kind} style={{ display: 'grid', justifyItems: 'center', gap: 6, margin: 0 }}>
           <span style={frame}>

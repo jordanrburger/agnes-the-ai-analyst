@@ -46,6 +46,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
     "/api/notifications/read-all": ("notifications read", "notification_mark_read"),
+    "/api/notifications/{notification_id}/unread": ("notifications unread", "notification_mark_unread"),
     # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
     # surface over one artifact's document text and its live-data query
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
@@ -1206,6 +1207,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/notifications/seen": (
+        "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
+        "so there is no CLI command or MCP tool"
+    ),
+    "/api/notifications/{notification_id}": (
+        "deleting one of your own notifications is a person's inbox housekeeping, reached by "
+        "`agnes notifications delete`; an agent marks an item read instead, so there is no MCP tool"
+    ),
     "/api/collections/{collection_id}/folder-reindex/{job_id}": (
         "progress of a folder reindex for the Library page and `agnes collections reindex-folder --job`; "
         "an agent starts the reindex and does not poll it; the person who asked gets an inbox notification when it ends"
@@ -2148,6 +2157,17 @@ _EXEMPT: dict[str, str] = {
         "enumerates build fingerprints, schema state and secret PRESENCE — "
         "one-call reconnaissance in a prompt-injected agent session, not an "
         "agent affordance"
+    ),
+    "/api/admin/mcp-tools/{tool_id}": (
+        "read, partial update and delete of one registered MCP tool. CLI-reachable: "
+        "`agnes admin mcp tool list|update|delete`. Deliberately never MCP-exposed: "
+        "`mutating` is the flag that sends a tool through the approval gate, and the "
+        "description and input schema are what the model reads, so a tool an agent "
+        "can call that edits them lets a prompt-injected session switch off its own "
+        "approval card or rewrite what it is told about a tool - the same "
+        "privilege-escalation seam as the standing exemption for admin "
+        "credential-provisioning writes in CONTRIBUTING.md and the source-grant "
+        "exemption above"
     ),
     "/api/admin/mcp-tools/{tool_id}/projection-map": (
         "names which of a lister tool's columns carry an app's id, URL and "

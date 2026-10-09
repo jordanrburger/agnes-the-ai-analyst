@@ -1132,8 +1132,8 @@ ai:
 #   # out of scope for #1971's detection-observability/routing work.
 #   review_period_months: 6
 #
-#   # Keep one Notifications item for every admin while Corporate Memory
-#   # items wait for review
+#   # Send every admin a Notifications item for each new Corporate Memory
+#   # item that waits for review
 #   notify_on_new_items: true
 #
 #   # --- V1 Context Engineering ---
@@ -1336,6 +1336,8 @@ materialize:
 # docs/cloud-chat.md for the operator walkthrough.
 chat:
   enabled: false
+  durable_turn_lease_seconds: 120
+  durable_turn_retention_days: 30
   # Chat provider:
   #   kai-agent — the default. Sessions run on the embedded kai-agent turn
   #               engine (the /api/kai/* integration; requires
@@ -2580,7 +2582,7 @@ studio:
 # artifacts:
 #   enabled: false                    # env AGNES_ARTIFACTS_ENABLED
 #   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST; a name under your wildcard DNS + TLS
-#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+#   external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes); editable in /admin/server-config, env AGNES_ARTIFACTS_EXTERNAL_ACCESS pins it
 #   default_visibility: instance      # instance | public
 #   reader_menu_default: true
 #   upload_grace_seconds: 900

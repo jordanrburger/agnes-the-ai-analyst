@@ -37,6 +37,7 @@ never break chat on an instance that is not).
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import logging
 import math
 import re
@@ -85,7 +86,11 @@ class ExecutionPolicy:
         out = asdict(self)
         out["allowed_templates"] = list(self.allowed_templates)
         out["allowed_egress_hosts"] = list(self.allowed_egress_hosts)
+        out["egress_warnings"] = self.egress_warnings()
         return out
+
+    def egress_warnings(self) -> list[str]:
+        return [w for w in (_egress_pattern_warning(p) for p in self.allowed_egress_hosts) if w]
 
 
 class ProfileValidationError(ValueError):
@@ -153,11 +158,44 @@ def policy_from_config(raw: Any) -> ExecutionPolicy:
     )
 
 
+def _egress_pattern_warning(pattern: str) -> str | None:
+    try:
+        ipaddress.ip_address(pattern)
+    except ValueError:
+        pass
+    else:
+        return (
+            f"allowed_egress_hosts entry {pattern!r} is an IP address; "
+            "agents can only request DNS names, so it never matches"
+        )
+    if any(c in pattern for c in ":/"):
+        return f"allowed_egress_hosts entry {pattern!r} carries a scheme, port or path; use a bare host pattern"
+    if _embeds_ipv4(pattern.removeprefix("*.").split(".")):
+        return (
+            f"allowed_egress_hosts entry {pattern!r} spells an IP address inside a DNS name; "
+            "agents can never request such a host, so it never matches"
+        )
+    if not _GLOB_CHARS & set(pattern) and (pattern.endswith(".") or "." not in pattern):
+        return (
+            f"allowed_egress_hosts entry {pattern!r} is a single label or ends with a dot; "
+            "agents can only request DNS names of at least two labels, so it never matches"
+        )
+    return None
+
+
+_LOGGED_EGRESS_WARNINGS: set[str] = set()
+
+
 def get_execution_policy() -> ExecutionPolicy:
     """The current instance's policy (cached config read — cheap per call)."""
     from app.instance_config import get_agent_execution_config
 
-    return policy_from_config(get_agent_execution_config())
+    policy = policy_from_config(get_agent_execution_config())
+    for warning in policy.egress_warnings():
+        if warning not in _LOGGED_EGRESS_WARNINGS:
+            _LOGGED_EGRESS_WARNINGS.add(warning)
+            logger.warning("agents.execution: %s", warning)
+    return policy
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +279,24 @@ def _validate_int(value: Any, *, ceiling: int, invalid: str, above: str, label: 
     return value
 
 
+def _egress_refusal_message(host: str, policy: ExecutionPolicy) -> str:
+    if policy.allowed_egress_hosts:
+        ceiling = (
+            "the instance ceiling agents.execution.allowed_egress_hosts allows only: "
+            f"{', '.join(policy.allowed_egress_hosts)}"
+        )
+    else:
+        ceiling = (
+            "the instance ceiling agents.execution.allowed_egress_hosts is empty, so no extra egress host is allowed"
+        )
+    return (
+        f"requested egress host {host!r} is refused: {ceiling}. "
+        "The ceiling is set by the operator in instance.yaml and is not editable in /admin/server-config today; "
+        "an agent can only request hosts the ceiling already admits "
+        "(kai engine on E2B only, DNS names, no IP addresses)"
+    )
+
+
 def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str, Any]:
     """Normalize a PUT body against ``policy``; raise on anything outside it.
 
@@ -270,10 +326,7 @@ def validate_profile(body: dict[str, Any], policy: ExecutionPolicy) -> dict[str,
                 "'*.' prefix allowed before at least two labels)",
             )
         if not _host_allowed(host, policy):
-            raise ProfileValidationError(
-                "egress_host_not_allowed",
-                f"{host!r} does not match any of this instance's agents.execution.allowed_egress_hosts",
-            )
+            raise ProfileValidationError("egress_host_not_allowed", _egress_refusal_message(host, policy))
         if host not in hosts:
             hosts.append(host)
     if len(hosts) > MAX_EGRESS_HOSTS:

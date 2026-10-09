@@ -56,7 +56,7 @@ function artifact(id: string, title: string, status: 'final' | 'draft' | 'trashe
     my_tags: [],
     updated_at: '2026-10-03T10:00:00Z',
     url: `https://artifacts.example.com/p/${id}`,
-    capabilities: { edit: false, share: false, ask_agnes: false },
+    capabilities: { edit: false, share: false, ask_agnes: false, public_links: true },
     ...extra,
   }
 }
@@ -80,7 +80,7 @@ const ROWS = [
   }),
   artifact('f1', 'Quarterly review', 'final', {
     owner_user_id: 'u-me',
-    capabilities: { edit: true, share: true, ask_agnes: false },
+    capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
   }),
 ]
 
@@ -359,7 +359,7 @@ describe('ArtifactsFiltersPage', () => {
         listHandler([
           artifact('d9', 'Board pack', 'draft', {
             my_tags: myTags,
-            capabilities: { edit: true, share: true, ask_agnes: false },
+            capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
           }),
         ])(req),
       'GET /api/artifacts/d9/versions': () =>
@@ -416,7 +416,7 @@ describe('ArtifactsFiltersPage', () => {
             access_label: 'selected',
             visibility: 'instance',
             instance_audience: 'shared',
-            capabilities: { edit: true, share: true, ask_agnes: false },
+            capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
           }),
         ]),
         'GET /api/artifacts/s1/versions': () => json({ data: [], head_version: 1 }),
@@ -487,7 +487,7 @@ describe('ArtifactsFiltersPage', () => {
         owner_user_id: 'u-me',
         visibility: 'instance',
         instance_audience: 'shared',
-        capabilities: { edit: true, share: true, ask_agnes: false },
+        capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
       },
     )
     mount(
@@ -542,7 +542,7 @@ describe('ArtifactsFiltersPage', () => {
         owner_user_id: 'u-me',
         visibility: 'public',
         access_label: 'public',
-        capabilities: { edit: true, share: true, ask_agnes: false },
+        capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
       },
     )
     mount(
@@ -594,7 +594,7 @@ describe('ArtifactsFiltersPage', () => {
       {
         'GET /api/artifacts': listHandler([
           artifact('s1', 'Status test', 'final', {
-            capabilities: { edit: true, share: false, ask_agnes: false },
+            capabilities: { edit: true, share: false, ask_agnes: false, public_links: true },
           }),
         ]),
         'GET /api/artifacts/s1/versions': () => json({ data: [], head_version: 1 }),
@@ -704,7 +704,7 @@ describe('ArtifactsFiltersPage', () => {
         'GET /api/artifacts': listHandler([
           artifact('k1', 'Ops review', 'draft', {
             owner_user_id: 'u-me',
-            capabilities: { edit: true, share: true, ask_agnes: false },
+            capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
           }),
         ]),
         'GET /api/artifacts/k1/versions': () => json({ data: [], head_version: 1 }),
@@ -791,7 +791,7 @@ describe('ArtifactsFiltersPage', () => {
       {
         'GET /api/artifacts': listHandler([
           artifact('d9', 'Working notes', 'draft', {
-            capabilities: { edit: true, share: true, ask_agnes: false },
+            capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
           }),
         ]),
         'GET /api/artifacts/d9/versions': () => json({ data: [], head_version: 1 }),
@@ -824,7 +824,7 @@ describe('ArtifactsFiltersPage', () => {
       {
         'GET /api/artifacts': listHandler([
           artifact('e1', 'Team notes', 'draft', {
-            capabilities: { edit: true, share: false, ask_agnes: false },
+            capabilities: { edit: true, share: false, ask_agnes: false, public_links: true },
           }),
         ]),
         'GET /api/artifacts/e1/versions': () => json({ data: [], head_version: 1 }),
@@ -915,10 +915,10 @@ describe('ArtifactsFiltersPage', () => {
     mount({
       'GET /api/artifacts': listHandler([
         artifact('e1', 'Mine one', 'draft', {
-          capabilities: { edit: true, share: true, ask_agnes: false },
+          capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
         }),
         artifact('e2', 'Mine two', 'draft', {
-          capabilities: { edit: true, share: true, ask_agnes: false },
+          capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
         }),
         artifact('r1', 'Read only', 'draft'),
       ]),
@@ -1230,7 +1230,7 @@ describe('ArtifactsFiltersPage', () => {
     mount({
       'GET /api/artifacts': listHandler([
         artifact('d9', 'Board pack', 'draft', {
-          capabilities: { edit: true, share: true, ask_agnes: false },
+          capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
         }),
       ]),
       'PATCH /api/artifacts/*': async (req) => {

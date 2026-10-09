@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { hueFor, monogram } from './LogoOrMonogram'
+import { usePaneHost } from './PaneHost'
 
 export interface PageHeaderMedia {
   name: string
@@ -54,6 +55,17 @@ export function PageHeader({
   media,
   badges,
 }: PageHeaderProps) {
+  const host = usePaneHost()
+  if (host)
+    return actions ? (
+      <div
+        className="page-header__actions"
+        data-pane-actions
+        style={{ justifyContent: 'flex-end' }}
+      >
+        {actions}
+      </div>
+    ) : null
   const heading = <h1 className="page-header__title">{title}</h1>
   const text = (
     <>
