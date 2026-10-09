@@ -437,16 +437,34 @@ class TestSetupConfirm:
 
         PasswordHasher().verify(u["password_hash"], "new-password-x")
 
-    def test_concurrent_setup_confirm_only_one_wins(self, app_client, fresh_db):
+    @staticmethod
+    def _hold_both_past_validation(monkeypatch):
+        import threading
+
+        from app.auth.providers import password as password_module
+
+        gate = threading.Barrier(2, timeout=5)
+        original = password_module._row_holding_setup_token
+
+        def gated(repo, email, token):
+            found = original(repo, email, token)
+            gate.wait()
+            return found
+
+        monkeypatch.setattr(password_module, "_row_holding_setup_token", gated)
+
+    def test_concurrent_setup_confirm_only_one_wins(self, app_client, fresh_db, monkeypatch):
         import threading
         from concurrent.futures import ThreadPoolExecutor
 
+        self._hold_both_past_validation(monkeypatch)
         _seed_user(
             "setuprace@test.com",
             setup_token="race-stok",
             setup_token_created=datetime.now(timezone.utc),
         )
         results: list[tuple[int, str]] = []
+        accepted: list[str] = []
         barrier = threading.Barrier(2, timeout=5)
 
         def confirm(password: str):
@@ -461,6 +479,8 @@ class TestSetupConfirm:
                 },
             )
             results.append((resp.status_code, resp.text))
+            if resp.status_code == 302:
+                accepted.append(password)
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(confirm, "winner-password"), pool.submit(confirm, "loser-password")]
@@ -472,12 +492,17 @@ class TestSetupConfirm:
         assert len(redirects) == 1, results
         assert len(rejects) == 1, results
         assert "Invalid or expired" in rejects[0][1]
-        assert _get_user("setuprace@test.com")["setup_token"] is None
+        user = _get_user("setuprace@test.com")
+        assert user["setup_token"] is None
+        from argon2 import PasswordHasher
 
-    def test_concurrent_json_setup_only_one_wins(self, app_client, fresh_db):
+        PasswordHasher().verify(user["password_hash"], accepted[0])
+
+    def test_concurrent_json_setup_only_one_wins(self, app_client, fresh_db, monkeypatch):
         import threading
         from concurrent.futures import ThreadPoolExecutor
 
+        self._hold_both_past_validation(monkeypatch)
         _seed_user(
             "setupjson@test.com",
             setup_token="race-jtok",
