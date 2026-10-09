@@ -46,11 +46,10 @@ def test_deleting_the_open_agent_leaves_no_history_entry_naming_it(markup):
 
     Delete goes out through `closeBuilder` now, and REPLACES rather than
     pushes: an agent that no longer exists is not a place to go back to."""
-    # Both doors — the builder's own Delete button and the card menu — go
-    # through ONE `deleteAgent`, so the history-aware exit is checked there.
-    handler = markup.split("t.hasAttribute('data-ag-del')", 1)[1].split("} else if (", 1)[0]
-    assert "deleteAgent(" in handler, "the builder's Delete no longer goes through the shared delete"
-    delete = _fn(markup, "deleteAgent")
+    assert "deleteAgent(a.id, { confirm: true })" in _fn(markup, "builderMenuActions"), (
+        "the builder's Delete no longer goes through the shared delete"
+    )
+    delete = _fn(markup, "performDelete")
     assert "closeBuilder({ replaceUrl: true });" in delete, (
         "deleting the open agent must leave the builder through the history-aware path"
     )
@@ -175,7 +174,18 @@ def test_save_agent_refreshes_the_card_alongside_the_slug(markup):
     PRE-toggle state until a full reload."""
     body = _fn(markup, "saveAgent")
     assert "if (updated && updated.slug) a.slug = updated.slug;" in body
-    assert "if (updated && updated.card) a.card = updated.card;" in body
+    assert "a.card = updated.card;" in body
+    # ...without dropping the owner's `sharing` when the response lacks it (SA-09).
+    assert "if (!a.card.sharing && prevSharing) a.card.sharing = prevSharing;" in body
     # The card copy must happen on the same success path as the slug copy,
     # not merely somewhere in the file.
     assert body.index("a.slug = updated.slug;") < body.index("a.card = updated.card;")
+
+
+def test_card_call_button_is_icon_only_and_footer_cannot_overflow(seeded_app_fresh):
+    client = seeded_app_fresh["client"]
+    resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    assert "aria-label=\"Call ' + esc(agentName(a)) + '\"" in resp.text
+    assert "FACT_ICONS.phone" in resp.text
+    assert ".ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }" in resp.text

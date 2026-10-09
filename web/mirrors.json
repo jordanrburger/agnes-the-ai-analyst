@@ -7,7 +7,7 @@
       "flipped": "2026-10-06",
       "heads": {
         "jinja": ["app/web/templates/admin_agents.html", "app/web/static/js/filter_toolbar.js"],
-        "react": ["web/src/routes/admin/agents.tsx", "web/src/features/admin-agents/"]
+        "react": ["web/src/routes/admin/agents/index.tsx", "web/src/features/admin-agents/"]
       },
       "shared": [
         {

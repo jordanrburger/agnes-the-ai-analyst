@@ -44,7 +44,6 @@ One-line purposes quoted from each script's header docstring.
 | `seed_dummy_tables.py` | Seed `table_registry` with dummy entries across multiple buckets |
 | `seed_e2e_user.py` | Idempotent seed for the e2e smoke test user |
 | `seed_triple_surface_baseline.py` | Seed the triple-surface grandfather baseline (one-time, then committed) |
-| `validate_c4.py` | Structural lint for the Structurizr DSL model under `docs/c4/` |
 | `verify_everyone_scope_migration.py` | Snapshot who can see what, on a real instance, either side of migration 0098 |
 | `verify_syncmap.py` | Deterministic verifier for the `CONTRIBUTING.md` sync-map rows CI does not guard |
 | `install-adbc-driver.sh` | Copy the already-installed ADBC Snowflake driver into DuckDB's extension directory; refuses when the locked dependencies are missing |
@@ -55,6 +54,7 @@ One-line purposes quoted from each script's header docstring.
 | `sync_bundled_seed.sh` | Sync the bundled seed snapshot (`src/_bundled_seed/`) to a specific ref of the OSS seed repo |
 | `tls-fetch.sh` | Fetch a TLS artifact (cert chain or private key) from a URL to a local path |
 | `typecheck-core.sh` | Blocking type check over the "typed core" modules |
+| `c4.py` | Check, show, diff and render to Markdown the C4 model under `docs/c4/` |
 | `bootstrap-gcp.sh` | One-off, idempotent GCP project bootstrap for an Agnes deployment |
 
 ## Subdirectories

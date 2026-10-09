@@ -5712,6 +5712,8 @@ KNOWN_UNTESTED = {
     "GET /api/sharing/groups",
     "GET /api/sharing/{resource_type}/{resource_id}",
     "PUT /api/sharing/{resource_type}/{resource_id}",
+    "POST /api/sharing/{resource_type}/{resource_id}/declines/seen",
+    "GET /api/admin/agents/{agent_id}/sharing-history",
     # Agent-sharing approval queue (Track C6, PG-only). Covered end to end
     # (queue/approve/reject, C2.3 runtime honoring an approved grant, admin
     # RBAC, moderation-hub UI wiring, DuckDB typed-501 fail-clean) by
@@ -6825,6 +6827,35 @@ class TestAgentPromptBindingSmoke:
         assert "agents" in r.json()
 
 
+class TestAgentSharePreviewSmoke:
+    COVERED_ROUTES = {"GET /api/admin/agents/{agent_id}/share-preview"}
+
+    def test_unknown_agent_404s(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/nope/share-preview?group_id=everyone", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 404, r.text
+
+    def test_preview_for_everyone(self, seeded_app_both):
+        import uuid as _uuid
+
+        from src.repositories import agents_repo
+
+        agent_id = str(_uuid.uuid4())
+        agents_repo().create(id=agent_id, owner_user_id="analyst1", name="Preview Smoke", slug="preview-smoke")
+        r = seeded_app_both["client"].get(
+            f"/api/admin/agents/{agent_id}/share-preview?group_id=everyone", headers=_admin_headers(seeded_app_both)
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["is_everyone"] is True
+
+    def test_requires_admin(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/agents/nope/share-preview?group_id=everyone", headers=_analyst_headers(seeded_app_both)
+        )
+        assert r.status_code == 403, r.text
+
+
 class TestAdminAgentsInventorySmoke:
     COVERED_ROUTES = {"GET /api/admin/agents"}
 
@@ -6845,7 +6876,7 @@ class TestAdminAgentsInventorySmoke:
         r = client.get("/api/admin/agents", headers=_admin_headers(s))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners"}
+        assert set(body) == {"rows", "total", "leaver_count", "leaver_tokens", "owners", "approvals_enabled", "pending_total"}
         row = next(a for a in body["rows"] if a["id"] == "smoke-foreign-agent")
         assert row["owner_state"] == "active"
         assert row["owner_email"] == "smoke-agent-owner@test.com"

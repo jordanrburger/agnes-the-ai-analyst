@@ -106,6 +106,8 @@ def runtime_otel(monkeypatch):
     settings = {"endpoint": "", "headers": None}
     factory = _RecordingExporterFactory()
     otel.shutdown_otel()
+    previous_shared = otel._shared_provider
+    otel._shared_provider = None
     monkeypatch.setattr(otel, "_config_endpoint", lambda: settings["endpoint"])
     monkeypatch.setattr(otel, "_vault_headers", lambda: settings["headers"])
     monkeypatch.setattr(otel, "_otlp_trace_exporter", factory)
@@ -114,6 +116,10 @@ def runtime_otel(monkeypatch):
     yield settings, factory
     settings["endpoint"] = ""
     otel.shutdown_otel()
+    fixture_provider = otel._shared_provider
+    fixture_provider.shutdown()
+    otel._retired_providers.append(fixture_provider)
+    otel._shared_provider = previous_shared
 
 
 def _flush():

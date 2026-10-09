@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
-from app.agents_model import build_agent_card, may_manage_agent
+from app.agents_model import build_agent_card, may_manage_agent, sharing_summaries
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -39,6 +39,7 @@ from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
+from app.services.library_sharing import withdraw_pending_shares
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
@@ -884,26 +885,44 @@ async def list_agents(
     # manage an agent from here.
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    data = [
+        _serialize(
+            r,
+            scope_rows=scope_by_agent.get(r["id"], []),
+            prompt_bindings=bindings_by_agent,
+            artifact_bindings=artifact_bindings_by_agent,
+            uid=uid,
+            owner_names=owner_names,
+            auth=auth,
+            schedule_counts=schedules_by_agent,
+            sign_in_modes=modes_by_agent,
+            voice_enabled_ids=voice_enabled_ids,
+            with_toolset=False,
+        )
+        for r in rows
+    ]
+    sharing = sharing_summaries(
+        [d["id"] for d in data if d.get("mine") and isinstance(d.get("card"), dict)],
+        actor_is_admin=auth.is_admin,
+        owner_id=uid,
+    )
+    for d in data:
+        if d["id"] in sharing:
+            d["card"]["sharing"] = sharing[d["id"]]
     return {
-        "data": [
-            _serialize(
-                r,
-                scope_rows=scope_by_agent.get(r["id"], []),
-                prompt_bindings=bindings_by_agent,
-                artifact_bindings=artifact_bindings_by_agent,
-                uid=uid,
-                owner_names=owner_names,
-                auth=auth,
-                schedule_counts=schedules_by_agent,
-                sign_in_modes=modes_by_agent,
-                voice_enabled_ids=voice_enabled_ids,
-                with_toolset=False,
-            )
-            for r in rows
-        ],
+        "data": data,
         "has_more": False,
         "next_cursor": None,
     }
+
+
+def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
+    """Give the owner's own single-agent card the same ``sharing`` summary the
+    list carries, so a re-rendered card (after a save) keeps its Share state."""
+    if out.get("mine") and isinstance(out.get("card"), dict):
+        summary = sharing_summaries([out["id"]], actor_is_admin=auth.is_admin, owner_id=user["id"])
+        if out["id"] in summary:
+            out["card"]["sharing"] = summary[out["id"]]
 
 
 @router.get("/{agent_id}")
@@ -916,7 +935,9 @@ async def get_agent(
     # One scope read, reused both for the builder-shape hydration in
     # `_serialize` and for the raw `scope` list below.
     scope_rows = agents_repo().get_scope(agent_id)
-    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=build_auth_context(user, conn=conn))
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=auth)
+    _attach_sharing(out, user, auth)
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -1110,7 +1131,10 @@ async def update_agent(
             connections=supplied.get("connections"),
         )
 
-    return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    _attach_sharing(out, user, auth)
+    return out
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -1222,6 +1246,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     this route.
     """
     _unbind_agent_prompt(agent_id)
+    withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)

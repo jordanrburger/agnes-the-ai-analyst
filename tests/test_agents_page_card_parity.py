@@ -1,3 +1,30 @@
+"""The `agents.html` list card, rendered from `card`, matches its recorded
+render in `tests/fixtures/agents_page/before.json` — a snapshot of the REAL
+`agentCard`/`agentCounts`/`statusPill`/`ownedByHtml` run under node against
+the fixed row set in `agent_rows.py`.
+
+The snapshot was first recorded at the card-projection switch-over (commit
+`676b375ef`, via `render_fixture.py`) to prove the new card-driven code
+reproduced the old render, with the ONE deliberate fix (review Important 1):
+a shared **default** agent keeps its owner label. It was RE-RECORDED on
+2026-09-24 when the card was redesigned — status pill out of the header, a
+meta line under the name, a three-slot icon-and-number footer, Delete behind the row menu — so
+from that point it pins the redesigned card, and a6's "Owned by Dana" remains
+the case it guards. Re-record deliberately (the `rendered` fixture below is
+the recorder). Re-recorded again for the one-line footer: sharing status on the
+left, a real Chat / Continue button on the right, the counters moved to a muted
+line above the divider and hidden when all zero, never to clear a red run you did not mean.
+
+This test extracts the CURRENT versions of the same functions (plus
+`cardOf`/`metaLineHtml`/`trailingControlHtml`), attaches each row's `card`
+via `app.agents_model.build_agent_card` exactly as `_serialize` does, and
+renders them the SAME way. Asserting on source text (as
+`tests/test_agents_page_governance.py` and
+`tests/test_agents_index_ready_vs_draft.py` do for OTHER properties) would
+prove the code mentions the right field name, not that a real JS engine
+renders the same page — this is the review's Important 3 fix.
+"""
+
 from __future__ import annotations
 
 import json
@@ -59,12 +86,15 @@ def rendered() -> dict:
             # `FACT_ICONS` is rendered by the `ico` macro at template time, so
             # the raw source holds Jinja, not JavaScript; the snapshot records
             # the slots with empty icons and pins everything around them.
-            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '' };",
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', chat: '' };",
             extract_function(template_src, "cardOf"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
             extract_function(template_src, "statusPill"),
             extract_function(template_src, "ownedByHtml"),
+            extract_function(template_src, "sharingSummary"),
+            extract_function(template_src, "sharingTip"),
+            extract_function(template_src, "sharingStatusHtml"),
             extract_function(template_src, "metaLineHtml"),
             extract_function(template_src, "trailingControlHtml"),
             extract_function(template_src, "agentMarkHtml"),

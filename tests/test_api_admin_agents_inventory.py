@@ -70,4 +70,31 @@ def test_the_inventory_makes_no_per_agent_lookups(world, monkeypatch):
     monkeypatch.setattr(agents_admin, "_prompt_binding_git_path", _per_agent)
     rows = {row["id"]: row for row in build_inventory()["rows"]}
     assert rows["ada-analyst"]["status"] == "ready"
-    assert rows["ada-analyst"]["reach"] == {"kind": "all", "knowledge": 0, "plugins": 0}
+    assert rows["ada-analyst"]["reach"] == {
+        "kind": "all",
+        "knowledge": 0,
+        "plugins": 0,
+        "knowledge_names": [],
+        "plugin_names": [],
+        "tables_mode": "all",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "all",
+        "packages": 0,
+        "collections": 0,
+        "memory_domains": 0,
+        "skills": 0,
+        "connections": 0,
+    }
+
+
+def test_reach_counts_attachments_by_type(world):
+    from src.repositories import agents_repo, data_packages_repo, memory_domains_repo
+
+    pkg = data_packages_repo().create(
+        name="Finance", slug="finance", description=None, icon=None, color=None, created_by="ada"
+    )
+    agents_repo().update("ada-analyst", tables_mode="selected")
+    agents_repo().set_scope("ada-analyst", [("data_package", pkg), ("plugin", "m/one"), ("plugin", "m/two")])
+    reach = next(r for r in build_inventory()["rows"] if r["id"] == "ada-analyst")["reach"]
+    assert (reach["packages"], reach["collections"], reach["memory_domains"], reach["skills"]) == (1, 0, 0, 2)

@@ -2649,11 +2649,68 @@ def test_a_plugin_root_hook_is_dropped_alone(seeded_app, kai_env):
 
     settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
 
-    assert "SessionStart" not in settings["hooks"]
+    assert "CLAUDE_PLUGIN_ROOT" not in json.dumps(settings["hooks"].get("SessionStart", []))
     assert settings["hooks"]["PreToolUse"] == [
         *_template_hook_groups("PreToolUse"),
         _command_group("echo plain >> /tmp/x.txt", matcher="Bash"),
     ]
+
+
+def _turn_request_command() -> str:
+    from app.api.kai import _TURN_REQUEST_HOOK_ARCNAME
+
+    return f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'
+
+
+def test_every_engine_workspace_pins_the_turn_request_across_compaction(seeded_app, kai_env):
+    from app.api.kai import _TURN_REQUEST_HOOK_ARCNAME, _TURN_REQUEST_HOOK_SOURCE
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+    hook = _workspace_member(seeded_app, _TURN_REQUEST_HOOK_ARCNAME)
+
+    command = _turn_request_command()
+    assert _command_group(command) in settings["hooks"]["UserPromptSubmit"]
+    assert _command_group(command, matcher="compact") in settings["hooks"]["SessionStart"]
+    assert settings["hooks"]["PreToolUse"] == _template_hook_groups("PreToolUse")
+    assert hook == _TURN_REQUEST_HOOK_SOURCE.read_text(encoding="utf-8")
+
+
+def test_every_engine_workspace_keeps_subagents_in_the_foreground(seeded_app, kai_env):
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["env"]["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+
+
+def test_an_override_templates_own_settings_keep_their_hooks_and_gain_the_rails(
+    seeded_app, kai_env, monkeypatch, tmp_path
+):
+    from app.api import kai as kai_module
+
+    operator_session_start = _command_group('bash -c "agnes pull --quiet 2>/dev/null || true"')
+    override = tmp_path / "override"
+    (override / ".claude").mkdir(parents=True)
+    (override / "CLAUDE.md").write_text("operator template\n", encoding="utf-8")
+    (override / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "model": "sonnet",
+                "env": {"OPERATOR_FLAG": "on", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"},
+                "hooks": {"SessionStart": [operator_session_start]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(kai_module, "_workspace_source", lambda: (override, True))
+
+    settings = json.loads(_workspace_member(seeded_app, ".claude/settings.json"))
+
+    assert settings["model"] == "sonnet"
+    assert settings["env"] == {"OPERATOR_FLAG": "on", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    assert settings["hooks"]["SessionStart"] == [
+        operator_session_start,
+        _command_group(_turn_request_command(), matcher="compact"),
+    ]
+    assert settings["hooks"]["UserPromptSubmit"] == [_command_group(_turn_request_command())]
 
 
 def test_workspace_omits_python_bytecode_artifacts(seeded_app, kai_env):
