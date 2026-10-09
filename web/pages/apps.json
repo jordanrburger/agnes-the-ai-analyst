@@ -1,19 +1,25 @@
 {
   "path": "/apps",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Data apps",
     "chrome": "app",
-    "admin": false
+    "admin": false,
+    "redirect": "data_apps_library"
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      "thead"
+    ],
+    "reason": "The React index renders the design-system table's column header (Name / Slug / State / Owner / Open) above its empty state, while the legacy page drops the table entirely when there is no row; the empty-state copy and every action still compare."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/apps",
+    "flipped": "2026-10-09",
     "heads": {
       "jinja": [
         "app/web/templates/data_apps.html"

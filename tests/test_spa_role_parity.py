@@ -82,8 +82,10 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_pkg())
     if route.entity == "mcp_tool":
         return route.path.replace(match.group(0), mk_mcp_tool())
-    if route.entity == "mcp_source":
+    if route.entity in ("mcp_source", "admin_mcp_source"):
         return route.path.replace(match.group(0), _mk_mcp_source())
+    if route.entity == "data_app":
+        return route.path.replace(match.group(0), _mk_data_app())
     if route.entity == "semantic_model":
         slug = _seed_model()["slug"]
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
@@ -109,6 +111,16 @@ def _mk_mcp_source() -> str:
     everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
     tool_registry_repo().add_grant(tool_id, everyone["id"])
     return source_id
+
+
+def _mk_data_app() -> str:
+    from src.repositories import data_apps_repo
+
+    slug = f"parity-{uuid.uuid4().hex[:8]}"
+    data_apps_repo().create_linked(
+        slug=slug, name=slug, external_url="https://parity.example/app", source_ref=None, managed=False
+    )
+    return slug
 
 
 @pytest.mark.parametrize("role", _ROLES)

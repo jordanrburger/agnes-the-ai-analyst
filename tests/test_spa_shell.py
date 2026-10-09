@@ -1420,7 +1420,7 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
 def test_public_route_serves_the_bare_shell_without_a_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: None)
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _user: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")
     assert r.status_code == 200
@@ -1429,7 +1429,7 @@ def test_public_route_serves_the_bare_shell_without_a_session(
 
 
 def test_public_route_follows_its_redirect_when_configured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: "https://example.com/policy")
+    monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _user: "https://example.com/policy")
     r = _public_client(tmp_path, monkeypatch).get("/public", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "https://example.com/policy"
 
