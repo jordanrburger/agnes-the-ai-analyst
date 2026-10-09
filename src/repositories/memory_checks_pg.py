@@ -207,6 +207,12 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
 
+    def get_evaluation(self, evaluation_id: str) -> dict | None:
+        evaluations = self._evaluations
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).first()
+        return _row(row) if row is not None else None
+
     def lease_evaluation(self, evaluation_id: str, *, owner: str, seconds: int) -> bool:
         evaluations = self._evaluations
         with self._engine.begin() as conn:

@@ -50,6 +50,18 @@ def workload_for_surface(surface: Optional[str]) -> str:
     return "agent_api" if str(surface or "") == "api" else "chat"
 
 
+CHECK_RUN_LABELS = ("corporate_memory", "memory_check_run")
+COMPLETION_PURPOSE = "completion"
+
+
+def turn_labels(surface: Optional[str], user_email: Optional[str]) -> tuple[str, str]:
+    from src.corporate_memory.check_sessions import is_check_runner
+
+    if is_check_runner(user_email):
+        return CHECK_RUN_LABELS
+    return workload_for_surface(surface), COMPLETION_PURPOSE
+
+
 @dataclass(frozen=True)
 class TurnRecord:
     """One live chat turn, as the broker sees it.
@@ -79,6 +91,7 @@ class TurnRecord:
     message_id: Optional[str] = None
     ended_at: Optional[str] = None
     ended_at_known: bool = True
+    purpose: Optional[str] = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
@@ -158,5 +171,6 @@ __all__ = [
     "read_turn",
     "started_no_later_than",
     "turn_key",
+    "turn_labels",
     "workload_for_surface",
 ]

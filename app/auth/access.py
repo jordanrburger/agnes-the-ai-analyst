@@ -168,7 +168,13 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # value nothing reads.
         return True
     row = users_repo().get_by_id(user_id)
-    return is_person(row) if row else True
+    if not row:
+        return True
+    from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
+
+    if (row.get("email") or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL:
+        return True
+    return is_person(row)
 
 
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:

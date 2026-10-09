@@ -225,6 +225,12 @@ def test_open_evaluation_is_leased_and_refuses_a_second_running_one(checks, prop
         _open(checks, proposal_id, leased_by="worker-b")
 
 
+def test_get_evaluation_round_trips_and_misses_cleanly(checks, proposal_id):
+    evaluation = _open(checks, proposal_id)
+    assert checks.get_evaluation(evaluation["id"]) == evaluation
+    assert checks.get_evaluation("meval_missing") is None
+
+
 def test_close_evaluation_only_closes_a_running_one(checks, proposal_id):
     evaluation = _open(checks, proposal_id)
     assert (

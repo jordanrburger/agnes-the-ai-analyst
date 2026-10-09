@@ -110,13 +110,37 @@ def render_memory_rule_files(
                 return None
             subject = dict(user)
         bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
-        return render_rule_files(
-            bundle.get("mandatory") or [],
-            bundle.get("approved") or [],
-            writer=WRITER_SANDBOX,
-        )
+        return _rendered(bundle)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
+        return None
+
+
+def _rendered(bundle: dict) -> dict[str, str]:
+    return render_rule_files(bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX)
+
+
+def render_check_session_rules(session: Any) -> dict[str, str] | None:
+    session_id = getattr(session, "id", None)
+    try:
+        from app.api.memory import build_agent_bundle
+        from src.corporate_memory.check_sessions import check_delivery_for_session, rules_fingerprint
+        from src.repositories import memory_checks_repo
+
+        delivery = check_delivery_for_session(session_id, getattr(session, "user_email", None))
+        if delivery is None:
+            return None
+        bundle = build_agent_bundle({}, None, now=getattr(session, "started_at", None), delivery=delivery)
+        files = _rendered(bundle)
+        memory_checks_repo().mark_materialised(
+            delivery.session_id,
+            rules_fingerprint=rules_fingerprint(files),
+            overlay_fingerprint=delivery.overlay.fingerprint() if delivery.overlay else None,
+            delivered_ids=[item["id"] for item in bundle.get("approved") or []],
+        )
+        return files
+    except Exception:
+        logger.exception("memory check rules were not materialised for session %s", session_id)
         return None
 
 
@@ -156,6 +180,10 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         user_email = getattr(session, "user_email", None)
         thread_id = getattr(session, "id", None)
         if not user_email or not thread_id:
+            return 0
+        from src.corporate_memory.check_sessions import is_check_runner
+
+        if is_check_runner(user_email):
             return 0
         from app.api.memory import build_agent_bundle
         from app.chat.session_identity import content_principal, narrows_the_caller

@@ -70,6 +70,7 @@ def test_the_seeded_addresses_match_the_modules_that_create_them():
     or a fourth appears, this is what notices."""
     from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
     from app.auth.system_users import (
+        MEMORY_CHECK_RUNNER_USER_EMAIL,
         MEMORY_CURATOR_USER_EMAIL,
         SEMANTIC_DRAFTER_USER_EMAIL,
     )
@@ -78,6 +79,7 @@ def test_the_seeded_addresses_match_the_modules_that_create_them():
         SCHEDULER_USER_EMAIL,
         SEMANTIC_DRAFTER_USER_EMAIL,
         MEMORY_CURATOR_USER_EMAIL,
+        MEMORY_CHECK_RUNNER_USER_EMAIL,
     }
 
 
@@ -93,6 +95,7 @@ def test_the_migration_inlines_the_same_addresses():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
-    assert set(mod.SYSTEM_IDENTITY_EMAILS) == set(SYSTEM_IDENTITY_EMAILS)
+    assert set(mod.SYSTEM_IDENTITY_EMAILS) <= set(SYSTEM_IDENTITY_EMAILS)
+    assert set(SYSTEM_IDENTITY_EMAILS) - set(mod.SYSTEM_IDENTITY_EMAILS) == {"memory-check-runner@system.local"}
     assert mod.SYSTEM_IDENTITY_KIND == SYSTEM_IDENTITY_KIND
     assert mod.HUMAN_KIND == HUMAN_KIND
