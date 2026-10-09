@@ -67,6 +67,21 @@
         "react": ["web/src/routes/apps/detail.$slug.tsx", "web/src/features/data-app-detail/"]
       },
       "shared": []
+    },
+    {
+      "route": "/admin/mcp-sources/{source_id}",
+      "heads": {
+        "jinja": [
+          "app/web/templates/admin_mcp_source_detail.html",
+          "app/web/static/css/ds_dropdown.css",
+          "app/web/static/css/icon_btn.css"
+        ],
+        "react": [
+          "web/src/routes/admin/mcp-sources_.$source_id.tsx",
+          "web/src/features/mcp-source-detail/"
+        ]
+      },
+      "shared": []
     }
   ]
 }

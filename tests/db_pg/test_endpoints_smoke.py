@@ -4184,7 +4184,14 @@ class TestWalletPurchases:
         "POST /api/v1/wallet/purchases",
         "GET /api/v1/wallet/status",
         "GET /api/v1/wallet/services",
+        "GET /api/v1/wallet/funding",
     }
+
+    def test_funding_of_an_unrunnable_agent_is_not_found(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = c.get("/api/v1/wallet/funding", headers=h, params={"agent_id": "no-such-agent"})
+        assert r.status_code == 404
+        assert r.json() == {"error": "agent_not_found"}
 
     def test_agent_session_required_or_typed_501(self, seeded_app_both):
         from app.auth.jwt import create_access_token

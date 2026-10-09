@@ -79,6 +79,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_user_grants": ["artifact_id", "user_id"],
     "purchased_access_groups": ["access_id", "group_id"],
     "wallet_notice_settings": ["user_id"],
+    "spending_mandate_spenders": ["mandate_id", "principal_type", "principal_id"],
     "voice_call_transcript_chunks": ["call_id", "seq"],
     "agent_voice_settings": ["agent_id"],
     "user_preferences": ["user_id"],
